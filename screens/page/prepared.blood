@@ -140,7 +140,6 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
 fn the_day(mut v: web.View, it: Short) {
     let .Some(has) = it.shown else { return }
     let .Some(f) = has.facts else { return }
-    if f.changed + f.waiting + f.late == 0 { return }
     let lists = f.lists ?? scope.prepared.Lists {}
     v.el("section", SUGGESTED, [.Key("day"), .Label(t"Since you were here")]) { v =>
         v.el("div", SHORT_TOP, []) { v =>
@@ -155,7 +154,7 @@ fn the_day(mut v: web.View, it: Short) {
         }
     }
 }
-const COUNTS: web.Look = web.look("day-counts", [.Row(.S4), .Wrap])
+const COUNTS: web.Look = web.look("day-counts", [.Row(.S4), .Wrap, .LowAtLeast(.Button)])
 fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>) {
     if n == 0 { return }
     if list is .Some(it) && it.fits is .Some(fits) {
@@ -163,12 +162,14 @@ fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>)
         v.el("a", part.BUTTON, [.Is("edged"), .To("${part.list_of(it.kind)}&only=${web.encoded(std.json.encode(tests))}")]) { v => v.say(says) }
     } else { v.el("span", part.QUIET, []) { v => v.say(says) } }
 }
-/// It stands over what somebody works with, so it is there when that is first drawn, by an answer that is known then, or not at all.
+/// The numbers come with every answer, and nothing here waits for words of a model. It stands over what somebody works with, so it is there when that is first drawn, by an answer that is known then, or not at all.
+/// From then on it keeps its place until it is read, also when the last number is gone.
 pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     d.asks(mut s.said, "prepared", Prepares { kind: "day" })
     let today = (d.now / 1_000 + d.ahead) / 86_400
     // Whoever is back here before the server has heard that it was read does not meet it again.
-    let is_ready = s.said.now is .Some(now) && now.state == "ready" && !now.flagged && now.revision != d.kept("read day")
+    let is_open = s.said.now is .Some(now) && !(now.state is "off" | "empty") && now.facts.is_some() && d.kept("read day") != "$today"
+    let is_ready = is_open && s.said.now is .Some(now) && now.facts is .Some(f) && f.changed + f.waiting + f.late > 0
     // What came on an earlier day says nothing of this one. The list is of then too, and is drawn anew with what comes now.
     let is_of_today = (d.came_at(s.said) / 1_000 + d.ahead) / 86_400 == today
     if s.on_day == 0 && s.said.now.is_some() && !is_of_today { s.on_day = 1 }
@@ -181,19 +182,17 @@ pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     // Whoever has left the page open overnight begins the next day with that one.
     if s.on_day != today {
         s.shown = .None
-        if is_ready && is_of_today && d.is_so(s.said) && s.said.now is .Some(now) && now.revision != s.about { s.on_day = today; s.shown = s.said.now.clone() }
+        if is_ready && is_of_today && d.is_so(s.said) { s.on_day = today; s.shown = s.said.now.clone() }
     } else if s.shown.is_some() && s.said.now is .Some(now) && d.is_so(s.said) {
         // It may have begun with what was known a while ago. The numbers are those of now, in the same place.
-        if is_ready { s.shown = s.said.now.clone() } else if now.state is "off" | "empty" { s.shown = .None }
+        if is_open { s.shown = s.said.now.clone() } else if now.state is "off" | "empty" { s.shown = .None }
     }
-    if s.shown is .Some(it) { s.about = it.revision.clone() }
 }
-/// It was read here, and is gone on every device. It stays away also when the numbers have become others meanwhile, so that the server did not take that.
+/// It was read for the day, and is gone on every device.
 fn Short.reads(mut s: Short, mut d: web.Data) {
     let revision: str = if s.shown is .Some(it) { it.revision.clone() } else { return }
-    s.about = revision.clone()
     s.shown = .None
-    d.keep("read day", revision)
+    d.keep("read day", "${(d.now / 1_000 + d.ahead) / 86_400}")
     let _ = d.sends_own([scope.Step { name: "prepared.read", input: std.json.encode(HasRead { kind: "day", revision }) }])
 }
 
