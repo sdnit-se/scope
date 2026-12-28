@@ -1,0 +1,48 @@
+namespace page
+
+fn nora_mail(more: str = "") -> str { "[{\"id\":\"$P1\",\"name\":\"Nora\",\"email\":\"nora@example.test\"$more}]" }
+
+test "the person's Emails show what happened at the current address, even before a first note" {
+    let nora = nora_mail(",\"address\":{\"id\":\"$C\"}")
+    let address = "[{\"id\":\"$C\",\"stopped_at\":\"2026-12-24T11:00:00Z\",\"stopped_why\":\"bounced\"}]"
+    let reports = "[{\"id\":\"$A\",\"what\":\"passing\",\"happened\":\"2026-12-24T10:00:00Z\",\"words\":\"Mailbox full\"},{\"id\":\"$B\",\"what\":\"sent\"}]"
+    let p = a_record("/people/$P1?full=yes", nothing_told(), [("person", nora), ("address", address.clone()), ("report", reports)])
+    assert p.shows("Emails") && !p.shows("Mailbox full")
+    p.press("Emails")
+    p.settles()
+    assert in_order(p, ["Mailings and replies from shared inboxes blocked", "Bounced for good", "Bounced for now", "Mailbox full", "Accepted for delivery"])
+    assert !p.shows("Delivered") && !p.sent.any({ q => q.contains("\"kind\":\"letter\"") })
+    assert p.sent.any({ q => q.contains("\"kind\":\"report\"") && q.contains("$C") && q.contains("-happened") && !q.contains("\"body\"") })
+    p.becomes("address", address.replace("bounced", "complained"))
+    assert in_order(p, ["Mailings and replies from shared inboxes blocked", "Reported as spam"]) && !p.shows("All mail blocked")
+    p.becomes("person", nora_mail().replace("nora@", "new@"))
+    assert !p.shows("Mailings and replies from shared inboxes blocked") && !p.shows("Mailbox full") && p.shows("No delivery reports to show.")
+}
+
+test "a stop on mailings alone is different from a stop that also covers shared replies" {
+    let nora = nora_mail(",\"address\":{\"id\":\"$C\"},\"blocked_at\":\"2026-12-24T10:00:00Z\",\"blocked_why\":\"By phone\"")
+    let p = a_record("/people/$P1?full=yes&told=mail", nothing_told(), [("person", nora), ("address", "[{\"id\":\"$C\",\"blocked\":true,\"newsletters\":\"no\"}]")])
+    assert in_order(p, ["Mailings blocked", "By phone", "Declined mailings"]) && !p.shows("Mailings and replies from shared inboxes blocked")
+    assert !p.sent.any({ q => q.contains("\"kind\":\"report\"") || q.contains("\"kind\":\"letter\"") })
+}
+
+test "a confirmed delivery needs access to the recipient and the time of arrival" {
+    let p = a_record("/people/$P1?full=yes&told=mail", nothing_told(), [("person", nora_mail()), ("letter", "[{\"id\":\"$A\",\"delivered_at\":\"2026-12-23T12:15:00Z\"}]")])
+    assert p.shows("Last confirmed delivery")
+    assert p.sent.any({ q => q.contains("\"kind\":\"letter\"") && q.contains("\"recipient\"") && q.contains("nora@example.test") && q.contains("-delivered_at") && q.contains("\"empty\":false") })
+    p.becomes("letter", "[]")
+    assert p.shows("No delivery reports to show.") && !p.shows("Last confirmed delivery")
+}
+
+test "partial access shows the readable stop and report without asking for hidden fields" {
+    let nora = nora_mail(",\"address\":{\"id\":\"$C\"}")
+    let address = "[{\"id\":\"$C\",\"stopped_at\":\"2026-12-24T11:00:00Z\"}]"
+    let reports = "[{\"id\":\"$A\",\"what\":\"delayed\"}]"
+    let rows: Vec<(str, str)> = [("person", nora), ("address", address), ("report", reports)]
+    let p = a_record("/people/$P1?full=yes&told=mail", nothing_told(), rows.clone(), false, ["stopped_why", "happened", "words"])
+    assert p.shows("Mailings and replies from shared inboxes blocked") && p.shows("Delayed")
+    assert p.sent.any({ q => q.contains("\"kind\":\"address\"") && q.contains("stopped_at") && !q.contains("stopped_why") })
+    assert p.sent.any({ q => q.contains("\"kind\":\"report\"") && q.contains("\"fields\":[\"what\"]") && !q.contains("happened") })
+    let other = a_record("/people/$P1?full=yes&told=mail", nothing_told(), rows, false, ["address"])
+    assert !other.shows("Delayed") && !other.sent.any({ q => q.contains("\"kind\":\"report\"") })
+}
