@@ -63,7 +63,7 @@ priv fn copies(mut b: scope.Book) {
 }
 
 priv fn of_drafts(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
-    let reads = "mailing.draft mailing.test mailing.goes_at mailing.stopped_at mailed.* letter.* job.* clock.*"
+    let reads = "mailing.draft mailing.test mailing.goes_at mailing.stopped_at mailed.* letter.* job.* clock.* address.*"
     b.more("draft")
     b.field("state", "Status", .Choice, choices: "draft=Draft, $STATES", formula: STATE_OF_DRAFT, reads: reads)
     b.rule("mail-that-has-gone-stays", ["draft"], ["name", "content", "design", "list", "ground"], gone_stays)?
@@ -119,10 +119,20 @@ priv const STATE: str = """
       WHEN EXISTS (SELECT 1 FROM $OPEN_COPY) THEN 'unsure' ELSE 'sent' END)
     """
 
+/// An open letter with a definite refusal waits for another try. If the mailing was stopped that try
+/// can only mark it held. From the moment of refusal it counts as unsent and cannot lock its draft.
+priv const MAY_HAVE_GONE: str = """
+    $OPEN_COPY AND c.address NOT IN (
+      SELECT a.id FROM job j CROSS JOIN json_each(j.input, '$$.to') k
+        CROSS JOIN address_all a ON lower(a.key) = k.value ->> 'key'
+      WHERE j.record = t.id AND j.does = 'mailing.send' AND j.began IS NULL)
+    """
+
 /// A mailing `m` that its mail is locked by: one that waits, is on its way, or has left for somebody.
 priv const LIVE: str = """
     NOT coalesce(m.test, false) AND (m.stopped_at IS NULL
-      OR EXISTS (SELECT 1 FROM mailed_all c WHERE c.mailing = m.id AND c.letter IS NOT NULL))
+      OR EXISTS (SELECT 1 FROM mailing_result x WHERE x.id = m.id AND x.gone > 0)
+      OR EXISTS (SELECT 1 FROM ${MAY_HAVE_GONE.replace("t.", "m.")}))
     """
 
 priv const STATE_OF_DRAFT: str = """

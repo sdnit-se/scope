@@ -171,3 +171,46 @@ test "the minute to stop a send counts as now but another time needs another pre
         }
     }
 }
+
+test "after stopping a mailing a refusal restores the draft before the retry" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["n$i@acme.example" for i in 0..100])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft))?
+            let fields = "state gone leaving unsure unsent"
+            assert fields_of(by, "mailing", mailing, "waiting unsent")? == "100 0"
+            let (book, now) = (working_book()?, host.Errand { what: .Woken })
+            loop {
+                let answer = provide { Alarm.Unheard } { one_errand(book, now) }
+                match answer.end {
+                    .Again(knows) => now.again = .Some(knows.clone()),
+                    .On(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } },
+                    .Outside(job) => {
+                        assert fields_of(by, "mailing", mailing, "leaving waiting unsent")? == "50 50 0"
+                        stopped(by, mailing)?
+                        assert fields_of(by, "mailing", mailing, fields)? == "stopped 0 50 0 50"
+                        assert fields_of(by, "draft", draft, "state")? == "stopped"
+                        Posted.next(.Refused)
+                        let got = in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))
+                        now = host.Errand { what: .Back { job: job.clone(), got: .Some(got) } }
+                    },
+                    _ => break,
+                }
+            }
+            assert count(sql"SELECT 1 FROM job WHERE record = $mailing AND began IS NULL")? == "1"
+            for _ in 0..2 {
+                assert fields_of(by, "mailing", mailing, fields)? == "stopped 0 0 0 100"
+                assert fields_of(by, "mailing", mailing, "waiting")? == "0"
+                assert fields_of(by, "draft", draft, "state")? == "draft"
+                assert !std.json.encode(looked(by, draft)?).contains("under_way")
+                due_now()?
+                let _ = all_done()?
+            }
+            wrote(by, [Change.to("draft", draft, [to("name", "Ready")])])?
+            assert mail_out()?.is_empty()
+        }
+    }
+}

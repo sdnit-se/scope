@@ -248,6 +248,7 @@
       <span class="mark {status}"><Icon name={says.icon} /></span>
       <h2>{says.title}</h2>
       <p class="lead-line">{says.lead}</p>
+      {#if status === 'going' && send.waiting}<p class="lead-line">{t('{count} copies are waiting to go.', { count: send.waiting })}</p>{/if}
       {#if send.leaving}<p class="lead-line">{t('{count} copies are already on their way.', { count: send.leaving })}</p>{/if}
       {#if send.unsure}<Notice icon="alert-triangle">{t('{count} copies may have gone. Check before sending again.', { count: send.unsure })}</Notice>{/if}
       {#if send.unsent}<p class="lead-line">{t('{count} copies did not go.', { count: send.unsent })}</p>{/if}
