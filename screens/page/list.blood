@@ -30,6 +30,8 @@ pub struct Tab {
     pub count: Option<u64> = .None,
     /// It has what lies in the trash, or is turned off.
     pub trashed: bool = false,
+    /// What stands in it has come to its end, so a new one that is made there does not begin so.
+    pub ends: bool = false,
 }
 
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
@@ -121,12 +123,17 @@ impl std.Json for Texts {
 
 const MOST: u64 = 2_000
 
-/// What a list of a kind shows when nobody has said anything else. Of any other kind it is what it is called by and its first five fields.
-const USUAL: [(str, str); 12] = [
-    ("file", "name on size made_at made_by"), ("list", "name description view made_at"), ("view", "name kind looks owner changed_at"),
-    ("company", "name owner city domain customer last_said"), ("person", "name title company email phone last_said"), ("deal", "name company stage amount closes owner"), ("assignment", "name role company since last until runs_on state"),
-    ("task", "title owner due state about"), ("note", "title sort about at made_by"), ("application", "name person opening stage review why_not made_at"), ("mailing", "name state goes_at people list"), ("opening", "name company state owner"),
+/// What a list of a kind shows when nobody has said anything else, and in which order when that is not by name. Of any other kind it is what it is called by and its first five fields.
+const USUAL: [(str, str, str); 25] = [
+    ("company", "name owner city domain customer last_said", ""), ("person", "name title company email phone last_said", ""), ("deal", "name company stage amount closes owner", ""), ("assignment", "name role company since last until runs_on state", ""),
+    ("task", "title owner due state about", "due"), ("note", "title sort about at made_by", "-at"), ("application", "name person opening stage review why_not made_at", ""), ("mailing", "name state goes_at people list", "-goes_at"), ("opening", "name company state owner", ""),
+    ("file", "name on size made_at made_by", "-made_at"), ("list", "name people description view made_at", ""), ("view", "name kind looks owner changed_at", ""), ("form", "name sort state owner days changed_at", ""), ("phrase", "name subject text changed_at", ""), ("news", "title day made_by", "-day"),
+    // What programs keep, which is mostly looked through from the latest on.
+    ("submission", "sender source state person received", "-received"), ("thread", "subject who owner state latest", "-latest"), ("message", "subject sender_name thread direction at", "-at"), ("reply", "recipient body state made_by handed_at", "-handed_at"), ("letter", "subject recipient sender_name state handed_at", "-handed_at"),
+    ("invitation", "email role made_by made_at ends_at", "-made_at"), ("month", "name company area amount", "-name"), ("night", "day trial invoices customers paired changed", "-day"), ("report", "what address words happened", "-happened"), ("wrong", "page words made_by made_at looked_at", "-made_at"),
 ]
+/// The order that a list of the kind has by itself.
+fn usual_order(kind: str) -> str { for one in USUAL { if one.0 == kind { return one.2.clone() } }; "" }
 fn usual_of(k: scope.Kind) -> Vec<str> {
     for one in USUAL { if one.0 == k.name { return one.1.split(" ") } }
     let out: Vec<str> = [k.label.clone()]
@@ -218,7 +225,7 @@ pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
     // One that somebody has saved is read when it is the one that is open.
     if now.saved { return if s.closed.is_empty() { s.filled(now) } else { now } }
     // Whoever filters by the very field that a list of the page is made by, asks all of that kind.
-    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && part.each_of([fits.clone()]).any({ one => tests_of(at).any({ it => speaks_of(it, web.or_empty(one.field)) }) }) {
+    if lay.tabs.any({ one => one.key == now.key }) && now.fits is .Some(fits) && named_by(fits).any({ name => tests_of(at).any({ it => speaks_of(it, name) }) }) {
         let kind = lay.kind_of(now)
         for one in all { if one.key == "all" && lay.kind_of(one) == kind { return one.clone() } }
         now.fits = .None
@@ -345,7 +352,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     s.looks_outside(at, lay, tab, mut d)
     let is_large = s.count > MOST
     // The days that a calendar shows. Of a list that has not come whole only these are asked for.
-    let (from, many): (std.time.Date, u64) = if calendar.is_some() { span_of(at, tab, clock_of(d).today()) } else { (std.time.Date { year: 1970, month: std.time.Month(1), day: std.time.Day(1) }, 0) }
+    let (from, many): (std.time.Date, u64) = if calendar.is_some() { span_of(at, tab, clock_of(d).today(), d.likes.week_begins()) } else { (std.time.Date { year: 1970, month: std.time.Month(1), day: std.time.Day(1) }, 0) }
     if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
     d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(wanted), fits: all_of(tests), limit: .Some(MOST), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })

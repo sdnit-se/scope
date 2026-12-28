@@ -42,7 +42,7 @@ test "the places stand in one's own order, which the server has, and what is nev
 
 test "what somebody keeps leads to where it is, and what is everybody's stands below, but for what is a place already" {
     let p = with_side("/people")
-    assert p.has_attr("href", "/customers/$STEN?view=all") && p.has_attr("href", "/deal?view=$VIEW") && p.has_attr("href", "/task?view=all")
+    assert p.has_attr("href", "/customers/$STEN?view=all") && p.has_attr("href", "/deal?view=$VIEW") && p.has_attr("href", "/task")
     assert in_order(p, ["Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks"]) && !p.shows("Alla affärer")
 }
 
@@ -319,4 +319,23 @@ test "a day, the designs and an open letter each have a first heading" {
         let names = [p.reads_in(j.to_u32()) for j in 0..p.app.drawn.nodes.len() if p.app.drawn.nodes[j].tag == "h1"]
         assert names == [labels[i].clone()]
     }
+}
+
+test "a press on a grip can put a place earlier or a favorite in a folder" {
+    let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\"", "[\"deal\",\"-mailings\"]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    p.press("Move Mailings")
+    p.press("Move earlier")
+    assert last_sent(p).contains("\"places\":[\"-mailings\",\"deal\"")
+    has_places(mut p, "[\"-mailings\",\"deal\"]")
+    p.press("Move Mailings")
+    assert !p.shows("Move earlier")
+    p.press("Move later")
+    assert last_sent(p).contains("\"places\":[\"deal\",\"-mailings\"")
+    has_places(mut p, "[\"deal\",\"-mailings\"]")
+    p.press("Move Stenvik Energi")
+    assert !p.shows("Put it there for everybody")
+    p.press("Move to This spring")
+    assert last_sent(p).contains("\"folder\":\"$A_FOLDER\"") && in_order(p, ["Won lately", "This spring", "Stenvik Energi"])
 }

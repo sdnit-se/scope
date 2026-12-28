@@ -44,7 +44,17 @@ fn tellable(k: scope.Kind) -> Vec<scope.Field> {
     let owner: str = if owner_of(k) is .Some(f) { f.name.clone() } else { "" }
     [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
 }
-fn usual_fields(k: scope.Kind) -> Vec<str> { let all = tellable(k); [name.clone() for name in usual_of(k) if all.any({ f => f.name == name })] }
+fn usual_fields(k: scope.Kind) -> Vec<str> {
+    let all = tellable(k)
+    let usual = usual_of(k)
+    let mailing: Vec<str> = match k.name {
+        "company" => ["blocked_at", "blocked_by", "blocked_why", "blocked_at_company"],
+        "person" => ["blocked_at_company", "blocked_for_address"],
+        _ => [],
+    }
+    usual.append_cloned(mailing)
+    [name.clone() for name in usual if all.any({ f => f.name == name })]
+}
 
 /// What was kept in this browser, and whether what was given has come to everybody.
 fn Open.arranges_on(mut s: Open, kind: str, mut d: web.Data) {
@@ -175,13 +185,11 @@ const STANDS_SAYS: web.Look = web.look("stands-says", [.Ink(.Soft), .Type(.Small
 const STANDS_OWN: web.Look = web.look("stands-own", [.Stack(.None), .Pad(.S2, .S3)])
 /// The grip and the cross are as quiet as each other, and full only where the pointer or the keyboard is.
 const QUIET_SIGN: web.Look = web.look("quiet-sign", [.Row(.None), .Centered, .Square(.Button), .Hand, .NoMarking, .Keep, .Round(.Corner), .Catch, .Ink(.Faint), .Hover([.Back(.Point), .Ink(.Ink)]), .Focus([.Ink(.Ink)]), .Is("grips", [.StillUnderFinger])])
-const GROUP_TITLE: web.Look = web.look("group-title", [.Grow, .High(.Button), .Weight(.Firm), .Back(.None), .Round(.Corner), .Pad(.None, .S2), .Edge(.Bottom, .Line), .Focus([.Ring(.ActInk)])])
+const GROUP_TITLE: web.Look = web.look("arrange-title", [.Grow, .High(.Button), .Weight(.Firm), .Back(.None), .Round(.Corner), .Pad(.None, .S2), .Edge(.Bottom, .Line), .Focus([.Ring(.ActInk)])])
 const STANDS_FIELD: web.Look = web.look("stands-field", [.Wide(.Column), .Keep, .Ink(.Soft), .OneLine])
 const STANDS_VALUE: web.Look = web.look("stands-value", [.Grow, .OneLine])
 const GONE_LINE: web.Look = web.look("gone-line", [.Row(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
 const GONE_SAYS: web.Look = web.look("gone-says", [.Grow, .Shrink])
-/// The bar lies over the foot of the page, and what stands there can be scrolled out from under it.
-const UNDER_BAR: web.Look = web.look("under-bar", [.High(.Chart), .Keep])
 /// Ctrl Z takes back what was arranged, wherever the keyboard is on the record, and never what was saved before.
 fn undoes_here(s: Open) -> Vec<web.Set> { if s.arranging.on { [.Keys("Mod+z", arranges(.Undo).and(web.focus("arrange bar"))), .Attr("tabindex", "-1")] } else { [] } }
 fn grips(mut v: web.View, words: web.Words, drag: web.Set, name: str) { v.el("button", QUIET_SIGN, [.Name("grip $name"), .Is("grips"), .Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), drag.clone()]) { v => part.sign(mut v, .Grip, same: true) } }
@@ -210,7 +218,6 @@ fn arranging(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
         }
         was_there(mut v, s, "")
         v.el("div", web.PLAIN, [.Key("add")]) { v => part.actions(mut v, "arrange", [part.Item { words: t"Add block", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "arrange", t"Add block") { blocks_to_add(mut v, s, k, order) } else { [] } }]) }
-        v.leaf("div", UNDER_BAR, [.Key("under bar")])
     }
 }
 fn Piece.called(p: Piece, by: web.Tongue) -> str { if !p.title.trim().is_empty() { p.title.clone() } else { by.says(match p.text("type") { "text" => t"Text", "table" => t"List", "web" => t"Web page", _ => t"Chart" }) } }
@@ -332,21 +339,28 @@ fn adds_own(what: str, title: str, view_: str, address: str) -> web.Act {
     arranges(.Own { block: as_value(OwnBlock { id: what.clone(), type: what.clone(), title: title.clone(), view: if view_.is_empty() { .None } else { .Some(view_.clone()) }, limit: if view_.is_empty() { .None } else { .Some(5) }, address: if address.is_empty() { .None } else { .Some(address.clone()) } }) }).and(web.shuts())
 }
 
-const ARRANGE_BAR: web.Look = web.look("arrange-bar", [.Row(.S4), .Keep, .Over(.Bottom), .Above, .Apart(.All, .S5), .Pad(.S4, .S5), .Round(.Large), .Back(.Near), .Float])
-const ARRANGE_SAYS: web.Look = web.look("arrange-says", [.Grow, .Stack(.None)])
+/// It stands at the foot with a place of its own, and what is arranged scrolls above it, so that nothing ever lies under it.
+const ARRANGE_BAR: web.Look = web.look("arrange-bar", [.Row(.S4), .Keep, .Pad(.S4, .S5), .Round(.Large), .Back(.Near), .Float, .Is("apart", [.Apart(.All, .S5)]), .Is("small", [.Stack(.S3), .Across(.Stretch)])])
+const ARRANGE_DOES: web.Look = web.look("arrange-does", [.Row(.S4), .Keep, .Is("small", [.Along(.Between)])])
+const ARRANGE_SAYS: web.Look = web.look("arrange-says", [.Grow, .Stack(.None), .Is("small", [.Keep])])
 /// Who sees it, and what becomes of it. Where there is little room it is one line.
-fn arrange_bar(mut v: web.View, s: Open, k: scope.Kind, short: bool) {
+fn arrange_bar(mut v: web.View, s: Open, k: scope.Kind, short: bool, apart: bool) {
     let (changed, waits) = (s.layout().encode() != (if s.arranging.saw is .Null { s.arranging.steps[0].encode() } else { s.arranging.saw.encode() }), !s.arranging.given.is_empty())
     let moved = s.laid.answers() && s.everybodys().encode() != s.arranging.saw.encode() && !waits
     let words = v.tongue.word(k.words).lower()
     let still = typed_still(mut v, s, k)
-    v.el("div", ARRANGE_BAR, [.Key("arrange bar"), .Role("toolbar"), .Label(t"Arranging the page"), .Name("arrange bar"), .Attr("tabindex", "-1")]) { v =>
-        v.el("div", ARRANGE_SAYS, []) { v => if short { v.el("span", part.STRONG, []) { v => if moved { v.say(t"Changed by somebody else") } else { v.say(t"Only you see it") } } } else {
+    // Beside a list the words have no room before the buttons, and stand over them.
+    let small = !apart && !v.narrow
+    v.about.foot = true
+    v.el("div", ARRANGE_BAR, [.Key("arrange bar"), .Role("toolbar"), .Label(t"Arranging the page"), .IsIf("apart", apart), .IsIf("small", small), .Name("arrange bar"), .Attr("tabindex", "-1")]) { v =>
+        v.el("div", ARRANGE_SAYS, [.IsIf("small", small)]) { v => if short { v.el("span", part.STRONG, []) { v => if moved { v.say(t"Changed by somebody else") } else { v.say(t"Only you see it") } } } else {
             v.el("span", part.STRONG, []) { v => v.say(t"The page of all $words") }
-            v.el("span", HELD_BY, []) { v => if moved { v.say(t"Somebody else has arranged it since you began. If you give yours to everybody, it takes the place of theirs.") } else { v.say(t"Only you see it like this, until you give it to everybody, in today's Scope too") } }
+            v.el("span", part.QUIET_LINES, []) { v => if moved { v.say(t"Somebody else has arranged it since you began. If you give yours to everybody, it takes the place of theirs.") } else { v.say(t"Only you see it like this, until you give it to everybody, in today's Scope too") } }
         } }
-        part.button(mut v, t"Undo", arranges(.Undo), sign: .Undo, alone: short, off: s.arranging.steps.len() <= 1)
-        part.actions(mut v, "arrange back", [part.Item { words: t"As it was", act: web.nothing(), sign: .Time, body: .Lines, lines: [part.Item { words: t"As everybody has it", act: still.clone().and(arranges(.Everybody)).and(web.shuts()), sign: .People }, part.Item { words: t"As Scope made it", act: still.clone().and(arranges(.Scopes)).and(web.shuts()), sign: .Scope }] }], short)
-        part.button(mut v, t"Give it to everybody", still.clone().and(arranges(.Give)), kind: .Main, off: !changed && still.is_nothing(), waits: waits)
+        v.el("div", ARRANGE_DOES, [.IsIf("small", small)]) { v =>
+            part.button(mut v, t"Undo", arranges(.Undo), sign: .Undo, alone: short, off: s.arranging.steps.len() <= 1)
+            part.actions(mut v, "arrange back", [part.Item { words: t"As it was", act: web.nothing(), sign: .Time, body: .Lines, lines: [part.Item { words: t"As everybody has it", act: still.clone().and(arranges(.Everybody)).and(web.shuts()), sign: .People }, part.Item { words: t"As Scope made it", act: still.clone().and(arranges(.Scopes)).and(web.shuts()), sign: .Scope }] }], short)
+            part.button(mut v, t"Give it to everybody", still.clone().and(arranges(.Give)), kind: .Main, off: !changed && still.is_nothing(), waits: waits)
+        }
     }
 }
