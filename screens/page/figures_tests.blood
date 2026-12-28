@@ -15,6 +15,9 @@ test "a read-only dashboard asks as the reader and opens just what a bar counts"
     let p = dashboard(["see"])
     assert p.shows("Sales") && p.shows("Pipeline") && p.shows("More than ten")
     assert !p.shows("Add block") && !p.shows("New dashboard")
+    for label in ["Dashboard settings", "Tab settings", "Move Pipeline", "Settings for Pipeline", "Width of Pipeline"] {
+        assert !p.has_attr("aria-label", label)
+    }
     p.press("Won 20")
     assert p.address().starts_with("/deal?view=all&only=") && p.address().contains("stage") && p.address().contains("Won")
 }
@@ -218,8 +221,6 @@ test "a chart draft cannot overwrite a colleague's changes even after a change o
     p.press("Later")
     p.becomes("dashboard", changed_chart())
     p.press("This week")
-    p.press("Settings for Theirs")
-    p.press("Edit chart")
     p.settles()
     assert p.holds("Chart title") == "Mine" && p.shows("Theirs") && p.shows("Write mine")
     p.press("Keep theirs")
@@ -300,6 +301,7 @@ test "the draft is there after a refused save and belongs only to its own dashbo
     p.refuses("The dashboard has changed.")
     p.press("Save")
     p.settles()
+    assert p.shows("The dashboard has changed.") && p.holds("Text") == "January"
     p.press("Later")
     p.press("Add block")
     p.press("Text")
@@ -349,10 +351,8 @@ test "the menu moves in both directions and a copy keeps the tab icon and all th
     p.press("Save")
     assert p.shows("Forecast") && p.shows("Pipeline") && p.shows("More than ten")
     assert p.sent.any({ sent => sent.contains("\"make\":true") && sent.contains("Forecast") && sent.contains("IconCalendar") })
-    p.press("Dashboards")
     p.press("Next dashboard")
     assert p.shows("Sales")
-    p.press("Dashboards")
     p.press("Previous dashboard")
     assert p.shows("Forecast")
 }
@@ -434,4 +434,46 @@ test "the sales stage still says its name in a narrow dashboard list" {
         if p.app.drawn.attr(n, "role") == .Some("gridcell") && p.reads_in(n).contains("Requested") { says = true }
     }
     assert says
+}
+
+test "an unfinished block returns on its own tab until it is cancelled" {
+    let p = dashboard(["see", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Text", "Half a line")
+    p.press("Later")
+    assert !p.shows("Half a line")
+    p.press("This week")
+    assert p.holds("Text") == "Half a line"
+    p.press("List")
+    assert p.holds("Block title") == ""
+    p.press("Chart")
+    assert p.holds("Chart title") == ""
+    p.press("Text")
+    assert p.holds("Text") == "Half a line"
+    p.press("Cancel")
+    p.press("Settings for Target")
+    p.press("Edit block")
+    p.types("Text", "A different goal")
+    p.press("Later")
+    p.press("This week")
+    assert p.holds("Text") == "A different goal"
+    p.press("Cancel")
+    p.press("Later")
+    p.press("This week")
+    assert p.shows("More than ten") && !p.shows("Save")
+}
+
+test "moving a tab keeps its blocks and selection" {
+    let p = dashboard(["see", "change"])
+    p.press("Tab settings")
+    p.press("Move tab right")
+    p.settles()
+    assert p.shows("Pipeline")
+    p.press("Tab settings")
+    assert p.shows("Move tab left") && !p.shows("Move tab right")
+    p.press("Move tab left")
+    p.settles()
+    p.press("Tab settings")
+    assert p.shows("Move tab right") && !p.shows("Move tab left")
 }
