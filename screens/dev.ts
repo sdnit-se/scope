@@ -71,5 +71,6 @@ if (play) {
   await import('./books.ts')
   if (process.argv[2] === '--keys') await import('./measure.ts')
   else if (process.argv[2] === '--heads') await import('./heads.ts')
+  else if (process.argv[2] === '--kept') { process.argv.splice(2, 1); await import('./kept.ts') }
   else await import('./play.ts')
 }
