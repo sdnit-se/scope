@@ -20,7 +20,7 @@ If a reply is lost, the call goes again with the same id. Writes wait in order i
 
 ## Letters
 
-The page asks for its variable font beside the program. The waiting frame uses the system letters while they are both on the way. The rows use the font when it is ready in time. If it comes later the browser keeps what it has drawn for that visit.
+The host asks for the variable font when it starts. A preload in the head can hold the first drawing back for 100 ms in Chromium. The waiting frame uses the system letters while the font and the program are on the way. The rows use the font when it is ready in time. If it comes later the browser keeps what it has drawn for that visit.
 
 The two subsets of [Mona Sans](https://github.com/github/mona-sans) are called Scope Sans in keeping with the [font licence](mona-sans-OFL.txt). Their source is `screens/host/mona-sans.woff2` at `c5896597`. The two files together have all 257 characters of the original. `scope.woff2` has the 95 printable ASCII characters and ` £©«®°·»ÄÅÉÖ×äåéö–—‘’“”•…€↑↓−`, beginning with a non-breaking space. `latin.woff2` has the rest. The extended Latin file is unchanged. The ranges in `index.html` let a name such as Łukasz bring in the letters it needs.
 
