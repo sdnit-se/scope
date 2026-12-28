@@ -63,6 +63,10 @@ test "without invoices nothing is said of them, and who sees no notes hears of n
             let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
             let one = a_customer("Quiet")
             wrote(sven, [one.clone()])?
+            assert stands_to(sven)? == "Quiet new"
+            wrote(sven, noted_on(one.id, "An old note", day_before("-5 months")?))?
+            assert stands_to(sven)? == "Quiet new"
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-90 days")} WHERE id IN (SELECT made FROM record WHERE kind = 'company')")?
             assert stands_to(sven)? == "Quiet quiet"
             wrote(sven, noted_on(one.id, "They want an offer", day_before("-1 day")?))?
             assert stands_to(sven)? == "Quiet in_touch" && !std.json.encode(tried(rut, "customers.standing", Nothing {})?).contains("offer")
@@ -159,9 +163,9 @@ test "the last day that somebody writes says who ends soon, who has left, and ne
             // Whoever sells writes the day, though all else of an assignment comes from the books.
             for (i, day) in [(0u64, later), (1u64, past.clone()), (2u64, soon.clone()), (3u64, past.clone())] { wrote(sven, [Change.to("assignment", works[i].id ?? new_id(), [to("until", day)])])? }
             let _ = as_scope([Change.to("assignment", works[1].id ?? new_id(), [to("last", past)]), Change.to("assignment", works[3].id ?? new_id(), [to("last", Db.ask(sql"SELECT date(:today, 'start of month')")?)])])?
-            assert stands_to(sven)? == "Later out_of_touch, Over quiet, Soon ending, Still ending"
+            assert stands_to(sven)? == "Later out_of_touch, Over new, Soon ending, Still ending"
             let said = tried(sven, "customers.standing", Nothing {})?
-            for n in 0..4 { if at(said, "customers.$n.stands") == "quiet" { assert at(said, "customers.$n.placed.*.name") == "" } }
+            for n in 0..4 { if at(said, "customers.$n.stands") == "new" { assert at(said, "customers.$n.placed.*.name") == "" } }
             assert at(said, "customers.*.placed.*.until").contains(soon)
         }
     }
@@ -181,6 +185,7 @@ test "nobody is told where we stand by what they could not see for themselves, w
             let _ = as_scope([works_at(all[2], "Ada", "may_have_ended"), works_at(all[7], "Bea", "ongoing"), ends.clone(), billed_in(all[4], this_month, 1_000)])?
             let _ = as_scope([Change.to("assignment", ends.id ?? new_id(), [to("until", day_before("+20 days")?)])])?
             assert stands_to(sven)? == "Asks our_turn, Close in_touch, Ends may_have_ended, Gone not_invoiced, Left nobody_there, Runs out ending, Told their_turn, Unheard out_of_touch"
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-90 days")} WHERE id IN (SELECT made FROM record WHERE kind = 'company')")?
             let roles: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM role WHERE NOT coalesce(program, 0)")?)?
             assert roles.len() >= 3
             for i in 0..roles.len() { could_see_it(hired("Of$i", [roles[i].clone()])?, roles[i])? }
@@ -194,7 +199,7 @@ test "nobody is told where we stand by what they could not see for themselves, w
     }
 }
 /// What each heading says that whoever reads it would have to see.
-priv const RESTS_ON: Vec<(str, str)> = [("our_turn", "note"), ("may_have_ended", "note assignment month"), ("ending", "note assignment"), ("their_turn", "note"), ("out_of_touch", "note assignment"), ("in_touch", "note"), ("nobody_there", "note assignment month"), ("not_invoiced", "note month"), ("quiet", "note")]
+priv const RESTS_ON: Vec<(str, str)> = [("our_turn", "note"), ("may_have_ended", "note assignment month"), ("ending", "note assignment"), ("their_turn", "note"), ("out_of_touch", "note assignment"), ("in_touch", "note"), ("nobody_there", "note assignment month"), ("not_invoiced", "note month"), ("new", "note"), ("quiet", "note")]
 priv fn could_see_it(by: Actor, whose: str) needs { Db, Vault, Outside, std.test.Asserts } fails { Refusal } {
     let kinds = "|${at(tried(by, "kinds", Nothing {})?, "kinds.*.name")}|"
     if !kinds.contains("|company|") { return }
