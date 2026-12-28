@@ -361,18 +361,29 @@ priv fn gone_along(lines: Vec<scope.Done>) needs { scope.Records } fails { scope
         for link in ["person", "application"] {
             let .Ok(led_to) = try scope.Id.parse(line.before(link)) else { continue }
             if !line.value(link).is_empty() || is_there(led_to)? || !is_there(line.record)? { continue }
-            let made: Vec<scope.Id> = [scope.Records.id_for("submission:${line.record}:${one}")? for one in MADE]
-            let along: Vec<scope.One> = scope.known(sql"""
-                SELECT id FROM record WHERE id IN ${scope.these(made)}
-                  UNION SELECT task FROM submission_all WHERE id = ${line.record} AND task IS NOT NULL
-                """)?
-            for one in along { scope.Records.erase(one.id)? }
-            scope.Records.erase(line.record)?
+            let all = made_of(line.record)?
+            all.push(line.record)
+            scope.Records.erase_all(all)?
         }
     }
 }
 
-priv const MADE: Vec<str> = ["note", "letter"]
+/// What was made of a submission that says the same as it does.
+priv fn made_of(submission: scope.Id) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let made: Vec<scope.Id> = [scope.Records.id_for("submission:$submission:$one")? for one in MADE]
+    let all: Vec<scope.One> = scope.known(sql"""
+        SELECT id FROM record WHERE id IN ${scope.these(made)}
+          UNION SELECT task FROM submission_all WHERE id = $submission AND task IS NOT NULL
+          UNION SELECT s.thread FROM submission_all s WHERE s.id = $submission AND s.thread IS NOT NULL
+            AND NOT EXISTS (SELECT 1 FROM message_all m WHERE m.thread = s.thread AND NOT ${sql.frag(scope.mailbox.by_form("m"))}
+                AND ${sql.frag(scope.mailbox.copy_of("m"))} IS NULL)
+          UNION SELECT m.id FROM submission_all s JOIN message_all m ON m.thread = s.thread JOIN reply_all r ON r.id = ${sql.frag(scope.mailbox.copy_of("m"))}
+            WHERE s.id = $submission AND r.automatic
+        """)?
+    [one.id for one in all]
+}
+
+priv const MADE: Vec<str> = ["note", "letter", "message", "reply", "answer"]
 
 priv fn is_there(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
     !scope.known<scope.One>(sql"SELECT id FROM record WHERE id = $id")?.is_empty()
@@ -500,16 +511,20 @@ pub struct Answered {
     pub said: std.json.Value,
     /// What the website put there for itself, by name only.
     pub withheld: Vec<str>,
+    /// How it stands with the answer that they got at once, when their form gives one, or why none went.
+    @std.Json(omit_empty) pub answer_state: Option<str> = .None,
+    @std.Json(omit_empty) pub unanswered: Option<str> = .None,
 }
 
 @derive(std.Json, scope.Row)
-priv struct Came { received: str, form: Option<str>, body: std.json.Value }
+priv struct Came { received: str, form: Option<str>, body: std.json.Value, answer_state: Option<str>, unanswered: Option<str> }
 
 priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.Refusal } {
     // What somebody wrote is theirs to be told also when their application is in the trash.
     if (try let_in(ask.application)).is_err() { let_in(ask.application, true)? }
     let found: Option<Came> = scope.known_one(sql"""
-        SELECT s.received, (SELECT name FROM record WHERE id = s.form) AS form, w.body
+        SELECT s.received, (SELECT name FROM record WHERE id = s.form) AS form, w.body, s.unanswered,
+          (SELECT ${sql.frag(scope.letters.STATE)} FROM letter_all t WHERE t.id = s.answer) AS answer_state
         FROM submission_all s JOIN submission_said w ON w.id = s.id
         WHERE s.application = ${ask.application} ORDER BY s.received LIMIT 1
         """)?
@@ -518,9 +533,11 @@ priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.
         let (said, withheld) = scope.intake.filled_in(one.body)
         let url = scope.text_of(one.body.get("pageUrl") ?? .Null)
         let page: Option<str> = if url.is_empty() { .None } else { .Some(url.split("?")[0].clone()) }
-        answers = .Some(Answered { received: one.received.clone(), form: one.form.clone(), page, said, withheld })
+        answers = .Some(Answered { received: one.received.clone(), form: one.form.clone(), page, said, withheld, answer_state: one.answer_state.clone(), unanswered: one.unanswered.clone() })
     }
-    Answers { answers, rests: ["application", "submission"] }
+    let rests: Vec<str> = ["application", "submission"]
+    if answers is .Some(it) && it.answer_state.is_some() { rests.push("letter") }
+    Answers { answers, rests }
 }
 
 @derive(std.Json, scope.Ts)
@@ -586,9 +603,15 @@ priv fn cases_over(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records }
     let is_over = sql"${sql.frag(keeping("a"))} = 'over'"
     let gone: Vec<scope.One> = scope.known(sql"""
         SELECT s.id FROM sealed_all s WHERE ${all_over("s.about")}
+        """)?
+    // The answer that they got at once has their address.
+    let sent: Vec<scope.One> = scope.known(sql"""
+        SELECT s.answer AS id FROM submission_all s JOIN application_all a ON a.id = s.application WHERE $is_over AND s.answer IS NOT NULL
           UNION ALL SELECT s.id FROM submission_all s JOIN application_all a ON a.id = s.application WHERE $is_over
         """)?
-    for one in gone { scope.Records.erase(one.id)? }
+    let all = [one.id for one in gone]
+    for one in sent { all.push(one.id) }
+    scope.Records.erase_all(all)?
     let over: Vec<Over> = scope.known(sql"""
         SELECT a.id, m.id AS owner, substr(${sql.frag(ends("a"))}, 1, 10) AS until,
           coalesce(m.language LIKE 'sv%', false) AS swedish
