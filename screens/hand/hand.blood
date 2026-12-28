@@ -330,16 +330,16 @@ fn begins_at(server: Server, mut d: Dice_) -> str {
     let id = text_at(rows[d.of(rows.len())], "id")
     match kind { "draft" | "design" => "/designer/$id${if kind == "design" { "?what=design" } else { "" }}", "field" | "kind" => "/kinds/$id", "member" => "/colleagues/$id", _ => if d.of(2) == 0 { part.address_of(kind, id) } else { part.beside_of(kind, id) } }
 }
-priv fn said(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") catch { std.sys.IoError { .. } => () } }
+priv fn said(text: str) needs { std.sys.Stdio } { let _ = try std.sys.Stdio.write_out("$text\n") }
 pub fn main() -> u8 {
     provide { std.sys.Host } {
         let args = std.os.args()
-        let company = std.sys.Fs.read_text(std.sys.Env.var("COMPANY") ?? "screens/hand/company.json") catch { _ => { std.sys.Stdio.eprintln("There is no company.json"); return 2 } }
+        let company = std.sys.Fs.read_text(std.sys.Env.var("COMPANY") ?? "screens/hand/company.json") catch { std.sys.IoError { .. } | std.Malformed { .. } => { std.sys.Stdio.eprintln("company.json cannot be read."); return 2 } }
         let (steps, d): (Vec<Step>, Dice_) = ([], Dice_ { now: std.num.parse_u64(args.get(0) ?? "") ?? 1 })
         let again = (args.get(0) ?? "") == "again"
         let start = Start { who: "", address: "", wide: 1_440 }
         if again {
-            let lines = (std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { _ => return 2 }).to_str() catch { std.Malformed { .. } => return 2 }
+            let lines = (std.sys.Stdio.read_all_bytes(std.u64.MAX) catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("The steps cannot be read."); return 2 } }).to_str() catch { std.Malformed { .. } => return 2 }
             for line in lines.lines() { if start.who.is_empty() { start = std.json.decode<Start>(line) catch { std.json.Bad { .. } => return 2 } } else if line.starts_with("{\"what\"") { steps.push(std.json.decode<Step>(line) catch { std.json.Bad { .. } => return 2 }) } }
         } else { start.who = ["admin", "admin", "seller", "seller", "recruiter"][d.of(5)].clone(); start.wide = [390u64, 950, 950, 1_440, 1_440][d.of(5)] }
         let server = Server.of(company, start.who) catch { bad => { std.sys.Stdio.eprintln("company.json cannot be read: ${bad.format()}"); return 2 } }
