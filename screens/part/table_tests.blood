@@ -1,7 +1,7 @@
 /// How the columns of a list share its room.
 namespace part
 
-fn known(key: str, needs: u64, widest: u64) -> Column { Column { key: key.clone(), words: t"Name", px: 150, needs, widest } }
+fn known(key: str, needs: u64, widest: u64) -> Column { Column { key: key.clone(), words: t"Name", px: 150, needs, fair: needs, widest } }
 fn people(title: u64) -> Vec<Column> {
     [
         Column { grows: true, leads: true, ..known("name", 170, 300) }, known("title", title, title + 60), known("company", 190, 300), known("email", 250, 300),
@@ -15,8 +15,8 @@ test "what has no room for all of it ends at the edge, and what is cut is shared
     assert wide(all) <= 894 && wide(all) > 885
     // A number is never cut, and nobody loses all of it to somebody else.
     assert px_of(all, "phone") == 118 && all.all({ one => one.px >= 118 })
-    // Nine names of ten are whole before a longer address gets more.
-    assert px_of(all, "name") >= 160 && px_of(all, "email") >= px_of(all, "name")
+    // What a row is called gives last.
+    assert px_of(all, "name") == 170 && px_of(all, "email") < 170
 }
 
 test "a column with some over gives it to those that are cut" {
@@ -33,4 +33,85 @@ test "so many that nothing could be read in them scroll" {
     let all: Vec<Column> = [known("column $i", 200, 300) for i in 0..14]
     let out = evened(all, 894)
     assert wide(out) > 894 && out.all({ one => one.px >= 150 })
+}
+
+fn six(company: u64) -> Vec<Column> {
+    let day = Column { whole: true, px: 90, ..known("last", 90, 90) }
+    let mail = Column { fair: 260, ..known("email", 290, 300) }
+    [
+        Column { grows: true, leads: true, ..known("name", 230, 280) }, Column { fair: 130, ..known("title", 250, 300) }, Column { fair: company, ..known("company", company + 14, company + 40) },
+        Column { whole: true, px: 108, ..known("phone", 105, 108) }, day, mail,
+    ]
+}
+fn left_out(all: Vec<Column>, across: i64, own: Columns = Columns {}, sort: str = "name") -> str { std.text.join(away(all, own, sort, false, across, web.Tongue {}), " ") }
+
+test "rather one column less than three that are cut, the least important first" {
+    assert left_out(six(160), 894) == "email" && left_out(six(186), 894) == "email" && left_out(six(240), 894) == "email last" && left_out(six(186), 1_400) == ""
+    // What a row is called is whole in either case.
+    for across in [700i64, 894, 1_142, 1_216] {
+        let left = [one.clone() for one in six(186) if !left_out(six(186), across).split(" ").contains(one.key)]
+        let all = laid(left, Columns {}, "name", false, across, web.Tongue {})
+        assert px_of(all, "name") >= 230 && wide(all).to_i64() <= across
+    }
+}
+
+test "what a list goes by and what somebody has made as wide as they want stay" {
+    assert !left_out(six(160), 894, Columns {}, "-email").contains("email")
+    let own = Columns {}
+    own.wide.insert("email", 180)
+    assert !left_out(six(186), 894, own).contains("email")
+}
+
+test "none goes where that would help nobody" {
+    let all: Vec<Column> = [Column { grows: true, leads: true, ..known("name", 230, 280) }, Column { fair: 300, ..known("text", 300, 300) }]
+    assert left_out(all, 400) == ""
+}
+
+test "beside something that is open a lesser column does not come in the place of one that went" {
+    let left = away(six(186), Columns {}, "name", true, 550, web.Tongue {})
+    let shown = laid([one.clone() for one in six(186) if !left.contains(one.key)], Columns {}, "name", true, 550, web.Tongue {})
+    assert std.text.join([one.key.clone() for one in shown], " ") == "name title"
+}
+
+test "a column of faces stays, and a long name loses its end instead" {
+    let long = Column { grows: true, leads: true, ..known("name", 200, 250) }
+    let deals: Vec<Column> = [long, Column { fair: 186, ..known("company", 200, 230) }, Column { px: 118, ..known("stage", 0, 0) }, Column { whole: true, px: 110, ..known("amount", 115, 115) }, Column { whole: true, px: 90, ..known("closes", 76, 76) }, Column { faces: true, px: 54, ..known("owner", 0, 0) }]
+    assert left_out(deals, 894) == ""
+    let all = laid(deals, Columns {}, "name", false, 894, web.Tongue {})
+    assert px_of(all, "name") >= 200 && px_of(all, "name") < 250 && px_of(all, "owner") >= 54 && px_of(all, "company") >= 186 && wide(all) <= 894
+    // With less room it is another one that goes.
+    assert left_out(deals, 800) == "closes"
+    // The same beside something that is open.
+    assert laid(deals, Columns {}, "name", true, 550, web.Tongue {}).any({ one => one.key == "owner" })
+}
+
+test "where all have to stay the name gives before the list scrolls" {
+    let all: Vec<Column> = [Column { stays: true, ..one.clone() } for one in six(186) if one.key is "name" | "title" | "company" | "phone"]
+    assert left_out(all, 520) == ""
+    let out = laid(all, Columns {}, "name", true, 632, web.Tongue {})
+    assert out.len() == 4 && wide(out) <= 632 && px_of(out, "name") == 230 && px_of(out, "phone") == 108
+    let less = laid(all, Columns {}, "name", false, 520, web.Tongue {})
+    assert wide(less) <= 520 && px_of(less, "name") < 230 && px_of(less, "name") >= 100
+}
+
+test "beside something that is open a column with some over makes room for the last one" {
+    let all: Vec<Column> = [Column { grows: true, leads: true, ..known("name", 170, 300) }, known("opening", 60, 100), known("why", 60, 100), Column { faces: true, px: 54, ..known("owner", 0, 0) }]
+    let out = laid(all, Columns {}, "name", true, 500, web.Tongue {})
+    assert out.len() == 4 && wide(out) <= 500 && px_of(out, "name") >= 170
+}
+
+test "and none comes there at the cost of the names" {
+    let all: Vec<Column> = [Column { px: 200, grows: true, leads: true, ..known("name", 190, 300) }, known("customer", 110, 120), known("seen", 100, 110), known("city", 90, 90)]
+    for (across, many) in [(500i64, 3u64), (600, 4)] { let out = laid(all, Columns {}, "name", true, across, web.Tongue {}); assert out.len() == many && px_of(out, "name") >= 190 }
+}
+
+test "what a list is sorted by stands beside something that is open too" {
+    let shown = laid(six(186), Columns {}, "-last", true, 550, web.Tongue {})
+    assert std.text.join([one.key.clone() for one in shown], " ") == "name title last"
+}
+
+test "what has no room beside something that is open is named, unless somebody has chosen it" {
+    assert left_out(six(120), 894) == "email" && away(six(120), Columns {}, "name", true, 550, web.Tongue {}).contains("phone")
+    let chosen = [Column { stays: true, ..one.clone() } for one in six(120)]
+    assert away(chosen, Columns {}, "name", true, 550, web.Tongue {}).is_empty()
 }
