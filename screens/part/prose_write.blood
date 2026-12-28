@@ -31,9 +31,9 @@ pub struct Writing {
     kept: u64 = 0, seal: u64 = 0,
     next: u64 = 1, done: Vec<Step> = [], undone: Vec<Step> = [],
 }
-/// These lines took the place of those, there.
+/// These lines took the place of those, there. `begun` is how many changes there were with its first letter.
 @derive(std.Json)
-struct Step { at: u64, was: Vec<Line>, now: Vec<Line>, before: Marked, after: Marked, typed: bool = false, when: f64 = 0.0 }
+struct Step { at: u64, was: Vec<Line>, now: Vec<Line>, before: Marked, after: Marked, typed: bool = false, when: f64 = 0.0, begun: u64 = 0 }
 /// So many steps can be taken back.
 const STEPS: u64 = 100
 /// Letters that come sooner after each other than this, in milliseconds, are one step.
@@ -308,7 +308,35 @@ fn Writing.steps(mut w: Writing, was: Vec<Line>, before: Marked, typed: bool, wh
         return
     }
     if n >= STEPS { let _ = w.done.try_remove(0) }
-    w.done.push(Step { at: front, was: was.slice(front, was.len() - back), now, before, after: w.marked, typed, when })
+    w.done.push(Step { at: front, was: was.slice(front, was.len() - back), now, before, after: w.marked, typed, when, begun: w.edits })
+}
+/// A step that somebody took, for a page that takes it back itself: the text after it, and where the caret was before it and after. `joins` is one that only went on with the step before.
+pub struct Went { pub lines: Vec<Line>, pub from: str, pub to: str, pub joins: bool }
+/// What was done since there were so many changes, the first of it first.
+pub fn Writing.since(w: Writing, edits: u64) -> Vec<Went> {
+    let (out, then, first): (Vec<Went>, Writing, u64) = ([], w.clone(), std.u64.MAX)
+    while then.done.len() > 0 {
+        let step = then.done[then.done.len() - 1].clone()
+        let joins = step.begun <= edits
+        // Every change since then has its step.
+        if joins && first == edits + 1 { break }
+        let (lines, to) = (then.lines.clone(), then.caret(step.after))
+        then.goes_back()
+        out.push(Went { lines, from: then.caret(step.before), to, joins })
+        if joins { break }
+        first = step.begun
+    }
+    out.reverse()
+    out
+}
+/// Where that is, by how many lines and letters come before it, which holds also when the lines are read anew.
+pub fn Writing.caret(w: Writing, m: Marked) -> str { let (a, b) = (w.known(m.from), w.known(m.to)); "${a.0} ${a.1} ${b.0} ${b.1}" }
+pub fn Writing.puts_caret(mut w: Writing, said: str) {
+    let all = [std.num.parse_u64(one) ?? 0 for one in said.split(" ")]
+    if all.len() != 4 || w.lines.is_empty() { return }
+    let last = w.lines.len() - 1
+    let (a, b) = (std.num.min(all[0], last), std.num.min(all[2], last))
+    w.marked = Marked { from: Place { line: w.lines[a].id, at: std.num.min(all[1], size(w.lines[a].runs)) }, to: Place { line: w.lines[b].id, at: std.num.min(all[3], size(w.lines[b].runs)) } }
 }
 fn Writing.puts(mut w: Writing, at: u64, gone: u64, lines: Vec<Line>) {
     let rest = w.lines.slice(at + gone, w.lines.len())

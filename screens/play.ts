@@ -2427,6 +2427,9 @@ const letter = async () => {
     // In the middle of the words, back and on again, and the next letter goes where those were.
     for (let i = 0; i < 7; i++) await page.keyboard.press('ArrowLeft'); await page.keyboard.type('great '); await until(async () => (await reads_()).includes('By great mistake')); await page.waitForTimeout(1_100)
     await page.keyboard.press('Control+z'); await until(async () => !(await reads_()).includes('great')); await page.keyboard.press('Control+Shift+z'); await until(async () => (await reads_()).includes('By great mistake')); await page.keyboard.type('big '); is('a step on is taken by a key, and the caret stands where the words went on', await until(async () => (await reads_()).includes('By great big mistake')))
+    // The browser's own way to take back, as a shake of a phone, is the same.
+    const own = (how: string) => page.evaluate((inputType) => document.activeElement!.dispatchEvent(new InputEvent('beforeinput', { inputType, bubbles: true, cancelable: true })), how)
+    await page.keyboard.press('Control+z'); await until(async () => !(await reads_()).includes('big')); await own('historyRedo'); is('what a key took back comes again by the browser', await until(async () => (await reads_()).includes('great big'))); await own('historyUndo'); is('and goes by it', await until(async () => !(await reads_()).includes('big')))
     for (let i = 0; i < 12 && await page.evaluate(() => !!document.activeElement?.matches('aside [role=textbox]')); i++) { await page.keyboard.press('Control+z'); await page.waitForTimeout(150) } is('and a new text goes with what was written in it', await again())
   })
   await tells(page, 'dragging', async () => {

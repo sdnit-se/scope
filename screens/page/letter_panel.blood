@@ -189,7 +189,7 @@ fn Writes.design_of(s: Writes, mut v: web.View) {
 // ── One thing to change ──
 
 /// `says` is how the page that it stands on hears it.
-fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, .Some(part.Steps { back: presses(.Back), on: presses(.Redo) })) }
+fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, .Some(part.Steps { back: presses(.Back), on: presses(.Redo), at: s.caret.clone() })) }
 fn group_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
     let written = g.all.find_index({ one => one.how is .Line { .. } | .Prose { .. } }) ?? 0
     if g.folded { part.dials_folded(mut v, g.words) { v => for i in 0..g.all.len() { change(mut v, i == written, g.all[i], whose, id, bag, paints, says, steps) } } }
@@ -231,19 +231,29 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
         let agreed = v.own("agreed", Agreed { text: now.clone() })
         let w = own.now.clone()
         if now != agreed.now.text {
-            if now != letter.text_of(w.lines, lines) { w = beside(w, letter.written(now, lines, called)); v.becomes(own, w) }
+            if now != letter.text_of(w.lines, lines) {
+                // Where it stood before that step, or in the same place when something else has changed the words.
+                let at = if steps is .Some(it) && !it.at.is_empty() { it.at.clone() } else { w.caret(w.marked) }
+                w = letter.written(now, lines, called)
+                w.puts_caret(at)
+                v.becomes(own, w)
+            }
             v.becomes(agreed, Agreed { text: now.clone(), edits: w.edits })
         } else if w.edits != agreed.now.edits {
+            let went = w.since(agreed.now.edits)
             let (text, astray) = (letter.text_of(w.lines, lines), letter.leads_astray(w.lines))
             if astray {
                 // They stay where they were, in lines that have other numbers now.
-                let (line, at) = (w.at(w.marked.to.line) ?? 0, w.marked.to.at)
+                let at = w.caret(w.marked)
                 w = letter.written(text, lines, called)
-                if line < w.lines.len() { let here = prose.Place { line: w.lines[line].id, at }; w.marked = prose.Marked { from: here, to: here } }
+                w.puts_caret(at)
                 v.becomes(own, w)
             }
             v.becomes(agreed, Agreed { text: text.clone(), edits: w.edits, astray })
-            if text != now { v.then(sets(says, id, "text", .Json).with(text)) }
+            // Each step as large as it was here, so that one step back is what whoever wrote it takes for one.
+            let act = web.nothing()
+            for i in 0..went.len() { act = act.and(sets(says, id, "text", .Words).with(std.json.encode(Worded { text: if i + 1 == went.len() { text.clone() } else { letter.text_of(went[i].lines, lines) }, from: went[i].from.clone(), to: went[i].to.clone(), joins: went[i].joins }))) }
+            if !act.is_nothing() { v.then(act) }
         }
         let back = web.focus("panel first")
         let items = [part.Item { words: one.2.clone(), act: own.tell(prose.Did.Puts { thing: letter.field(one.0, one.1, called) }).and(back.clone()), sign: .Mention } for one in fields()]
@@ -253,27 +263,6 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
         if agreed.now.astray { part.sorry(mut v, "A letter leads to a page on the web or to a mail address, and nowhere else.") }
         for (name, fallback) in letter.fields_in(now) { if called.find({ one => one.0 == name }) is .Some(it) { part.lined(mut v, t"${it.1}, for whoever has none", fallback, sets(says, id, "fallback $name", .Text)) } }
     }
-}
-/// The caret stands behind what has become another, as somebody who goes on there expects.
-fn beside(was: prose.Writing, now: prose.Writing) -> prose.Writing {
-    if now.lines.is_empty() { return now.clone() }
-    let i: u64 = 0
-    while i + 1 < now.lines.len() && i < was.lines.len() && was.lines[i].runs == now.lines[i].runs { i += 1 }
-    let (runs, at) = (now.lines[i].runs.clone(), prose.size(now.lines[i].runs))
-    // Where a field stands in the line it is the end of that, so that nothing is ever written into the field.
-    if i < was.lines.len() && !runs.any({ r => !r.thing.is_empty() }) && !was.lines[i].runs.any({ r => !r.thing.is_empty() }) {
-        let (text, old) = (prose.text_of(runs), prose.text_of(was.lines[i].runs))
-        let (a, b) = ([c for c in text.chars()], [c for c in old.chars()])
-        // From the front first: whoever writes a word writes the space after it.
-        let (front, same, least): (u64, u64, u64) = (0, 0, std.num.min(a.len(), b.len()))
-        while text != old && front < least && a[front] == b[front] { front += 1 }
-        while text != old && same < least - front && a[a.len() - 1 - same] == b[b.len() - 1 - same] { same += 1 }
-        let before: str = ""
-        for c in a[..a.len() - same] { before.push_scalar(c) }
-        at = prose.size([prose.Run { text: before }])
-    }
-    let here = prose.Place { line: now.lines[i].id, at }
-    prose.Writing { marked: prose.Marked { from: here, to: here }, ..now.clone() }
 }
 /// What is known of whoever gets the letter: its name, what stands there for whoever has none, and what it is called.
 fn fields() -> Vec<(str, str, web.Words)> { [("firstName", "du", t"First name"), ("company", "ert företag", t"Company"), ("title", "", t"Title"), ("ownerName", "", t"Who of us they know"), ("month", "", t"Month")] }

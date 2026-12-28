@@ -12,6 +12,8 @@ struct Back_ {
     at: u64, was: str, now: str, key: str, when: i64, on: str,
     /// What it was called on the other side of this step, and what it is called on this one, when the step gave it a name.
     @std.Json(omit_empty) name: str = "", @std.Json(omit_empty) named: str = "",
+    /// Where the caret stood in the words before it and after.
+    @std.Json(omit_empty) from: str = "", @std.Json(omit_empty) to: str = "",
 }
 /// What this browser keeps of a letter until the server has it.
 @derive(std.Json)
@@ -44,6 +46,8 @@ pub struct Writes {
     /// A copy on its way, and why there is none.
     copy: Option<Copying> = .None, no_copy: str = "",
     on: str = "", done: Vec<Back_> = [], undone: Vec<Back_> = [],
+    /// What the writer says of the step that is being noted, and where the caret goes with a step back or on.
+    worded: Option<Worded> = .None, caret: str = "",
     /// Pictures that the browser brings, each for something in the letter.
     coming: Vec<Coming> = [],
     /// Which shape those have that were cut here, by what they are.
@@ -56,9 +60,12 @@ pub struct Writes {
 }
 
 /// How what somebody types or picks is read: as it stands, as JSON, a number between two others, a colour, an address, a picture
-/// that somebody has picked, or how one is cut (`web.Cut`).
+/// that somebody has picked, how one is cut (`web.Cut`), or a step in words (`Worded`).
 @derive(Copy, std.Json)
-pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, File, Cut }
+pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, File, Cut, Words }
+/// A step in the words of a part as the writer took it: what they are then as JSON, where the caret stood before and after, and whether it went on with the step before.
+@derive(std.Json)
+struct Worded { text: str, from: str, to: str, joins: bool }
 
 /// What one press does: with what is chosen (`On` chooses a part, a section, or `page` for the letter as a whole), with the letter, with a design, or with what a colleague has saved meanwhile
 /// and what was left from before.
@@ -288,14 +295,16 @@ fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) -> Option<
     if text == s.text { return .None }
     let step = difference(s.text, text)
     let (last, joins) = (s.done.len(), false)
-    if last > 0 && !key.is_empty() && s.done[last - 1].key == key && d.now - s.done[last - 1].when < 1_000 && s.undone.is_empty() {
+    let (soon, from, to) = if s.worded is .Some(it) { (it.joins, it.from.clone(), it.to.clone()) } else { (last > 0 && d.now - s.done[last - 1].when < 1_000, "", "") }
+    s.caret = ""
+    if last > 0 && !key.is_empty() && s.done[last - 1].key == key && soon && s.undone.is_empty() {
         // Together with the one before it, as one step from where that began.
         let one = s.done[last - 1].clone()
         let first = "${s.text[..one.at]}${one.was}${s.text[one.at + one.now.len()..]}"
         joins = true
-        s.done[last - 1] = Back_ { key: key.clone(), when: d.now, on: s.on.clone(), name: one.name.clone(), named: one.named.clone(), ..difference(first, text) }
+        s.done[last - 1] = Back_ { key: key.clone(), when: d.now, on: s.on.clone(), name: one.name.clone(), named: one.named.clone(), from: one.from.clone(), to, ..difference(first, text) }
     } else {
-        s.done.push(Back_ { key: key.clone(), when: d.now, on: s.on.clone(), ..step })
+        s.done.push(Back_ { key: key.clone(), when: d.now, on: s.on.clone(), from, to, ..step })
         if s.done.len() > 100 { let _ = s.done.try_remove(0) }
     }
     s.undone = []
@@ -316,6 +325,7 @@ fn difference(was: str, now: str) -> Back_ {
 fn Writes.steps_back(mut s: Writes, mut d: web.Data) {
     let one = s.done.pop() catch { NotFound => return }
     s.text = "${s.text[..one.at]}${one.was}${s.text[one.at + one.now.len()..]}"
+    s.caret = one.from.clone()
     s.on = one.on.clone()
     s.turns_name(mut one)
     s.undone.push(one)
@@ -324,6 +334,7 @@ fn Writes.steps_back(mut s: Writes, mut d: web.Data) {
 fn Writes.steps_on(mut s: Writes, mut d: web.Data) {
     let one = s.undone.pop() catch { NotFound => return }
     s.text = "${s.text[..one.at]}${one.now}${s.text[one.at + one.was.len()..]}"
+    s.caret = one.to.clone()
     s.on = one.on.clone()
     s.turns_name(mut one)
     s.done.push(one)
@@ -451,7 +462,7 @@ fn read_as(as_: As, text: str) -> Option<str> {
         .Paint => if bare.is_empty() { .Some("null") } else if part.paint_said(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
         .Link => if bare.is_empty() { .Some("null") } else if letter.link_of(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
         // Those come later, from the browser.
-        .File | .Cut => .None,
+        .File | .Cut | .Words => .None,
     }
 }
 
@@ -469,6 +480,12 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             // While it comes one says what it shows.
             if as_ is .File && name == "src" && id == s.on { d.focus("panel first") }
         }; return },
+        .Set { id, name, as_, text } if as_ is .Words => {
+            s.worded = .Some(std.json.decode<Worded>(text) ?? return)
+            if s.worded is .Some(it) { s.puts(id, name, it.text.clone(), mut d) }
+            s.worded = .None
+            return
+        },
         .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { if name is "src" | "img" { s.expects_none(id, name) }; s.puts(id, name, json, mut d) }; return },
         .Put { what, to } => on = s.placed(mut l, what, to, mut ids),

@@ -554,6 +554,61 @@ test "what is deleted by hand comes back with a step back, and a line of a butto
     assert p.holds("Text") == "Book now"
 }
 
+test "one step back is one thing that was done, however soon after another, and the caret stands where it stood" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "One sentence.")
+    p.asks("Text", "insertFromPaste", " The wrong thing")
+    assert p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    assert p.shows("One sentence.") && !p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.shows("One sentence. The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Last")
+    // Signs that become a list are two steps: what was typed, and what it became.
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "- ")
+    p.hits_in("Text", "Mod+z")
+    p.waits(500)
+    assert last_save(p).contains("\"text\":\"- \"")
+    p.settles()
+    p.hits_in("Text", "Mod+z")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "!")
+    assert p.shows("Last!")
+}
+
+/// Somebody presses in the words that they write, in this line of them.
+fn caret_at(mut p: web.Trial, line: u64, at: u64) {
+    let (dom, lines): (u32, Vec<str>) = (0, [])
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "marked").is_some() { dom = p.app.drawn.nodes[i].dom }
+        if p.app.drawn.attr(i.to_u32(), "data-line") is .Some(id) { lines.push(id.clone()) }
+    }
+    p.happens(web.Happened { what: "tick", focus: dom, marked: "${lines[line]} $at ${lines[line]} $at" })
+}
+
+test "after a step back one goes on in the line and the place where one was" {
+    let p = designer()
+    p.press("Text")
+    p.writes("Text", "First")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Second")
+    // The first line becomes a list by mistake.
+    caret_at(mut p, 0, 2)
+    p.press("Bulleted list")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "x")
+    assert p.shows("Fixrst") && p.shows("Second")
+    // And an Enter in the middle of a line.
+    p.asks("Text", "insertParagraph")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "y")
+    assert p.shows("Fixyrst")
+}
+
 test "nothing is asked for where a field or a later line stands" {
     let field = "{\"t\":\"field\",\"field\":\"month\",\"fallback\":\"\",\"marks\":{\"bold\":false,\"italic\":false}}"
     assert !letter.is_unwritten("[$field]") && !letter.is_unwritten("[{\"list\":false,\"inline\":[]},{\"list\":false,\"inline\":[$field]}]")
