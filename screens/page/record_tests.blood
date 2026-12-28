@@ -25,7 +25,7 @@ fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = f
         a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
         a_kind("deal", "Deals", "Deal", [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("amount", "Amount", "money")]),
         a_kind("month", "Invoicing by month", "Invoiced month", [field("name", "Period", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("month", "Month", "date"), field("amount", "Invoiced", "money")]),
-        a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
+        a_kind("assignment", "Assignments", "Assignment", [field("name", "Consultant", "text"), field("company", "Company", "link", ",\"links\":\"company\",\"sets\":false"), field("role", "Role", "text"), field("since", "Since", "date"), field("last", "Last invoiced", "date"), field("state", "Assignment state", "text")]), a_kind("note", "Notes", "Note", [field("title", "Title", "text"), field("went", "Send status", "choice"), field("went_why", "Why it was not sent", "text")], "title"), a_kind("task", "Tasks", "Task", [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]")], "title"), a_kind("page", "Pages", "Page", [field("name", "Name", "text")]), a_kind("file", "Files", "File", [field("name", "Name", "text")]),
         a_kind("boat", "Boats", "Boat", [field("name", "Name", "text"), field("berth", "Berth", "choice", ",\"choices\":[{\"is\":\"a\",\"words\":\"By the bridge\"}]"), field("firm", "Company", "link", ",\"links\":\"company\""), field("long", "Length", "number")]),
     ]
     for one in has { if one.0 == "nine" { kinds[9] = kinds[9].replace(field("name", "Name", "text"), "${field("name", "Name", "text")},${one.1}") } }
@@ -782,4 +782,14 @@ test "what somebody has said is to be done stays while the day is asked for, and
         p.press("Next Monday")
         assert p.holds("What is to be done") == "Send the price"
     }
+}
+
+fn to_do(id: str, title: str, due: str, state: str) -> str { "{\"id\":\"$id\",\"title\":\"$title\",\"due\":$due,\"state\":\"$state\",\"owner\":null}" }
+test "what is late is seen in its row, and counted in the heading that it stands under" {
+    let tasks: Vec<str> = [to_do(T1, "Send the price", "\"2026-12-20T10:00:00.000000Z\"", "todo"), to_do(T2, "Some day", "null", "todo"), to_do(A, "Next year", "\"2027-01-20T10:00:00.000000Z\"", "todo"), to_do(B, "Sent", "\"2026-12-19T10:00:00.000000Z\"", "done")]
+    let p = a_record("/task?by=state&columns=title,due", nothing_told(), [("task", "[${std.text.join(tasks, ",")}]")])
+    assert in_order(p, ["3 1 late", "Send the price Sun 20 Dec late"]) && p.reads().split("late").len() == 3
+    // One reads it without that column too, and under the day itself the heading says so already.
+    assert a_record("/task?by=state&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("1 late")
+    assert !a_record("/task?by=due&per=month&columns=title", nothing_told(), [("task", "[${tasks[0]}]")]).shows("late")
 }
