@@ -837,19 +837,25 @@ const keys = async () => {
   await close(page.context())
 }
 
-/** A fresh tab without a line, and one whose line comes back. */
+/** A fresh tab without a line, and one whose line comes back. What stands between the browser and Scope here is switched off and on, since the browsers' own way of being without a line does not reach what a worker fetches in each of them. */
 const offline = async () => {
   for (const sv of [false, true]) {
-    const mine = await colleague(browser, { sv, worker: true }), page = seen(await mine.newPage())
+    const between = (port: number) => Bun.serve({ port, hostname: '127.0.0.1', idleTimeout: 0, async fetch(request) {
+      const { pathname, search } = new URL(request.url), headers = new Headers(request.headers); headers.delete('host')
+      if (pathname === '/live') return new Response('', { status: 400 })
+      return fetch(`${at}${pathname}${search}`, { method: request.method, headers, decompress: false, redirect: 'manual', ...(request.method === 'POST' && { body: await request.arrayBuffer() }) })
+    } })
+    let line = between(0)
+    const port = line.port!, there = `http://localhost:${port}`, mine = await colleague(browser, { sv, worker: true }), page = seen(await mine.newPage())
     await tells(page, `a fresh tab without a line${sv ? ', in Swedish' : ''}`, async () => {
-      await page.goto(`${at}/people`); await page.waitForSelector('[role=row][tabindex]'); is('something looks after the page from then on', await page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((done) => setTimeout(() => done(false), 5000))])))
-      const fresh = seen(await mine.newPage()); await mine.setOffline(true)
-      await fresh.goto(`${at}/customers?view=all`).catch(() => {}); const words = sv ? 'Scope går inte att nå' : 'Scope cannot be reached'
-      is(`it says so in Scope's own words (${await fresh.locator('h1').innerText({ timeout: 3000 }).catch(() => 'nothing')})`, (await fresh.locator('h1').innerText()) === words); await reads(fresh, 'a page without a line'); if (!sv) await fresh.screenshot({ path: `${pictures}/no-line.png` })
-      await mine.setOffline(false); is('and is there by itself once the line is', await fresh.waitForSelector('[role=row][tabindex]', { timeout: 15_000 }).then(() => new URL(fresh.url()).search === '?view=all', () => false))
+      await page.goto(`${there}/people`); await page.waitForSelector('[role=row][tabindex]'); is('something looks after the page from then on', await page.evaluate(() => Promise.race([navigator.serviceWorker.ready.then(() => true), new Promise((done) => setTimeout(() => done(false), 5000))])))
+      const fresh = seen(await mine.newPage()), says = async () => fresh.locator('h1').first().innerText({ timeout: 5000 }).catch(() => 'nothing'); await line.stop(true)
+      await fresh.goto(`${there}/customers?view=all`).catch(() => {}); const said = await says()
+      is(`it says so in Scope's own words (${said})`, said === (sv ? 'Scope går inte att nå' : 'Scope cannot be reached')); await reads(fresh, 'a page without a line'); if (!sv) await fresh.screenshot({ path: `${pictures}/no-line-${engine}.png` })
+      line = between(port); is('and is there by itself once the line is', await fresh.waitForSelector('[role=row][tabindex]', { timeout: 20_000 }).then(() => new URL(fresh.url()).search === '?view=all', () => false))
       await fresh.reload(); await fresh.waitForSelector('[role=row][tabindex]'); is('with a line it comes as ever', true)
     })
-    await close(mine)
+    await close(mine); await line.stop(true)
   }
 }
 
