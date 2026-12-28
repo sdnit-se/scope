@@ -10,6 +10,8 @@ priv fn automatic(mut b: scope.Book) needs { scope.Records, scope.Outside, scope
     b.setting(AUTOMATIC, "Allow colleagues to keep customer mail automatically", .Flag)
     b.rule("owner-allows-mail", ["setting"], [], allowed, checks: true)?
     b.rule("no-mail-after-disconnecting", ["connection"], ["ended_at", "over_at", "account"], disconnected)?
+    b.rule("mail-edited-by-hand", ["note"], ["heading", "body", "blocks", "sort", "happened"], edited_mail)?
+    b.rule("mail-with-a-file", ["file"], ["on"], added_file)?
     b.works_out("mail_reading", "choice TEXT NOT NULL, account TEXT NOT NULL, since TEXT, place TEXT, watched TEXT, busy TEXT, asked TEXT, failed INTEGER", "A colleague's consent and the position in their own Gmail")
     b.works_out("mail_sources", "members TEXT NOT NULL", "Who kept this note automatically, until it is kept by hand")
     b.more("note")
@@ -65,13 +67,13 @@ pub fn stop_reading(nr: i64) needs { scope.Records } fails { scope.Refusal } {
 
 @derive(std.Json, scope.Row)
 pub struct Reader {
-    pub id: scope.Id, pub nr: i64, pub choice: str, pub member: scope.Id, pub account: str, pub since: str, pub place: str,
+    pub id: scope.Id, pub nr: i64, pub choice: str, pub member: scope.Id, pub zone: str, pub account: str, pub since: str, pub place: str,
     pub watched: str, pub busy: str, pub asked: str, pub failed: u64,
 }
 
 pub fn readers(which: sql.Query) -> Vec<Reader> needs { scope.Records } fails { scope.Refusal } {
     scope.known_unseen(PASSIVE, sql"""
-        SELECT c.id, c.id AS nr, r.choice, c.member, c.account, r.since, r.place, r.watched, r.busy, r.asked, r.failed
+        SELECT c.id, c.id AS nr, r.choice, c.member, ${sql.frag(scope.ZONE)} AS zone, c.account, r.since, r.place, r.watched, r.busy, r.asked, r.failed
         FROM mail_reading r JOIN connection c ON c.id = r.id JOIN member m ON m.id = c.member
         WHERE c.purpose = 'read' AND c.over_at IS NULL AND c.ended_at IS NULL AND c.account = m.email AND c.account = r.account
           AND m.left_at IS NULL AND ($which)
@@ -107,9 +109,9 @@ priv fn choose(ask: Automatic) -> Option<Starting> needs { scope.Records } fails
     }
     let way = scope.gmail.way("read")?
     if way.connection != id { fail scope.Refusal.new(.Forbidden, MY_MAIL) }
-    if readers(sql"c.id = $id")?.any({ r => !r.place.is_empty() || r.busy > scope.moment() }) { return .None }
+    if readers(sql"c.id = $id")?.any({ r => !r.place.is_empty() && r.failed < scope.sorting.MOST_FAILURES || r.busy > scope.moment() }) { return .None }
     let now = scope.moment()
-    let r = Reader { id, nr: one.nr, choice: "${scope.Records.fresh()?}", member, account: way.account.clone(), since: now.clone(), place: "", watched: "", busy: scope.moment_after(now, "5 minutes"), asked: "", failed: 0 }
+    let r = Reader { id, nr: one.nr, choice: "${scope.Records.fresh()?}", member, zone: scope.Records.by().zone.clone(), account: way.account.clone(), since: now.clone(), place: "", watched: "", busy: scope.moment_after(now, "5 minutes"), asked: "", failed: 0 }
     r.save()?
     scope.Records.table_changed("mail_reading")?
     .Some(Starting { way, reader: r })

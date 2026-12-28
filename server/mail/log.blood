@@ -547,6 +547,10 @@ priv fn kept_before(id: str) -> Option<Before> needs { scope.Records } fails { s
 
 /// The same mail is kept once in the whole company. Keeping it again adds the links that it lacks.
 priv fn log(ask: Log) -> Logged needs { scope.Records } fails { scope.Refusal } {
+    log_in(ask, scope.Records.by().zone)?
+}
+
+priv fn log_in(ask: Log, zone: str) -> Logged needs { scope.Records } fails { scope.Refusal } {
     if ask.mails.is_empty() || ask.mails.len() > LONGEST_THREAD {
         fail scope.Refusal.on("mails", "Pick between one mail and $LONGEST_THREAD.")
     }
@@ -569,7 +573,7 @@ priv fn log(ask: Log) -> Logged needs { scope.Records } fails { scope.Refusal } 
             out.again += 1
             continue
         }
-        let note = kept_now(one.mail, ask.found_in, links)?
+        let note = kept_now(one.mail, ask.found_in, links, zone)?
         out.kept += 1
         let said = one.direction is "received" | "sent" | "internal"
         let way = if said { one.direction.clone() } else { direction(one.mail, ours) }
@@ -622,12 +626,12 @@ priv fn kept_again(there: Before, mail: Message, links: Vec<scope.Id>) -> u64
 }
 
 /// The note and its links, which are the colleague's own. Only what makes it a mail is Scope's.
-priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>) -> scope.Id
+priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>, zone: str) -> scope.Id
     needs { scope.Records } fails { scope.Refusal }
 {
     let note = scope.Records.fresh()?
     let changes: Vec<scope.Change> = [scope.Change.make("note", note, [
-        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in)),
+        scope.to("heading", heading(without_own_links(mail.subject))), scope.to("body", kept_text(mail, found_in, false, zone)),
         scope.to("sort", "email"), scope.to("happened", mail.at),
     ])]
     changes.append_move(linked(note, links)?)
@@ -636,7 +640,7 @@ priv fn kept_now(mail: Message, found_in: str, links: Vec<scope.Id>) -> scope.Id
 }
 
 /// A mail as a note says it: who, whom and when, and then the text.
-priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str needs { scope.Records } {
+priv fn kept_text(mail: Message, found_in: str, writing: bool = false, zone: str = "") -> str needs { scope.Records } {
     let lines: Vec<str> = [
         "**From:** ${if mail.from is .Some(from) { called(from) } else { "Unknown" }}",
         "**To:** ${all_called(mail.to)}",
@@ -644,12 +648,12 @@ priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str ne
     if !mail.cc.is_empty() { lines.push("**Cc:** ${all_called(mail.cc)}") }
     // A letter composed here already has its time on the note. Putting a
     // formatted clock in its body would change the review every minute.
-    if !writing { lines.push("**Sent:** ${shown_there(mail.at)}") }
+    if !writing { lines.push("**Sent:** ${shown_there(mail.at, zone)}") }
     if !mail.files.is_empty() {
         let files = [plain("${one.name} (${size(one.bytes)})") for one in mail.files]
         if found_in == "Gmail" && !writing {
             let what = if mail.files.len() == 1 { "1 file" } else { "${mail.files.len()} files" }
-            lines.push("**$what in the mail:** ${std.text.join([plain(one.name) for one in mail.files], ", ")}")
+            lines.push("**Attachments (not stored):** $what in the mail: ${std.text.join([plain(one.name) for one in mail.files], ", ")}")
         } else { lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}") }
     }
     lines.push("**Logged from:** ${plain(scope.shortly(found_in))}")
@@ -667,9 +671,9 @@ priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str ne
 }
 
 /// When it was, as a clock shows it where the caller is.
-priv fn shown_there(at: Option<str>) -> str needs { scope.Records } {
+priv fn shown_there(at: Option<str>, zone: str = "") -> str needs { scope.Records } {
     let moment = scope.moment_of(at ?? "") catch { std.Malformed { .. } => return "Unknown" }
-    let clock = scope.clock_in(scope.Records.by().zone, moment)
+    let clock = scope.clock_in(if zone.is_empty() { scope.Records.by().zone.clone() } else { zone.clone() }, moment)
     "${clock[..10]} ${clock[11..16]}"
 }
 

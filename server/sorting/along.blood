@@ -7,7 +7,7 @@ priv struct Collect { reader: scope.mail.Reader, way: scope.gmail.Way }
 
 /// No second reader while this one is out. News during the round leaves a
 /// request to look once more. A lost round expires, without moving the cursor.
-priv fn collect(r: scope.mail.Reader) -> Reading needs { scope.Records } fails { scope.Refusal } {
+priv fn collect(r: scope.mail.Reader, retry: bool = false) -> Reading needs { scope.Records } fails { scope.Refusal } {
     let now = scope.moment()
     if r.busy > now {
         if r.asked.is_empty() { let again = scope.mail.Reader { asked: now, ..r.clone() }; again.save()? }
@@ -20,7 +20,7 @@ priv fn collect(r: scope.mail.Reader) -> Reading needs { scope.Records } fails {
     reader.save()?
     let other: Option<Box> = scope.known_one(boxes(sql"c.member = ${r.member} AND c.account = ${r.account} AND c.sorts AND c.ended_at IS NULL"))?
     if other is .Some(box) && waits_there(box.member)? { apply_later(box.id)? }
-    let base = if other is .Some(box) && !box.ending { reading(box, [], false)? } else { Reading {} }
+    let base = if other is .Some(box) && !box.ending && (box.failures == 0 || retry) { reading(box, [], false)? } else { Reading {} }
     Reading { collecting: .Some(Collect { reader, way }), topic: scope.setting<str>("gmail.topic") ?? "", ..base }
 }
 
@@ -108,13 +108,13 @@ priv fn bodies(way: scope.gmail.Way, matches: Vec<Matched>, since: str) -> Check
 }
 
 priv fn keep_matches(
-    member: scope.Id, accepted: Vec<Matched>, all: CheckedMail, own: Vec<str>
+    reader: scope.mail.Reader, accepted: Vec<Matched>, all: CheckedMail, own: Vec<str>
 ) -> u64 needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     if all.check.is_empty() { return 0 }
     let ours = scope.mail.ours(own)?
     let kept = 0u64
     for one in all.check {
-        if accepted.find({ a => a.id == one.id }) is .Some(a) && scope.mail.keep_for(member, one.item, ours, a.on)? { kept += 1 }
+        if accepted.find({ a => a.id == one.id }) is .Some(a) && scope.mail.keep_for(reader, one.item, ours, a.on)? { kept += 1 }
     }
     kept
 }
@@ -159,7 +159,7 @@ priv fn finished_reading(
             // A notification from Gmail has no signed-in colleague. Only after
             // rechecking the member, permission and connection can it write.
             scope.Records.acting("mail-kept")?
-            let _ = keep_matches(r.member, matches, messages, found.customer.own)?
+            let _ = keep_matches(r, matches, messages, found.customer.own)?
         }
         next.failed = 0
         if number(found.place) > number(r.place) { next.place = found.place.clone() }

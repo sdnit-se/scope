@@ -438,7 +438,15 @@ priv fn begin(ask: Look) -> Reading needs { scope.Records } fails { scope.Refusa
                   AND s.sorts AND s.account = c.account AND s.member = c.member AND s.over_at IS NULL)
             """)?
         if all.get_view(0) is .Some(r) && !r.place.is_empty() && r.failed < MOST_FAILURES {
-            if r.current()? { return collect(r)? }
+            // Notifications and the read grant's own checks respect sorting's
+            // retry interval. Only its scheduled retry may judge again.
+            if r.current()? {
+                if r.busy > scope.moment() && ask.connection != r.id {
+                    look_later(ask.connection, "5 minutes")?
+                    return Reading {}
+                }
+                return collect(r, ask.connection != r.id)?
+            }
             scope.mail.stop_reading(r.nr)?
         }
     }
@@ -578,7 +586,7 @@ priv fn nothing_seen() -> Seen {
 }
 
 /// After so many failures in a row it stops, and says so.
-priv const MOST_FAILURES: u64 = 12
+pub const MOST_FAILURES: u64 = 12
 priv const PATIENT: u64 = 6
 
 priv fn sifted(one: Sifting) -> Sifted needs { scope.Outside, scope.Vault } {

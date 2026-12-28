@@ -278,3 +278,95 @@ test "a second notification does not read in parallel and Stop wins before a bod
         }
     }
 }
+
+test "writing on a kept message or attaching a file protects the work even during withdrawal" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            arrived_mail("a", "edited@boats.test")
+            arrived_mail("b", "enclosed@boats.test")
+            next_messages(["a", "b"], "101")?
+            let (edited, enclosed) = (note_of("edited@boats.test")?, note_of("enclosed@boats.test")?)
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "2"
+            let _ = tried(desk.sven, "mail.remove", scope.mail.RemoveAuto { all: true })?
+            let eva = hired("Eva", ["seller"])?
+            wrote(eva, [Change.to("note", edited, [to("body", "We agreed on Thursday")])])?
+            let file = sent_in(eva, "details.txt", std.bytes.of_str("details"))?
+            let _ = tried(eva, "file.done", done_with(file, enclosed, 7))?
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "0"
+            next_messages([], "102")?
+            assert Db.ask(sql"SELECT body FROM note_text WHERE id = $edited")? == "We agreed on Thursday"
+            assert Db.ask(sql"SELECT count(*) FROM file f JOIN note n ON n.id = f.\"on\" WHERE f.id = $file")? == "1"
+        }
+    }
+}
+
+test "Gmail can forget the position and a fresh yes starts at the new one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            prepared_box(desk)?
+            Posted.answers("/history?", 404, "")
+            next_look()?
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "stale") == "true"
+            Posted.answers("/profile", 200, r#"{"historyId":"200"}"#)
+            let _ = tried(desk.sven, "mail.automatic", automatic_box(desk)?)?
+            arrived_mail("a", "fresh@boats.test")
+            next_messages(["a"], "201")?
+            assert asked_out("history?startHistoryId=200") == 1
+            assert Db.ask(sql"SELECT count(*) FROM mail_sources")? == "1"
+            assert at(tried(desk.sven, "mail.keeping", scope.mail.KeptPage {})?, "stale") == "false"
+        }
+    }
+}
+
+test "a stream of pushes leaves the model alone until its retry is due" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            gmail_tells()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            let desk = Desk { sven: box.sven.clone(), company: new_id(), kim: new_id() }
+            let _ = connected_to_gmail(box.sven, "read", "sven@example.test")?
+            prepared_box(desk)?
+            arrived_mail("a", "model@boats.test")
+            Posted.answers("/run/@cf/cloudflare/clef", 503, "")
+            Posted.answers("/history?", 200, r#"{"historyId":"101","history":[{"id":"101","messagesAdded":[{"message":{"id":"a"}}]}]}"#)
+            assert gmail_calls(101)? == 204
+            let asked = asked_out("/run/@cf/cloudflare/clef")
+            assert asked > 0
+            Posted.answers("/history?", 200, r#"{"historyId":"102","history":[{"id":"102","messagesAdded":[{"message":{"id":"a"}}]}]}"#)
+            assert gmail_calls(102)? == 204
+            assert asked_out("/run/@cf/cloudflare/clef") == asked
+            assert Db.ask(sql"SELECT failures FROM connection WHERE sorts")? == "1"
+            assert Db.ask(sql"SELECT place FROM mail_reading")? == "102"
+            judges("newsletter", 0.95)
+            next_look()?
+            assert asked_out("/run/@cf/cloudflare/clef") > asked
+            assert Db.ask(sql"SELECT failures FROM connection WHERE sorts")? == "0"
+        }
+    }
+}
+
+test "a push records the colleague's local time and names the files in the usual attachment row" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            gmail_tells()?
+            prepared_box(desk)?
+            let now = seconds_of(Db.now()) * 1_000 + 1_000
+            let raw = r#"{"id":"a","internalDate":"WHEN","labelIds":["INBOX"],"payload":{"mimeType":"multipart/mixed","headers":[{"name":"From","value":"kim@boats.test"},{"name":"To","value":"sven@example.test"},{"name":"Message-ID","value":"<offer@boats.test>"}],"parts":[{"mimeType":"text/plain","body":{"data":"SGVsbG8"}},{"mimeType":"application/pdf","headers":[{"name":"Content-Disposition","value":"attachment; filename=Offer.pdf"}],"body":{"size":1000,"attachmentId":"apart"}}]}}"#
+            Posted.answers("messages/a?", 200, raw.replace("WHEN", "$now"))
+            Posted.answers("/history?", 200, r#"{"historyId":"101","history":[{"id":"101","messagesAdded":[{"message":{"id":"a"}}]}]}"#)
+            assert gmail_calls(101)? == 204
+            let body = Db.ask(sql"SELECT body FROM note_text")?
+            let clock = clock_in("Europe/Stockholm", Db.ask(sql"SELECT mailed_at FROM note_mail")?)
+            std.test.assert_msg(body.contains("**Sent:** ${clock[..10]} ${clock[11..16]}"), body)
+            std.test.assert_msg(body.contains("**Attachments (not stored):** 1 file in the mail: Offer"), body)
+            assert asked_out("/attachments/") == 0
+            assert Db.ask(sql"SELECT count(*) FROM file")? == "0"
+        }
+    }
+}
