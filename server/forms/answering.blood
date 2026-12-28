@@ -162,7 +162,7 @@ priv fn sent_at_once(one: Sorting, form: Answer, email: str, letter: scope.Id) n
         scope.mailbox.answers_form(scope.mailbox.ByForm {
             mailbox, thread, message: scope.Records.id_for("submission:$id:message")?, reply: scope.Records.id_for("submission:$id:reply")?, letter,
             by: scope.mail.Person { address: email.clone(), name: if name == email { "" } else { name } }, form: one.came.name.clone(),
-            said: in_words(one.fields), received: one.came.received.clone(), id: "$id", owner: one.came.owner,
+            said: in_words(one.fields), received: one.came.received.clone(), id: "$id", owner: one.came.owner, done: one.came.sort == "newsletter",
         }, goes)?
         set.push(scope.to("thread", thread))
     }
@@ -207,7 +207,7 @@ priv struct Answering { name: str, owner: Option<scope.Id>, swedish: bool }
 
 priv fn no_answer(submission: scope.Id, form: Option<scope.Id>, why: str, mend: bool) needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("website-form")?
-    let changes: Vec<scope.Change> = [scope.Change.to("submission", submission, [scope.to("unanswered", why)])]
+    let _ = scope.Records.put([scope.Change.to("submission", submission, [scope.to("unanswered", why)])])?
     let whose: Option<Answering> = scope.known_one(sql"""
         SELECT coalesce(f.name, '') AS name, m.id AS owner, coalesce(m.language LIKE 'sv%', false) AS swedish
         FROM form f JOIN member m ON m.id = f.owner AND m.left_at IS NULL WHERE f.id = ${scope.it(form)}
@@ -217,13 +217,14 @@ priv fn no_answer(submission: scope.Id, form: Option<scope.Id>, why: str, mend: 
         if scope.known<scope.One>(sql"SELECT id FROM task_all WHERE id = $task")?.is_empty() {
             let title = if who.swedish { "Svaret från webbformuläret ${who.name} gick inte iväg" } else { "The answer of the website form ${who.name} did not leave" }
             let open = if who.swedish { OPEN_IT.0 } else { OPEN_IT.1 }
-            changes.push(scope.Change.make("task", task, [
+            // A company may want more of a task than there is to say here. What came in stands all the same, and says why.
+            let made = try scope.Records.put([scope.Change.make("task", task, [
                 scope.to("title", title), scope.to("body", "${scope.mail.plain(why)}\n\n[$open](${scope.Records.address()}/forms/$submission)"),
-                scope.to("owner", who.owner), scope.to("state", "todo"),
-            ]))
+                scope.to("owner", who.owner), scope.to("state", "todo"), scope.to("due", scope.moment()),
+            ])])
+            if made is .Err(e) && e.code is .Busy { fail e.clone() }
         }
     }
-    let _ = scope.Records.put(changes)?
 }
 
 @derive(std.Json, scope.Row)

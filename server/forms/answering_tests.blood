@@ -213,3 +213,64 @@ test "a colleague looks at it and has it sent to themselves, and nothing is turn
         }
     }
 }
+
+test "what the customer writes after the answer is seen, also while their form waits, and is not done with the form" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website()?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
+            let thread = uuid(of_submission(sven, "visit-0001", "thread.id")?)?
+            assert !at(tried(sven, "inbox", Nothing {})?, "items.*.kind").contains("thread")
+            let id = "${Db.ask(sql"SELECT l.known_as FROM letter l JOIN reply r ON r.letter = l.id")?}@eu.example.test"
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a1@kund.test", "In-Reply-To: <$id>\r\n", "One more thing.", 1))?
+            assert count(sql"SELECT 1 FROM thread")? == "1" && at(tried(sven, "inbox", Nothing {})?, "items.*.kind").contains("thread")
+            wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "done")])])?
+            assert thread_state(thread)? == "needs_reply"
+        }
+    }
+}
+
+test "a sign-up for the newsletter is answered and asks nothing of anybody" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website("newsletter")?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test"}"#)?
+            assert gone_to("kim@kund.test").len() == 1 && of_submission(sven, "visit-0001", "state")? == "done"
+                && thread_state(uuid(of_submission(sven, "visit-0001", "thread.id")?)?)? == "done" && at(tried(sven, "inbox", Nothing {})?, "items.*.kind") == ""
+        }
+    }
+}
+
+test "whoever is erased takes the answer along, and so does a case whose time is over" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = answering_website()?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","firstname":"Kim","message":"One"}"#)?
+            let kim = the_only("person")?
+            let _ = as_scope([binned("person", kim)])?
+            let _ = tried(olga()?, "erase", Erase { id: kim })?
+            assert count(sql"SELECT 1 FROM submission_all UNION ALL SELECT 1 FROM thread_all UNION ALL SELECT 1 FROM message_all UNION ALL SELECT 1 FROM reply_all")? == "0"
+                && count(sql"SELECT 1 FROM letter_all WHERE recipient = 'kim@kund.test'")? == "0"
+            // An applicant, whose case was closed long ago.
+            wrote(olga()?, [Change.to("form", the_only("form")?, [to("sort", "application"), to("makes_people", false)])])?
+            form_sent("visit-0002", "site:contact", r#"{"email":"li@kund.test","name":"Li","message":"Two"}"#)?
+            assert count(sql"SELECT 1 FROM letter_all WHERE recipient = 'li@kund.test'")? == "1"
+            kept_for(6)?
+            let _ = as_scope([Change.to("application", the_only("application")?, [to("stage", "lost")])])?
+            let _ = Db.ask(sql"UPDATE application_all SET closed_at = ${moment_after(Db.now(), "-1 year")}")?
+            let _ = tried_inside("cases.over")?
+            assert count(sql"SELECT 1 FROM submission_all")? == "0" && count(sql"SELECT 1 FROM letter_all WHERE recipient = 'li@kund.test'")? == "0"
+        }
+    }
+}
+
+test "a task that the company does not take undoes nothing of what came in" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, mailbox) = answering_website()?
+            let _ = as_scope([binned("mailbox", mailbox), Change.to("field", id_of("field:task.due"), [to("needed", true)])])?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
+            assert of_submission(sven, "visit-0001", "state")? == "open" && of_submission(sven, "visit-0001", "unanswered")? == "The shared address that it goes from is gone."
+        }
+    }
+}

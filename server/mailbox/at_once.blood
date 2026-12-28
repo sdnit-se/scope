@@ -34,6 +34,8 @@ pub fn by_itself() -> Vec<scope.Header> {
 pub struct ByForm {
     pub mailbox: scope.Id, pub thread: scope.Id, pub message: scope.Id, pub reply: scope.Id, pub letter: scope.Id,
     pub by: scope.mail.Person, pub form: str, pub said: str, pub received: str, pub id: str, pub owner: Option<scope.Id>,
+    /// Whether nobody has to answer it, as a sign-up for the newsletter.
+    pub done: bool,
 }
 
 /// Begins the conversation in the shared inbox with what they wrote, and answers it.
@@ -45,7 +47,7 @@ pub fn answers_form(came: ByForm, goes: AtOnce) needs { scope.Records, scope.Vau
         text: goes.text.clone(), html: goes.html.clone(), from: goes.from.address.clone(), from_name: goes.from.name.clone(), headers: marks,
     }])?
     let _ = scope.Records.put([
-        scope.Change.make("thread", came.thread, [scope.to("mailbox", came.mailbox), scope.to("subject", came.form), scope.to("owner", came.owner)]),
+        scope.Change.make("thread", came.thread, [scope.to("mailbox", came.mailbox), scope.to("subject", came.form), scope.to("owner", came.owner), scope.to("done_at", if came.done { scope.moment() } else { "" })]),
         // Its subject is that of the answer, so that what a colleague writes stands with it in their mail program.
         scope.Change.make("message", came.message, [
             scope.to("thread", came.thread), scope.to("subject", goes.subject), scope.to("message_id", "${scope.mail.BY_FORM}${came.id}"),
@@ -57,6 +59,14 @@ pub fn answers_form(came: ByForm, goes: AtOnce) needs { scope.Records, scope.Vau
             scope.to("after", came.received), scope.to("automatic", true),
         ]),
     ])?
+}
+
+/// Whether a message `m` is what somebody wrote through a form, and not a mail.
+pub fn by_form(m: str) -> str { "(substr($m.message_id, 1, ${scope.mail.BY_FORM.len()}) = '${scope.mail.BY_FORM}')" }
+
+/// Whether nothing has come in a conversation `t` but what somebody wrote through a form. Then whoever is done with that is done with it.
+pub fn is_form_alone(t: str) -> str {
+    "EXISTS (SELECT 1 FROM thread_now n JOIN message_all m ON m.id = n.last WHERE n.id = $t.id AND ${by_form("m")})"
 }
 
 /// Whether mail to it comes to a shared mailbox, which nobody answers from there.

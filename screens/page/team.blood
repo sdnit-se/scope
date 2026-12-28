@@ -300,7 +300,7 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
         .Decide { id, reply, arrived } => {
             if !arrived && !id.is_empty() && !d.may_send() { d.tell(web.not_open().key, true); return }
             let .Some(r) = box.replies.by(reply) else { return }
-            if state != "unsure" || r.state != "unsure" || r.thread.id != thread { return }
+            if state != "unsure" && r.automatic != .Some(true) || r.state != "unsure" || r.thread.id != thread { return }
             let answer = scope.mailbox.SettleReply { reply, arrived, handed_at: r.handed_at.clone() }
             box.confirm(mut d, at, id, "reply.settle", answer, t"Reply updated.", t"This conversation has changed.")
         },
@@ -491,7 +491,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                 if r.state == "unsure" {
                     v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"Nobody knows whether this arrived.") }
                     v.el("p", part.PROSE, []) { v => v.say(t"Check the shared mailbox for a copy before you decide whether this reply went to $to.") }
-                    if c.state == "unsure" && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
+                    if (c.state == "unsure" || at_once) && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
                 } else if r.state is "waiting" | "sending" | "sent" {
                     v.el("span", part.PROSE, []) { v => v.say(if r.state == "sent" { t"Sent to $to" } else { t"Sending to $to" }) }
                 }
