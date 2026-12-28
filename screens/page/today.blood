@@ -369,7 +369,7 @@ fn can_finish(kind: str, r: web.Record) -> Option<str> {
 fn today_fields(kind: str) -> Vec<str> {
     match kind {
         "task" => ["body", "owner", "due", "state", "about"],
-        "submission" => ["form", "received", "why", "said", "page", "person", "task", "deal", "state"],
+        "submission" => ["form", "received", "why", "said", "page", "person", "task", "deal", "state", "answer_state", "unanswered", "thread"],
         "deal" => ["company", "contact", "stage", "closes", "owner", "amount"],
         "application" => ["name", "person", "opening", "stage", "review", "owner"],
         "note" => ["body", "at", "about"],
@@ -412,6 +412,7 @@ fn fits_today(i: scope.inbox.Item, at: TodayAt) -> bool {
 }
 
 const TODAY: web.Look = web.look("today", [.Grow, .Holds, .Row(.None), .Across(.Stretch)])
+const HEAD_ACTIONS: web.Look = web.look("today-head-actions", [.Row(.S2), .Keep])
 const ACTIONS: web.Look = web.look("today-actions", [.Row(.S4), .Keep, .Wrap])
 const QUEUE: web.Look = web.look("today-queue", [.Grow, .Stack(.None)])
 const QUEUED: web.Look = web.look("queued", [.Grow, .Stack(.S4), .Pad(.None, .Line), .PadSide(.Bottom, .S5), .Narrow([.PadSide(.Top, .S3)])])
@@ -419,6 +420,8 @@ const TODAY_CONTACT: web.Look = web.look("today-contact", [.Row(.S4), .Under, .N
 const WAITING: web.Look = web.look("today-waiting", [.Grow, .Holds, .Scrolls, .Beyond(.S4)])
 const NEXT: web.Look = web.look("today-next", [.Row(.S4), .Keep, .Apart(.Top, .S5), .Edge(.Top, .Line), .PadSide(.Top, .S5)])
 const NEXT_NAME: web.Look = web.look("today-next-name", [.Weight(.Strong), .OneLine, .AtMost(.Name), .Narrow([.Shrink])])
+const ABOUT_TEXT: web.Look = web.look("today-context", [.Lines, .Weight(.Strong), .Shrink])
+const TODAY_ABOUT: web.Look = web.look("today-about", [.Grow, .Row(.S4)])
 const UPCOMING: web.Look = web.look("today-upcoming", [.Grow, .Row(.S4), .Narrow([.Stack(.S2), .Across(.Stretch)])])
 
 fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, beside: bool) {
@@ -488,27 +491,28 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
         let next = after_waiting(at, rows, n)
         if i.kind == "letter" { s.team.letter(mut v, at, i.id, shuts) }
         else if i.kind is "thread" | "reply" && s.team.thread(at) is .Some(id) && (i.kind == "thread" || s.team.opened.by(id).is_some()) {
-            s.team.read(mut v, at, id, next, title, about)
-            if !team_tray(at) {
-                if i.kind == "reply" { v.says("span", part.STRONG, t"Your unsent reply") }
-                v.el("div", ACTIONS, []) { v => marks(mut v, i, next) }
-            }
+            s.team.read(mut v, at, id, next, title, about, .Some(i.clone()))
+            if !team_tray(at) && i.kind == "reply" { v.says("span", part.STRONG, t"Your unsent reply") }
         }
         else {
+            let state_first = i.kind is "job" | "submission"
             part.bar(mut v) { v =>
                 if i.kind == "deal" {
                     v.el("h2", part.TODAY_HEAD, [.Is("deal"), .Name("today heading"), .Attr("tabindex", "-1"), .Attr("title", title.clone())]) { v => v.text(title) }
-                } else { v.el("div", UPCOMING, []) { v =>
-                    if !about.is_empty() {
+                } else { v.el("div", TODAY_ABOUT, []) { v =>
+                    if state_first {
+                        part.sign(mut v, part.today_kind(i.kind).1)
+                        if i.state.is_empty() { v.say(label) } else { v.texts("span", part.PROSE, v.tongue.word(i.state)) }
+                    } else if !about.is_empty() {
                         if i.kind == "task" && i.person.is_none() { part.logo(mut v, i.about, part.face_of(i)) }
                         else { part.sign(mut v, part.today_kind(i.kind).1) }
                         if i.kind == "reply" { v.texts("span", NOT_SENT, v.tongue.word(i.about)) }
                         else if s.customer(at) is .Some((kind, id)) && v.kind(kind).is_some() {
                             v.el("a", CUSTOMER_NAME, [.To(part.address_of(kind, "$id")), .Attr("title", about.clone())]) { v => v.text(about) }
-                        } else { v.texts("span", part.STRONG, about) }
+                        } else { v.texts("span", ABOUT_TEXT, about) }
                     } else { v.say(label) }
                 } }
-                if i.kind is "task" | "deal" { today_actions(mut v, s, at, i, next) }
+                today_actions(mut v, s, at, i, next)
                 part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
             }
             if i.kind != "deal" { v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(title) } }
@@ -521,19 +525,21 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
                 v.texts("span", part.STRONG, subject.clone())
             }
             if i.kind == "reply" && i.text is .Some(text) { v.texts("p", part.PROSE, text.clone()) }
-            if i.kind is "job" | "connection" | "click" | "submission" && !i.state.is_empty() {
+            if state_first && !about.is_empty() { v.texts("span", ABOUT_TEXT, about) }
+            if i.kind is "connection" | "click" && !i.state.is_empty() {
                 v.texts("span", part.PROSE, v.tongue.word(i.state))
             }
             let kind = if i.kind == "click" { "note" } else { i.kind.clone() }
             if !today_fields(kind).is_empty() && v.kind(kind).is_some() {
                 part.stands(mut v, s.detail.state(), s.detail.len(), t"This record is no longer available.")
                 if s.detail.by(i.id) is .Some(r) {
-                    if kind == "submission" { submission_details(mut v, r, "$title · $about") }
-                    else if kind is "task" | "deal" { v.el("div", TODAY_FACTS, []) { v => detail_of(mut v, kind, r, "$title · $about") } }
-                    else { detail_of(mut v, kind, r, "$title · $about") }
+                    if kind == "submission" {
+                        submission_details(mut v, r, "$title · $about")
+                        if s.submissions.colleagues.len() == 2000 && !(text_in(r, "state") is "spam" | "new") && part.may(v, "submission change") { part.empty(mut v, t"Showing the first 2,000 colleagues.") }
+                    }
+                    else { v.el("div", TODAY_FACTS, []) { v => detail_of(mut v, kind, r, "$title · $about") } }
                 }
             }
-            if !(i.kind is "task" | "deal") { today_actions(mut v, s, at, i, next) }
         }
         if v.narrow && n + 1 < rows.len() {
             v.el("footer", NEXT, []) { v =>
@@ -586,7 +592,7 @@ priv fn customer_panel(mut v: web.View, s: Today, at: TodayAt, shuts: str, has_t
 }
 
 priv fn today_actions(mut v: web.View, s: Today, at: TodayAt, i: scope.inbox.Item, next: web.Act) {
-    v.el("div", ACTIONS, []) { v =>
+    v.el("div", HEAD_ACTIONS, []) { v =>
         if s.detail.by(i.id) is .Some(r) && v.kind(i.kind) is .Some(k) && k.may.contains("change") {
             let review = i.along.is_some() && r.field("review") != "null" && k.fields.any({ f => f.name == "review" && f.sets })
             if review || k.fields.any({ f => f.name == "state" && f.sets }) && can_finish(i.kind, r).is_some() {
@@ -647,7 +653,7 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
             if !left.is_empty() { v.texts("p", part.PROSE, left) }
             continue
         }
-        if name == "about" || name == "company" && kind == "deal" || name == "said" { continue }
+        if name == "about" || name == "company" && kind == "deal" || name == "said" || kind == "submission" && name is "answer_state" | "unanswered" | "thread" { continue }
         // The heading says the form, unless what the visitor wrote stands there.
         if name == "form" && kind == "submission" && (try std.json.decode<web.Link>(r.field("form"))).ok() is .Some(form) && heading.contains(form.name ?? "") { continue }
         let raw = r.field(name)
@@ -657,8 +663,8 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
             if kind == "submission" && name == "person" && raw == "null" {
                 from_website(mut v, r)
             } else if kind == "submission" && name == "page" {
-                part.fact(mut v, t"Page", std.json.decode<str>(raw) ?? "")
-            } else { part.told(mut v, kind, name, r, false, "", "", kind is "task" | "deal") }
+                part.fact(mut v, t"Page", std.json.decode<str>(raw) ?? "", true)
+            } else { part.told(mut v, kind, name, r, false, "", "", true, kind is "task" | "deal") }
         }
     }
 }

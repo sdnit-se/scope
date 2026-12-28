@@ -58,7 +58,7 @@ if (!still) {
   if (!(await makes())) process.exit(1)
   let waits: ReturnType<typeof setTimeout> | undefined, busy = Promise.resolve()
   watch(here, { recursive: true }, (_, name) => {
-    if (!name || /^(dist|page\/every|\.every)/.test(name) || !/\.(blood|ts|txt|html|svg)$/.test(name)) return
+    if (!name || /^(dist|page\/every)/.test(name) || !/\.(blood|ts|txt|html|svg)$/.test(name)) return
     clearTimeout(waits)
     waits = setTimeout(() => { busy = busy.then(async () => { if (await makes()) for (const tell of listeners) tell(/\.(blood|txt)$/.test(name) ? 'program' : 'page') }) }, 30)
   })
@@ -72,5 +72,6 @@ if (play) {
   if (process.argv[2] === '--keys') await import('./measure.ts')
   else if (process.argv[2] === '--heads') await import('./heads.ts')
   else if (process.argv[2] === '--kept') { process.argv.splice(2, 1); await import('./kept.ts') }
+  else if (process.argv[2] === '--wraps') { await import('./winter.ts'); await import('./wraps.ts') }
   else await import('./play.ts')
 }

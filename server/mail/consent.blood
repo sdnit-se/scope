@@ -42,10 +42,7 @@ priv fn allowed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Re
         if !by.roles.contains("owner") || by.narrow.is_some() {
             fail scope.Refusal.new(.Forbidden, "Only an owner may allow automatic mail.")
         }
-        if !permitted()? {
-            let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading")?
-            for one in all { stop_reading(one.nr)? }
-        }
+        if !permitted()? { stop_all(sql"true")? }
     }
 }
 
@@ -56,16 +53,17 @@ priv fn disconnected(lines: Vec<scope.Done>) needs { scope.Records } fails { sco
     let ended = [line.record for line in lines if !line.value("ended_at").is_empty() || !line.value("over_at").is_empty()
         || !line.is_new() && line.touched("account") && line.before("account") != line.value("account")]
     if ended.is_empty() { return }
-    let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading WHERE id IN ${scope.these(ended)}")?
-    for one in all { stop_reading(one.nr)? }
+    stop_all(sql"id IN ${scope.these(ended)}")?
 }
 
 priv fn address_changed(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     let ids = [line.record for line in lines if !line.is_new() && line.touched("email") && line.before("email") != line.value("email")]
     if ids.is_empty() { return }
-    let all: Vec<ReadKey> = scope.known(sql"""
-        SELECT r.id AS nr FROM mail_reading r JOIN connection c ON c.id = r.id WHERE c.member IN ${scope.these(ids)}
-        """)?
+    stop_all(sql"id IN (SELECT id FROM connection WHERE member IN ${scope.these(ids)})")?
+}
+
+priv fn stop_all(which: sql.Query) needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<ReadKey> = scope.known(sql"SELECT id AS nr FROM mail_reading WHERE $which")?
     for one in all { stop_reading(one.nr)? }
 }
 
@@ -89,6 +87,9 @@ pub fn readers(which: sql.Query) -> Vec<Reader> needs { scope.Records } fails { 
           AND m.left_at IS NULL AND ($which)
         """)?
 }
+
+/// Whether new mail is read there: from a known position, and not given up after too many failures.
+pub fn Reader.reads(r: Reader) -> bool { !r.place.is_empty() && r.failed < scope.sorting.MOST_FAILURES }
 
 pub fn Reader.save(r: Reader) needs { scope.Records } fails { scope.Refusal } {
     scope.Records.keep("mail_reading", ["id", "choice", "account", "since", "place", "watched", "busy", "asked", "failed"], [[
@@ -119,7 +120,7 @@ priv fn choose(ask: Automatic) -> Option<Starting> needs { scope.Records } fails
     }
     let way = scope.gmail.way("read")?
     if way.connection != id { fail scope.Refusal.new(.Forbidden, MY_MAIL) }
-    if readers(sql"c.id = $id")?.any({ r => !r.place.is_empty() && r.failed < scope.sorting.MOST_FAILURES }) { return .None }
+    if readers(sql"c.id = $id")?.any({ r => r.reads() }) { return .None }
     let now = scope.moment()
     let r = Reader { id, nr: one.nr, choice: "${scope.Records.fresh()?}", member, zone: scope.Records.by().zone.clone(), account: way.account.clone(), since: now.clone(), place: "", watched: "", busy: "", asked: "", failed: 0 }
     r.save()?
@@ -138,7 +139,7 @@ priv fn chosen(start: Option<Starting>, place: str) -> scope.Nothing needs { sco
     let ready = Reader { place: place.clone(), busy: "", ..s.reader.clone() }
     ready.save()?
     scope.Records.table_changed("mail_reading")?
-    scope.sorting.read_later(ready.id, "")?
+    scope.sorting.look_later(ready.id)?
     scope.Nothing {}
 }
 

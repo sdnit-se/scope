@@ -6,7 +6,7 @@ namespace page
 pub struct ListAt {
     pub kind: str = "", pub open: str = "", pub view: str = "", pub words: str = "", pub sort: str = "",
     /// The fields that show, with commas between them, when they are not those of the view, and the one that it is grouped by.
-    pub columns: str = "", pub by: str = "",
+    pub columns: str = "", pub implied: str = "", pub by: str = "",
     /// Tests beside those of the view, as `find` takes them.
     pub only: str = "",
     /// `yes` for what lies in the trash.
@@ -42,6 +42,7 @@ pub struct Lay {
     pub fills: Vec<str> = [],
     /// Those that say something also where the field itself is empty, such as that there is no reason, or that it runs on.
     pub speaks: Vec<str> = [],
+    pub first: Vec<str> = [],
     /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `last_said` says there.
     pub stands: Map<str, Stand> = Map.new(),
     pub for_file: Map<str, ExtraCells> = Map.new(),
@@ -127,7 +128,7 @@ const MOST: u64 = 2_000
 /// What a list of a kind shows when nobody has said anything else, and in which order when that is not by name. Of any other kind it is what it is called by and its first five fields.
 const USUAL: [(str, str, str); 25] = [
     ("company", "name owner city domain customer last_said", ""), ("person", "name title company email phone last_said", ""), ("deal", "name company stage amount closes owner", ""), ("assignment", "name role company since last until runs_on state", ""),
-    ("task", "title owner due state about", "due"), ("note", "title sort about at made_by", "-at"), ("application", "name person opening stage review why_not made_at", ""), ("mailing", "name state goes_at people list", "-goes_at"), ("opening", "name company state owner", ""),
+    ("task", "title owner due", "due"), ("note", "title sort about at made_by", "-at"), ("application", "name person opening stage review why_not made_at", ""), ("mailing", "name state goes_at people list", "-goes_at"), ("opening", "name company state owner", ""),
     ("file", "name on size made_at made_by", "-made_at"), ("list", "name people description view made_at", ""), ("view", "name kind looks owner changed_at", ""), ("form", "name sort state owner days changed_at", ""), ("phrase", "name subject text changed_at", ""), ("news", "title day made_by", "-day"),
     // What programs keep, which is mostly looked through from the latest on.
     ("submission", "sender source state person received", "-received"), ("thread", "subject who owner state latest", "-latest"), ("message", "subject sender_name thread direction at", "-at"), ("reply", "recipient body state made_by handed_at", "-handed_at"), ("letter", "subject recipient sender_name state handed_at", "-handed_at"),
@@ -373,17 +374,18 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     let sort = if !at.sort.is_empty() { at.sort.clone() } else if is_placed { "place" } else if calendar is .Some(f) { f.name.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { label.clone() }
     let grouped: str = if board is .Some(f) { f.name.clone() } else if calendar is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted = ordered_by(sort)
-    if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
-    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) && (kind.is_some() || !lay.extra.any({ x => x.key == one })) { fields.push(one.clone()) } } }
+    if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "about" && lay.kind == "task" || f.name == "phone" && lay.kind != "company" || f.name == sorted && !lay.fills.contains(sorted)) && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
+    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) { fields.push(one.clone()) } } }
     // What only a rule goes by is fetched as well, and no search sees it: whether something is late, and where a note came from, since its type can be changed on picked rows.
-    let wanted = fields.clone()
+    let wanted: Vec<str> = []
+    for name in lay.first { if kind is .None || kind is .Some(k) && named_in(k.fields, name).is_some() { wanted.push(name.clone()) } }
+    for name in fields { if !wanted.contains(name) { wanted.push(name.clone()) } }
     if kind is .Some(k) {
         let rules: Vec<str> = if part.due_in(lay.kind) is .Some(due) { due.fields() } else if lay.kind == "note" && k.may.contains("change") && named_in(k.fields, "sort").is_some() { ["origin"] } else { [] }
         // Whether mailings are stopped already, so that nobody stops them once more over the reason that is there.
         if lay.kind is "person" | "company" && k.may.contains("change") { rules.push("blocked_at") }
         // In the trash nothing is late, whichever columns stand there.
         if tab.trashed { rules.push("trashed_at") }
-        if lay.kind == "task" && calendar.is_some() { rules.push("about") }
         if !tab.trashed && k.may.contains("change") { for f in picked_fields(k) { rules.push(f.name.clone()) } }
         for name in rules { if named_in(k.fields, name).is_some() && !wanted.contains(name) { wanted.push(name.clone()) } }
     }

@@ -643,6 +643,21 @@ test "a filter by what a list is made by asks all of them, and a list can stand 
     assert in_order(grouped, ["Meeting 2", "219,000\u{a0}kr", "Cameras"])
 }
 
+test "the group over a long list stays within reach and offers the next group with its count" {
+    let p = a_list("/deal?view=all&by=stage")
+    let rows = ["{\"id\":\"00000000-0000-4000-8000-000000000$n\",\"name\":\"Sale $n\",\"stage\":\"meeting\"}" for n in 100..220]
+    rows.push("{\"id\":\"$A\",\"name\":\"Network\",\"stage\":\"won\"}")
+    p.becomes("deal", "[${std.text.join(rows, ",")}]")
+    p.scrolls("Deals", 2000.0)
+    assert p.shows("Meeting 120") && !p.shows("Won 1") && !p.shows("Network")
+    p.press("Meeting 120")
+    assert p.node_of("menu", "Groups") != 0 && p.node_of("menuitemradio", "Won 1") != 0
+    p.press("Won 1")
+    assert p.focus == "row $A" && p.shows("Network") && p.has_attr("data-reveal", "start") && p.node_of("menu") == 0
+    p.scrolls("Deals", 3700.0)
+    assert p.shows("Won 1") && !p.has_attr("data-reveal", "start")
+}
+
 test "a phone puts the name of the amount with the sum under its group" {
     let p = a_list("/deal?view=all&by=stage")
     p.wide(390)
@@ -1100,4 +1115,15 @@ test "a company beside a name gets some of the room that is left, and a colleagu
     company.links = .Some("company")
     made_by.links = .Some("member")
     assert column(company, false).gains && !column(made_by, false).gains
+}
+
+test "a stage column fits the bars and the longest name in the language of the list" {
+    let f = scope.Field.plain("stage", "Sales stage", .Choice)
+    f.choices = .Some([scope.Choice.of(one) for one in ["qualification=Qualification", "meeting=Meeting", "proposal=Proposal", "negotiation=Negotiation", "won=Won", "lost=Lost"]])
+    let swedish = web.Tongue { language: .Swedish }
+    swedish.other.insert("Qualification", "Kvalificering")
+    swedish.other.insert("Meeting", "Första mötet med kunden")
+    assert column(f, false).px >= 34 + 6 + part.letters_wide("Qualification").to_u64()
+    assert column(f, false, swedish).px >= 34 + 6 + part.letters_wide("Första mötet med kunden").to_u64()
+    assert column(f, false, swedish).px > column(f, false).px
 }

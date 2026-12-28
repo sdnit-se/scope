@@ -33,11 +33,11 @@ All of them come from one word, `SCOPE_SECRET`. `./deploy` draws it, and on a se
 |---|---|
 | Sessions and keys | 32 random bytes, or 43 letters thrown in the browser. The database has the SHA-256. A session lasts 180 days, or 30 unused, and an agent's token 60 unused |
 | Signing in | Google, with state, nonce and PKCE made from a sealed cookie of 15 minutes. The signature on Google's answer is not checked, since it comes straight from Google over TLS |
-| Second factor | RFC 6238 with SHA-1, six digits, half a minute either way, each code once. Ten wrong ones, and they wait a quarter of an hour |
+| Second factor | RFC 6238 with SHA-1, six digits, half a minute either way, each code once. Ten wrong ones, and they wait a quarter of an hour; twenty, and they wait a day. That is counted for each browser that has come in before, and together for all others, of whom the colleague is told |
 | Agents | OAuth with PKCE. The code is sealed and not stored, lasts 5 minutes and counts once |
 | Links in letters | Sealed, for an address an hour, for a domain seven days. The way out of mailings is an HMAC, found again by its hash, and never ends |
 | Links by hand | HMAC over who and until when: an hour, or as many as `./deploy` is told. It can be used again until then |
-| `/hands` at Cloudflare | One HMAC that is the same each time. Whoever sees it can do everything until the word is another |
+| `/hands` at Cloudflare | HMAC over the question, its body and until when. It ends after 30 seconds, and each command is done once. One to a file in R2 can be asked again until then |
 | Forms, Resend | HMAC-SHA256 over time and body, five minutes either way |
 | Reports from Amazon, news from Gmail | A word in the address, and no look at their signatures |
 | To Amazon | Signature Version 4, held against the examples in its documentation |

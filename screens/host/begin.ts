@@ -1,7 +1,10 @@
-import { ahead, renew, start, tell } from './host.ts'
+import { type First, ahead, renew, start, tell } from './host.ts'
 
-export const begin = async () => {
-  await start()
+export const begin = async (first?: First) => {
+  let ready = false
+  void document.fonts.load('14px "Scope Sans"').then((faces) => { ready = faces.length > 0 }, () => {})
+  await start(first)
+  if (!ready) document.body.style.fontFamily = 'system-ui,sans-serif'
   // Where somebody writes the screens, a new version comes in by itself, with the state as it was.
   if (document.documentElement.dataset.writes !== undefined) new EventSource('/changed').onmessage = ({ data }) => { if (data === 'program') void renew(`/screens.wasm?${Date.now()}`); else location.reload() }
   else {

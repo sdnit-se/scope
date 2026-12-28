@@ -21,7 +21,7 @@ struct Message {
 @derive(std.Json, web.Row)
 struct Reply {
     copies: Option<Vec<str>>, sender_name: Option<str>,
-    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>,
+    id: scope.Id, thread: web.Link, held: Option<str>, handed_at: Option<str>, body: str, state: str, recipient: Option<str>, sender: Option<str>, made_at: str, made_by: Option<web.Link>, automatic: Option<bool>,
 }
 
 @derive(std.Json, web.Row)
@@ -334,7 +334,7 @@ fn Team.on(mut box: Team, at: TodayAt, said: TeamSaid, mut d: web.Data) {
         .Decide { id, reply, arrived } => {
             if !arrived && !id.is_empty() && !d.may_send() { d.tell(web.not_open().key, true); return }
             let .Some(r) = box.replies.by(reply) else { return }
-            if state != "unsure" || r.state != "unsure" || r.thread.id != thread { return }
+            if state != "unsure" && r.automatic != .Some(true) || r.state != "unsure" || r.thread.id != thread { return }
             let answer = scope.mailbox.SettleReply { reply, arrived, handed_at: r.handed_at.clone() }
             box.confirm(mut d, at, id, "reply.settle", answer, t"Reply updated.", t"This conversation has changed.")
         },
@@ -378,9 +378,41 @@ fn mail_files(mut v: web.View, files: web.Asked<Filed>, by: Map<str, Vec<u64>>, 
     cards(mut v, [files.row(n).to_owned() for n in which if files.row(n).type != .Some("message/rfc822")])
 }
 
-fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act, title: str, about: str) {
+fn conversation_actions(mut v: web.View, at: TodayAt, c: Conversation, next: web.Act) {
+    let id = c.id
+    if v.kind("thread") is .Some(k) && k.may.contains("change") {
+        let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
+        let record = web.Record { id: "$id", raw: std.json.encode(c) }
+        let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
+        if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
+            if c.later(v.tongue.now) {
+                part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Inbox, kind: .Bare, alone: true)
+            } else {
+                let later: Vec<part.Item> = []
+                let today = v.tongue.today()
+                for (words, days) in [(t"Tomorrow", 1i64), (t"Next Monday", 7 - part.weekday(today))] {
+                    let until = v.tongue.at(std.time.add_days(today, days), 540)
+                    later.push(part.Item { words: words.clone(), act: team_action(.Later { id, until: .Some(until) }).and(next.clone()), sign: .Time })
+                }
+                part.menu(mut v, "conversation later", t"Later", later, .Time)
+            }
+        }
+        if c.state is "needs_reply" | "unsure" {
+            if assign is .Some(action) {
+                part.assign_face(mut v, "assign thread", action, c.owner)
+            }
+        }
+        if c.state is "needs_reply" | "done" {
+            part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: if c.state == "done" { .Undo } else { .Done }, kind: .Bare, alone: true)
+        }
+    }
+}
+
+fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Act, title: str, about: str, item: Option<scope.inbox.Item> = .None) {
     // The heading takes focus on the very first drawing, even when the mail is still on its way.
     let opened = box.opened.by(id)
+    let writing: Option<web.Own<LetterDraft>> = if opened.is_some() { .Some(letter_draft(mut v, "reply $id")) } else { .None }
+    let sending = box.busy(at) || writing is .Some(it) && v.sending(it)
     let subject = if opened is .Some(c) { (c.subject ?? c.who ?? c.address ?? title).clone() }
         else if box.rows(at).by(id) is .Some(row) { (row.subject ?? title).clone() } else { title.clone() }
     part.bar(mut v) { v =>
@@ -393,6 +425,12 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                 }
             } else { v.text(about) }
         }
+        v.el("div", HEAD_ACTIONS, []) { v =>
+            if opened is .Some(c) && box.messages.state() is .Here && box.replies.state() is .Here && !sending && c.state != "sending" && !v.awaiting_preview() {
+                conversation_actions(mut v, at, c, next)
+            }
+            if !team_tray(at) && item is .Some(i) { marks(mut v, i, next) }
+        }
         part.button(mut v, t"Close", web.go(web.to("today", TodayAt { open: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
     }
     v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(subject) }
@@ -400,8 +438,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
         part.stands(mut v, box.opened.state(), 0, t"This record is no longer available.")
         return
     }
-    let draft = letter_draft(mut v, "reply $id")
-    let sending = box.busy(at) || v.sending(draft)
+    let .Some(draft) = writing else { return }
     // Only the files picked in this field travel with the draft. The
     // conversation can also have files from other writers and messages.
     let picked = v.own("enclose $id", "")
@@ -505,12 +542,14 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
             let r = box.replies.row(n)
             if r.thread.id != id { continue }
             let resumed = source == "${r.id}" && !draft.now.text.is_empty()
+            // What a form answers by itself is nobody's reply, and is not sent again by hand.
+            let at_once = r.automatic == .Some(true)
             v.el("div", MAIL_BLOCK, [.Key("${r.id}"), .IsIf("follows", follows)]) { v =>
                 part.bar(mut v) { v =>
                     let who = web.name_of(r.made_by)
                     v.el("span", MAIL_HEADER, []) { v =>
                         if r.made_by is .Some(ours) { v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => part.colleague(mut v, ours, named: false) } }
-                        v.el("span", part.PROSE, []) { v => v.text(mail_address(if who.is_empty() { r.sender_name.clone() } else { .Some(who.clone()) }, r.sender.clone())) }
+                        v.el("span", part.PROSE, []) { v => if at_once { v.say(t"Scope, at once") } else { v.text(mail_address(if who.is_empty() { r.sender_name.clone() } else { .Some(who.clone()) }, r.sender.clone())) } }
                     }
                     if web.moment(r.made_at) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"$when") } }
                 }
@@ -525,7 +564,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     if r.state == "unsure" {
                         v.el("span", NOT_SENT, [.Role("status")]) { v => v.say(t"May not have arrived") }
                         v.el("p", part.PROSE, []) { v => v.say(t"Look for a copy in the shared mailbox.") }
-                        if c.state == "unsure" && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
+                        if (c.state == "unsure" || at_once) && !sending { decision(mut v, r.id, box.review, false, r.handed_at) }
                     } else if r.state is "waiting" | "sending" {
                         v.el("span", part.PROSE, []) { v => v.say(t"Sending to $to") }
                     } else if r.state == "sent" && to != web.or_empty(c.address) {
@@ -538,7 +577,7 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                             if !why.is_empty() { v.text(" · $why") }
                             else if r.state == "stopped" { v.text(" · "); v.say(t"Delivery stopped.") }
                         }
-                        if ready && !sending && c.state == "needs_reply" && draft.now.text.is_empty() {
+                        if ready && !sending && !at_once && c.state == "needs_reply" && draft.now.text.is_empty() {
                             part.bar(mut v) { v =>
                                 let restore = draft.set(box.held_draft(r, c.subject, draft.now.picked))
                                 part.button(mut v, t"Send again", restore.and(team_action(.Edit)).and(web.focus("write")), sign: .Mail)
@@ -581,9 +620,6 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
     let (send, quote) = (composed.send, composed.quote)
     if more.now && !quote.is_empty() { v.el("p", SIGNED, []) { v => v.text(quote.clone()) } }
     if v.kind("thread") is .Some(k) && k.may.contains("change") {
-        let later_allowed = k.fields.any({ f => f.name == "until" && f.sets })
-        let record = web.Record { id: "$id", raw: std.json.encode(c) }
-        let assign = part.can_one("assign", k, part.On { r: record, opens: "" })
         if at.open.starts_with("reply:") { v.el("span", part.STRONG, []) { v => v.say(t"Shared conversation") } }
         v.el("div", ACTIONS, []) { v =>
             if v.may_send() && !composed.open && (c.state == "needs_reply" || !send.is_nothing() || c.state == "replied" && !draft.now.text.is_empty()) {
@@ -595,29 +631,8 @@ fn Team.read(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, next: web.Ac
                     part.button(mut v, t"Attach a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true)
                 }
             }
-            if c.state == "needs_reply" && later_allowed && (team_tray(at) || at.open.starts_with("reply:")) {
-                if c.later(v.tongue.now) {
-                    part.button(mut v, t"Move to inbox", team_action(.Later { id, until: .None }).and(next.clone()), sign: .Inbox, kind: .Bare, alone: true)
-                } else {
-                    let later: Vec<part.Item> = []
-                    let today = v.tongue.today()
-                    for (words, days) in [(t"Tomorrow", 1i64), (t"Next Monday", 7 - part.weekday(today))] {
-                        let until = v.tongue.at(std.time.add_days(today, days), 540)
-                        later.push(part.Item { words: words.clone(), act: team_action(.Later { id, until: .Some(until) }).and(next.clone()), sign: .Time })
-                    }
-                    part.menu(mut v, "conversation later", t"Later", later, .Time)
-                }
-            }
-            if c.state is "needs_reply" | "unsure" {
-                if assign is .Some(action) {
-                    part.assign_face(mut v, "assign thread", action, c.owner)
-                }
-            }
             if !quote.is_empty() {
                 part.button(mut v, if more.now { t"Hide quoted reply" } else { t"Show quoted reply" }, more.set(!more.now), kind: .Bare, sign: .More, alone: true, on: more.now)
-            }
-            if c.state is "needs_reply" | "done" {
-                part.button(mut v, if c.state == "done" { t"Reopen" } else { t"Done" }, team_action(.Close(id)).and(next.clone()), sign: if c.state == "done" { .Undo } else { .Done }, kind: .Bare, alone: true)
             }
         }
         if c.state == "needs_reply" && v.may_send() && !composed.open { suggested(mut v, box.short, draft, composed.begun, team_action(.IsWrong)) }
@@ -901,11 +916,11 @@ fn Team.letter(box: Team, mut v: web.View, at: TodayAt, id: scope.Id, shuts: str
         part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
     }
     v.el("h2", part.TODAY_HEAD, [.Name("today heading"), .Attr("tabindex", "-1")]) { v => v.text(r.subject.clone()) }
-    part.facts(mut v) { v =>
-        part.fact(mut v, t"From", web.or_empty(r.sender))
-        part.fact(mut v, t"To", r.recipient)
+    v.el("div", TODAY_FACTS, []) { v =>
+        part.fact(mut v, t"From", web.or_empty(r.sender), true)
+        part.fact(mut v, t"To", r.recipient, true)
         if r.handed_at is .Some(stamp) && web.moment(stamp) is .Some(when) {
-            part.fact(mut v, t"Handed over", v.tongue.says(t"$when"))
+            part.fact(mut v, t"Handed over", v.tongue.says(t"$when"), true)
         }
     }
     if box.busy(at) { box.pending(mut v, at); return }

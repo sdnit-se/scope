@@ -263,6 +263,7 @@ test "the team can assign a conversation, set it aside and bring it back" {
     p.press("Shared inbox 2")
     p.press("Kim, A quote")
     p.settles()
+    for action in ["Assign", "Later", "Done"] { assert before_today_heading(p, action) }
     p.press("Assign")
     p.settles()
     p.press("Sara")
@@ -1028,6 +1029,21 @@ test "a file picked before any text remains visible when somebody closes the thr
     p.press("Remove Plan.txt")
     p.settles()
     assert !p.shows("Plan.txt") && p.sent.any({ q => q.contains("file.discard") })
+}
+
+test "an answer that a form gave at once is Scope's own, is no reply of ours, and can be settled when nobody knows whether it went" {
+    let p = team_trial()
+    p.has_now("reply", "[{\"id\":\"$B\",\"thread\":{\"id\":\"$A\"},\"recipient\":\"kim@example.test\",\"sender\":\"info@example.test\",\"state\":\"unsure\",\"automatic\":true,\"body\":\"We have your message\",\"made_at\":\"2026-12-27T09:00:01Z\",\"handed_at\":\"2026-12-27T09:01:00Z\"}]")
+    p.press("Shared inbox 2")
+    p.press("Kim, A quote")
+    p.settles()
+    assert p.shows("Scope, at once") && p.shows("We have your message") && p.shows("May not have arrived")
+    p.types("Write a reply", "Yes")
+    assert p.holds("Write a reply") == "Yes"
+    p.press("It arrived")
+    let _ = looked_at(mut p, "{}")?
+    p.press("Confirm it arrived")
+    assert p.sent.any({ call => call.contains("\"expect\":") && call.contains("reply.settle") && call.contains("\"arrived\":true") && call.contains("\"handed_at\":\"2026-12-27T09:01:00Z\"") })
 }
 
 test "what we wrote names its writer once, and whom it went to only when that is somebody else" {

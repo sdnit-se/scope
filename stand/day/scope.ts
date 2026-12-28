@@ -1,6 +1,6 @@
 // The Scope that `start` has, for whoever tries it from outside: what is stored there, and ways in that need no page.
 import { Database } from "bun:sqlite"
-import { createHmac } from "node:crypto"
+import { asks_by_hand } from "../../cloud/hands.ts"
 
 const { SCOPE_DATABASE: file, SCOPE: program, SCOPE_SERVER: server } = process.env
 let open: Database | undefined
@@ -13,7 +13,7 @@ export async function past_the_door<T>(server: string, question: string): Promis
 }
 /** Has the program in an object do something, for whoever knows the word that it was put there with. */
 export async function at_hands(server: string, word: string, words: string[]): Promise<string> {
-  const got = await fetch(`${server}/hands`, { method: "POST", headers: { "x-hands": createHmac("sha256", word).update("scope: hands").digest("hex") }, body: JSON.stringify({ words }) }), said = (await got.text()).trim()
+  const got = await asks_by_hand(`${server}/hands`, word, { method: "POST", body: JSON.stringify({ words }) }), said = (await got.text()).trim()
   if (!got.ok) throw new Error(`scope ${words.join(" ")}: ${got.status} ${said}`)
   return said
 }
