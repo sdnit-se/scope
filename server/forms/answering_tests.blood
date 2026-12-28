@@ -27,7 +27,7 @@ test "a form answers at once when somebody has turned that on, and what a collea
             wrote(sven, [Change.to("form", form, [to("answers", false)])])?
             form_sent("visit-0001", "site:contact", r#"{"email":"bo@kund.test","firstname":"Bo","message":"Hello"}"#)?
             assert gone_to("bo@kund.test").is_empty() && count(sql"SELECT 1 FROM thread")? == "0"
-                && of_submission(sven, "visit-0001", "unanswered")? == ""
+                && of_submission(sven, "visit-0001", "unanswered")? == "null"
             wrote(sven, [Change.to("form", form, [to("answers", true)])])?
             form_sent("visit-0002", "site:contact", r#"{"email":"kim@kund.test","firstname":"Kim","lastname":"Lund","message":"Is the boat ready?\nIt is blue.","boat":"Anna"}"#)?
             let sent = gone_to("kim@kund.test")
@@ -81,7 +81,9 @@ test "nobody gets two in a day, nor one for what is junk, came long ago, or wher
             let (sven, _, _) = answering_website()?
             form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test","message":"One"}"#)?
             form_sent("visit-0002", "site:contact", r#"{"email":"KIM@kund.test","message":"Two"}"#)?
-            assert gone_to("kund.test").len() == 1 && of_submission(sven, "visit-0002", "unanswered")? == "They have had an answer like this within a day."
+            std.test.assert_msg(gone_to("kund.test").len() == 1, "${std.text.join([one[..std.num.min(one.len(), 200)].clone() for one in Posted.posted()], "\n")} ${Db.ask(sql"SELECT group_concat(concat_ws(' ', does, due, tries, trouble), ';') FROM job")?}")
+            std.test.assert_msg(of_submission(sven, "visit-0002", "unanswered")? == "They have had an answer like this within a day.", of_submission(sven, "visit-0002", "unanswered")?)
+            assert of_submission(sven, "visit-0002", "unanswered")? == "They have had an answer like this within a day."
                 && of_submission(sven, "visit-0002", "state")? == "open" && gone_to("kund.test")[0].contains("Hi there,")
             // Sorting it once more sends nothing, and nor does the same form that the website sends again.
             wrote(sven, [Change.to("submission", form_id("visit-0001")?, [to("state", "new")])])?
@@ -137,7 +139,8 @@ test "an applicant is answered when the form says so, and nobody who sells hears
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, _, _) = answering_website("application")?
             form_sent("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa Fjäll","message":"I want to work with you."}"#)?
-            assert gone_to("asa@fjall.test").len() == 1 && count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
+            std.test.assert_msg(gone_to("asa@fjall.test").len() == 1, "${Db.ask(sql"SELECT group_concat(concat_ws(' ', does, due, tries, trouble), ';') FROM job")?} ${Db.ask(sql"SELECT group_concat(concat_ws(' ', state, unanswered), ';') FROM submission")?}")
+            assert count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
                 && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("Fjäll")
             assert finds(hired("Rut", ["recruiter"])?, "submission", r#"{"fields":["answer_state"]}"#, "rows.0.answer_state")? == "sent"
         }

@@ -434,9 +434,14 @@ CREATE TABLE "form_all" (
   "yes_words" TEXT,   -- Consent statement
   "measured_field" TEXT,   -- Box that is a yes to opens and clicks being counted
   "measured_words" TEXT,   -- Words beside the box about opens and clicks
-  "made_in" TEXT   -- Definition source
+  "made_in" TEXT,   -- Definition source
+  "answers" INTEGER CHECK ("answers" IN (0, 1)),   -- Answers at once
+  "answer_from" INTEGER REFERENCES "mailbox_all",   -- The answer goes from
+  "answer_subject" TEXT,   -- Subject of the answer
+  "answer_text" TEXT   -- Words of the answer
 ) STRICT;
 CREATE VIEW "form" AS SELECT * FROM "form_all" WHERE NOT trashed;
+CREATE INDEX "form.answer_from" ON "form_all" ("answer_from") WHERE "answer_from" IS NOT NULL;
 CREATE INDEX "form.opening" ON "form_all" ("opening") WHERE "opening" IS NOT NULL;
 CREATE INDEX "form.owner" ON "form_all" ("owner") WHERE "owner" IS NOT NULL;
 CREATE UNIQUE INDEX "form.source: Source form id is the same as on another record." ON "form_all" (lower("source"));
@@ -900,6 +905,7 @@ CREATE TABLE "reply_all" (
   "answers" INTEGER REFERENCES "message_all",   -- The message it answers
   "letter" INTEGER REFERENCES "letter_all",   -- Letter
   "after" TEXT,   -- The latest message when it was written
+  "automatic" INTEGER CHECK ("automatic" IN (0, 1)),   -- Sent by Scope at once
   "body" TEXT   -- Text
 ) STRICT;
 CREATE VIEW "reply" AS SELECT * FROM "reply_all" WHERE NOT trashed;
@@ -1031,10 +1037,14 @@ CREATE TABLE "submission_all" (
   "deal" INTEGER REFERENCES "deal_all",   -- Deal
   "application" INTEGER REFERENCES "application_all",   -- Job application
   "agreed" INTEGER CHECK ("agreed" IN (0, 1)),   -- Said yes to the newsletter
-  "why" TEXT   -- Why it needs review
+  "why" TEXT,   -- Why it needs review
+  "thread" INTEGER REFERENCES "thread_all",   -- Conversation
+  "answer" INTEGER REFERENCES "letter_all",   -- The answer at once
+  "unanswered" TEXT   -- Why no answer went at once
 ) STRICT;
 CREATE VIEW "submission" AS SELECT * FROM "submission_all" WHERE NOT trashed;
 CREATE UNIQUE INDEX "That has been sent already." ON "submission_all" ("key", "outside_id", trashed, (1));
+CREATE INDEX "submission.answer" ON "submission_all" ("answer") WHERE "answer" IS NOT NULL;
 CREATE INDEX "submission.application" ON "submission_all" ("application") WHERE "application" IS NOT NULL;
 CREATE INDEX "submission.deal" ON "submission_all" ("deal") WHERE "deal" IS NOT NULL;
 CREATE INDEX "submission.form" ON "submission_all" ("form") WHERE "form" IS NOT NULL;
@@ -1042,6 +1052,7 @@ CREATE INDEX "submission.person" ON "submission_all" ("person") WHERE "person" I
 CREATE INDEX "submission.received" ON "submission_all" ("received");   -- how many have come within the hour
 CREATE INDEX "submission.state" ON "submission_all" ("state") WHERE state IN ('held', 'new', 'open');   -- the forms that still wait for somebody
 CREATE INDEX "submission.task" ON "submission_all" ("task") WHERE "task" IS NOT NULL;
+CREATE INDEX "submission.thread" ON "submission_all" ("thread") WHERE "thread" IS NOT NULL;
 
 -- Beside what visitors sent.
 CREATE TABLE "submission_said" (
