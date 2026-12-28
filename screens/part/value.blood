@@ -157,6 +157,44 @@ const TOLD: web.Look = web.look("told", [.Row(.S4), .LowAtLeast(.Field), .Keep])
 const TOLD_IN: web.Look = web.look("told-in", [.Grow, .Row(.S4), .Is("long", [.Stack(.None), .Across(.Stretch)])])
 const LONG: u64 = 17
 const TOLD_VALUE: web.Look = web.look("told-value", [.Grow, .Is("long", [.Keep])])
+const EMPLOYER: web.Look = web.look("proposed-company", [.Grow, .Row(.S3), .Wrap])
+
+/// Only a press or a key may start editing. Focus after setting the first letter so the next one follows it.
+pub fn proposed(mut v: web.View, label: web.Words, text: str, typed: web.Act, company: Option<web.Link> = .None) {
+    v.el("div", FACT, [.Key(label.key.clone())]) { v =>
+        v.el("span", FACT_KEY, []) { v => v.say(label) }
+        let edit = v.own("typing", false)
+        let done = edit.set(false)
+        let target = "proposal ${label.key}"
+        let start = edit.set(true).and(web.focus(target))
+        v.el("div", TOLD_VALUE, [.Leave(done.clone()), if edit.now { .Keys("Enter Escape", done.clone()) } else { .None }]) { v =>
+            if edit.now { field(mut v, label, text, typed, name: target) }
+            else if company is .Some(employer) {
+                let name = web.or_empty(employer.name)
+                v.el("div", EMPLOYER, []) { v =>
+                    v.el("a", VALUE, [.Is("may"), .Is("lines"), .To(address_of("company", "${employer.id}"))]) { v =>
+                        v.el("span", PERSON, []) { v =>
+                            logo(mut v, name, .None)
+                            v.el("span", PROSE, []) { v => v.text(name) }
+                        }
+                    }
+                    bar(mut v) { v =>
+                        button(mut v, t"Change", typed.with(name).and(start.clone()), kind: .Bare)
+                        button(mut v, t"Remove company", typed.with(""), sign: .Close, alone: true, kind: .Bare)
+                    }
+                }
+            } else {
+                let name = v.tongue.says(label)
+                let value = if text.is_empty() { v.tongue.says(t"Add") } else { text.clone() }
+                v.el("button", VALUE, [
+                    .Attr("type", "button"), .Is("may"), .Is("lines"), .IsIf("empty", text.is_empty()), .Label(t"$name: $value"),
+                    .Press(start.clone()), .Keys("Enter Space F2", start.clone()), .Keys("Letter", typed.clone().and(start)),
+                ]) { v => v.text(value) }
+            }
+        }
+    }
+}
+
 /// The address of a record of any kind by itself.
 pub fn address_of(kind: str, id: str) -> str { "/${match kind { "company" => "customers", "person" => "people", "file" => "files", "mailing" | "draft" => "mailings", other => other.clone() }}/$id?full=yes" }
 /// The same beside the list of its kind, and that list.
@@ -202,7 +240,7 @@ pub fn said(by: web.Tongue, f: scope.Field, now: str) -> str {
         .Flag => by.word(if now == "true" { "Yes" } else { "No" }),
         .Link | .Any => if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { web.or_empty(to.name) } else { text },
         .Links => if (try std.json.decode<Several>(now)).ok() is .Some(all) && all.count > 0 { "${std.text.join([web.or_empty(one.name) for one in all.first], ", ")}${if all.count > all.first.len() { " +${all.count - all.first.len()}" } else { "" }}" } else { "" },
-        .Secret => by.word("Filled in"),
+        .Secret => if now == "true" || now.starts_with("\"") && !text.is_empty() { by.word("Filled in") } else { "" },
         _ => text,
     }
 }

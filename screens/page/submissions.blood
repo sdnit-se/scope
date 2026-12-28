@@ -195,19 +195,21 @@ fn Submissions.actions(s: Submissions, mut v: web.View, r: web.Record, id: scope
 
 /// Only the public fields of the website answer. Keep any questions the
 /// company has added to the form, in the order the visitor saw them.
-fn visitor_words(mut v: web.View, r: web.Record) {
+fn visitor_words(mut v: web.View, r: web.Record, extra: bool = false, message_only: bool = false) {
     let .Some(.Object { keys, values }) = (try std.json.decode<std.json.Value>(r.field("said"))).ok() else { return }
     for i in 0..keys.len() {
-        if keys.get(i) == "message" && values.get(i) is .Str(message) {
+        if !extra && keys.get(i) == "message" && values.get(i) is .Str(message) {
             v.el("p", part.PROSE, []) { v => v.text(message.clone()) }
         }
     }
+    if message_only { return }
     for i in 0..keys.len() {
         let key = keys.get(i)
         let value = values.get(i)
+        if extra && value is .Str(_) && key is "name" | "firstname" | "lastname" | "email" | "phone" | "jobtitle" | "title" | "company" { continue }
         if value is .Null || key == "message" && value is .Str(_) { continue }
         let label = match key {
-            "email" => t"Email", "phone" => t"Phone", "company" => t"Company", "event" => t"Event it is about",
+            "jobtitle" | "title" => t"Job title", "email" => t"Email", "phone" => t"Phone", "company" => t"Company", "event" => t"Event it is about",
             "name" => t"Name", "firstname" => t"First name", "lastname" => t"Last name", _ => t"$key",
         }
         part.fact(mut v, label, if value is .Str(text) { text } else { std.json.encode(value) })
