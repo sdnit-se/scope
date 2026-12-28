@@ -348,6 +348,16 @@ test "a no that a colleague writes down withdraws what was agreed to under eithe
                 if about == "measuring" { assert left == "0" && no == "1" } else { assert left == "1" && no == "0" }
                 // A no to one thing is none to the other, and somebody else is left as they are.
                 assert count(sql"SELECT 1 FROM measured")? == (if about == "measuring" { "1" } else { "2" })
+                // The last word counts, so a yes after that no is a yes again, whichever record it stands on.
+                if about == "personal" { assert at(reviewed_mail(desk.sven, a_draft(people[0], local.clone()))?, "counted") == "no" }
+                assert told_by_sven(desk.sven, people[0], local, about, true, "2026-04-03T10:00:00Z") == "done"
+                if about == "personal" {
+                    assert at(reviewed_mail(desk.sven, a_draft(people[0], local.clone()))?, "counted") == "yes"
+                } else {
+                    assert pressed(by, mail_to(by, the_only("list")?, "newsletter")?).len() == 36
+                    let _ = all_done()?
+                    assert count(sql"SELECT 1 FROM measured WHERE address = $now")? == "1"
+                }
             }
         }
     }
