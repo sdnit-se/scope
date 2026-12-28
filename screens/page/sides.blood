@@ -100,7 +100,7 @@ fn first_here(v: web.View, s: Open, k: scope.Kind) -> Vec<Side> {
 /// What puts one more there: one that is there already, or a new one that is called what is typed.
 fn joins_here(v: web.View, side: Side) -> Vec<part.Item> {
     let .Some(there) = v.kind(side.kind) else { return [] }
-    if !there.may.contains("change") || !there.fields.any({ f => f.name == side.field && f.sets }) { return [] }
+    if side.stays || !there.may.contains("change") || !there.fields.any({ f => f.name == side.field && f.sets }) { return [] }
     let makes: Option<web.Act> = if part.by_name_alone(there, [side.field.clone()]) { .Some(one(.Make { kind: side.kind.clone(), field: side.field.clone(), name: web.TYPED })) } else { .None }
     if !side.other.is_empty() {
         if !there.may.contains("make") { return [] }
@@ -173,7 +173,7 @@ fn reaches(mut v: web.View, w: Way, side: Side, r: web.Record, name: str) {
 }
 /// What stands behind its dots, or nothing where one could only open it. Who has come to the wrong place is taken off again. What only the program fills is not.
 fn behind_it(v: web.View, side: Side, k: scope.Kind, r: web.Record) -> Vec<part.Item> {
-    if !k.may.contains("change") { return [] }
+    if side.stays || !k.may.contains("change") { return [] }
     let to = part.address_of(side.kind, r.id)
     let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(to), sign: .Beside }]
     if k.name == "application" && part.can_one("stage", k, part.On { r: r.clone(), opens: to.clone() }) is .Some(change) { items.push(change) }
@@ -192,7 +192,7 @@ fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
             if kind is "person" | "company" | "member" { part.face(mut v, kind, to) }
             v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
         }
-        if k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
+        if !side.stays && k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
     }
 }
 const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine, .Shrink])
