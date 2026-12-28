@@ -398,6 +398,56 @@ test "a second factor is asked for, counts each code once and stops who guesses"
     }
 }
 
+priv fn on_the_way_as_sven(cookies: str = "") -> str needs { Db, Vault, Outside, Posted } fails { Refusal } {
+    "${cookie_from(through_google("sven@example.test", "g-1", cookies)?, "scope-way")}; $cookies"
+}
+
+test "who guesses is stopped for the day, and shuts nobody out who has come in before" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, olga, begun) = (hired("Sven", ["seller"])?, olga()?, on_the_dot()?)
+            let his = with_phone(sven, begun)?
+            let _ = with_phone(olga, begun)?
+            let came = gives(on_the_way_as_sven()?, scope.signin.example(his, begun))?
+            let (known, session) = (cookie_from(came, "scope-known"), session_from(came))
+            assert came.status == 200 && known.len() > 40 && !session.is_empty()
+
+            // Ten in a quarter of an hour, and twenty in a day.
+            let moment = begun
+            for round in 0u64..2 {
+                let theirs = on_the_way_as_sven()?
+                for _ in 0..10 { assert gives(theirs, "000000")?.status == 400 }
+                let more = gives(theirs, "000000")?
+                assert more.status == 503 && more.content.contains(if round == 0 { "a quarter of an hour" } else { "today" })
+                moment += 960
+                Turned.it_is(moment_text(moment * 1_000_000))
+            }
+            let theirs = on_the_way_as_sven()?
+            assert gives(theirs, scope.signin.example(his, moment))?.content.contains("ask a colleague for a recovery code")
+            assert letters_out()? == "sven@example.test: Någon gissar din kod till Scope"
+            for made_up in ["__Host-scope-known=${known.split("=")[1].split(".")[0]}.${"A".repeat(43)}", "__Host-scope-known=.", "__Host-scope-known=${"0".repeat(16)}.${known.split(".")[1]}"] {
+                assert gives("$theirs; $made_up", scope.signin.example(his, moment))?.status == 503
+            }
+
+            // He is where he has been before, and mistypes as people do.
+            let mine = on_the_way_as_sven(known)?
+            for _ in 0..9 { assert gives(mine, "123456")?.status == 400 }
+            let good = gives(mine, scope.signin.example(his, moment))?
+            assert good.status == 200 && who_is(session_from(good)) == whose(sven) && cookie_from(good, "scope-known") == known
+            // What is his says nothing for another, and he is in on his session where the other cookie is gone.
+            assert gives("${cookie_from(through_google("olga@example.test", "g-2")?, "scope-way")}; $known", "000000")?.status == 400
+                && Db.ask(sql"SELECT json_array_length(codes ->> '$$.wrong') || ' ' || json_array_length(codes ->> '$$.known') FROM second WHERE member = ${it(olga.member)}")? == "1 0"
+            assert gives(on_the_way_as_sven(session_from(good))?, scope.signin.example(his, moment + 30))?.status == 200
+
+            // In a browser that is new he waits until the day is over.
+            moment += 86_400
+            Turned.it_is(moment_text(moment * 1_000_000))
+            assert gives(on_the_way_as_sven()?, scope.signin.example(his, moment))?.status == 200
+        }
+    }
+}
+
 test "a colleague with a second factor lets one in who has lost their phone, once" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -433,13 +483,9 @@ test "a colleague with a second factor lets one in who has lost their phone, onc
                 these_changes([Change.to("setting", id_of("setting:signin.second"), [to("value", true)])])
             )?
             let way = cookie_from(through_google("sven@example.test", "g-1")?, "scope-way")
-            // Whoever guesses is stopped, also when the next guess is right.
+            // Whoever guesses is stopped, and the right one counts all the same.
             for n in 0u64..10 { assert gives(way, "ABCD-2345-EFG$n")?.status == 400 }
-            assert gives(way, "abcd-2345-efgh")?.status == 503
-            let theirs = uuid(Db.ask(sql"""
-                SELECT r.uid FROM second s JOIN record r ON r.id = s.id WHERE s.member = ${it(sven.member)}
-                """)?)?
-            let _ = as_scope([Change.to("second", theirs, [to("codes", std.json.Value.Null)])])?
+            assert gives(way, "ABCD-2345-EFG0")?.status == 503 && gives(way, scope.signin.example(his, seconds + 30))?.status == 503
             let used = gives(way, "abcd-2345-efgh")?
             assert used.content == "{\"back\":\"/welcome?step=enrol\"}" && session_from(used).is_empty()
                 && who_is(first) == "nobody" && gives(way, "abcd-2345-efgh")?.status != 200
@@ -468,7 +514,7 @@ test "a colleague with a second factor lets one in who has lost their phone, onc
                 ).starts_with("forbidden")
             }
             let (made_for, gone) = ("En återställningskod är gjord åt dig", "Din tvåstegsverifiering är borttagen")
-            assert letters_out()? == "sven@example.test: $made_for|sven@example.test: $gone"
+            assert letters_out()? == "sven@example.test: $made_for|sven@example.test: Någon gissar din kod till Scope|sven@example.test: $gone"
         }
     }
 }
