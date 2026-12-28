@@ -149,10 +149,13 @@ priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope
         unfinished(id)?
     } else {
         let own = begun(id)?
-        // The private host header ties the second step to this file and part. Only one can be outstanding.
-        // Screen uploads may replace a completed part until file.done. They may never overtake a pending one.
-        if !storing { available(id, .Some(part))? }
-        transfer(Ticket { id, part: .Some(part), nonce: "screen/$part", pass: "", until: "" }, storing, true)?
+        // Only the host knows which request began this part. A late cancellation must never
+        // release another writer or acknowledge bytes that have not arrived.
+        let nonce = if visit.header("x-scope-call") is .Some(call) { "screen/$part/$call" } else { "screen/$part" }
+        let cancel = visit.header("x-scope-cancel").is_some() && visit.header("x-scope-call").is_some()
+        if !storing && !cancel { available(id, .Some(part))? }
+        transfer(Ticket { id, part: .Some(part), nonce, pass: "", until: "" }, storing || cancel, true)?
+        if cancel { return scope.Page.json(200, scope.Nothing {}) }
         own
     }
     if !storing {

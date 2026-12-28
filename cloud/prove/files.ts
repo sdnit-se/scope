@@ -117,5 +117,12 @@ sys.stdout.buffer.write(b.getvalue())
     is(`a lost ${step} answer is never asked for twice`, response.status === 503, response.status)
   }
   for (const step of ["download", "begin", "finish"]) await lost(step)
+  for (const step of ["begin", "finish"]) {
+    const file = await start("Again.txt")
+    const post = () => fetch(`${it.at}/file/${file}/0`, { method: "POST", headers: mine, body: "hello" })
+    await it.ask("/bill?lose", { method: "POST", body: JSON.stringify(step) })
+    const first = await post(), second = await post(), over = await call("file.done", { id: file, on, size: 5 })
+    is(`the browser can retry a part after a lost ${step}`, first.status === 503 && second.ok && over.status === 200, [first.status, second.status, over.status])
+  }
 } finally { await it.ends() }
 process.exit(failed ? 1 : 0)

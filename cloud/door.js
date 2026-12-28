@@ -294,19 +294,38 @@ const poured = async (answer, env, ctx) => {
   return readable
 }
 
-/** A part of a file on its way in. The object says whether, and where to, before a byte of it is taken, and hears what came when all of it lies there. */
+/** Finish receiving the bounded browser part before reserving its place. A dropped connection
+ * then leaves nothing to clean up. One-use URLs still have to be redeemed before taking bytes. */
 const taken = async (request, env, ctx, ask) => {
   const size = Number(request.headers.get("content-length"))
   if (!env.FILES) return no(400, "unset", "Files have no place to lie yet. R2 has to be switched on in the account at Cloudflare.")
   if (!size || size > PART) return no(size ? 413 : 411, "invalid", `A file is sent in parts of ${PART} bytes, the last one maybe less.`)
+  const screen = !ask.url.searchParams.has("once")
+  const bytes = screen ? await whole(request, PART) : request.body
+  if (screen && bytes.byteLength !== size) return late()
+  const sending = stored(env, ctx, ask, size, bytes, screen)
+  if (screen) ctx.waitUntil(sending)
+  return sending
+}
+
+const stored = async (env, ctx, ask, size, bytes, screen) => {
   ask.headers.set(HAS, `${size}`)
   ask.headers.delete("content-length")
   // Both steps change a reservation, even when the caller uses a session.
   const may = await asked(env, ctx, ask, false), key = may.headers.get(TAKES)
-  if (!key) return dressed(may)
-  await env.FILES.put(key, request.body)
+  if (!key) {
+    // No write has started. Even if the object lost its answer after committing, only
+    // this host request can give back that reservation. Repeating the cancellation is safe.
+    if (screen && may.status >= 500) {
+      ask.headers.set("x-scope-cancel", "yes")
+      await asked(env, ctx, ask, true)
+    }
+    return dressed(may)
+  }
+  await env.FILES.put(key, bytes)
   // What a file is shows in how it begins, and only the object can tell.
-  const begins = key.endsWith("/0") ? await (await env.FILES.get(key, { range: { offset: 0, length: 1024 } })).arrayBuffer() : new ArrayBuffer(0)
+  const begins = !key.endsWith("/0") ? new ArrayBuffer(0) : screen ? bytes.slice(0, 1024)
+    : await (await env.FILES.get(key, { range: { offset: 0, length: 1024 } })).arrayBuffer()
   ask.headers.set(TAKES, key)
   return dressed(await asked(env, ctx, { ...ask, body: begins }, false))
 }

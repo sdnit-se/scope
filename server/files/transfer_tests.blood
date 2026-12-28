@@ -116,8 +116,14 @@ test "a link is never in a saved batch, a normal upload keeps its part and a pre
             assert Db.ask(sql"SELECT count(*) FROM answer WHERE instr(said, '?once=') > 0")? == "0"
             let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\n", content: "" }
             let use = Visit { query: file_visit(id, at(link, "url")).query.clone(), ..post.clone() }
+            let began = Visit { head: "${post.head}x-scope-call: first\n", ..post.clone() }
+            let cancel = Visit { head: "${began.head}x-scope-cancel: yes\n", ..post.clone() }
+            assert come(seller, "file.part", began).status == 200
+            assert come(seller, "file.part", cancel).status == 200
+            assert refusal(by, "file.done", done_with(id, on, 4)) != "done"
             let first = come(seller, "file.part", post)
             assert first.status == 200
+            assert come(seller, "file.part", cancel).status != 200
             assert come(guest, "file.part", use).status == 404
             assert refusal(by, "file.put", scope.files.Put { id, text: .Some("Fold") }).starts_with("busy")
             assert refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
