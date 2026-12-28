@@ -1395,8 +1395,9 @@ const days = async () => {
     await page.setViewportSize({ width: 390, height: 844 }); await page.goto(`${at}/deal?looks=calendar`); await page.waitForSelector('article')
     is('on a phone the days stand under each other, with whole cards', await page.evaluate(() => { const [one, two] = document.querySelectorAll('article'); return one!.getBoundingClientRect().height > 70 && two!.getBoundingClientRect().top > one!.getBoundingClientRect().bottom })); await reads(page, 'the days on a phone')
   })
-  const phone = await opens('/deal?view=all&looks=calendar&per=week&day=2025-12-16', { width: 375, sv: true })
+  const phone = await opens('/deal', { width: 375, sv: true })
   await tells(phone, 'a Swedish week', async () => {
+    await phone.goto(at + '/deal?view=all&looks=calendar&per=week&day=2025-12-16')
     await phone.getByRole('button', { name: 'Veckan efter' }).tap()
     const week = phone.getByRole('button', { name: 'Vecka 52', exact: true })
     await week.waitFor()
