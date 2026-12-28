@@ -1095,6 +1095,8 @@ const firsts = async () => {
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
+    await value(page, 'Name').click(); const field = (await page.getByRole('textbox', { name: 'Name', exact: true }).boundingBox())!, star = (await page.locator('aside').getByRole('button', { name: 'Favorite' }).boundingBox())!
+    is(`the field for its name ends before the star (${Math.round(field.x + field.width)}, ${Math.round(star.x)})`, field.x + field.width <= star.x); await page.keyboard.press('Escape')
   })
   await close(page.context())
 }
