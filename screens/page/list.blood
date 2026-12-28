@@ -145,7 +145,7 @@ const USUAL: [(str, str, str); 25] = [
     ("invitation", "email role made_by made_at ends_at", "-made_at"), ("month", "name company area amount", "-name"), ("night", "day trial invoices customers paired changed", "-day"), ("report", "what address words happened", "-happened"), ("wrong", "page words made_by made_at looked_at", "-made_at"),
 ]
 /// What somebody opens a list of the kind for. It stands there before anything else but the name.
-const FIRM: [(str, str); 2] = [("deal", "company stage"), ("assignment", "company until")]
+const FIRM: [(str, str); 3] = [("deal", "company stage"), ("assignment", "company until"), ("application", "opening")]
 fn firm_in(kind: str) -> Vec<str> { for one in FIRM { if one.0 == kind { return one.1.split(" ") } }; [] }
 /// The order that a list of the kind has by itself.
 fn usual_order(kind: str) -> str { for one in USUAL { if one.0 == kind { return one.2.clone() } }; "" }
@@ -329,14 +329,16 @@ fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by:
     for f in k.fields {
         if !shown.contains(f.name) { continue }
         let may = match f.holds { .Time | .Link | .Any => true, .Text | .Email | .Web | .Phone | .Money | .Date => !lay.extra.any({ x => x.key == f.name }), _ => false }
-        if !may || f.name == "owner" { continue }
+        // An applicant is called by their own name, which the page draws itself.
+        let applicant = f.name == k.label && !lay.whose.is_empty()
+        if !(may || applicant) || f.name == "owner" { continue }
         // The heading over a face is wider than that.
         if is_face(k.name, f) { s.needs.insert(f.name.clone(), Needs { fair: 30, most: 30, widest: 30 }); continue }
         // With a face before it, and as much behind it as what one points at has around it.
-        let around: i64 = if f.holds is .Link | .Any || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }
+        let around: i64 = if f.holds is .Any || f.holds is .Link && web.or_empty(f.links) is "company" | "person" | "member" || f.name == k.label && k.name is "company" | "person" | "member" | "assignment" | "application" | "file" { 34 } else { 6 }
         let (all, calls): (Vec<i64>, bool) = ([], f.name == k.label)
         for i in 0..s.rows.len() {
-            let said = part.said(by, f, s.rows.row(i).field(f.name))
+            let said = if applicant { part.applicant_name(s.rows.row(i).to_owned()) } else { part.said(by, f, s.rows.row(i).field(f.name)) }
             if said.is_empty() { continue }
             // A task has its company after its name, on the same line.
             if k.name == "task" && f.name == k.label { let company = task_subject(s.rows.row(i)); if !part.task_mentions(said, company) { said.push("  $company") } }

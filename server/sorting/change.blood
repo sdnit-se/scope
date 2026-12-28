@@ -69,13 +69,19 @@ priv fn way_to_change(box: Box) -> Option<scope.gmail.Way> needs { scope.Records
         let way: Option<scope.gmail.Way> = try scope.gmail.way_for(.Some(box.member), "sort")
         if way.is_some() { return way }
     }
+    nothing_waits(box)?
+    .None
+}
+
+/// What was to be undone stands as it did, and can be undone again.
+priv fn nothing_waits(box: Box) needs { scope.Records } fails { scope.Refusal } {
     let waiting: Vec<Doubt> = scope.known(sql"""
         SELECT id, pending IS NOT NULL AS checked FROM sorted
         WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state = 'undoing'
         """)?
     now_all([one.id for one in waiting if !one.checked], "done")?
     now_all([one.id for one in waiting if one.checked], "unsure")?
-    .None
+    if box.waited > 0 { said_of(box.id, [scope.to("waited", 0u64)])? }
 }
 
 priv fn now_all(sorted: Vec<scope.Id>, state: str) needs { scope.Records } fails { scope.Refusal } {
@@ -285,10 +291,15 @@ priv fn finish(box: Box, step: Step, how: str, stopped: bool) needs { scope.Reco
         return
     }
     if how == "unsure" && !reverse { stop(box, "unsure")? }
-    if wait { apply_later(box.id, "1 minute")? } else { next_change(box)? }
+    if !wait { next_change(box)?; return }
+    // Later and later, and after an hour or so somebody has to see to it.
+    if box.waited + 1 >= MOST_FAILURES { stop(box, "failing")?; nothing_waits(box)?; return }
+    said_of(box.id, [scope.to("waited", box.waited + 1)])?
+    apply_later(box.id, "${box.waited + 1} minutes")?
 }
 
 priv fn next_change(box: Box) needs { scope.Records } fails { scope.Refusal } {
+    if box.waited > 0 { said_of(box.id, [scope.to("waited", 0u64)])? }
     if waits_there(box.member)? { apply_later(box.id)? }
     let old = sql"SELECT id FROM label WHERE member = ${box.member} AND gmail <> '' AND called IS NOT trim(name) LIMIT 1"
     if scope.known_one<One>(old)?.is_some() { rename_soon(box.id)? }
@@ -353,7 +364,7 @@ priv fn rename(one: Naming) -> Did needs { scope.Outside, scope.Vault } fails { 
             // that.
             .Err(e) => match e.code {
                 .Unknown | .Invalid => out.labels.push(Given { key: label.key.clone(), gmail: "", called: "" }),
-                .Busy => fail e.clone(),
+                .Busy | .Unset => fail e.clone(),
                 _ => (),
             },
         }
