@@ -367,3 +367,112 @@ test "a picture in a point or under the name of a part is a block by itself, and
     holds("copied", w.lines)
     assert w.lines.len() == 4 && w.lines[2].within[0].id != w.lines[0].within[0].id && w.lines[3].within[0].id == w.lines[2].within[0].id
 }
+
+/// A table as the words of its cells, a row on each line, and `|` where the caret is.
+fn celled(w: Writing) -> str {
+    let (out, row): (Vec<str>, u64) = ([], 0)
+    for i in 0..w.lines.len() {
+        let l = w.lines[i]
+        let said = "${text_of(l.runs)}${if w.marked.to.line == l.id { "|" } else { "" }}"
+        let .Some(t) = around_at(l, "table") else { out.push(said); row = 0; continue }
+        if l.within[t + 1].id == row { let last = out.len() - 1; out[last] = "${out[last]},$said" } else { out.push(said) }
+        row = l.within[t + 1].id
+    }
+    std.text.join(out, "\n")
+}
+test "a table comes in with heads, gets and loses rows and columns, and one goes through it" {
+    let w = text("before\n\n|\n\nafter")
+    let was = document(w.lines)
+    w.does(.Table("new"))
+    holds("new", w.lines)
+    std.test.assert_eq_str("three by three", celled(w), "before\n|,,\n,,\n,,\nafter")
+    assert w.lines[1].within[2].is == "tableHeader" && w.lines[4].within[2].is == "tableCell"
+    w.types("a")
+    w.does(.Cell(false))
+    w.types("b")
+    for _i in 0..6 { w.does(.Cell(false)) }
+    w.types("z")
+    std.test.assert_eq_str("through its cells", celled(w), "before\na,b,\n,,\n,z|,\nafter")
+    w.does(.Cell(false))
+    w.does(.Cell(false))
+    holds("a row more", w.lines)
+    std.test.assert_eq_str("the last leads into a new row", celled(w), "before\na,b,\n,,\n,z,\n|,,\nafter")
+    w.does(.Table("less row"))
+    std.test.assert_eq_str("which goes", celled(w), "before\na,b,\n,,\n|,z,\nafter")
+    w.does(.Cell(false))
+    w.does(.Table("column"))
+    holds("a column more", w.lines)
+    std.test.assert_eq_str("a column after this one", celled(w), "before\na,b,,\n,,,\n,z,|,\nafter")
+    assert w.lines[3].within[2].is == "tableHeader" && w.lines[7].within[2].is == "tableCell"
+    w.does(.Cell(true))
+    w.does(.Table("less column"))
+    holds("a column less", w.lines)
+    std.test.assert_eq_str("and this one goes", celled(w), "before\na,,\n,,\n,|,\nafter")
+    // It is kept as people write tables, and read as the same.
+    let kept = kept(w.lines, Kept {})
+    std.test.assert_eq_str("read again", document(read(kept).lines), document(w.lines))
+    w.does(.Table("less table"))
+    std.test.assert_eq_str("all of it goes", celled(w).replace("|", ""), "before\nafter")
+    while !w.done.is_empty() { w.does(.Undo) }
+    std.test.assert_eq_str("and all is taken back", document(w.lines), was)
+}
+test "a table takes no other in, stands beside a list and not in it, and has a line after it" {
+    let w = text("- a|\n- b")
+    w.does(.Table("new"))
+    holds("after the list", w.lines)
+    std.test.assert_eq_str("after the list", celled(w), "a\nb\n|,,\n,,\n,,\n")
+    let before = w.lines.len()
+    w.does(.Table("new"))
+    assert w.lines.len() == before
+    // The last row and the last column take the table with them.
+    for how in ["less row", "less row", "less row"] { w.does(.Table(how.clone())) }
+    std.test.assert_eq_str("the last row", celled(w), "a\nb\n|")
+    w.does(.Table("new"))
+    for how in ["less column", "less column", "less column"] { w.does(.Table(how.clone())) }
+    std.test.assert_eq_str("the last column", celled(w).replace("|", ""), "a\nb\n")
+    holds("without it", w.lines)
+}
+
+test "what is marked from a picture in a table to elsewhere takes all of the table, and the marking goes along with what it is of" {
+    for (first, last) in [("image", 3u64), ("image", 6)] {
+        // `| a | b |` over two rows, with a picture in the first cell, and words after it.
+        let w = text("before\n\n|")
+        w.does(.Table("new"))
+        w.does(.Files { all: [NewFile { id: "00000000-0000-4000-8000-000000000001", name: "p", size: 5, picture: true }] })
+        holds("a picture in a cell", w.lines)
+        let i = w.lines.find_index({ l => l.is == first }) ?? 0
+        let k = std.num.min(i + last, w.lines.len() - 1)
+        w.marked = Marked { from: Place { line: w.lines[i].id, at: 0 }, to: Place { line: w.lines[k].id, at: 0 } }
+        w.does(.Block("gone"))
+        holds("without the table", w.lines)
+        assert !w.lines.any({ l => around_at(l, "table").is_some() }) && text_of(w.lines[0].runs) == "before"
+    }
+    let w = text("|one\n\n|two\n\nthree")
+    w.does(.Block("down"))
+    std.test.assert_eq_str("the marking goes along", w.shown(), text("two\n\n|one|\n\nthree").shown())
+}
+
+test "what is marked within one point or one cell is those lines, and nothing that stands beside them there" {
+    // The words of the point stay when the picture and the words under it go.
+    let w = writing(read(Kept { body: "- a\n\n  ![p](/file/1)\n\n  under\n\n  - deeper\n- b" }).lines)
+    let i = w.lines.find_index({ l => l.is == "image" }) ?? 0
+    w.marked = Marked { from: Place { line: w.lines[i].id, at: 0 }, to: Place { line: w.lines[i + 1].id, at: 5 } }
+    let whole = w.clone()
+    w.does(.Block("gone"))
+    holds("in a point", w.lines)
+    std.test.assert_eq_str("in a point", words(w.lines), words(read(Kept { body: "- a\n  - deeper\n- b" }).lines))
+    whole.does(.Block("copy"))
+    holds("copied in a point", whole.lines)
+    assert [l.id for l in whole.lines if l.is == "image"].len() == 2 && [l.id for l in whole.lines if text_of(l.runs) == "a"].len() == 1
+    // And the other cells stay.
+    let t = text("|")
+    t.does(.Table("new"))
+    t.types("a\nb\nc")
+    t.does(.Cell(false))
+    t.types("d")
+    let k = t.lines.find_index({ l => text_of(l.runs) == "b" }) ?? 0
+    t.marked = Marked { from: Place { line: t.lines[k].id, at: 0 }, to: Place { line: t.lines[k + 1].id, at: 1 } }
+    t.does(.Block("gone"))
+    holds("in a cell", t.lines)
+    assert t.lines[0].within.len() == 3 && text_of(t.lines[0].runs) == "a" && text_of(t.lines[1].runs) == "d" && [l.id for l in t.lines if around_at(l, "table").is_some()].len() == 9
+}

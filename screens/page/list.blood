@@ -33,6 +33,8 @@ pub struct Tab {
     pub trashed: bool = false,
     /// What stands in it has come to its end, so a new one that is made there does not begin so.
     pub ends: bool = false,
+    /// The order that it has while nothing stands in the field that it goes by.
+    pub instead: str = "",
 }
 
 /// What a page adds: lists of its own, which come first, columns that are no fields, what these need to be asked for besides, and headings in their order.
@@ -40,9 +42,11 @@ pub struct Lay {
     pub page: str, pub kind: str, pub tabs: Vec<Tab> = [], pub usual: Vec<str> = [], pub extra: Vec<part.Column> = [], pub with: Vec<str> = [], pub heads: Vec<Head> = [],
     /// Those of the columns in `extra` that the page fills from what it knows itself. The others are fields of the kind, and are not there for whoever may not see them.
     pub fills: Vec<str> = [],
-    /// Those that say something also where the field itself is empty, such as that there is no reason, or that it runs on.
-    pub speaks: Vec<str> = [],
+    /// Those that say something also where the field itself is empty: when another one has this in it, such as that somebody was hired, or that it runs on.
+    pub speaks: Vec<(str, str, str)> = [],
     pub first: Vec<str> = [],
+    /// What stands in the rows whose heading comes before the others, whichever order its choices have.
+    pub ahead: str = "",
     /// The rows of which the page knows more: under which heading each stands, by its number, and when it was that `last_said` says there.
     pub stands: Map<str, Stand> = Map.new(),
     pub for_file: Map<str, ExtraCells> = Map.new(),
@@ -69,6 +73,8 @@ pub struct Head { pub key: str, pub words: web.Words,
     pub deed: str = "",
     /// Or where all of them are mended at once: the words of the press, where it leads, and the right that this takes.
     pub mends: Option<(web.Words, str, str)> = .None,
+    /// It says no more than that something is not known, which is worth a heading only beside others.
+    pub quiet: bool = false,
 }
 pub fn Lay.to(lay: Lay, at: ListAt) -> str { web.to(lay.page, at) }
 /// The kind that a list of the page is of.
@@ -108,6 +114,8 @@ pub struct List {
     pub count: u64 = 0,
     /// The columns that nothing stands in, and of which list that was found out. It is once for each, so that none comes or goes while somebody reads.
     pub empties: Vec<str> = [], pub emptied: str = "",
+    /// The list in which nothing stands in what it goes by, and the rows of which that was found out. As soon as something stands there it goes by that again.
+    pub unordered: str = "", pub ordered: str = "",
     /// How wide the widest is that stands in a column, and of which list and rows that was found out.
     pub needs: Map<str, Needs> = Map.new(), pub measured: str = "",
 }
@@ -279,7 +287,7 @@ fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<s
 }
 /// A list with fewer rows than this may only just have begun, and shows what there is to fill in.
 const ENOUGH: u64 = 6
-fn which_list(at: ListAt, tab: Tab, lay: Lay) -> str { "${lay.kind} ${tab.key} ${at.trashed} ${at.only}" }
+fn which_list(at: ListAt, tab: Tab, lay: Lay) -> str { "${lay.kind} ${tab.key} ${at.trashed} ${at.only} ${at.by}" }
 /// Which columns say nothing in any row, once all of them are there. One that somebody has asked for stands, and so does what the list goes by.
 fn List.finds_empty(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, sorted: str, grouped: str, is_large: bool) {
     let list = which_list(at, tab, lay)
@@ -291,9 +299,21 @@ fn List.finds_empty(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, 
     if lay.own || is_large || s.rows.len() >= MOST || s.rows.len() < ENOUGH { return }
     let tests = tests_in(at, tab)
     for name in columns_of(at, tab, lay, .Some(k.clone())) {
-        if name == k.label || name == sorted || name == grouped || lay.fills.contains(name) || lay.speaks.contains(name) || lay.extra.any({ x => x.key == name && x.leads }) || named_in(k.fields, name).is_none() || tests.any({ one => speaks_of(one, name) }) { continue }
-        if (for i in 0..s.rows.len() { if !(s.rows.row(i).field(name) is "null" | "\"\"" | "[]") { break false } } else { true }) { s.empties.push(name.clone()) }
+        if name == k.label || name == sorted && (!at.sort.is_empty() || tab.instead.is_empty()) || name == grouped || lay.fills.contains(name) || lay.extra.any({ x => x.key == name && x.leads }) || named_in(k.fields, name).is_none() || tests.any({ one => speaks_of(one, name) }) { continue }
+        if (for i in 0..s.rows.len() { let r = s.rows.row(i); if !(r.field(name) is "null" | "\"\"" | "[]") || lay.speaks.any({ one => one.0 == name && r.field(one.1) == one.2 }) { break false } } else { true }) { s.empties.push(name.clone()) }
     }
+}
+/// Whether nothing stands in what the list goes by, so that it goes by something else. Whoever has chosen an order themselves has that, and lanes and days have one of their own.
+fn List.goes_instead(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> bool { at.sort.is_empty() && !tab.instead.is_empty() && s.unordered == which_list(at, tab, lay) && as_board(at, tab, .Some(k.clone())).is_none() && as_calendar(at, tab, .Some(k.clone())).is_none() }
+fn List.finds_order(mut s: List, at: ListAt, tab: Tab, lay: Lay, is_large: bool) {
+    if tab.instead.is_empty() || !s.rows.answers() || !(s.rows.state() is .Here) { return }
+    let list = which_list(at, tab, lay)
+    let now = "$list $is_large ${s.rows.stamp()}"
+    if s.ordered == now { return }
+    s.ordered = now
+    let by = ordered_by(tab.order)
+    let nothing = !is_large && s.rows.len() < MOST && s.rows.len() >= ENOUGH && (for i in 0..s.rows.len() { if !(s.rows.row(i).field(by) is "null" | "\"\"") { break false } } else { true })
+    s.unordered = if nothing { list } else { "" }
 }
 /// How much room the columns need, once the rows are there. A few long names do not take it from all others. While somebody stays in a list a column only becomes wider, for what is written in it meanwhile.
 fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by: web.Tongue) {
@@ -328,10 +348,10 @@ fn List.measures(mut s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, by:
 /// How wide what stands in a column is in nine rows of ten, and the widest.
 @derive(std.Json, Copy)
 pub struct Needs { pub most: u64 = 0, pub widest: u64 = 0 }
-/// The columns as they show: without those that nothing stands in, unless somebody has said themselves which there are.
+/// The columns as they show: without those that nothing stands in, but for what the list goes by, unless somebody has said themselves which there are.
 fn List.columns_shown(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<str> {
     let names = columns_of(at, tab, lay, .Some(k.clone()))
-    if at.columns.is_empty() && !tab.saved && s.emptied == which_list(at, tab, lay) { names.retain({ name => !s.empties.contains(name) }) }
+    if at.columns.is_empty() && !tab.saved && s.emptied == which_list(at, tab, lay) { { let goes = if at.sort.is_empty() && !tab.instead.is_empty() && !s.goes_instead(at, tab, lay, k) { ordered_by(tab.order) } else { "" }; names.retain({ name => name == goes || !s.empties.contains(name) }) } }
     names
 }
 fn tests_of(at: ListAt) -> Vec<scope.Where> { if at.only.is_empty() { [] } else { (try std.json.decode<Vec<scope.Where>>(at.only)).ok() ?? [] } }
@@ -410,8 +430,8 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     let grouped: str = if board is .Some(f) { f.name.clone() } else if calendar is .Some(f) { f.name.clone() } else { grouped_by(at, tab) }
     let sorted = ordered_by(sort)
     if kind is .Some(k) { for f in k.fields { if (f.name is "logo" | "picture" | "owner" | "picked" | "stage" || f.name == "about" && lay.kind == "task" || calendar.is_some() && lay.kind == "deal" && f.name == "company" || f.name == "phone" && lay.kind != "company") && !fields.contains(f.name) { fields.push(f.name.clone()) } } }
-    // What it is sorted by comes last, so that sorting by another column asks for nothing new.
-    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }, if kind is .Some(k) && named_in(k.fields, sorted).is_some() { [sorted.clone()] } else { [] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) { fields.push(one.clone()) } } }
+    // What it is sorted by, or would be where nothing stands in that, comes last, so that sorting by another column asks for nothing new.
+    for list in [columns_of(at, tab, lay, kind), if grouped.is_empty() { [] } else { [grouped.clone()] }, if kind is .Some(k) { [one.clone() for one in [sorted.clone(), ordered_by(tab.instead)] if named_in(k.fields, one).is_some()] } else { [] }] { for one in list { if !fields.contains(one) && !lay.fills.contains(one) { fields.push(one.clone()) } } }
     // What only a rule goes by is fetched as well, and no search sees it: whether something is late, and where a note came from, since its type can be changed on picked rows.
     let wanted: Vec<str> = []
     for name in lay.first { if kind is .None || kind is .Some(k) && named_in(k.fields, name).is_some() { wanted.push(name.clone()) } }
@@ -438,7 +458,8 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
     if is_large && calendar is .Some(f) { tests.push(scope.Where { field: .Some(f.name.clone()), from: .Some(.Str { value: std.time.format_date(from) }), before: .Some(.Str { value: std.time.format_date(std.time.add_days(from, many.to_i64())) }) }) }
     if is_large && !at.words.is_empty() { tests.push(scope.Where { words: .Some(at.words.clone()) }) }
     d.find(mut s.rows, scope.Find { kind: lay.kind.clone(), fields: .Some(wanted), fits: all_of(tests), limit: .Some(MOST), faces: .Some(true), trashed: tab.trashed, order: if is_large && kind is .Some(k) { whose_order(lay, k, sort) } else { .None } })
-    if kind is .Some(k) { s.finds_empty(at, tab, lay, k, sorted, grouped, is_large); s.measures(at, tab, lay, k, clock_of(d)) }
+    if kind is .Some(k) { s.finds_empty(at, tab, lay, k, sorted, grouped, is_large); s.finds_order(at, tab, lay, is_large); s.measures(at, tab, lay, k, clock_of(d)) }
+    if kind is .Some(k) && s.goes_instead(at, tab, lay, k) { sort = tab.instead.clone(); sorted = ordered_by(sort) }
     // Only what was asked for can be sorted by, found or added up.
     let known: Vec<scope.Field> = if kind is .Some(k) { [f.clone() for f in k.fields if fields.contains(f.name)] } else { [] }
     let by = named_in(known, sorted)
@@ -556,7 +577,7 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
     // Under which each stands, and what says in which order these come.
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
     let days = field is .Some(f) && is_day(f)
-    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if days && field is .Some(f) { let key = under_day(r.field(by), f, per, clock); (if key == "null" { "" } else { key.clone() }, key) } else if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (sorts_by(field, r), under_link(r.field(by), field)) }) }
+    for i in s.shown.rows { let r = s.rows.row(i); keys.push(if days && field is .Some(f) { let key = under_day(r.field(by), f, per, clock); (if key == "null" { "" } else { key.clone() }, key) } else if own { let n = if lay.stands.get_view(r.id) is .Some(one) { one.head } else { lay.heads.len() }; ("${100 + n}", if n < lay.heads.len() { lay.heads[n].key.clone() } else { "" }) } else { (if !lay.ahead.is_empty() && r.field(by) == lay.ahead { "0" } else { sorts_by(field, r) }, under_link(r.field(by), field)) }) }
     let places: Vec<u64> = [i for i in 0..keys.len()]
     // What has nothing there comes last.
     // Two of the same name are still two.
