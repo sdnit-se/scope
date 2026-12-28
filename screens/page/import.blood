@@ -119,7 +119,12 @@ fn destinations(k: scope.Kind, kinds: Vec<scope.Kind>, other: Map<str, str>) -> 
 fn heading(text: str) -> str { text.lower().trim().replace(" ", "").replace("_", "").replace("-", "").replace(".", "").replace("/", "") }
 fn Destination.matches(p: Destination, name: str) -> bool {
     if heading(p.local) == name || heading(p.words) == name || heading(p.key) == name { return true }
-    if p.key.ends_with(".amount") { return heading(p.field) == name }
+    // A sheet can have the names in Swedish though whoever brings it in reads English.
+    let (words, id) = if p.words.ends_with(" Id") { (p.words[..p.words.len() - 3].clone(), " Id") } else { (p.words.clone(), "") }
+    let swedish = std.text.join([{ let all = scope.names_of(one); all[all.len() - 1].clone() } for one in words.split(" / ")], " / ")
+    if heading("$swedish$id") == name { return true }
+    // An amount stands under the name of its field alone. Only its currency has to say more.
+    if p.key.ends_with(".amount") { return [p.field.clone(), p.words.clone(), p.local.clone(), swedish].any({ one => heading(one.split(" / ")[0]) == name }) }
     match name {
         "namn" => p.key == "name", "förnamn" => p.key == "given", "efternamn" => p.key == "family",
         "epost" => p.key == "email", "telefon" => p.key == "phone", _ => false,
@@ -184,9 +189,8 @@ fn Import.match_columns(mut s: Import, row: u64) {
     }
 }
 fn Import.receives(mut s: Import, mut d: web.Data) {
-    if s.reading.is_empty() || d.now_here.read.is_none() { return }
+    if s.reading.is_empty() || !(d.now_here.read is .Some(it) && it.key == s.reading) { return }
     let file = std.mem.take(mut d.now_here.read) ?? return
-    if file.key != s.reading { return }
     s.reading = ""
     if file.status != 200 { s.error = "The file could not be read."; return }
     if s.name.lower().ends_with(".xlsx") || file.bytes.len() >= 2 && file.bytes[0] == 'P' && file.bytes[1] == 'K' {
