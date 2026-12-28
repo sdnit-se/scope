@@ -34,7 +34,7 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
                     }
                     if one.why is .Some(why) { v.el("span", part.QUIET_LINES, []) { v => v.text(v.tongue.word(why)) } }
                 }
-                part.button(mut v, t"Try again", runs(.Again { job: "${one.id}" }))
+                tries_again(mut v, one)
                 part.button(mut v, t"Leave it", runs(.Leave { job: "${one.id}" }), kind: .Bare)
             } }
             let waits = all.len() - stuck.len()
@@ -45,6 +45,19 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
             part.setting(mut v, "backup", t"Last backup", .None, at.at == "backup") { v => if now.backup is .Some(when) && web.moment(when) is .Some(it) { let much = size_said(v.tongue, now.backup_bytes ?? 0); v.say(t"$it, $much") } else { v.say(t"Nobody has told of one yet") } }
             part.setting(mut v, "records", t"How much there is", .None, false) { v => let (n, much) = (now.records, size_said(v.tongue, now.bytes)); v.say(t"$n [record|records], $much") }
         } else { part.empty(mut v, if s.stands.sorry.is_empty() { t"Fetching ..." } else { web.Words { key: s.stands.sorry.clone() } }) } }
+    }
+}
+/// The server is asked first what comes of it. Of a part of a mailing it says how many get it and that some may have it already, and that is a question for whoever presses.
+fn tries_again(mut v: web.View, one: scope.Job) {
+    let what = "again ${one.id}"
+    v.el("div", part.AROUND, [.Key("again")]) { v =>
+        part.button(mut v, t"Try again", if v.open == what { web.shuts() } else { runs(.Asking { job: "${one.id}" }).and(web.opens(what)) }, opens: .Some(v.open == what))
+        if v.open != what { return }
+        let (fine, sorry) = v.looks_before<scope.TryAgain, std.json.Value>("job.again", scope.TryAgain { job: one.id })
+        part.popup(mut v, t"Try again", "dialog", web.shuts()) { v => v.el("div", DROPS_IT, []) { v =>
+            v.el("p", web.PLAIN, []) { v => if !sorry.is_empty() { v.text(v.tongue.word(sorry)) } else if fine.is_some() { v.say(t"It is done once more from where it stopped.") } else { v.say(t"Asking what comes of it ...") } }
+            if !sorry.is_empty() { part.button(mut v, t"Do it all the same", web.shuts().and(runs(.Again { job: "${one.id}", once_more: true })), wrong: true) } else if fine.is_some() { part.button(mut v, t"Do it once more", web.shuts().and(runs(.Again { job: "${one.id}" })), kind: .Main) }
+        } }
     }
 }
 /// `2.1 MB`
@@ -63,7 +76,9 @@ fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
             part.bar(mut v) { v => part.button(mut v, t"Take the pause away", web.does(part.Do.Trash { kind: "pause", ids: [r.id.clone()] }), sign: .Trash) }
             return
         }
-        let (starts, ends, link) = (v.own("starts", ""), v.own("ends", ""), v.own("link", ""))
+        let (starts, ends, link, told) = (v.own("starts", ""), v.own("ends", ""), v.own("link", ""), v.own("told", ""))
+        // Pressed twice it is told once. When the server says no, something in it is changed first.
+        let this = "${starts.now} ${ends.now} ${link.now}"
         for (key, words, own) in [("starts", t"Begins", starts.now.clone()), ("ends", t"Ends", ends.now.clone())] { part.setting(mut v, key, words, .None, at.at == "pause" && key == "starts") { v =>
             let act = if key == "starts" { starts.set(web.TYPED) } else { ends.set(web.TYPED) }
             let said = if own.is_empty() { v.tongue.says(t"Choose a time") } else { own.replace("T", " ") }
@@ -72,7 +87,7 @@ fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
         part.setting(mut v, "link", t"Read more at", .Some(t"An address that begins with https://"), false) { v => part.field(mut v, t"Read more at", link.now, link.set(web.TYPED)) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Tell everybody", runs(.Pause { starts: starts.now.clone(), ends: ends.now.clone(), link: link.now.clone() }), kind: .Main, off: starts.now.is_empty() || ends.now.is_empty())
+            part.button(mut v, t"Tell everybody", runs(.Pause { starts: starts.now.clone(), ends: ends.now.clone(), link: link.now.clone() }).and(told.set(this)), kind: .Main, off: starts.now.is_empty() || ends.now.is_empty() || told.now == this)
         }
     }
 }

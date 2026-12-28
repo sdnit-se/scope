@@ -176,14 +176,18 @@ fn paused(mut v: web.View) {
     let .Some(all) = v.looks<scope.Find, Pauses>("find", scope.Find { kind: "pause", fields: .Some(["starts_at", "ends_at", "link"]), order: .Some(["starts_at"]), limit: .Some(3), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: today }) }) }).1 else { return }
     for one in all.rows {
         let (.Some(from), .Some(to)) = (web.moment(web.or_empty(one.starts_at)), web.moment(web.or_empty(one.ends_at))) else { continue }
-        let (seen, this) = (v.kept("pause", ""), "${one.id} ${from.ms} ${to.ms}")
-        if to.ms <= v.tongue.now || seen.now == this { continue }
+        let (seen, this): (web.Own<Vec<str>>, str) = (v.kept("pause", []), "${one.id} ${from.ms} ${to.ms}")
+        if to.ms <= v.tongue.now || seen.now.contains(this) { continue }
+        // All that were closed, or two that are planned would bring each other back. Older ones are over.
+        let closed = [it.clone() for it in seen.now]
+        closed.push(this.clone())
+        if closed.len() > 20 { let _ = closed.try_remove(0) }
         v.el("div", PAUSED, [.Role("status"), .Key(this.clone())]) { v =>
             sign(mut v, .Time, same: true)
             v.say(t"Scope pauses $from to $to")
             let link = web.or_empty(one.link)
             if !link.is_empty() { v.el("a", NOTICE_ACT, [.To(link), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Read more") } }
-            v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(seen.set(this))]) { v => v.say(t"Close") }
+            v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(seen.set(closed))]) { v => v.say(t"Close") }
         }
         return
     }
