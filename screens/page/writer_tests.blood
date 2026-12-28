@@ -424,7 +424,7 @@ test "a wrong picture that is taken out while it is on its way is put nowhere" {
     let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
     let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
     p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
-    // The text is saved with it before all of it has gone, and then without it.
+    // It is taken out again before all of it has come.
     p.rests("Text")
     p.settles()
     p.keys("Text", "Mod+z")
@@ -433,6 +433,21 @@ test "a wrong picture that is taken out while it is on its way is put nowhere" {
     p.poured()
     p.settles()
     assert last_saved(p).contains("\"body\":\"Look\"") && !p.sent.any({ one => one.contains("file.done") && one.contains("\"draft\":false") })
+}
+
+test "a picture that is taken away while it is on its way, and put back, is put on its note once it has come" {
+    let p = a_text("Look")
+    p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    for key in ["Mod+z", "Mod+y"] {
+        p.keys("Text", key)
+        p.rests("Text")
+        p.settles()
+    }
+    assert !p.sent.any({ one => one.contains("/file/") })
+    p.poured()
+    p.settles()
+    let last = last_saved(p)
+    assert last.contains("![Boat.png](/file/") && last.contains("\"do\":\"file.done\"") && last.contains("\"on\":\"$K\"")
 }
 
 test "Escape after a sign is for good, and what was found for other letters is not taken" {

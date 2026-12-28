@@ -17,10 +17,14 @@ pub enum Step {
     Tell { slot: u64, what: str },
     /// The own state of a part becomes this.
     Own { slot: u64, value: str },
+    /// A different draft now occupies this field, with its own reason for coming back.
+    Swap { slot: u64, value: str, sorry: str },
     /// To an address of ours.
     Go(str),
     /// The keyboard goes to what has this `.Name`.
     Focus(str),
+    /// Replace the selection in the named text area as a single edit.
+    Insert { name: str, text: str },
     /// Written to a field of a record, wherever that is shown: the value and how it shows until the server has it, both as JSON, and what was seen there before. `says` is told once it is saved.
     Write { kind: str, id: str, field: str, value: str, shown: str, from: str, says: str },
     /// Written to several fields of a record at once, as JSON, and said nowhere: whoever has this slot hears `Saved` with how it went, and shows until then what they have. `from` is what was
@@ -59,6 +63,7 @@ pub fn does<M: std.Json>(what: M) -> Act { Act { steps: [.Do(std.json.encode(wha
 pub fn go(to: str) -> Act { Act { steps: [.Go(to.clone())] } }
 pub fn leaves(to: str) -> Act { Act { steps: [.Leave(to.clone())] } }
 pub fn focus(name: str) -> Act { Act { steps: [.Focus(name.clone())] } }
+pub fn insert(name: str, text: str) -> Act { Act { steps: [.Insert { name: name.clone(), text: text.clone() }] } }
 pub fn opens(what: str, text: str = "") -> Act { Act { steps: [.Open { what: what.clone(), text: text.clone() }] } }
 pub fn shuts() -> Act { opens("") }
 pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
@@ -132,6 +137,8 @@ pub struct Own<T> {
     pub sorry: str = "",
 }
 pub fn Own.set<T: std.Json>(o: Own<T>, value: T) -> Act { Act { steps: [.Own { slot: o.slot, value: std.json.encode(value) }] } }
+
+pub fn Own.swap<T: std.Json>(o: Own<T>, value: T, sorry: str) -> Act { Act { steps: [.Swap { slot: o.slot, value: std.json.encode(value), sorry: sorry.clone() }] } }
 
 /// Sends what somebody has written, such as a note: `sends(draft, "", say(Msg.Write { text: draft.now }))`. The field is empty at once, and nothing is lost before the server has it. What
 /// goes along with it, such as a day that was picked, is a state from `v.along` and is said around it with `sends_along`, so that all of it comes back together. The text is a `kept` one, since

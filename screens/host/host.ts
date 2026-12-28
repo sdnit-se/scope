@@ -10,8 +10,10 @@ type Errand =
   | { do: 'Aside'; sheet: string }
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
+  | { do: 'Stays'; on: boolean }
   | { do: 'Pack'; name: string; parts: Part[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
+  | { do: 'Insert'; node: number; text: string }
   | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
@@ -305,7 +307,7 @@ const errand = (one: Errand) => {
     const file = picked.get(one.key)!, at = `/file/${one.id}`
     if (file.type.startsWith('image/')) { own.set(at, URL.createObjectURL(file)); for (const it of root.querySelectorAll(`img[src="${at}"]`)) it.setAttribute('src', own.get(at)!) }
     void pours(one.id, file)
-  }
+  } else if (one.do === 'Stays') { under += one.on ? 1 : -1; warn() }
   else if (one.do === 'Read') {
     const file = picked.get(one.key)
     picked.delete(one.key)
@@ -342,6 +344,19 @@ const errand = (one: Errand) => {
   else if (one.do === 'Hang') line?.close()
   else if (one.do === 'Go') history[one.push ? 'pushState' : 'replaceState'](null, '', mount + one.to)
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
+  else if (one.do === 'Insert') {
+    // Let the browser own the selection and undo. Input is heard once the patch has finished.
+    const field = nodes.get(one.node)
+    if (field instanceof HTMLTextAreaElement) queueMicrotask(() => {
+      if (!field.isConnected || field.disabled || field.readOnly) return
+      field.focus()
+      if (document.activeElement !== field) return
+      if (!document.execCommand('insertText', false, one.text)) {
+        field.setRangeText(one.text, field.selectionStart, field.selectionEnd, 'end')
+        field.dispatchEvent(new Event('input', { bubbles: true }))
+      }
+    })
+  }
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
@@ -449,7 +464,8 @@ root.addEventListener('click', (event) => {
   const chooses = near(event.target, 'choose')
   if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
-  if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) return event.preventDefault()
+  // Shift marks the words between two presses as well, which nobody means who picks rows by it.
+  if (!link && (event.metaKey || event.ctrlKey || event.shiftKey) && hears_it(event, event.shiftKey ? 'reach' : 'pick')) { getSelection()?.removeAllRanges(); return event.preventDefault() }
   if (link && (link.target === '_blank' || link.hasAttribute('download') || event.metaKey || event.ctrlKey || event.shiftKey || !link.getAttribute('href')?.startsWith(mount + '/') || /^\/auth\b/.test(link.getAttribute('href')!))) return
   if (link && !(press && link.contains(press))) { event.preventDefault(); tell({ what: 'go', text: link.getAttribute('href')!.slice(mount.length) }) } else if (press) { event.preventDefault(); hears_it(event, 'press') }
 })
@@ -524,6 +540,8 @@ document.addEventListener('keydown', (event) => {
   // With Ctrl or Cmd a letter is the key and not what it writes, which a Mac says small and others large.
   const mod = event.ctrlKey || event.metaKey, named = event.key === ' ' ? 'Space' : mod ? event.key.replace(/^.$/, (one) => one.toLowerCase()) : event.key
   const key = `${mod ? 'Mod+' : ''}${event.altKey ? 'Alt+' : ''}${event.shiftKey && (mod || event.key.length > 1) ? 'Shift+' : ''}${named}`
+  // In a field these are its own, and whoever has marked some words means those.
+  if ((key === 'Mod+a' || key === 'Mod+c') && in_field(event) || key === 'Mod+c' && getSelection()?.isCollapsed === false) return
   if ((key === 'ArrowLeft' || key === 'ArrowRight') && (event.target as Element).closest('[data-scroll-keys]')) return
   // The line takes the place of what is open. A value that is written there is saved first, as whenever one leaves it. A box says that it was shut only a moment later. A note keeps each letter
   // by itself, and is left as it is, or nobody would find the way back to where they were in it.
@@ -656,7 +674,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

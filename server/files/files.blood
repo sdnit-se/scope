@@ -536,9 +536,10 @@ priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails
     let month = scope.moment_after(scope.moment(), "-30 days")
     // Only a draft can finish a member's upload without putting it on a record.
     // Send sets "on" in the same transaction that writes the reply.
+    // A finished file still on its record needs no look at who put it there or when.
     let left: Vec<Row> = scope.known(sql"""
-        SELECT f.id FROM file_all f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
-          LEFT JOIN act t ON t.id = f.trashed
+        SELECT f.id FROM (SELECT * FROM file_all WHERE type IS NULL OR "on" IS NULL OR trashed <> 0) f
+          JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made LEFT JOIN act t ON t.id = f.trashed
         WHERE (f.type IS NULL AND m.at < $day) OR (m.why = 'logo' AND t.at < $week)
            OR (f.type IS NOT NULL AND f."on" IS NULL AND f.trashed = 0 AND m.by IS NOT NULL AND m.at < $month)
         LIMIT 500

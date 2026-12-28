@@ -78,7 +78,7 @@ Nobody here says how it looks. `letter/` is a small program, `letter.wasm`, whos
 
 ## A page
 
-Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters of which all or any one has to fit (`page/rules.blood`), sums, picking several, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
+Most pages are a list. One of any kind is there without a line of ours: `/deal`, `/task`, or a kind that a company has made itself (`page/any.blood`). It has the server's fields as columns, saved views as its first line, and grouping, filters of which all or any one has to fit (`page/rules.blood`), sums, picking several or all, copying them as they are read, what one does with a row and the record beside it. All that somebody does with it stands in its address (`ListAt`).
 
 A page with more to say gives a `Lay` to the same list. `page/customers.blood` is one, with headings from `customers.standing`, columns that are no fields, and lists of its own:
 
@@ -171,6 +171,7 @@ Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an 
 | `screens/make` | what people get, in `dist/`, and with `quick` in two seconds and larger |
 | `./start company -- screens/books.ts` | a year of invented bookkeeping, notes and mail, so that customers stand under every heading |
 | `./start company -- screens/letters.ts` | mail to many: a design, mails that are written, one that waits and six that went |
+| `./start company -- screens/mailed.ts` | presses a mailing through as its owner does, and counts the letters that the pretended outside took |
 | `./start company -- screens/see.ts /customers 390 dark` | a picture in `.look/` |
 | `screens/play` | builds the release, makes a fresh company with the books filled in, and plays through all the screens with axe. It takes its own ports and leaves an open company alone |
 | `screens/play --built` | the same with the release already in `screens/dist`. Give the names of parts to play those alone, as in `screens/play --built record halves` |

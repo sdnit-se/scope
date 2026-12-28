@@ -50,6 +50,12 @@ fn text_in(r: web.Record, field: str) -> str { (try std.json.decode<str>(r.field
 pub fn mail_at(to: str) -> str { if to.contains("?") { "$to&write=mail" } else { "$to?write=mail" } }
 pub fn may_merge(k: scope.Kind) -> bool { k.may.contains("merge") }
 
+fn note_at(k: scope.Kind, on: On) -> str {
+    let to = where_one_writes(on)
+    if k.name != "opening" { return to }
+    if to.contains("?") { "$to&side=history" } else { "$to?side=history" }
+}
+
 fn where_one_writes(on: On) -> str { if on.writes.is_empty() { on.opens.clone() } else { on.writes.clone() } }
 /// Has a note of a call ready, with somebody at a company when `whom` says who, and hands over to the phone. Nobody can know whether they answered, so nothing is kept of it before somebody saves it.
 pub fn rings(note: str, phone: str) -> web.Act { web.go(note).and(web.focus("write")).and(web.leaves("tel:$phone")) }
@@ -67,7 +73,7 @@ pub fn deeds() -> Vec<Deed> {
     [
         Deed { name: "note", words: t"Write a note", says: t"Opens it where a note is written.", sign: .Note, key: "N", quick: true, how: { k, on =>
             // A text is not written about another, and nothing on what one may only see.
-            if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(where_one_writes(on)).and(web.focus("write")) }) }
+            if on.many() || SETTLED.contains(k.name) || k.name is "note" | "task" | "file" | "message" | "reply" | "mailing" | "draft" || !k.may.contains("change") { .None } else { .Some(How { act: web.go(note_at(k, on)).and(web.focus("write")) }) }
         } },
         Deed { name: "mail", words: t"Write mail", says: t"Write a personal email from this record.", sign: .Mail, how: { k, on =>
             if !on.letters.contains("mail.write") || on.many() || !(k.name is "company" | "person" | "deal") || !k.may.contains("change") { .None }
@@ -276,7 +282,7 @@ pub fn keys_everywhere() -> Vec<(str, web.Words)> {
 }
 /// What a list hears besides, and Today.
 pub fn keys_in_lists() -> Vec<(str, web.Words)> {
-    [("M", t"Only mine, or all again"), ("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
+    [("M", t"Only mine, or all again"), ("↑ ↓", t"The row above or below"), ("Home End", t"The first row or the last"), ("← →", t"Along what stands in a row"), ("Ctrl A", t"Pick all of them"), ("Ctrl C", t"Copy the row, or all that are picked"), ("Alt ↑ ↓", t"The record before or after the open one"), ("J K", t"The next one in Today, or the one before")]
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {

@@ -1,17 +1,16 @@
-"""Which checks a commit in the queue can reach. Everything else gets the whole suite, except the push that refreshes the caches."""
+"""Which checks a commit in the queue can reach. Everything else gets the whole suite, except the timer that refreshes the caches."""
 import json
 import os
 import subprocess
 
+# The cloud release, both halves of the server, front, and the screens with the native server.
+# Keep the longer jobs first. A full entry can run beside three others on twenty machines.
 checks = [
-    dict(part="screens", keeps=True),
     dict(part="cloud", keeps=True),
     dict(part="server", of="others", keeps=True),
+    dict(part="front", keeps=True),
+    dict(part="screens", own=True, keeps=True),
     dict(part="server", of="closed"),
-    dict(part="front", of="others", keeps=True),
-    dict(part="front", of="tests 1/2"),
-    dict(part="front", of="tests 2/2"),
-    dict(part="own", keeps=True),
 ]
 
 
@@ -28,7 +27,7 @@ def reached(paths):
     True
     >>> all("front" in reached([p]) for p in ["server/mail/rights.txt", "server/designer/room.json", "server/client/live.ts"])
     True
-    >>> all(len(matrix("merge_group", "", [p])) == 8 for p in ["server/base/phone.blood", "server/a/a.blood", "try", "package.lock", "unknown"])
+    >>> all(matrix("merge_group", [p]) == checks for p in ["server/base/phone.blood", "server/a/a.blood", "try", "package.lock", "unknown"])
     True
     """
     parts = {"cloud"}
@@ -55,23 +54,51 @@ def reached(paths):
     return parts
 
 
-def matrix(event, ref, paths):
+def matrix(event, paths, *, refresh=False):
     """
-    >>> [job["part"] for job in matrix("push", "refs/heads/main", [])]
-    ['screens', 'cloud', 'server', 'front', 'own']
-    >>> all(len(matrix(event, "refs/heads/try/check", [])) == 8 for event in ("push", "schedule", "workflow_dispatch", "merge_group"))
+    >>> [(j["part"], j.get("of")) for j in matrix("schedule", [], refresh=True)]
+    [('cloud', None), ('server', 'others'), ('front', 'others'), ('screens', None)]
+    >>> all(matrix(event, []) == checks for event in ("push", "schedule", "workflow_dispatch", "merge_group"))
     True
-    >>> [job.get("of") for job in matrix("merge_group", "", ["server/a/a_tests.blood"]) if job["part"] == "front"]
-    ['others']
+    >>> def plan(*paths):
+    ...     return [(job["part"], job.get("of"), job.get("own", False)) for job in matrix("merge_group", paths)]
+    >>> plan("screens/main.blood")
+    [('cloud', None, False), ('screens', None, False)]
+    >>> plan("server/client/live.ts")
+    [('cloud', None, False), ('front', None, False), ('own', None, False)]
+    >>> plan("screens/part/written.json", "server/client/live.ts")
+    [('cloud', None, False), ('front', None, False), ('screens', None, True)]
+    >>> plan("server/a/a_tests.blood")
+    [('cloud', None, False), ('server', 'others', False), ('front', 'others', False), ('server', 'closed', False)]
+    >>> [p for p in (["screens/main.blood"], ["screens/part/written.json"], ["screens/package.blood"], ["screens/main.blood", "stand/day"], []) if any(j.get("screens") for j in matrix("merge_group", p))]
+    [['screens/main.blood'], ['screens/part/written.json']]
+    >>> matrix("merge_group", ["unknown"], refresh=True) == checks
+    True
     """
-    if event == "push" and ref == "refs/heads/main":
-        return [job for job in checks if job.get("keeps")]
-    if event == "merge_group" and paths:
-        parts = reached(paths)
-        if parts:
-            return [job for job in checks if job["part"] in parts or
-                    ("icons" in parts and job["part"] == "front" and job["of"] == "others")]
-    return checks
+    if event == "schedule" and refresh:
+        return [dict(job, of="others") if job["part"] == "front" else job
+                for job in checks if job.get("keeps")]
+    if event != "merge_group" or not paths:
+        return checks
+    parts = reached(paths)
+    if not parts:
+        return checks
+    selected = []
+    for job in checks:
+        part = job["part"]
+        if part == "screens":
+            if "screens" in parts:
+                selected.append(dict(job, own="own" in parts))
+            elif "own" in parts:
+                selected.append(dict(part="own"))
+        elif part == "front" and "front" not in parts and "icons" in parts:
+            selected.append(dict(job, of="others"))
+        elif part == "cloud" and all(path.startswith("screens/") for path in paths):
+            # The Worker and its bill use their own fixtures. Front tests written.json, but the release does not read it.
+            selected.append(dict(job, screens=True))
+        elif part in parts:
+            selected.append(job)
+    return selected
 
 
 if __name__ == "__main__":
@@ -80,4 +107,4 @@ if __name__ == "__main__":
     if event == "merge_group" and base:
         names = subprocess.check_output(["git", "diff", "--name-only", "--no-renames", "-z", base, "HEAD", "--"])
         changed = os.fsdecode(names).split("\0")[:-1]
-    print(json.dumps({"include": matrix(event, os.environ["GITHUB_REF"], changed)}))
+    print(json.dumps({"include": matrix(event, changed, refresh=os.environ.get("REFRESH") == "true")}))
