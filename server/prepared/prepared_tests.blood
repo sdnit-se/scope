@@ -26,6 +26,10 @@ test "only lines with sources that are still visible make it into a summary" {
             assert at(tried(owner, "prepared.status", Nothing {})?, "on") == "false"
             let _ = tried(owner, "change", switched_on())?
             proposes("{\"lines\":[{\"text\":\"Friday.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"quote on Friday\"}]},{\"text\":\"Invented.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"on Saturday\"}]},{\"text\":\"Monday.\",\"sources\":[]},{\"text\":\"Tuesday.\",\"sources\":[{\"id\":\"$company\",\"quote\":\"Friday.\"}]}]}")
+            let batch = "{\"steps\":[{\"do\":\"find\",\"with\":{\"kind\":\"company\",\"fields\":[\"name\"]}},{\"do\":\"prepared\",\"with\":${std.json.encode(target)}}]}"
+            let (page, refused) = tool_gives(Actor { via: .Some("connector"), ..owner.clone() }, "scope_do", batch)?
+            assert !refused && page.contains("Example") && page.contains("missing")
+            assert asked_out("/ai/v1/chat/completions") == 0
             let _ = tried(owner, "prepare", target)?
             let said: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
             provide { Db.Overheard(said) } { let _ = worked_off()? }
@@ -88,8 +92,12 @@ test "a narrower role loses the proposal and cannot send the hidden note to be s
             let _ = tried(owner, "prepared.wrong", undo)?
             assert std.json.encode(tried(owner, "prepared", target)?).contains("Only here.")
             assert at(tried(owner, "prepared.status", Nothing {})?, "used.wrong") == "1"
+            let _ = tried(owner, "prepared.wrong", wrong)?
+            let _ = as_a_call({ => try Db.ask(sql"DELETE FROM proposals") })?
+            assert at(tried(owner, "prepare", target)?, "state") == "empty"
             let _ = as_scope([Change.to("note", note, [to("body", "Changed")])])?
             assert Db.ask(sql"SELECT count(*) FROM proposals")? == "0"
+            assert at(tried(owner, "prepared", target)?, "state") == "missing"
         }
     }
 }
