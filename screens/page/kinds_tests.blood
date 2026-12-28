@@ -239,3 +239,17 @@ test "each kind says how many records it has, and one that is closed to whoever 
     p.settles()
     assert p.sent.any({ one => one.contains("\"do\":\"total\"") && one.contains("\"kind\":\"deal\"") }) && (p.shows("1250") || p.shows("1 250") || p.shows("1,250") || p.shows("1\u{a0}250"))
 }
+
+test "a kind of one's own has a sign that is chosen for it, and is known by it elsewhere" {
+    let p = shapes_at("/kinds/$KIND")
+    assert !p.shows("Icon")
+    p.becomes("kind", "[{\"id\":\"$KIND\",\"name\":\"c_contracts\",\"words\":\"Contracts\",\"single\":\"Contract\",\"label\":\"c_name\",\"icon\":null}]")
+    p.press("No icon")
+    p.press("Invoices")
+    assert last_of(p).contains("\"set\":{\"icon\":\"IconReceipt\"}")
+    let own = staff_kind("c_contracts", "Contracts", "name", [field("name", "Name", "text")]).replace("\"label\":", "\"icon\":\"IconReceipt\",\"label\":")
+    p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$own,"))
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    assert part.sign_in(p.app.v, "c_contracts") == .Invoice && part.sign_in(p.app.v, "c_other") == .Link && part.sign_in(p.app.v, "deal") == .Deals
+}

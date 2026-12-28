@@ -107,19 +107,19 @@ test "a record is a favorite by its key and by the star where it is open, and by
     p.settles()
     let q = with_side("/people/$STEN?view=all")
     q.becomes("person", "[{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\"}]")
-    q.press("Favorite")
+    q.hits("f")
     assert q.sent.any({ one => one.contains("\"id\":\"$FAV\",\"make\":false,\"trash\":true") }) && q.shows("Favorites Won lately")
 }
 
 test "whoever arranges it for all gives a favorite to everybody, and others hide for themselves what they do not use" {
     let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"")
     p.menu("Won lately")
-    p.press("Put it there for everybody")
+    p.press("Add for everybody")
     assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2") && in_order(p, ["For everybody", "Won lately"])
     let q = with_side("/people")
     q.menu("Tasks")
-    assert !q.shows("Remove it for everybody")
-    q.press("Hide it for me")
+    assert !q.shows("Remove for everybody")
+    q.press("Hide for me")
     assert last_sent(q).contains("\"takes_away\":[\"$SHARED\"]") && last_sent(q).contains("\"member\":\"$SIDE_ME\"") && !q.shows("Tasks")
 }
 
@@ -132,7 +132,7 @@ test "what one is at is chosen once: the list that is kept, and of the place onl
 
 test "on the rail the first of one's own are signs, and all of it is a press away" {
     let p = with_side("/people", 950)
-    assert in_order(p, ["Mailings", "Stenvik Energi", "Won lately", "All", "Settings"]) && !p.shows("This spring") && !p.shows("Tasks")
+    assert in_order(p, ["Mailings", "All", "Settings"]) && p.has_attr("title", "Stenvik Energi") && p.has_attr("title", "Won lately") && !p.has_attr("title", "This spring") && !p.shows("Tasks")
     p.press("All")
     assert p.shows("This spring") && p.shows("Tasks")
     // The report stays reachable even when nothing is kept.
@@ -156,7 +156,7 @@ test "a dashboard that is kept leads to its charts, and what is in a folder that
     let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"The week\",\"kind\":\"dashboard\"},$of_mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Hiring\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"kind\",\"kind\":\"dashboard\",\"member\":null}]")
     assert p.has_attr("href", "/figures/$STEN?view=all") && in_order(p, ["For everybody", "Hiring", "Tasks"]) && !p.shows("dashboard")
     p.menu("Hiring")
-    p.press("Hide it for me")
+    p.press("Hide for me")
     assert !p.shows("Hiring") && !p.shows("Tasks")
 }
 
@@ -223,7 +223,7 @@ test "the menu is put in order where it stands, by a grip and an eye on each lin
     assert last_sent(p).contains("\"trash\":true") && p.shows("Tasks")
     p.settles()
     // One's own is a favorite or it is none.
-    p.press("Stenvik Energi is no favorite")
+    p.press("Remove Stenvik Energi from favorites")
     assert last_sent(p).contains("\"id\":\"$FAV\"") && !p.shows("Stenvik Energi")
     p.settles()
     p.press("Done")
@@ -305,6 +305,22 @@ test "on the rail what one had open lately is a press away, also for whoever kee
     assert p.shows("Recent") && p.shows("Kim Lind")
 }
 
+test "what one had open lately of a kind of one's own stands with the sign that is chosen for it" {
+    let p = with_side("/people", 1_440, "[]")
+    let own = staff_kind("c_contracts", "Contracts", "name", [field("name", "Name", "text")]).replace("\"label\":", "\"icon\":\"IconReceipt\",\"label\":")
+    p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$own,"))
+    p.has_now("c_contracts", "[{\"id\":\"$A\",\"name\":\"Cleaning\"}]")
+    p.happens(web.Happened { what: "said", text: "bye" })
+    p.settles()
+    let its = "#${part.Sign.Invoice.name()}"
+    assert !p.has_attr("href", its)
+    p.happens(web.Happened { what: "go", text: "/c_contracts/$A?full=yes" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.settles()
+    assert p.shows("Cleaning") && p.has_attr("href", its)
+}
+
 test "the first press can pass the whole menu and the browser has the name of the page" {
     for wide in [390u64, 950, 1_440] {
         let p = with_side("/people", wide, "[]")
@@ -379,7 +395,7 @@ test "a press on a grip can put a place earlier or a favorite in a folder" {
     assert last_sent(p).contains("\"places\":[\"deal\",\"-mailings\"")
     has_places(mut p, "[\"deal\",\"-mailings\"]")
     p.press("Move Stenvik Energi")
-    assert !p.shows("Put it there for everybody")
+    assert !p.shows("Add for everybody")
     p.press("Move to This spring")
     assert last_sent(p).contains("\"folder\":\"$A_FOLDER\"") && in_order(p, ["Won lately", "This spring", "Stenvik Energi"])
 }

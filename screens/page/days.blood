@@ -29,7 +29,7 @@ fn begins(d: std.time.Date, per: scope.Per) -> std.time.Date {
 /// The heading that a value stands under: the first day of its stretch, as JSON.
 fn under_day(raw: str, f: scope.Field, per: scope.Per, clock: web.Tongue) -> str { if day_in(raw, f, clock) is .Some(d) { day_key(begins(d, per)) } else { "null" } }
 fn day_key(d: std.time.Date) -> str { "\"${std.time.format_date(d)}\"" }
-fn day_of(key: str) -> Option<std.time.Date> { web.day((try std.json.decode<str>(key)).ok() ?? "") }
+fn day_of(key: str) -> Option<std.time.Date> { web.day(web.text_in(key)) }
 
 /// The day that a calendar goes by, when the list is one: what it is grouped by, or the day that the kind has something to do on.
 fn as_calendar(at: ListAt, tab: Tab, kind: Option<scope.Kind>) -> Option<scope.Field> { if (if at.looks.is_empty() { tab.looks } else { at.looks }) == "calendar" && kind is .Some(k) { days_by(at, tab, k) } else { .None } }
@@ -61,7 +61,7 @@ fn List.lays_days(mut s: List, from: std.time.Date, many: u64) {
 fn on_day(f: scope.Field, day: std.time.Date, was: str, clock: web.Tongue) -> (std.json.Value, std.json.Value) {
     let iso = std.time.format_date(day)
     if f.holds is .Date { return (.Str { value: iso.clone() }, .Str { value: iso }) }
-    let time: str = if web.moment((try std.json.decode<str>(was)).ok() ?? "") is .Some(at) { clock.clock(at).1 } else { "09:00" }
+    let time: str = if web.moment(web.text_in(was)) is .Some(at) { clock.clock(at).1 } else { "09:00" }
     let two = time.split(":")
     (.Str { value: "${iso}T$time" }, .Str { value: clock.at(day, (std.num.parse_i64(two[0]) ?? 9) * 60 + (std.num.parse_i64(two[1]) ?? 0)) })
 }
@@ -84,9 +84,9 @@ fn List.draws_days(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field
         part.actions(mut v, "days", [part.Item { words: t"$title", act: web.nothing(), day: .Some(day), body: .Days(web.go(lay.to(ListAt { day: web.TYPED, ..at.clone() }))) }])
         v.leaf("div", part.GAP, [])
         if if week { week_of(day, from) != week_of(today, from) } else { begins(day, .Month) != begins(today, .Month) } { part.button(mut v, if week { t"This week" } else { t"This month" }, web.go(lay.to(ListAt { day: "", ..at.clone() })), kind: .Bare) }
-        part.tabs(mut v, t"How much shows", [part.Tab { words: t"Month", to: lay.to(ListAt { per: "month", ..at.clone() }), on: !week }, part.Tab { words: t"Week", to: lay.to(ListAt { per: "week", ..at.clone() }), on: week }])
+        part.tabs(mut v, t"Period", [part.Tab { words: t"Month", to: lay.to(ListAt { per: "month", ..at.clone() }), on: !week }, part.Tab { words: t"Week", to: lay.to(ListAt { per: "week", ..at.clone() }), on: week }])
     }
-    if !v.narrow && !week { v.el("div", WEEKDAYS, [.Tracks([.Share(1) for _ in 0..7]), .Aria("hidden", "true")]) { v => for i in 0..7i64 { v.el("span", WEEKDAY, []) { v => v.text(v.tongue.word(web.WEEKDAYS[((from + i) % 7).to_u64()])) } } } }
+    if !v.narrow && !week { v.el("div", WEEKDAYS, [.Tracks([.Share(1) for _ in 0..7]), .Aria("hidden", "true")]) { v => for i in 0..7i64 { v.texts("span", WEEKDAY, v.tongue.word(web.WEEKDAYS[((from + i) % 7).to_u64()])) } } }
     let shape: part.Spread = if v.narrow { .Agenda } else if week { .Week } else { .Month }
     let lanes: Vec<part.Lane> = []
     for one in s.lanes {

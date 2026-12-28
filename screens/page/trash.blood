@@ -6,7 +6,7 @@ pub struct Trash {}
 @derive(std.Json)
 pub struct TrashAt { pub open: str = "" }
 @derive(std.Json)
-struct Lying_ { groups: Vec<Oldest> = [] }
+struct Lying { groups: Vec<Oldest> = [] }
 @derive(std.Json)
 struct Oldest { count: u64 = 0, least_trashed_at: Option<str> = .None }
 /// The list of a kind. Figures and Mailings show only what is in use. The trash opens the ordinary lists of those kinds.
@@ -22,7 +22,7 @@ impl web.Page<TrashAt, str> for Trash {
         // What only links two others goes and comes back with them.
         let kinds = [(k.name.clone(), k.words.clone()) for k in v.kinds if k.may.contains("trash") && k.label != "id"]
         for (kind, words) in kinds {
-            let (still, got) = v.looks<scope.Total, Lying_>("total", scope.Total { kind: kind.clone(), figures: .Some([scope.Figure { works: .Least, field: "trashed_at" }]), trashed: true })
+            let (still, got) = v.looks<scope.Total, Lying>("total", scope.Total { kind: kind.clone(), figures: .Some([scope.Figure { works: .Least, field: "trashed_at" }]), trashed: true })
             if got is .Some(it) { if !it.groups.is_empty() && it.groups[0].count > 0 { all.push(Lies { kind: kind.clone(), words: words.clone(), count: it.groups[0].count, since: web.or_empty(it.groups[0].least_trashed_at) }) } } else if still { waits = true }
         }
         // People come first, since to keep somebody in the trash for ever is to keep them.
@@ -30,10 +30,9 @@ impl web.Page<TrashAt, str> for Trash {
         v.el("section", part.PANE, [.Label(t"Trash")]) { v =>
             v.el("header", part.TOP, []) { v => v.el("h1", part.TOP_NAME, []) { v => v.say(t"Trash") } }
             v.el("div", LYING, []) { v =>
-                v.el("p", NO_HURRY, []) { v => v.say(t"Nothing leaves the trash by itself.") }
                 if all.is_empty() { part.empty(mut v, if waits { t"Fetching ..." } else { t"The trash is empty." }) }
-                for one in all { v.el("a", LIES_THERE, [.Key(one.kind.clone()), .To("${lies_in(one.kind)}&trashed=yes")]) { v =>
-                    v.el("span", part.LEVEL, []) { v => part.sign(mut v, part.sign_of(one.kind)) }
+                for one in all { v.el("a", part.WAY, [.Key(one.kind.clone()), .To("${lies_in(one.kind)}&trashed=yes")]) { v =>
+                    v.el("span", part.LEVEL, []) { v => let its = part.sign_in(v, one.kind); part.sign(mut v, its) }
                     v.el("span", part.STRONG, []) { v => v.text(v.tongue.word(one.words)) }
                     v.el("span", part.QUIET, []) { v => v.say(t"${one.count}") }
                     if web.moment(one.since) is .Some(when) { v.el("span", SINCE, []) { v => v.say(t"the oldest since $when") } }
@@ -43,6 +42,4 @@ impl web.Page<TrashAt, str> for Trash {
     }
 }
 const LYING: web.Look = web.look("lying", [.Grow, .Stack(.S2), .Scrolls, .Pad(.S4, .Line)])
-const NO_HURRY: web.Look = web.look("lying-why", [.Pad(.None, .S4), .Ink(.Soft), .Type(.Small), .Keep])
-const LIES_THERE: web.Look = web.look("lies-there", [.Row(.S4), .High(.Catch), .Keep, .Pad(.None, .S4), .Round(.Corner), .AtMost(.Dialog), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 const SINCE: web.Look = web.look("since", [.Away, .Type(.Small), .Ink(.Soft), .OneLine])

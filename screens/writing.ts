@@ -8,7 +8,7 @@ const bad: string[] = []
 let good = 0
 const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
 mkdirSync(pictures, { recursive: true })
-ends_by(engine === 'chromium' ? 100 : 240, () => `${good} held\n${bad.join('\n')}`)
+ends_by(engine === 'chromium' ? 160 : 300, () => `${good} held\n${bad.join('\n')}`)
 const browser = await starts()
 
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
@@ -184,7 +184,7 @@ const tools = async () => {
     await press('Italic'); is('a button does so too, and the keyboard stays in the text', [await looks(), await has()], ['<p>a <span>word</span> here</p>', 'true'])
     is('and what is marked stays marked', await now(page), ['a |word| here'])
     is('the button says that it is on', await page.getByRole('button', { name: 'Italic', exact: true }).getAttribute('aria-pressed'), 'true')
-    await press('Link'); await page.getByRole('textbox', { name: 'Where it leads' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
+    await press('Link'); await page.getByRole('textbox', { name: 'Link address' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
     is('a link gets its address, and one is back in the text', [await has(), await now(page), (await page.evaluate(() => (globalThis as any).scope.state().slots.map((s: any) => s.slot.value).join(' '))).includes('https://boats.example')], ['true', ['a |word| here'], true])
     await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
   })
@@ -275,7 +275,7 @@ const gives = (page: Page, how: 'paste' | 'drop', name: string, type: string) =>
 
 /** Pictures and files in a text, whom one names after `@`, and what a line can be after `/`. */
 const puts = async () => {
-  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'What is found' })
+  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'Results' })
   await tells('a picture in a note', async () => {
     await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
@@ -291,6 +291,30 @@ const puts = async () => {
     const theirs = await (await colleague(browser, { as: 'colleague' })).newPage(); await theirs.goto(page.url()); const there = theirs.locator('aside article').filter({ hasText: 'After' }).first(); await there.locator('img').waitFor()
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
+  })
+  await tells('writing on where a picture is marked', async () => {
+    const clears = async () => { for (let i = 0; i < 40 && await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; return !!it.textContent || !!it.querySelector('img') || it.querySelectorAll('[data-line]').length > 1 }); i++) await keys.press('Backspace') }
+    const alone = async () => { await clears(); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await stands_now(page, 'the empty line under a picture goes, and the picture is marked', ['|']) }
+    await empties(page); await alone(); await keys.type('abc'); await reads(page, 'letters come into a line under it', ['', 'abc|'])
+    await clears(); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
+    await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
+    await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
+    await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
+    for (const [what, words, wants] of [['at its end', 'some words', ['|some words', '']], ['at its front', '', ['', 'under|']]] as [string, string, string[]][]) for (const key of ['Backspace', 'y', 'z']) {
+      await clears(); await keys.type(words); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); if (words) await keys.press('Backspace'); else await keys.type('under')
+      await keys.press('ControlOrMeta+a'); await stands_now(page, `Ctrl A marks all of a text with a picture ${what}`, wants); await keys.press(key); await reads(page, `and ${key} takes its place`, [key === 'Backspace' ? '|' : `${key}|`])
+      if (key === 'z') { await keys.press('ControlOrMeta+z'); await page.waitForTimeout(80); is('and one step back has all of it again', [(await now(page)).length, await text(page).locator('img').count()], [2, 1]) }
+    }
+    await clears(); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await keys.press('ControlOrMeta+a')
+    await keys.press('Alt+d'); await text(page).focus(); await stands_now(page, 'a key of the browser with Alt takes nothing away', ['|some words', ''])
+    // What is marked up to a picture in the middle is that and no more, also when it has gone and come back.
+    await clears(); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.type('under')
+    await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; getSelection()!.setBaseAndExtent(it.querySelector('[data-line]')!.firstChild!, 0, it, 2) }); await page.waitForTimeout(80)
+    for (const what of ['', ' again']) { await keys.press('Backspace'); await reads(page, `what is marked up to a picture goes${what}`, ['|', 'under']); if (!what) { await keys.press('ControlOrMeta+z'); await page.waitForTimeout(80) } }
+    // Pasting and Enter take the place of what is marked from a picture on too.
+    for (const [key, wants] of [['ControlOrMeta+v', ['word|']], ['Enter', ['', '|']]] as [string, string[]][]) { await clears(); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.type('under'); await keys.press('ControlOrMeta+a'); await keys.press(key); await reads(page, `${key} takes the place of a text with a picture at its front`, wants) }
+    if (engine === 'chromium') { const cdp = await page.context().newCDPSession(page); await alone(); await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await cdp.send('Input.insertText', { text: '日本' }); await reads(page, 'a word that is composed as well', ['', '日本|']) }
+    await clears()
   })
   await tells('a photo that is long on its way', async () => {
     const note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()

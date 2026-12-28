@@ -11,7 +11,7 @@ fn staff_kind(name: str, words: str, label: str, fields: Vec<str>) -> str { "{\"
 fn staff_member(id: str, given: str) -> str { "{\"id\":\"$id\",\"given\":\"$given\",\"family\":\"Ek\",\"name\":\"$given Ek\",\"title\":null,\"email\":\"${given.lower()}@aspvik.example\",\"zone\":null,\"left_at\":null}" }
 fn staff_holds(id: str, who: str, role: str) -> str { "{\"id\":\"$id\",\"member\":{\"id\":\"$who\",\"name\":\"x\"},\"role\":\"$role\"}" }
 fn staff_at(address: str, sees: bool = true) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Staff, ListAt, ListSaid>("colleagues"), web.page<Staff, ListAt, ListSaid>("roles"), web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let site = a_site([web.page<Staff, ListAt, ListSaid>("colleagues"), web.page<Staff, ListAt, ListSaid>("roles"), web.page<Settings, SettingsAt, SettingsSaid>("settings")])
     let member = staff_kind("member", "Colleagues", "name", [field("given", "First name", "text"), field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("email", "E-mail", "email"), field("left_at", "Left", "time")])
     let more: Vec<str> = [
         member.clone(), staff_kind("holds", "Roles held", "role", [field("role", "Role", "text")]), staff_kind("role", "Roles", "words", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("program", "Only for Scope", "flag", ",\"sets\":false")]),
@@ -23,7 +23,7 @@ fn staff_at(address: str, sees: bool = true) -> web.Trial {
         ("role", "[{\"id\":\"$ROLE\",\"name\":\"seller\",\"words\":\"Seller\"}]"), ("rights", "[{\"id\":\"$LINE\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\"],\"opens\":null},{\"id\":\"$NEW\",\"role\":\"seller\",\"kind\":\"invitation\",\"may\":[\"see\",\"make\",\"do\"],\"opens\":null}]"), ("field", "[]"),
     ], kinds: if sees { "[${std.text.join(more, ",")}]" } else { "[${member.replace(",\"make\",\"change\",\"trash\"", "")}]" }, says: [("roles", roles), ("total", "{\"groups\":[{\"count\":3}]}")])
 }
-fn last_of(p: web.Trial) -> str { p.sent[p.sent.len() - 1].clone() }
+fn last_of(p: web.Trial) -> str { p.last() }
 
 test "whoever has just come in stands first, and is given a role where that shows" {
     let p = staff_at("/colleagues")
@@ -53,7 +53,7 @@ test "nobody changes their own role, and a seller sees only who works here" {
 
 test "whoever leaves hands over their work, and it says what comes of it" {
     let p = staff_at("/colleagues/$KIM")
-    assert p.shows("transfer all work, including 3 customers, 0 deals and 0 tasks")
+    assert in_order(p, ["3 customers", "0 deals", "0 tasks", "Sign out and transfer everything"])
     p.press("Choose who takes over")
     p.settles()
     p.types("Choose who takes over", "alma")
@@ -83,7 +83,8 @@ test "many are invited at once, and what was written is there again when it is r
 test "the role that was picked stays with the addresses while somebody looks at something else" {
     let p = staff_at("/colleagues/new")
     p.types("Email addresses", "per@aspvik.example, kaj@aspvik.example")
-    p.press("Administrator Send customer mailings")
+    p.press("Administrator")
+    assert p.shows("Send customer mailings")
     p.press("Close")
     p.press("Invite")
     assert p.holds("Email addresses") == "per@aspvik.example, kaj@aspvik.example"
@@ -146,7 +147,7 @@ test "what somebody who has left still lets others in by stands on them, and is 
     let p = staff_at("/colleagues/$KIM")
     let pass = staff_kind("pass", "Ways in", "name", [field("name", "Name", "text"), field("used_at", "Used", "time")])
     p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$pass,"))
-    p.happens(web.Happened { what: "said", text: "bye" })
+    p.hears("bye")
     p.settles()
     p.becomes("pass", "[{\"id\":\"$ROLE\",\"name\":\"Website\",\"member\":null,\"role\":\"seller\",\"used_at\":null,\"ends_at\":null,\"made_by\":{\"id\":\"$KIM\",\"name\":\"Kim Ek\"}}]")
     p.becomes("invitation", "[{\"id\":\"$LINE\",\"email\":\"new@aspvik.example\",\"role\":\"seller\",\"ends_at\":\"2030-01-01T00:00:00.000000Z\"}]")
@@ -168,15 +169,17 @@ test "a recovery code belongs to the colleague that it was made for, and is show
     p.answers.insert("me", as_role("admin"))
     p.answers.insert("second.recover", "{\"sorry\":null}")
     p.becomes("member", phones)
-    p.happens(web.Happened { what: "said", text: "bye" })
+    p.hears("bye")
     p.settles()
     p.types("Your authenticator code", "123456")
     p.press("Make a code")
     assert !p.shows("Read once to")
+    let hash = std.enc.hex_str(std.crypto.sha256("X".repeat(16)))
+    assert last_of(p).contains("\"hash\":\"$hash\",\"code\":\"123456\"") && !last_of(p).contains("XXXX")
     p.settles()
-    assert p.shows("Read once to Kim")
+    assert p.shows("Read once to Kim") && p.shows("XXXX-XXXX-XXXX-XXXX")
     // The next one has none yet, and a wrong code of one's own makes none.
-    p.happens(web.Happened { what: "go", text: "/colleagues/$IDA" })
+    p.goes("/colleagues/$IDA")
     p.settles()
     p.answers.insert("second.recover", "{\"sorry\":\"That code is wrong, or has been used.\"}")
     p.types("Your authenticator code", "000000")
@@ -184,12 +187,12 @@ test "a recovery code belongs to the colleague that it was made for, and is show
     assert !p.shows("Read once to")
     p.settles()
     assert !p.shows("Read once to") && p.shows("That code is wrong")
-    p.happens(web.Happened { what: "go", text: "/colleagues/$KIM" })
+    p.goes("/colleagues/$KIM")
     p.settles()
     assert !p.shows("That code is wrong") && !p.shows("Read once to")
     // Whoever may not do that is not offered it, also when they may change colleagues.
     p.answers.insert("me", as_role("seller"))
-    p.happens(web.Happened { what: "said", text: "bye" })
+    p.hears("bye")
     p.settles()
     assert !p.shows("Lost the phone?")
 }

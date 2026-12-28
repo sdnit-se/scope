@@ -1,0 +1,43 @@
+namespace page
+
+fn Figures.starter(s: Figures, at: FiguresAt, kinds: Vec<scope.Kind>, by: web.Tongue) -> Option<Layout> {
+    if !at.open.is_empty() || s.pages.len() != 0 || !(s.pages.state() is .Here) { return .None }
+    let mine = is_text("owner", "me")
+    let sale = part.due_in("deal") ?? return .None
+    let open = scope.Where { field: .Some(sale.stands.clone()), differs: .Some(as_value(sale.done)) }
+    let blocks: Vec<Piece> = []
+    let money = scope.Where { field: .Some("amount"), has: .Some("SEK") }
+    let value = scope.Total { kind: "deal", sum: .Some(["amount"]), fits: all_of([mine.clone(), open.clone(), money]) }
+    first_chart(mut blocks, kinds, "value", part.Question { title: by.says(t"Open deals · SEK"), looks: .Number, ask: value.clone() })
+    let span = scope.Where { field: .Some("closes"), from: .Some(as_value("quarter")), before: .Some(as_value("quarter+3m")) }
+    let won = scope.Total { kind: "deal", fits: all_of([mine.clone(), is_text("stage", "won"), span]) }
+    first_chart(mut blocks, kinds, "won", part.Question { title: by.says(t"Won this quarter"), looks: .Number, ask: won })
+    for (kind, title) in [("deal", t"Late deals"), ("task", t"Late tasks")] {
+        let .Some(due) = part.due_in(kind) else { continue }
+        let rules: Vec<scope.Where> = [mine.clone(), scope.Where { field: .Some(due.day.clone()), before: .Some(as_value("today")) }, scope.Where { field: .Some(due.stands.clone()), differs: .Some(as_value(due.done)) }, empty_field(due.stands, false)]
+        if !due.but.is_empty() { rules.push(scope.Where { field: .Some("sort"), differs: .Some(as_value(due.but)) }) }
+        let ask = scope.Total { kind: kind.clone(), fits: all_of(rules) }
+        first_chart(mut blocks, kinds, "late-$kind", part.Question { title: by.says(title), looks: .Number, ask })
+    }
+    let numbers = blocks.len()
+    let deals = if part.path_in(kinds, "deal", "amount").is_some() { scope.Total { by: .Some("stage"), ..value } } else { scope.Total { kind: "deal", by: .Some("stage"), fits: all_of([mine, open]) } }
+    first_chart(mut blocks, kinds, "open", part.Question { title: by.says(if deals.sum.is_some() { t"Open deals by stage · SEK" } else { t"Open deals by stage" }), looks: .Bars, lying: true, ask: deals })
+    let months = scope.Total { kind: "month", by: .Some("month"), per: .Some(.Month), sum: .Some(["amount"]), fits: all_of([is_text("company.owner", "me"), scope.Where { field: .Some("month"), from: .Some(as_value("month-11m")), before: .Some(as_value("month+1m")) }]) }
+    first_chart(mut blocks, kinds, "invoiced", part.Question { title: by.says(t"Invoiced by month"), looks: .Lines, ask: months })
+    if blocks.is_empty() { return .None }
+    for i in 0..numbers { blocks[i].at = WhereOn { columns: 12 / numbers, rows: 3 } }
+    if blocks.len() == numbers + 1 { blocks[numbers].at.columns = 12 }
+    let tab = Piece { id: "overview", title: by.says(t"Overview"), at: WhereOn {}, whole: Map.new() }
+    tab.set("title", tab.title.clone())
+    let l = Layout { whole: Map.new(), tabs: [tab] }
+    l.place(0, move blocks, true)
+    .Some(l)
+}
+
+fn first_chart(mut blocks: Vec<Piece>, kinds: Vec<scope.Kind>, id: str, q: part.Question) {
+    if !q.available(kinds) { return }
+    let whole = (try std.json.decode<Map<str, std.json.Value>>(std.json.encode(q))).ok() ?? return
+    let p = Piece { id: id.clone(), title: q.title.clone(), at: WhereOn {}, whole }
+    p.set("type", "chart")
+    blocks.push(p)
+}

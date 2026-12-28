@@ -9,7 +9,7 @@ let open: Database | undefined
 export async function past_the_door<T>(server: string, question: string): Promise<T[]> {
   const got = await fetch(`${server}/bill`, { method: "POST", body: JSON.stringify([question]) })
   if (!got.ok) throw new Error(`${question}: ${await got.text()}`)
-  return ((await got.json()) as T[][])[0]
+  return ((await got.json()) as T[][])[0]!
 }
 /** Has the program in an object do something, for whoever knows the word that it was put there with. */
 export async function at_hands(server: string, word: string, words: string[]): Promise<string> {

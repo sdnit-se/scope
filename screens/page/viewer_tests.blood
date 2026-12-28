@@ -14,7 +14,7 @@ test "one entry in history for all files over a list, Escape and Back return to 
     let p = files_trial("/files?view=all")
     let before = p.address()
     let pushes = p.pushed
-    p.happens(web.Happened { what: "go", text: "/files/$A?full=yes" })
+    p.goes("/files/$A?full=yes")
     p.settles()
     assert p.has_attr("inert", "") && p.has_attr("src", "/file/$A") && p.has_attr("href", "/file/$A?save=1")
     assert p.pushed == pushes + 1 && p.shows("1 of 2")
@@ -28,7 +28,7 @@ test "one entry in history for all files over a list, Escape and Back return to 
     assert p.address() == "/files/$A?full=yes"
     p.hits("Escape")
     assert p.address() == before && !p.has_attr("inert", "")
-    p.happens(web.Happened { what: "go", text: "/files/$B?full=yes" })
+    p.goes("/files/$B?full=yes")
     p.happens(web.Happened { what: "back", text: before.clone() })
     p.happens(web.Happened { what: "read", text: "/file/$B", status: 200 }, "Place,Number\nOslo,2\n")
     assert p.address() == before && !p.shows("Oslo")
@@ -37,7 +37,7 @@ test "one entry in history for all files over a list, Escape and Back return to 
 test "a link straight to a file has the list behind it and a failed read leaves the download" {
     let p = files_trial("/files/$B?full=yes")
     p.happens(web.Happened { what: "read", text: "/file/$B", status: 0 })
-    assert p.shows("Download it to open it.") && p.has_attr("href", "/file/$B?save=1")
+    assert p.shows("Download it instead.") && p.has_attr("href", "/file/$B?save=1")
     p.hits("Escape")
     assert p.address() == "/files"
 }
@@ -54,10 +54,10 @@ test "a file on a note and one in Today both open over the same page and leave i
             p.press("Shared inbox 2")
             p.press("Kim, A quote")
             p.settles()
-        } else { p.writes("Write a note", "Keep this") }
+        } else { p.writes("Write a note", "Keep this"); p.unfolds("Plans") }
         let before = p.address()
         assert p.has_attr("href", "/files/$P1?full=yes")
-        p.happens(web.Happened { what: "go", text: "/files/$P1?full=yes" })
+        p.goes("/files/$P1?full=yes")
         p.settles()
         p.happens(web.Happened { what: "read", text: "/file/$P1", status: 200 }, "Port,Price\nBergen,3\n")
         assert p.shows("Bergen") && p.has_attr("inert", "")
@@ -73,11 +73,11 @@ test "a damaged document and one beyond the preview limit each offer the downloa
         let p = files_trial("/files")
         let bytes: u64 = if large { 40000000 } else { 23 }
         p.becomes("file", "[{\"id\":\"$B\",\"name\":\"Draft.docx\",\"size\":$bytes}]")
-        p.happens(web.Happened { what: "go", text: "/files/$B?full=yes" })
+        p.goes("/files/$B?full=yes")
         p.settles()
         if !large { p.happens(web.Happened { what: "read", text: "/file/$B", status: 200 }, "broken") }
         assert p.shows("Download") && p.has_attr("href", "/file/$B?save=1") && p.has_attr("href", "#download")
-        if large { assert p.shows("larger than what can be shown here (40 MB)") } else { assert p.shows("It may open in Word.") }
+        if large { assert p.shows("Too large to show (40 MB)") } else { assert p.shows("It may open in Word.") }
     }
 }
 
@@ -90,7 +90,7 @@ test "column widths fit what is in the sheet within both limits" {
 test "the file name can be changed over the list and details lead to the company" {
     let p = files_trial("/files")
     p.becomes("file", "[{\"id\":\"$A\",\"name\":\"Old.png\",\"type\":\"image/png\",\"on\":{\"id\":\"$C\",\"kind\":\"company\",\"name\":\"Harbour\"}}]")
-    p.happens(web.Happened { what: "go", text: "/files/$A?full=yes" })
+    p.goes("/files/$A?full=yes")
     p.settles()
     p.press("More for Old.png")
     p.press("Details")
@@ -109,7 +109,7 @@ test "a PDF can always open separately and only uses a frame where the browser c
             p.app.v.wide = wide
             p.app.v.fits()
             p.becomes("file", "[{\"id\":\"$A\",\"name\":\"Plan.pdf\",\"type\":\"application/pdf\"}]")
-            p.happens(web.Happened { what: "go", text: "/files/$A?full=yes" })
+            p.goes("/files/$A?full=yes")
             p.settles()
             assert p.has_attr("href", "/file/$A") && p.has_attr("target", "_blank") && p.has_attr("aria-label", "Open in a tab")
             assert p.has_attr("src", "/file/$A") == (wide == 1440 && pdf)
@@ -120,15 +120,15 @@ test "a PDF can always open separately and only uses a frame where the browser c
 
 test "the trash stays under a file, also on a direct link, and Restore takes the file back" {
     let p = files_trial("/files/$A?full=yes&trashed=yes")
-    assert p.shows("This lies in the trash.") && p.has_attr("src", "/file/$A")
+    assert p.shows("In the trash") && p.has_attr("src", "/file/$A")
     assert p.sent.any({ q => q.contains("\"trashed\":true") && q.contains("$A") })
     p.hits("Escape")
     assert p.address() == "/files?trashed=yes"
-    p.happens(web.Happened { what: "go", text: "/files/$A?view=all&trashed=yes" })
+    p.goes("/files/$A?view=all&trashed=yes")
     p.settles()
     assert p.address() == "/files/$A?full=yes&trashed=yes" && p.shows("Restore")
     press_last(mut p, "Restore")
     p.settles()
     assert p.sent.any({ q => q.contains("\"kind\":\"file\",\"id\":\"$A\",\"make\":false,\"trash\":false") })
-    assert p.address() == "/files?trashed=yes" && !p.shows("This lies in the trash.")
+    assert p.address() == "/files?trashed=yes" && !p.shows("In the trash")
 }

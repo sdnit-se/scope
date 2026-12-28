@@ -75,7 +75,7 @@ pub fn Short.is_wrong(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     let wrong = CalledWrong { kind: kind.clone(), record: id, revision: it.revision.clone() }
     s.was = .Some(it.clone())
     s.shown = .None
-    d.does("prepared.wrong", wrong, t"Thank you. It is gone.", false, .Some(CalledWrong { undo: true, ..wrong.clone() }))
+    d.does("prepared.wrong", wrong, t"Removed.", false, .Some(CalledWrong { undo: true, ..wrong.clone() }))
     s.wrong = d.flights[d.flights.len() - 1].id.clone()
 }
 
@@ -105,13 +105,13 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
         let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) { [one.clone() for one in has.lines if !part.plain(one.text).is_empty()] } else { [] }
         let shut = it.late && !opened.now
         v.el("div", SHORT_TOP, []) { v =>
-            v.el("h2", web.PLAIN, []) { v => v.say(t"In short") }
-            v.el("span", part.QUIET, []) { v => v.say(t"Machine-written") }
+            v.says("h2", web.PLAIN, t"In short")
+            v.says("span", part.QUIET, t"Machine-written")
             v.leaf("span", part.GAP, [])
-            if lines.is_empty() { v.el("span", part.QUIET, [.Role("status")]) { v => if state == "missing" { v.say(t"Being written ...") } else { v.say(t"Nothing was written") } } }
+            if lines.is_empty() { v.el("span", part.QUIET, [.Role("status")]) { v => if state == "missing" { v.say(t"Being written ...") } else { v.say(t"No summary") } } }
             else if shut { let n = lines.len(); part.button(mut v, t"Show $n [line|lines]", opened.set(true), kind: .Bare) }
             // What the server no longer has cannot be called wrong there.
-            else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.el("span", part.QUIET, []) { v => v.say(t"Something has been said since") } } }
+            else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.says("span", part.QUIET, t"Out of date") } }
             else { v.el("button", CALLS_WRONG, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
         }
         if shut { return }
@@ -123,7 +123,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
                 let what = "short $i"
                 let open = v.open == what
                 v.el("button", SHORT_LINE, [.Attr("type", "button"), .IsIf("on", open), .IsIf("last", i == few - 1 && few < lines.len()), .Aria("haspopup", "dialog"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v =>
-                    v.el("span", SHORT_SAYS, []) { v => v.text(without_signs(part.plain(line.text))) }
+                    v.texts("span", SHORT_SAYS, without_signs(part.plain(line.text)))
                     if line.sources.len() > 0 { v.el("span", SHORT_FROM, []) { v =>
                         part.sign(mut v, sign_of_source(line.sources[0]))
                         if web.moment(line.sources[0].at) is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"$day") }
@@ -140,7 +140,6 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
 fn the_day(mut v: web.View, it: Short) {
     let .Some(has) = it.shown else { return }
     let .Some(f) = has.facts else { return }
-    if f.changed + f.waiting + f.late == 0 { return }
     let lists = f.lists ?? scope.prepared.Lists {}
     v.el("section", SUGGESTED, [.Key("day"), .Label(t"Since you were here")]) { v =>
         v.el("div", SHORT_TOP, []) { v =>
@@ -155,20 +154,22 @@ fn the_day(mut v: web.View, it: Short) {
         }
     }
 }
-const COUNTS: web.Look = web.look("day-counts", [.Row(.S4), .Wrap])
+const COUNTS: web.Look = web.look("day-counts", [.Row(.S4), .Wrap, .LowAtLeast(.Button)])
 fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>) {
     if n == 0 { return }
     if list is .Some(it) && it.fits is .Some(fits) {
         let tests: Vec<scope.Where> = if fits.all is .Some(all) { all.clone() } else { [fits.clone()] }
         v.el("a", part.BUTTON, [.Is("edged"), .To("${part.list_of(it.kind)}&only=${web.encoded(std.json.encode(tests))}")]) { v => v.say(says) }
-    } else { v.el("span", part.QUIET, []) { v => v.say(says) } }
+    } else { v.says("span", part.QUIET, says) }
 }
-/// It stands over what somebody works with, so it is there when that is first drawn, by an answer that is known then, or not at all.
+/// The numbers come with every answer, and nothing here waits for words of a model. It stands over what somebody works with, so it is there when that is first drawn, by an answer that is known then, or not at all.
+/// From then on it keeps its place until it is read, also when the last number is gone.
 pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     d.asks(mut s.said, "prepared", Prepares { kind: "day" })
     let today = (d.now / 1_000 + d.ahead) / 86_400
     // Whoever is back here before the server has heard that it was read does not meet it again.
-    let is_ready = s.said.now is .Some(now) && now.state == "ready" && !now.flagged && now.revision != d.kept("read day")
+    let is_open = s.said.now is .Some(now) && !(now.state is "off" | "empty") && now.facts.is_some() && d.kept("read day") != "$today"
+    let is_ready = is_open && s.said.now is .Some(now) && now.facts is .Some(f) && f.changed + f.waiting + f.late > 0
     // What came on an earlier day says nothing of this one. The list is of then too, and is drawn anew with what comes now.
     let is_of_today = (d.came_at(s.said) / 1_000 + d.ahead) / 86_400 == today
     if s.on_day == 0 && s.said.now.is_some() && !is_of_today { s.on_day = 1 }
@@ -181,19 +182,18 @@ pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
     // Whoever has left the page open overnight begins the next day with that one.
     if s.on_day != today {
         s.shown = .None
-        if is_ready && is_of_today && d.is_so(s.said) && s.said.now is .Some(now) && now.revision != s.about { s.on_day = today; s.shown = s.said.now.clone() }
+        // The first answer of the day settles it, also one of nothing: what comes later pushes nothing down.
+        if is_of_today && d.is_so(s.said) && s.said.now.is_some() { s.on_day = today; if is_ready { s.shown = s.said.now.clone() } }
     } else if s.shown.is_some() && s.said.now is .Some(now) && d.is_so(s.said) {
         // It may have begun with what was known a while ago. The numbers are those of now, in the same place.
-        if is_ready { s.shown = s.said.now.clone() } else if now.state is "off" | "empty" { s.shown = .None }
+        if is_open { s.shown = s.said.now.clone() } else if now.state is "off" | "empty" { s.shown = .None }
     }
-    if s.shown is .Some(it) { s.about = it.revision.clone() }
 }
-/// It was read here, and is gone on every device. It stays away also when the numbers have become others meanwhile, so that the server did not take that.
+/// It was read for the day, and is gone on every device.
 fn Short.reads(mut s: Short, mut d: web.Data) {
     let revision: str = if s.shown is .Some(it) { it.revision.clone() } else { return }
-    s.about = revision.clone()
     s.shown = .None
-    d.keep("read day", revision)
+    d.keep("read day", "${(d.now / 1_000 + d.ahead) / 86_400}")
     let _ = d.sends_own([scope.Step { name: "prepared.read", input: std.json.encode(HasRead { kind: "day", revision }) }])
 }
 
@@ -208,14 +208,14 @@ fn suggested(mut v: web.View, it: Short, draft: web.Own<LetterDraft>, begins: Op
     let takes = draft.set(LetterDraft { text, ..as_typed.clone() }).and(used.set(true)).and(web.focus("write"))
     v.el("section", SUGGESTED, [.Key("suggested"), .Label(t"Suggested answer")]) { v =>
         v.el("div", SHORT_TOP, []) { v =>
-            v.el("h3", part.STRONG, []) { v => v.say(t"Suggested answer") }
-            v.el("span", part.QUIET, []) { v => v.say(t"Machine-written") }
+            v.says("h3", part.STRONG, t"Suggested answer")
+            v.says("span", part.QUIET, t"Machine-written")
             v.leaf("span", part.GAP, [])
             // Beside what somebody has begun it is only there to be looked at.
             if begun && !seen.now { part.button(mut v, t"Show it", seen.set(true), kind: .Bare) } else { v.el("button", MET, [.Attr("type", "button"), .Press(wrong.clone())]) { v => v.say(t"This is wrong") } }
         }
         if begun && !seen.now { return }
-        v.el("p", part.PROSE, []) { v => v.text(has.draft) }
+        v.texts("p", part.PROSE, has.draft)
         v.el("div", web.PLAIN, []) { v => part.button(mut v, if begun { t"Add below mine" } else { t"Use this" }, takes) }
     }
 }
@@ -235,24 +235,24 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
     v.el("div", SOURCE, [.Key("${c.id}")]) { v =>
         let wants: Vec<str> = if c.kind == "message" { ["subject", "body", "sender_name"] } else { ["title", "body", "made_by"] }
         let fields = [one.clone() for one in wants if part.field_of(v, c.kind, one).is_some()]
-        let (waits_, found) = v.looks<scope.Find, Sources_>("find", scope.Find { kind: c.kind.clone(), fields: .Some(fields), limit: .Some(1), fits: .Some(web.is("id", c.id)) })
+        let (waits_, found) = v.looks<scope.Find, Sources_>("find", scope.Find { fields: .Some(fields), ..web.only(c.kind, c.id) })
         let it: Source_ = if found is .Some(all) && !all.rows.is_empty() { all.rows[0].clone() } else { Source_ {} }
         v.el("div", SHORT_TOP, []) { v =>
             let who = if it.sender_name is .Some(name) { name.clone() } else { web.name_of(it.made_by) }
-            if !who.is_empty() { v.el("span", part.STRONG, []) { v => v.text(who) } }
+            if !who.is_empty() { v.texts("span", part.STRONG, who) }
             part.sign(mut v, sign_of_source(c))
-            v.el("span", part.QUIET, []) { v => v.say(if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" }) }
+            v.says("span", part.QUIET, if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" })
             v.leaf("span", part.GAP, [])
-            if web.moment(c.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
+            if web.moment(c.at) is .Some(when) { v.says("time", part.QUIET, t"$when") }
         }
         let (before, quote, after) = said_around(web.or_empty(it.body), c.quote)
         v.el("p", part.PROSE, []) { v =>
             if !waits_ { v.text(before) }
-            v.el("mark", web.PLAIN, []) { v => v.text(quote) }
+            v.texts("mark", web.PLAIN, quote)
             if !waits_ { v.text(after) }
         }
         if c.kind == "note" && w.told.is_empty() && s.is_drawn(w.id, c.id) {
-            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show it in the history", web.shuts().and(web.focus("note ${c.id}")), kind: .Bare) }
+            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show in history", web.shuts().and(one(.LeadsTo(.Some(c.id)))).and(web.focus("note ${c.id}")), kind: .Bare) }
         } else { v.el("a", part.STRONG, [.To(part.address_of(c.kind, "${c.id}"))]) { v => v.say(t"Open") } }
     }
 }

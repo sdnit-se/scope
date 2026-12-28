@@ -31,7 +31,7 @@ test "mail and a note on one customer have their own drafts" {
     p.settles()
     assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?"
     p.waits(450)
-    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let call = last_call(p)?
     assert call.steps.len() == 1 && call.steps[0].name == "mail.review"
     let draft = std.json.decode<scope.mail.Draft>(call.steps[0].input)?
     assert draft.text == "Tuesday at ten?" && draft.about == scope.Id.parse(B)?
@@ -44,7 +44,7 @@ test "the letter is the server’s review, on the chosen records, and a refusal 
     p.types("Subject", "Visit")
     p.types("Write mail", "Tuesday at ten?")
     p.waits(450)
-    let question = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let question = last_call(p)?
     let .Some(id) = question.id else { assert false; return }
     let body = question.steps[0].input
     let mail = "{\"note\":\"$N1\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday at ten? Signed by Sara\",\"signature\":\"stamp\"}"
@@ -53,7 +53,7 @@ test "the letter is the server’s review, on the chosen records, and a refusal 
     p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
     assert p.shows("Signed by Sara") && p.shows("dee@example.test")
     p.press("Nora")
-    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let preview = last_call(p)?
     let letter = std.json.decode<scope.mail.Write>(preview.steps[0].input)?
     assert preview.preview && letter.links == [scope.Id.parse(B)?, scope.Id.parse(P1)?] && letter.seal == "exact"
     let key = looked_at(mut p, "{}")?
@@ -61,14 +61,14 @@ test "the letter is the server’s review, on the chosen records, and a refusal 
     p.hits_in("Write mail", "Mod+Enter")
     assert p.shows("Read the review, then press Send.") && !p.sent.any({ q => q.contains("\"expect\":") })
     p.press("Send")
-    let send = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let send = last_call(p)?
     assert !send.preview && send.id == preview.id && send.steps[0].input == preview.steps[0].input
     assert p.shows("Take it back") && !p.shows("Write mail")
     p.happens(web.Happened { what: "came", text: key, status: 409 }, "{\"code\":\"moved\",\"sentence\":\"Look again.\"}")
     assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?" && p.holds("Copies to") == "dee@example.test"
     // Park the refusal too. It must neither block a different draft nor vanish on return.
     p.becomes("person", "[{\"id\":\"$C\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}]")
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail.$C" })
+    p.goes("/customers/$B?full=yes&write=mail.$C")
     p.settles()
     p.press("Write to kim@example.test")
     // The brief notice of the refusal expires. The line in the draft stays.
@@ -104,14 +104,14 @@ test "a personal letter pressed before either review sends only once unless a wa
         p.types("Write mail", "Tuesday at ten?")
         p.hits_in("Write mail", "Mod+Enter")
         p.hits_in("Write mail", "Mod+Enter")
-        let question = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let question = last_call(p)?
         assert question.steps[0].name == "mail.review" && p.shows("Sending…")
         let .Some(id) = question.id else { assert false; return }
         p.waits(1200)
         let before = p.sent.filter({ call => call.contains("mail.begin") }).len()
-        p.happens(web.Happened { what: "said", text: "task" })
+        p.hears("task")
         assert p.sent.filter({ call => call.contains("mail.begin") }).len() == before && p.shows("Sending…")
-        p.happens(web.Happened { what: "said", text: "person" })
+        p.hears("person")
         assert p.sent.filter({ call => call.contains("mail.begin") }).len() > before && p.shows("Sending…")
         let body = question.steps[0].input
         let mail = "{\"note\":\"$N1\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday at ten? Signed by Sara\",\"signature\":\"stamp\"}"
@@ -156,7 +156,7 @@ test "the owner says what became of uncertain mail only after looking in Sent, w
         p.press(if sent { "It’s in Sent" } else { "It was not sent" })
         assert !p.sent.any({ q => q.contains("mail.settle") || q.contains("mail.write") })
         p.press("Confirm")
-        let answer = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let answer = last_call(p)?
         assert answer.steps[0].name == "mail.settle" && answer.steps[0].input.contains("\"sent\":$sent")
         assert !p.sent.any({ q => q.contains("mail.write") })
     }
@@ -221,7 +221,7 @@ test "personal mail shows what goes, including the destination of a link in an e
     let text = "Here <https://boats.example>\n\n- Tuesday\n- Friday"
     p.types("Write mail", text)
     p.waits(450)
-    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let call = last_call(p)?
     assert std.json.decode<scope.mail.Draft>(call.steps[0].input)?.text == text
 }
 
@@ -230,20 +230,20 @@ test "the second check answered on Note is asked anew on returning to Mail" {
     p.types("Subject", "Visit")
     p.types("Write mail", "Tuesday")
     p.hits_in("Write mail", "Mod+Enter")
-    let question = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let question = last_call(p)?
     let .Some(id) = question.id else { assert false; return }
     let body = question.steps[0].input
     let mail = "{\"note\":\"$N1\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday\",\"signature\":\"stamp\"}"
     let links = "[{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}]"
     let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
     p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
-    let preview = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let preview = last_call(p)?
     let .Some(first) = preview.id else { assert false; return }
     assert preview.preview
     p.press("Note")
     p.happens(web.Happened { what: "came", text: "preview:$first", status: 200 }, "{\"id\":\"$first\",\"answers\":[{}],\"seen\":\"reviewed\",\"at\":\"2026-12-27T09:00:00Z\"}")
     p.press("Back to draft")
-    let again = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let again = last_call(p)?
     assert again.preview && again.id != preview.id && again.steps[0].input == preview.steps[0].input
     let key = looked_at(mut p, "{}")?
     assert !p.sent.any({ q => q.contains("\"expect\":") })
@@ -254,7 +254,7 @@ test "the second check answered on Note is asked anew on returning to Mail" {
 test "the address of a second contact never replaces the recipient of an unfinished letter" {
     let p = starts_mail()
     p.becomes("person", "[{\"id\":\"$P1\",\"name\":\"Nora\",\"email\":\"nora@example.test\"},{\"id\":\"$C\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}]")
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail.$P1" })
+    p.goes("/customers/$B?full=yes&write=mail.$P1")
     p.settles()
     p.types("Subject", "First")
     p.types("Write mail", "Hi Nora")
@@ -262,7 +262,7 @@ test "the address of a second contact never replaces the recipient of an unfinis
     p.press("Mail")
     p.settles()
     assert p.holds("To") == "nora@example.test" && p.holds("Write mail") == "Hi Nora"
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=call.$C" })
+    p.goes("/customers/$B?full=yes&write=call.$C")
     p.press("Mail")
     p.settles()
     assert p.shows("Continue to nora@example.test") && p.shows("Write to kim@example.test")
@@ -270,7 +270,7 @@ test "the address of a second contact never replaces the recipient of an unfinis
     assert !p.sent.any({ q => q.contains("mail.write") })
     p.press("Continue to nora@example.test")
     assert !p.address().contains("mail.$C") && p.holds("To") == "nora@example.test"
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail.$C" })
+    p.goes("/customers/$B?full=yes&write=mail.$C")
     p.settles()
     p.press("Write to kim@example.test")
     assert p.holds("To") == "kim@example.test" && p.holds("Write mail") == "" && p.holds("Subject") == ""
@@ -287,7 +287,7 @@ test "the records chosen for a letter survive a correction and the server's trim
     for word in ["Tuesday", "Friday"] {
         p.types("Write mail", "$word \n")
         p.waits(450)
-        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let call = last_call(p)?
         let .Some(id) = call.id else { assert false; return }
         let body = call.steps[0].input
         let draft = std.json.decode<scope.mail.Draft>(body)?
@@ -297,7 +297,7 @@ test "the records chosen for a letter survive a correction and the server's trim
         let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
         p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
         if word == "Tuesday" { p.press("Nora"); p.press("Here") }
-        let check = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let check = last_call(p)?
         assert check.preview && std.json.decode<scope.mail.Write>(check.steps[0].input)?.links == [scope.Id.parse(P1)?]
     }
     let key = looked_at(mut p, "{}")?
@@ -318,7 +318,7 @@ test "the first words fix To and a vanished or reassigned address needs a review
         assert p.holds("To") == "nora@example.test"
         if reassigned { p.types("Write mail", "Hi Nora") } else { p.types("Subject", "Visit") }
         p.hits_in("Write mail", "Mod+Enter")
-        let question = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let question = last_call(p)?
         let .Some(id) = question.id else { assert false; return }
         let body = question.steps[0].input
         assert std.json.decode<scope.mail.Draft>(body)?.to == ["nora@example.test"]
@@ -339,7 +339,7 @@ fn mail_offered(to: str, contacts: str, people: str = "") -> str {
 }
 
 fn shows_review(mut p: web.Trial, links: str) needs { std.test.Asserts } fails { std.json.Bad } {
-    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let call = last_call(p)?
     let .Some(id) = call.id else { assert false; return }
     assert call.steps[0].name == "mail.review"
     let body = call.steps[0].input
@@ -375,11 +375,11 @@ test "To and review on a company, a person and a deal with a named contact or a 
                 ("person", "[$nora,$kim]"), ("deal", "[{\"id\":\"$A\",\"name\":\"Launch\"}]"),
             ])
             p.answers.insert("mail.begin", mail_offered("\"nora@example.test\"", owner))
-            p.happens(web.Happened { what: "go", text: "$there&write=mail$whom" })
+            p.goes("$there&write=mail$whom")
             p.settles()
             if stage != "empty" { p.types("Write mail", "Hi Nora") }
             if stage == "parked" {
-                p.happens(web.Happened { what: "go", text: "$there&write=mail.$C" })
+                p.goes("$there&write=mail.$C")
                 p.settles()
                 p.press("Write to kim@example.test")
                 p.types("Write mail", "Hi Kim")
@@ -440,7 +440,7 @@ test "a hand switches only that record and a changed recipient or copy still fol
         p.hits_in("Write mail", "Mod+Enter")
         let old = if copies { nora.clone() } else { nora.replace("true", "false") }
         shows_review(mut p, "$here,$old,$kim")?
-        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let call = last_call(p)?
         let check = std.json.decode<scope.mail.Write>(call.steps[0].input)?
         assert call.preview && check.links.contains(scope.Id.parse(C)?) && !check.links.contains(scope.Id.parse(B)?)
         assert check.links.contains(scope.Id.parse(P1)?) == copies
@@ -453,18 +453,18 @@ test "a repeat takes a separate decision and a second preview, even with the sen
     p.types("Write mail", "Tuesday at ten?")
     p.waits(450)
     shows_review(mut p, "{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}")?
-    let first = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let first = last_call(p)?
     let .Some(id) = first.id else { assert false; return }
     p.happens(web.Happened { what: "came", text: "preview:$id", status: 409 }, "{\"code\":\"taken\",\"field\":\"once_more\",\"sentence\":\"Check Sent first.\"}")
     assert p.shows("Check Sent first.")
     p.press("Review a second send")
-    let next = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let next = last_call(p)?
     assert next.preview && next.id != first.id && std.json.decode<scope.mail.Write>(next.steps[0].input)?.once_more
     let _ = looked_at(mut p, "{}")?
     p.hits_in("Write mail", "Mod+Enter")
     assert !p.sent.any({ q => q.contains("\"expect\":") })
     p.press("Send")
-    let sent = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let sent = last_call(p)?
     assert !sent.preview && sent.id == next.id
 }
 
@@ -475,7 +475,7 @@ test "a revoked grant gives a way back to this letter without writing a note" {
     p.types("Subject", "Visit")
     p.types("Write mail", "Tuesday at ten?")
     p.waits(450)
-    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let call = last_call(p)?
     let .Some(id) = call.id else { assert false; return }
     p.happens(web.Happened { what: "came", text: "$id", status: 403 }, "{\"code\":\"forbidden\",\"field\":\"gmail\",\"sentence\":\"Google has ended the connection.\"}")
     p.settles()
@@ -492,8 +492,7 @@ test "the first drawing shows the signature, replies and tracking, and a differe
     p.answers.insert("mail.tracking", "{\"below\":\"You agreed to tracking.\",\"rests\":[\"consent\"]}")
     p.press("Mail")
     p.settles()
-    assert p.shows("Answers go to team@example.test") && p.shows("Sara") && p.shows("You agreed to tracking.")
-    assert p.shows("Scope adds a tracking picture and rewrites links to count opens and clicks.")
+    assert p.shows("Answers go to team@example.test") && p.shows("Sara") && p.shows("You agreed to tracking.") && p.shows("Opens and clicks are counted.")
     p.types("Subject", "Visit")
     p.types("Write mail", "Tuesday at ten?")
     p.waits(450)
@@ -505,11 +504,11 @@ test "the first drawing shows the signature, replies and tracking, and a differe
 
 test "a call with Nobody does not leave the mail writer waiting for a person" {
     let p = starts_mail()
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=call.nobody" })
+    p.goes("/customers/$B?full=yes&write=call.nobody")
     p.press("Mail")
     p.settles()
     assert !p.address().contains("mail.nobody") && p.holds("To") == "nora@example.test"
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail.bad" })
+    p.goes("/customers/$B?full=yes&write=mail.bad")
     p.settles()
     assert p.holds("To") == "nora@example.test"
 }
@@ -519,13 +518,13 @@ test "no personal mail actions when only the sending switch is on" {
     p.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[],\"rests\":[\"setting\"]}")
     p.becomes("setting", "[]")
     assert !p.shows("Mail")
-    p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=mail" })
+    p.goes("/customers/$B?full=yes&write=mail")
     p.settles()
     assert !p.sent.any({ q => q.contains("mail.begin") }) && !p.shows("Write mail")
 }
 
 test "the customer history tells everyone what became of a letter" {
-    for (state, words) in [("sending", "Sending"), ("unsure", "Nobody knows whether it went"), ("not_sent", "Not sent")] {
+    for (state, words) in [("sending", "Sending"), ("unsure", "May not have been sent"), ("not_sent", "Not sent")] {
         let body = "**Sent:** noon\n\n---\n\nOriginal words"
         let note = "{\"id\":\"$N1\",\"title\":\"Visit\",\"body\":${std.json.encode(body)},\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"went\":\"$state\",\"made_by\":null}"
         let p = a_record("/customers/$B?full=yes&view=all", nothing_told(), [("note", "[$note]")])
@@ -546,7 +545,7 @@ test "the people copied stay bound even after To is edited" {
     p.types("Subject", "Visit")
     p.waits(450)
     shows_review(mut p, "{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}")?
-    assert p.shows("The contact for nora@example.test has changed or is no longer here. Check the address before sending.")
+    assert p.shows("The contact for nora@example.test has changed. Check the address.")
     assert p.shows("Check the address before sending to someone@example.test.")
 }
 
@@ -558,7 +557,7 @@ test "a suggested address follows the next named contact after Copies, From or K
         let p = starts_mail()
         p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("\"senders\":[", "\"senders\":[$alias,"))
         p.becomes("person", "[$nora,$kim]")
-        p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=call.$P1" })
+        p.goes("/customers/$B?full=yes&write=call.$P1")
         p.press("Mail")
         p.settles()
         assert p.holds("To") == "nora@example.test"
@@ -572,21 +571,21 @@ test "a suggested address follows the next named contact after Copies, From or K
                 p.happens(web.Happened { what: "kept", key: "mail $B $ME", text: std.json.encode(saved) })
             },
         }
-        p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=call.$C" })
+        p.goes("/customers/$B?full=yes&write=call.$C")
         p.press("Mail")
         p.settles()
         assert p.holds("To") == "kim@example.test" && !p.shows("Continue to nora@example.test")
         p.types("Subject", "Visit")
         p.types("Write mail", "Hi Kim")
         p.waits(450)
-        let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+        let call = last_call(p)?
         assert std.json.decode<scope.mail.Draft>(call.steps[0].input)?.to == ["kim@example.test"]
     }
 }
 
 test "the Swedish warning about a second send keeps the time" {
     let tongue = web.Tongue {}
-    tongue.other.insert("You already asked to send this mail at {}. Check Sent in Gmail before sending it again.", "Kontrollera Skickat. Tid {}.")
+    tongue.other.insert("You already asked to send this at {}. Check Sent in Gmail.", "Kontrollera Skickat. Tid {}.")
     tongue.other.insert("{} answered this at {}.", "{} svarade på det här kl. {}.")
     assert part.mail_warning(tongue, "Kim answered this at 09:32.") == "Kim svarade på det här kl. 09:32."
     assert part.mail_warning(tongue, "You already asked to send this mail at 09:30. Check Sent in Gmail before sending it again.") == "Kontrollera Skickat. Tid 09:30."
@@ -598,7 +597,7 @@ test "a copy alone keeps the original recipient, and an erased copy leaves the s
     for clear in [true, false] {
         let p = starts_mail()
         p.becomes("person", "[$nora,$kim]")
-        p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=call.$P1" })
+        p.goes("/customers/$B?full=yes&write=call.$P1")
         p.press("Mail")
         p.settles()
         p.press("Copies")
@@ -608,7 +607,7 @@ test "a copy alone keeps the original recipient, and an erased copy leaves the s
             let kept = std.json.decode<PersonalLetter>(p.kept.lookup("mail $B $ME") ?? "{}")?
             assert kept.show_copies && kept.copies.is_empty() && !kept.started()
         }
-        p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=call.$C" })
+        p.goes("/customers/$B?full=yes&write=call.$C")
         p.press("Mail")
         p.settles()
         if clear { assert p.holds("To") == "kim@example.test" && !p.shows("Continue to nora@example.test") }
@@ -627,10 +626,10 @@ test "connecting Gmail to write or log mail returns to these screens with the co
         p.app.d.mount = "/next"
         p.answers.insert("mail.begin", "{\"senders\":[],\"to\":[],\"people\":[],\"contacts\":[],\"threads\":[],\"unsure\":[],\"rests\":[\"connection\"]}")
         p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
-        p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=$mode" })
+        p.goes("/customers/$B?full=yes&write=$mode")
         p.settles()
         assert p.sent.any({ q => q.contains("gmail.connect") && q.contains("/next/customers/$B") && q.contains("write=$mode") })
-        p.happens(web.Happened { what: "go", text: "/customers/$B?full=yes&write=$mode&gmail=connected" })
+        p.goes("/customers/$B?full=yes&write=$mode&gmail=connected")
         p.settles()
         assert p.address() == "/customers/$B?full=yes&write=$mode" && p.shows("Gmail connected.")
     }
@@ -694,7 +693,7 @@ test "Reply keeps the thread, addresses its sender and parks the unfinished lett
     assert p.holds("To") == "kim@example.test" && p.holds("Subject") == "Re: Visit" && p.holds("Write mail").is_empty()
     p.types("Write mail", "Yes")
     p.waits(450)
-    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let call = last_call(p)?
     let draft = std.json.decode<scope.mail.Draft>(call.steps[0].input)?
     assert call.steps[0].name == "mail.review" && draft.answers == .Some(scope.Id.parse(N1)?) && draft.to == ["kim@example.test"]
     p.press("Continue to nora@example.test")
@@ -703,7 +702,7 @@ test "Reply keeps the thread, addresses its sender and parks the unfinished lett
     assert p.holds("Write mail") == "Yes" && p.holds("To") == "kim@example.test"
     p.press("New mail")
     p.waits(450)
-    let changed = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let changed = last_call(p)?
     let free = std.json.decode<scope.mail.Draft>(changed.steps[0].input)?
     assert free.answers.is_none() && free.text == "Yes"
 }
@@ -742,22 +741,22 @@ test "only a review offering the question can ask to count opens, for that recip
     p.waits(450)
     let label = "Ask permission to count opens and clicks"
     assert !p.shows(label)
-    let call = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let call = last_call(p)?
     let .Some(id) = call.id else { assert false; return }
     let body = call.steps[0].input
     let mail = "{\"note\":\"$N1\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Letter as reviewed\",\"signature\":\"stamp\"}"
     let links = "[{\"id\":\"$B\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}]"
     let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[],\"counted\":\"ask\",\"asked_at\":\"2026-12-24T11:00:00Z\"}"
     p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
-    assert p.shows("No answer yet.")
+    assert p.shows("no answer yet")
     p.press(label)
     p.waits(450)
-    let changed = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let changed = last_call(p)?
     let draft = std.json.decode<scope.mail.Draft>(changed.steps[0].input)?
     assert changed.steps[0].name == "mail.review" && draft.asks
     p.types("To", "other@example.test")
     p.waits(450)
-    let other = std.json.decode<scope.Call>(p.sent[p.sent.len() - 1])?
+    let other = last_call(p)?
     let next = std.json.decode<scope.mail.Draft>(other.steps[0].input)?
     assert !next.asks && !p.shows(label)
 }

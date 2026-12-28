@@ -3,10 +3,12 @@ import { context, failed, pressed, recovered, visited } from './wrong.ts'
 import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
+import { names } from './names.ts'
 import { packs, type Part } from './pack.ts'
+import { closing } from './rows.ts'
 import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
-import { pictured, type Cut } from './picture.ts'
+import { pictured, sha256, type Cut } from './picture.ts'
 
 type Errand =
   | { do: 'Aside'; sheet: string }
@@ -17,7 +19,7 @@ type Errand =
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
-  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Code' } | { do: 'Digest'; of: string } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; clock?: number; took?: number; again?: boolean }
@@ -93,6 +95,7 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
 /** Pictures that somebody has put in a text here, by the address that they get. */
 const own = new Map<string, string>()
 const attribute = (node: Element, name: string, value: string | undefined) => {
+  if (name === 'title' && !(node instanceof HTMLIFrameElement)) name = 'data-hint'
   if (name === 'on') {
     const all = new Map<string, string[]>()
     for (const one of (value ?? '').split(' ')) { const [what = '', keys = ''] = one.split(':'); all.set(what, [...(all.get(what) ?? []), ...keys.split(',')]) }
@@ -127,7 +130,7 @@ const changes = (text: string) => {
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   // What the arrows have come to in a list whose field keeps the keyboard.
   let points = ''
-  let reveal: HTMLElement | undefined
+  let reveal: HTMLElement | undefined, row: ReturnType<typeof closing>
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -138,15 +141,21 @@ const changes = (text: string) => {
     } else if (what === 1) { nodes.get(dom)!.textContent = page[i + 2] as string; i += 3 }
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
+      if (name === 'data-rows') row = closing(node, page[i + 3] as string)
+      if (row && name === 'data-key') row.leaves(node)
       attribute(node, name, page[i + 3] as string); i += 4
       if (name === 'data-reveal') reveal = node
       if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
     else if (what === 4) { put(nodes.get(dom)!, nodes.get(page[i + 2] as number)!, page[i + 3] ? nodes.get(page[i + 3] as number)! : null); i += 4 }
-    else { away(nodes.get(dom)!); i += 2 }
+    else { const one = nodes.get(dom)!; row?.leaves(one); away(one); i += 2 }
   }
+  row?.play()
+  titles.changed()
   for (const one of opened) if (one.isConnected) shows(one)
+  // Safari does not say that one has grown when it becomes larger right after it was opened, such as a list whose names come a moment later.
+  for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
   for (const one of focused) if (one.isConnected) { one.focus(); if (one instanceof HTMLInputElement || one instanceof HTMLTextAreaElement) { if (one.getAttribute('autofocus') === 'end') one.setSelectionRange(one.value.length, one.value.length); else one.select() } }
   lays()
   if (points) document.getElementById(points)?.scrollIntoView({ block: 'nearest' })
@@ -173,15 +182,23 @@ const away = (node: Node) => {
 }
 const forget = (node: Node) => { if (node instanceof HTMLElement && node.popover) grows.unobserve(node); nodes.delete(numbers.get(node) ?? -1); for (const one of node.childNodes) forget(one) }
 
+// An iPhone and an iPad, which says that it is a Mac.
+const apple = /iP(hone|ad)/.test(navigator.userAgent) || navigator.userAgent.includes('Mac') && navigator.maxTouchPoints > 1
+// An iPhone makes the whole page larger when somebody comes to a field with letters below 16 px, and leaves it so. The look has them larger by this.
+if (apple) document.documentElement.dataset.apple = ''
+/** What is open beside what opened it. One in the middle, from below or beside the rail has its place from its look. */
+const PLACED = '[popover]:popover-open:not([data-middle],[data-sheet],[data-beside])'
 /** What comes into one that is open may make it larger than the room that it was given. */
-const grows = new ResizeObserver((all) => { for (const { target } of all) {
-  const it = target as HTMLElement, { height, right, bottom } = it.getBoundingClientRect()
+const grows = new ResizeObserver((all) => { for (const { target } of all) in_sight(target as HTMLElement) })
+/** All of it stays in sight. */
+const in_sight = (it: HTMLElement) => {
+  const height = it.offsetHeight, right = it.offsetLeft + it.offsetWidth, bottom = it.offsetTop + height
   // From the edge it has all of the window to be as wide as it wants.
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   // One that stands over what opened it grows upwards, so that it never comes to lie on that.
-  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), innerHeight - 4) - height)}px`
-  else if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
-} })
+  if (it.dataset.over) it.style.top = `${Math.max(4, Math.min(Number(it.dataset.over), high() - 4) - height)}px`
+  else if (bottom > high() - 4) it.style.top = `${Math.max(4, high() - height - 4)}px`
+}
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const line = it.dataset.caret === undefined ? undefined : getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined
@@ -189,14 +206,16 @@ const shows = (it: HTMLElement) => {
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
-  const { width, height } = it.getBoundingClientRect()
+  const width = it.offsetWidth, height = it.offsetHeight
   // One of the rail's stands beside it, wherever the pointer was a moment ago. From the lower half it goes upwards, since more may come into it.
-  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
-  const under = by.bottom + 4 + height <= innerHeight || by.top < height
-  it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
+  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > high() / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
+  const under = by.bottom + 4 + height <= high() || by.top < height
+  const x = Math.max(4, Math.min(by.left, innerWidth - width - 4))
+  it.style.left = `${x}px`
+  it.style.transformOrigin = `${Math.max(0, Math.min(width, (by.left + by.right) / 2 - x))}px ${under ? 'top' : 'bottom'}`
   // Held from the top either way, since the window becomes lower when the keyboard of a phone comes up.
   it.dataset.over = under ? '' : `${by.top - 4}`
-  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
+  it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, high() - height - 4) : by.top - height - 4)}px`
   grows.observe(it)
 }
 
@@ -223,11 +242,12 @@ const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
-/** 43 letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
-const chance = () => {
-  const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+/** Letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
+const LETTERS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789', READ_ALOUD = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'
+const chance = (all: string, length: number) => {
+  const even = 256 - (256 % all.length)
   let out = ''
-  while (out.length < 43) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < 248 && out.length < 43) out += all[one % 62]
+  while (out.length < length) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < even && out.length < length) out += all[one % all.length]
   return out
 }
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
@@ -438,13 +458,16 @@ const errand = (one: Errand) => {
     }
     location.assign(one.to)
   }
-  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
+  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance(LETTERS, 43) }))
+  else if (one.do === 'Code') setTimeout(() => tell({ what: 'chance', text: chance(READ_ALOUD, 16) }))
+  else if (one.do === 'Digest') void sha256(encoder.encode(one.of)).then((text) => tell({ what: 'digest', key: one.of, text, status: 200 }), () => tell({ what: 'digest', key: one.of, status: 409 }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 
 // ── Hands ──
 
 let used = 0, down = false, moved = -Infinity, pointed: { x: number; y: number; at: number } | undefined
+const titles = names(root, apple)
 const hand = hands(root, (node) => numbers.get(node)!, (what) => tell(what))
 /** What comes in waits while a button is down or a pointer is on its way, so that no row slips away under it. */
 const free = (go: () => void) => { if (down || hand.busy() || performance.now() - moved < 150) setTimeout(() => free(go), 50); else go() }
@@ -461,14 +484,17 @@ const near = (from: EventTarget | null, what: string, key?: string) => {
   return undefined
 }
 // Losing focus when a file or a field changes must not send a key to the page underneath.
-const keyTarget = (event: Event) => event.target !== document.body && !(event.target instanceof HTMLElement && event.target.tagName === 'MAIN') ? event.target :
+const pageTarget = () =>
   [...root.querySelectorAll<HTMLElement>('[role="dialog"]')].reverse().find(el => !el.closest('[inert], [hidden], [popover]:not(:popover-open)') && el.getClientRects().length) ??
   root.querySelector('[data-page]')?.firstElementChild ?? root.firstElementChild
+const keyTarget = (event: Event) => event.target === document.body || event.target instanceof HTMLElement && event.target.tagName === 'MAIN' ? pageTarget() : event.target
 const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {}, key?: string) => {
   // What the page itself does while it is changed, such as taking the keyboard from a field that goes, is nothing that a hand did.
   if (changing) return false
   const from = key ? keyTarget(event) : event.target
-  const node = near(from, what, key)
+  let node = near(from, what, key)
+  // After following a link in the menu the keyboard may still be there. An unclaimed letter belongs to the page.
+  if (!node && what === 'keys' && key?.length === 1 && from instanceof HTMLAnchorElement && from.closest('nav') && !from.closest('main, [role="dialog"], [popover]')) node = near(pageTarget(), what, key)
   if (node && (what === 'enter' || presses.includes(what))) {
     // A list hears it for its rows, and is told which of them it was.
     const row = (event.target as Element).closest<HTMLElement>('[data-key]')
@@ -500,7 +526,7 @@ root.addEventListener('dragover', (event) => {
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
 root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
-// Let go beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
+// Clear selection beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
 for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
@@ -592,7 +618,9 @@ root.addEventListener('touchend', (event) => {
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
   clearTimeout(holds); held = undefined
-  if (event.touches.length === 1 && near(event.target, 'menu') && !(event.target as Element).closest('[data-drag],input,textarea')) holds = setTimeout(() => { held = { x, y }; navigator.vibrate?.(10) }, 500)
+  if (event.touches.length !== 1) return
+  if (!near(event.target, 'menu')) { titles.holds(event.target); return }
+  if (!(event.target as Element).closest('[data-drag],input,textarea')) holds = setTimeout(() => { held = { x, y }; navigator.vibrate?.(10) }, 500)
 }, { passive: true })
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
@@ -674,6 +702,8 @@ document.addEventListener('keydown', (event) => {
   if (key === 'Mod+Enter') {
     const by = near(event.target, 'keys', key)
     if (by && by !== event.target && (in_field(event) || [...by.querySelectorAll<HTMLInputElement>('textarea,input:not([type=checkbox],[type=radio])')].some((one) => one.value))) return event.preventDefault()
+    // Firefox presses the button that has the keyboard as well. On Cancel that would throw away what somebody has typed.
+    if (!by && (event.target as Element).matches('button')) return event.preventDefault()
   }
   const both = plain && before && !in_field(event) && performance.now() - before.at < 2000 ? `${before.letter}>${event.key.toLowerCase()}` : '', to = both && near(keyTarget(event), 'keys', both)
   if (to) {
@@ -766,7 +796,19 @@ const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
 const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
 addEventListener('resize', sized)
-visualViewport?.addEventListener('resize', () => { sized(); if (is_typed() && high() < innerHeight) scrollTo(0, 0) })
+/** The page ends where a keyboard begins that lies over it, so that what stands at its foot can be pressed. The browser has moved the page up under it by then, and it is moved back. */
+const settles = () => {
+  sized()
+  const its = document.documentElement.style, now = is_typed() && high() < innerHeight ? `${high()}px` : ''
+  if (now) scrollTo(0, 0)
+  if (its.getPropertyValue('--high') === now) return
+  if (now) its.setProperty('--high', now); else its.removeProperty('--high')
+  dispatchEvent(new Event('resize'))
+  // What is open had its place before the keyboard came, such as a calendar with Save at its foot.
+  if (now) for (const one of root.querySelectorAll<HTMLElement>(PLACED)) in_sight(one)
+  if (now) document.activeElement!.scrollIntoView({ block: 'nearest' })
+}
+visualViewport?.addEventListener('resize', settles)
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)

@@ -46,8 +46,6 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
 pub struct Contents {
     /// Also those that are set aside or dismissed, which say so.
     pub items: Vec<Item>,
-    /// What was fixed, until the colleague who reported it has read the answer in Today.
-    @std.Json(omit_empty) pub fixed: Vec<Fixed> = [],
     /// How many wait and are not read.
     pub unread: u64,
     /// Kinds of record that you may see, but not all that the inbox has to know of them.
@@ -374,6 +372,18 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
         }
         items.retain({ one => one.kind == kind })
     }
+    if together && ask.kind.is_none() {
+        let fixed: Vec<Fixed> = scope.known_unseen(MINE, sql"""
+            SELECT r.uid AS id, coalesce(nullif(w.words, ''), w.page) AS words, w.answer, a.at FROM wrong w
+            JOIN record r ON r.id = w.id JOIN act c ON c.id = r.made JOIN act a ON a.id = r.changed
+            WHERE w.answer IS NOT NULL AND c.by = ${scope.it(a.by.member)}
+              AND NOT EXISTS (SELECT 1 FROM mark m WHERE m.member = c.by AND m.what = 'wrong:' || r.uid AND m.read_at IS NOT NULL)
+            ORDER BY r.changed DESC LIMIT 20
+            """)?
+        for one in fixed {
+            items.push(Item { at: .Some(one.at.clone()), text: .Some(one.answer.clone()), ..item("wrong", one.id, .Some(one.words.clone()))? })
+        }
+    }
     items.sort_by { one, other =>
         if one.late != other.late { return other.late.cmp(one.late) }
         if one.due != other.due { return (one.due ?? "~").cmp(other.due ?? "~") }
@@ -381,21 +391,11 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
     }
     let unread = items.filter({ one => !one.read && !one.dismissed && one.until.is_none() }).len()
     if a.changes_at(items) is .Some(moment) { a.rests.push("clock:$moment") }
-    let fixed: Vec<Fixed> = []
-    if together && ask.kind.is_none() {
-        fixed = scope.known_unseen(MINE, sql"""
-            SELECT 'wrong:' || r.uid AS what, w.answer FROM wrong w
-            JOIN record r ON r.id = w.id JOIN act c ON c.id = r.made
-            WHERE w.answer IS NOT NULL AND c.by = ${scope.it(a.by.member)}
-              AND NOT EXISTS (SELECT 1 FROM mark m WHERE m.member = c.by AND m.what = 'wrong:' || r.uid AND m.read_at IS NOT NULL)
-            ORDER BY r.changed DESC LIMIT 20
-            """)?
-    }
-    Contents { items, fixed, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
+    Contents { items, unread, missing: scope.once_each(a.missing), rests: scope.once_each(a.rests) }
 }
 
-@derive(std.Json, scope.Ts, scope.Row)
-pub struct Fixed { pub what: str, pub answer: str }
+@derive(std.Json, scope.Row)
+priv struct Fixed { id: str, words: str, answer: str, at: str }
 
 /// The reporter's open windows hear of their own mark, even after a disconnection. The report stays private.
 priv fn answered(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {

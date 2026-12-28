@@ -3,41 +3,36 @@ namespace part
 
 @derive(std.Json)
 pub enum Runs {
-    /// `secret` never leaves the browser. The server gets what it comes to, and nobody can go back from that.
-    Key { secret: str, name: str, role: str, ends: str }, KeyRole { key: str, role: str }, KeyEnd { key: str },
+    /// `hash` is what the key comes to, and nobody can go back from that. The key itself never leaves the browser.
+    Key { hash: str, name: str, role: str, ends: str }, KeyRole { key: str, role: str }, KeyEnd { key: str },
     /// `chance` makes the address that is forwarded to one that nobody guesses.
     Mailbox { address: str, domain: str, chance: str },
-    /// What a website signs its forms with. It is told to whoever makes it, once.
-    FormKey { name: str, secret: str },
+    /// What a website signs its forms with, and what that comes to. It is told to whoever makes it, once.
+    FormKey { name: str, secret: str, hash: str },
     /// Another word for one that is there already, whose old one is no good from then on.
-    FormKeyAnew { id: str, secret: str },
+    FormKeyAnew { id: str, secret: str, hash: str },
     /// `once_more` is that it goes though some may have it already. `Asking` has the server count anew, for the question that comes first.
     Again { job: str, once_more: bool = false }, Asking { job: str }, Leave { job: str }, Looked { wrong: str }, Fixed { wrong: str, answer: str }, Pause { starts: str, ends: str, link: str }, Wrong { words: str },
 }
 
-/// The key as a program sends it, what the server is given of it, and the id that it has there, which is made from that.
+/// The key as a program sends it, and the id that it has on the server, which is made from what it comes to. Nothing while nobody knows that yet.
 pub fn key_of(secret: str) -> str { "scope_$secret" }
-pub fn hash_of(key: str) -> str {
-    let out: [u8; 32] = [0; 32]
-    std.crypto.sha256_into(std.bytes.of_str(key), mut out)
-    std.enc.hex_str(out)
-}
-pub fn key_id(secret: str) -> str { let h = hash_of(key_of(secret)); "${h[..8]}-${h[8..12]}-4${h[13..16]}-a${h[17..20]}-${h[20..32]}" }
+pub fn key_id(h: str) -> str { if h.len() != 64 { return "" }; "${h[..8]}-${h[8..12]}-4${h[13..16]}-a${h[17..20]}-${h[20..32]}" }
 
 /// What the setting is called that has the key of a website.
 pub fn form_key(name: str) -> str { "form.key.${slug(name).replace("_", "-")}" }
 
 /// What is said of the key of a website. The mark is made of it, and nobody can go back from that: by it one sees which key the server has, when two are made at once.
-pub fn signs_with(secret: str) -> str { "What this website signs its forms with (${hash_of(secret)[..8]})" }
+pub fn signs_with(hash: str) -> str { "What this website signs its forms with (${hash[..std.num.min(8, hash.len())]})" }
 
 pub fn does_runs(said: Runs, mut d: web.Data) {
     match said {
-        .Key { secret, name, role, ends } => { if (try scope.Id.parse(key_id(secret))).ok() is .Some(id) { d.does("key.make", scope.agents.KeyMake { id, name: name.trim(), role: role.clone(), hash: hash_of(key_of(secret)), ends_at: if ends.is_empty() { .None } else { .Some(ends.clone()) } }, t"The key is there now.", true) } },
+        .Key { hash, name, role, ends } => { if (try scope.Id.parse(key_id(hash))).ok() is .Some(id) { d.does("key.make", scope.agents.KeyMake { id, name: name.trim(), role: role.clone(), hash: hash.clone(), ends_at: if ends.is_empty() { .None } else { .Some(ends.clone()) } }, t"The key is there now.", true) } },
         .KeyRole { key, role } => { if (try scope.Id.parse(key)).ok() is .Some(id) { d.does("key.role", scope.agents.KeyRole { key: id, role: role.clone() }, t"The key has another role.", true) } },
         .KeyEnd(key) => { if (try scope.Id.parse(key)).ok() is .Some(id) { d.does("key.end", scope.agents.KeyEnd { key: id }, t"The key has ended.", true) } },
         .Mailbox { address, domain, chance } => d.change([web.make("mailbox", d.fresh(), [web.put("address", address.trim().lower()), web.put("forwards_to", "ch_${chance[..12].lower()}@$domain")])], t"The mailbox is there now."),
-        .FormKey { name, secret } => d.change([web.make("setting", d.fresh(), [web.put("name", form_key(name)), web.put("words", signs_with(secret)), web.put("secret", secret)])], t"The website can sign its forms with it now."),
-        .FormKeyAnew { id, secret } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("setting", it, [web.put("secret", secret), web.put("words", signs_with(secret))])], t"The website can sign its forms with it now."); d.stays() } },
+        .FormKey { name, secret, hash } => d.change([web.make("setting", d.fresh(), [web.put("name", form_key(name)), web.put("words", signs_with(hash)), web.put("secret", secret)])], t"The website can sign its forms with it now."),
+        .FormKeyAnew { id, secret, hash } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("setting", it, [web.put("secret", secret), web.put("words", signs_with(hash))])], t"The website can sign its forms with it now."); d.stays() } },
         .Again { job, once_more } => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.again", scope.TryAgain { job: id, once_more }, t"It is tried again.", true) } },
         .Asking(job) => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.forgets_before("job.again", scope.TryAgain { job: id }) } },
         .Leave(job) => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.drop", scope.ThisJob { job: id }, t"It stays as it is.", true) } },

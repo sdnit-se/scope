@@ -32,8 +32,8 @@ impl web.Page<ListAt, ListSaid> for Shapes {
         let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
         d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() })
         if s.field_at(at.open).is_none() {
-            d.find(mut s.one, scope.Find { kind: "kind", limit: .Some(1), fits: .Some(web.is("id", id)) })
-            if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { kind: "kind", limit: .Some(1), trashed: true, fits: .Some(web.is("id", id)) }) }
+            d.find(mut s.one, web.only("kind", id))
+            if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { trashed: true, ..web.only("kind", id) }) }
         }
         // How many records have something in it. One field is asked for its choices too. The server counts nothing in one that is off, which nobody sees.
         if s.field_at(at.open) is .Some((f, is_off)) { if is_off { s.uses = web.Learnt.none() } else if !f.is_scopes() { d.asks(mut s.uses, "uses", scope.shape.Uses { kind: web.or_empty(f.kind), field: f.name.clone() }) } } else if s.one.at(at.open) is .Some(k) { let name = text_in(k, "name"); d.asks(mut s.uses, "uses", scope.shape.Uses { kind: name }) }
@@ -41,14 +41,9 @@ impl web.Page<ListAt, ListSaid> for Shapes {
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = kinds_lay(s, at); s.list.on(mut at, lay, what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = kinds_lay(s, at)
-        let keys = keys_of_list(lay, at, false)
-        keys.append_move(s.list.steps(at, lay))
-        part.beside(mut v, keys) { v =>
-            part.settings_list(mut v, "/kinds") { v => s.list.draws(at, lay.clone(), mut v) { v, r, key =>
-                if key == "words" { part.named(mut v, v.tongue.word(text_in(r, "words"))) } else if key == "records" { if records_of(mut v, text_in(r, "name")) is .Some(n) { v.say(t"$n") } } else { let n = s.of(text_in(r, "name")).len(); v.say(t"$n") }
-            } }
-            if at.open == "new" { new_kind(mut v, s, at, lay) } else if at.open.starts_with("new-") { new_field(mut v, s, at, lay) } else if !at.open.is_empty() { shaped(mut v, s, at, lay) }
-        }
+        s.list.beside(at, lay, mut v, { v, r, key =>
+            if key == "words" { part.named(mut v, v.tongue.word(text_in(r, "words"))) } else if key == "records" { if records_of(mut v, text_in(r, "name")) is .Some(n) { v.say(t"$n") } } else { let n = s.of(text_in(r, "name")).len(); v.say(t"$n") }
+        }) { v, shuts => if at.open == "new" { new_kind(mut v, s, at, lay, shuts) } else if at.open.starts_with("new-") { new_field(mut v, s, at, lay) } else { shaped(mut v, s, at, lay, shuts) } }
     }
 }
 /// How many there are that whoever asks may see, and nothing until it is known. A kind that is closed to them, or off, has no number.
@@ -73,28 +68,17 @@ fn Shapes.used(s: Shapes, field: str) -> Option<scope.shape.FieldUse> {
     .None
 }
 
-const TO_KIND: web.Look = web.look("to-kind", [.Row(.S2), .Ink(.Soft), .Weight(.Firm), .Catch])
-const SHAPE_TOP: web.Look = web.look("shape-top", [.Row(.S2), .Keep])
 const FIELD_LINE: web.Look = web.look("field-line", [.Row(.S4), .Keep, .LowAtLeast(.Field), .Pad(.S1, .S4), .Beyond(.S4), .Round(.Corner), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("off", [.Ink(.Faint)])])
 const SORT_SAID: web.Look = web.look("sort-said", [.Ink(.Soft), .Type(.Small), .OneLine, .Away])
 
-fn shape_top(mut v: web.View, name: str, shuts: str, back: Option<(str, str)>) {
-    v.el("div", SHAPE_TOP, []) { v =>
-        if back is .Some(it) { v.el("a", TO_KIND, [.To(it.1.clone())]) { v => part.sign(mut v, .Left); v.text(it.0) } }
-        v.el("h1", part.TOP_NAME, []) { v => v.text(name) }
-        v.leaf("span", part.GAP, [])
-        part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
-    }
-}
-fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
-    let shuts = lay.to(ListAt { open: "", ..at.clone() })
+fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, shuts: str) {
     if s.field_at(at.open) is .Some((f, is_off)) { field_open(mut v, s, at, lay, f, is_off, shuts); return }
     let (r, is_off): (web.Record, bool) = if s.one.at(at.open) is .Some(it) { (it.to_owned(), false) } else if s.gone.at(at.open) is .Some(it) { (it.to_owned(), true) } else { (web.Record { id: at.open.clone(), raw: "{}" }, false) }
     let (kind, words) = (text_in(r, "name"), v.tongue.word(text_in(r, "words")))
     part.panel(mut v, at.open, words, shuts) { v =>
-        shape_top(mut v, words, shuts, .None)
+        opened_top(mut v, words, shuts, .None)
         if r.raw == "{}" { if s.fields.state() is .Here && s.one.state() is .Here && s.gone.state() is .Here { part.gone(mut v, shuts) } else { part.empty(mut v, t"Fetching ...") }; return }
-        v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["words", "single", "description"] { part.told(mut v, "kind", name, r) }; heading_field(mut v, s, r, kind) }
+        v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["words", "single", "description"] { part.told(mut v, "kind", name, r) }; heading_field(mut v, s, r, kind); if kind.starts_with("c_") { sign_choice(mut v, r) } }
         let (all, records): (Vec<Shaped>, u64) = (s.of(kind), if s.uses.now is .Some(it) { it.records } else { 0 })
         section_of(mut v, t"Fields") { v =>
             v.el("p", part.QUIET_LINES, []) { v => if s.uses.now.is_some() { v.say(t"$records [record|records]") } else { v.text("\u{a0}") } }
@@ -103,6 +87,17 @@ fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
             if !is_off { part.bar(mut v) { v => part.button(mut v, t"New field", web.go(lay.to(ListAt { open: "new-${r.id}", ..at.clone() })), sign: .New) } }
         }
         off_and_on(mut v, "kind", r.id, words, is_off, kind.starts_with("c_"), t"Erase $words and all records, notes and files? This can't be undone.")
+    }
+}
+/// The sign of a kind that the company has made itself. Those that Scope came with have theirs.
+fn sign_choice(mut v: web.View, r: web.Record) {
+    let (now, was) = (text_in(r, "icon"), r.field("icon"))
+    let all = part.signs_named()
+    let at = all.find_index({ one => one.0 == now }) ?? 0
+    let lines = [part.Item { words: one.2.clone(), sign: one.1, on: one.0 == all[at].0, act: web.shuts().and(web.writes("kind", r.id, "icon", was, "Saved.").with_value(if one.0.is_empty() { "null" } else { std.json.encode(one.0) }, if one.0.is_empty() { "null" } else { std.json.encode(one.0) })) } for one in all]
+    line_of(mut v, "icon") { v =>
+        v.el("span", LINE_WORDS, []) { v => v.say(t"Icon") }
+        part.actions(mut v, "icon", [part.Item { words: all[at].2.clone(), act: web.nothing(), sign: if all[at].1 == .None { .Down } else { all[at].1 }, body: .Lines, lines: lines.clone() }])
     }
 }
 /// By which field a record is called.
@@ -137,7 +132,7 @@ fn field_open(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, f: Shaped, is_of
     let of: Option<(str, str)> = if s.list.rows.len() > 0 { s.kind_of(v, lay, at, kind) } else { .None }
     let r = web.record_of(f)
     part.panel(mut v, "${f.id}", words, shuts) { v =>
-        shape_top(mut v, words, shuts, of)
+        opened_top(mut v, words, shuts, of)
         v.el("div", web.PLAIN, [.Key("facts")]) { v =>
             part.told(mut v, "field", "words", r)
             // What was brought here in Swedish is said in English to whoever reads that.
@@ -268,10 +263,10 @@ fn listed_choices(mut v: web.View, id: str, all: Vec<scope.Choice>, was: std.jso
             if !it.let_go.is_empty() { let names = std.text.join(it.let_go, ", "); v.el("p", part.PROSE, []) { v => v.say(t"Hidden choices – $names") } }
             if !same && it.new.is_empty() && it.renamed.is_empty() && it.let_go.is_empty() { v.el("p", part.PROSE, []) { v => v.say(t"Order changed") } }
         }
-        part.bar(mut v) { v =>
-            part.button(mut v, t"Cancel", draft.set(.None).and(web.shuts()), kind: .Bare)
+        part.buttons(mut v) { v =>
             if moved { part.button(mut v, t"Apply to current choices", draft.set(.Some(Listing { text: mine.text.clone(), was: was.clone() }))) }
             part.button(mut v, t"Save", saves.clone(), kind: .Main, off: same || moved)
+            part.button(mut v, t"Cancel", draft.set(.None).and(web.shuts()), kind: .Bare)
         }
     } }
 }
@@ -302,10 +297,9 @@ const DROPS_IT: web.Look = web.look("drops-it", [.Stack(.S3), .Pad(.S5, .S5), .W
 
 // ── New ones ──
 
-fn new_kind(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
-    let shuts = lay.to(ListAt { open: "", ..at.clone() })
+fn new_kind(mut v: web.View, s: Shapes, at: ListAt, lay: Lay, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New kind"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"New kind"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"New kind"), shuts, .None)
         // What somebody has called it is there again when the server says no.
         let many = v.kept("new kind", "")
         let one = v.along("new kind one", many, "")
@@ -327,7 +321,7 @@ fn new_field(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
     let kind = if s.list.rows.at(id) is .Some(it) { it.to_owned() } else { web.Record { id: id.clone(), raw: "{}" } }
     let (name, words) = (text_in(kind, "name"), v.tongue.word(text_in(kind, "words")))
     part.panel(mut v, at.open, v.tongue.says(t"New field"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"New field"), shuts, .Some((words.clone(), shuts.clone())))
+        opened_top(mut v, v.tongue.says(t"New field"), shuts, .Some((words.clone(), shuts.clone())))
         let (called, holds, links) = (v.kept("new field $id", ""), v.own("holds", "text"), v.own("links", "company"))
         v.el("div", ASKED, []) { v =>
             part.field(mut v, t"Field name", called.now, called.set(web.TYPED), first: true)
