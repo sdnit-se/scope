@@ -281,7 +281,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let usual = usual_fields(k)
         if k.name == "company" && !v.first.groups() { usual.retain({ name => name != "customer" }) }
         let groups = sheet.groups(usual, s.lists(k))
-        let above = [name.clone() for name in under_name(k) if k.name != "company" && part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
+        let above = [name.clone() for name in under_name(k) if !(k.name is "company" | "task") && part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
         if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
         if k.name == "form" { above.append_cloned(ANSWER_FIELDS) }
@@ -297,8 +297,8 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
             first.retain({ name => !told.contains(name) })
             for g in mut groups { g.fields.retain({ name => !told.contains(name) }) }
         }
-        // Nor the day of a task, which is written in its own line, and there how far it is stands here.
-        if k.name == "task" && k.may.contains("change") { above.retain({ name => name != "state" }); if r.field("state") != "\"done\"" { above.push("due") } }
+        // A task has a line of its own for whoever may change it, with its day, or that it is done.
+        if k.name == "task" && k.may.contains("change") && s.whole.at(w.id).is_some() { above.push(if r.field("state") == "\"done\"" { "state" } else { "due" }) }
         // What the head leads to is said there. Who wants another one there finds it with all other fields, but where a company has arranged them itself they stand as it wants.
         let there: Vec<str> = []
         if groups.len() == 1 && groups[0].key.is_empty() {
