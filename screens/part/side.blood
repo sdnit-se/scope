@@ -351,7 +351,7 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
     } }
     v.el("div", SIDE_ROW_ALL, [.Key("side all")]) { v =>
         v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now || arranging}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"All") } }
-        if open.now || arranging { v.el("div", SIDE_PANEL, [.Popup(open.set(false).and(done)), .Attr("data-beside", ""), .Role("dialog"), .Label(t"All that is kept at the side")]) { v =>
+        if open.now || arranging { v.el("div", SIDE_PANEL, [.Popup(open.set(false).and(done.clone())), .Attr("data-beside", ""), .Role("dialog"), .Label(t"All that is kept at the side")]) { v =>
             if arranging { in_order_all(mut v, shown, all, places, done) } else { side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges)) }
         } }
     }
@@ -373,7 +373,7 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
     let open = v.own("places", false)
     v.el("button", PLACE, [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Aria("haspopup", "dialog"), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.say(t"More") } }
     if !open.now { return }
-    let shuts = open.set(false).and(done)
+    let shuts = open.set(false).and(done.clone())
     v.el("div", POPUP, [.Popup(shuts.clone()), .Attr("data-sheet", ""), .Role("dialog"), .Label(t"More")]) { v => v.el("div", PHONE_IN, []) { v =>
         if arranging { in_order_all(mut v, shown, all, places, done); return }
         v.el("div", PHONE_PLACES, [.Tracks([.Share(1), .Share(1), .Share(1)])]) { v =>
@@ -424,7 +424,7 @@ fn arranged_lines(mut v: web.View, shown: Vec<(str, web.Words, Sign)>, all: Vec<
         // The folders go among each other, and what is in them goes along.
         v.el("div", web.PLAIN, [.Key("arrange folders $top"), .List("folders"), if may { web.zone("folders", top) } else { .None }]) { v => for f in s.folders { if f.own == own_ {
             v.el("div", SIDE_ZONE, [.Key(f.key.clone()), .Rides { list: "folders", key: f.key.clone() }]) { v =>
-                let act = if f.own { .None } else if f.gone { .Some(keeps(.ShowOne { id: f.key.clone() })) } else { .Some(keeps(.HideShared { id: f.key.clone() })) }
+                let act: Option<web.Act> = if f.own { .None } else if f.gone { .Some(keeps(.ShowOne { id: f.key.clone() })) } else { .Some(keeps(.HideShared { id: f.key.clone() })) }
                 arranged_one(mut v, Arranged { list: "folders", key: f.key.clone(), name: f.name.clone(), sign: .Down, gone: f.gone, drop: if may { .Some(keeps(.Move { id: f.key.clone(), to: web.TYPED, next: "" })) } else { .None }, turns: act, rides: false })
                 v.el("div", SIDE_ZONE, [.Key("arrange in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v => for one in s.in_folder(f.key) { arranged_one(mut v, one.to_arrange(may, true)) } }
             }
