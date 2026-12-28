@@ -8,7 +8,7 @@ fn settings_kinds(may: str) -> str {
 }
 fn setting_row(n: u64, name: str, holds: str, value: str, secret: str = "null") -> str { "{\"id\":\"00000000-0000-4000-8000-00000000010$n\",\"name\":\"$name\",\"words\":\"What $name is\",\"type\":\"$holds\",\"value\":$value,\"secret\":$secret}" }
 fn in_settings(address: str, may: str = "\"see\"", narrow: bool = false) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("*")])
     let all = "[${setting_row(1, "company", "text", "\"Aspvik\"")},${setting_row(2, "mail", "text", "null", "true")},${setting_row(3, "kleer.member", "link", "\"$SARA\"")},${setting_row(4, "signin.second", "flag", "false")},${setting_row(5, "new.one", "text", "null", "false")},${setting_row(6, "kleer.makes_tasks", "flag", "true")},${setting_row(7, "form.key.website", "text", "null", "true")},${setting_row(8, "their.own", "text", "null", "true")},${setting_row(9, "logo", "text", "null")}]"
     web.trial(site, address, [("member", "[{\"id\":\"$SARA\",\"given\":\"Sara\",\"family\":\"Lind\",\"name\":\"Sara Lind\",\"title\":null,\"email\":\"sara@aspvik.example\",\"zone\":null}]"), ("setting", all)], kinds: settings_kinds(may), begins: web.Begins { wide: if narrow { 390 } else { 1_440 } })
 }
@@ -19,11 +19,11 @@ test "everybody changes their own name and title, whatever their role may do" {
     p.press("Job title")
     p.types("Job title", "Head of networks")
     p.keys("Job title", "Enter")
-    assert p.shows("Head of networks") && p.sent[p.sent.len() - 1].contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"Head of networks\"}}")
+    assert p.shows("Head of networks") && p.last().contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"Head of networks\"}}")
     p.settles()
     // The server takes nothing back on a colleague for a seller, so what stood there is written again.
     p.press("Undo")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"\"}}")
+    assert p.last().contains("{\"do\":\"profile.change\",\"with\":{\"title\":\"\"}}")
     p.settles()
     p.press("Job title")
     p.types("Job title", "Head of everything")
@@ -36,13 +36,13 @@ test "everybody changes their own name and title, whatever their role may do" {
 test "light, dark and the language hold at once, and the server is told" {
     let p = in_settings("/settings/look")
     p.press("Dark")
-    assert p.kept.lookup("look") == .Some("\"dark\"") && p.sent[p.sent.len() - 1].contains("{\"look\":\"dark\"}")
+    assert p.kept.lookup("look") == .Some("\"dark\"") && p.last().contains("{\"look\":\"dark\"}")
     p.settles()
     p.keys("Dark", "ArrowRight")
-    assert p.kept.lookup("look") == .Some("\"\"") && p.sent[p.sent.len() - 1].contains("{\"look\":\"\"}")
+    assert p.kept.lookup("look") == .Some("\"\"") && p.last().contains("{\"look\":\"\"}")
     p.settles()
     p.press("Svenska")
-    assert p.sent[p.sent.len() - 1].contains("{\"language\":\"sv-SE\"}")
+    assert p.last().contains("{\"language\":\"sv-SE\"}")
 }
 
 test "how dates, times, numbers and the size of everything are lies with the colleague, and holds at once" {
@@ -51,10 +51,10 @@ test "how dates, times, numbers and the size of everything are lies with the col
     let p = web.trial(site, "/settings/look", [("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"dates\":null,\"times\":null,\"size\":null}]")], kinds: kinds)
     assert p.shows("27 Dec 2025") && p.shows("Dec 27, 2025") && p.shows("2025-12-27") && !p.shows("Week starts on")
     p.press("2:30 PM")
-    assert p.sent[p.sent.len() - 1].contains("{\"times\":\"12\"}")
+    assert p.last().contains("{\"times\":\"12\"}")
     p.settles()
     p.press("Large")
-    assert p.sent[p.sent.len() - 1].contains("{\"size\":\"large\"}")
+    assert p.last().contains("{\"size\":\"large\"}")
     p.becomes("member", "[{\"id\":\"$SARA\",\"name\":\"Sara Lind\",\"dates\":\"month_first\",\"times\":\"12\",\"size\":\"large\"}]")
     assert (p.kept.lookup("likes") ?? "").contains("\"dates\":\"month_first\"") && p.app.v.row == 40
 }
@@ -81,7 +81,7 @@ test "what the company has filled in is changed where it stands, and a secret is
     p.press("Name: Aspvik")
     p.types("Name", "Aspvik AB")
     p.keys("Name", "Enter")
-    assert p.shows("Aspvik AB") && p.sent[p.sent.len() - 1].contains("\"set\":{\"value\":\"Aspvik AB\"},\"from\":{\"value\":\"Aspvik\"}")
+    assert p.shows("Aspvik AB") && p.last().contains("\"set\":{\"value\":\"Aspvik AB\"},\"from\":{\"value\":\"Aspvik\"}")
     let more = in_settings("/settings/connections", "\"see\",\"change\"")
     // Unknown settings have a name and a value. Sign-in settings belong elsewhere.
     assert more.shows("new.one") && !more.shows("What new.one is") && more.shows("Filled in") && !more.shows("signin.second")
@@ -127,7 +127,7 @@ test "a secret is taken away by a press, and never by leaving its field empty" {
     // It is still what was done last, so the key takes back nothing that was done before it.
     let last = std.json.decode<OneId>(p.sent[sent]) ?? OneId { id: "none" }
     p.hits("Mod+z")
-    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"${last.id}\"}}")
+    assert p.last().contains("{\"do\":\"undo\",\"with\":{\"call\":\"${last.id}\"}}")
 }
 
 test "an address that nobody knows shows the profile, and does not wait for ever" {
@@ -148,7 +148,7 @@ test "our own logo is chosen among the settings, and the menu has the mark of Sc
     p.drops_files("[{\"key\":\"k\",\"name\":\"mark.png\",\"size\":5}]")
     p.settles()
     p.poured()
-    assert p.sent[p.sent.len() - 1].contains("\"on\":\"00000000-0000-4000-8000-000000000109\",\"size\":5,\"picture\":true")
+    assert p.last().contains("\"on\":\"00000000-0000-4000-8000-000000000109\",\"size\":5,\"picture\":true")
     p.answers.insert("house", "{\"name\":\"Aspvik\",\"logo\":\"$SARA\",\"faces\":[{\"of\":\"$SARA\",\"file\":\"$SARA\"}],\"rests\":[\"setting\",\"member\"]}")
     p.becomes("setting", "[]")
     let drawn = [p.app.drawn.attr(i.to_u32(), "src") ?? "" for i in 0..p.app.drawn.nodes.len()]
@@ -168,9 +168,9 @@ test "a website gets a key to sign its forms with, which is shown once" {
     let sent = std.text.join(p.sent, "")
     assert sent.contains("\"name\":\"form.key.our-shop\"") && sent.contains("\"secret\":\"xxxx")
     assert p.shows("our-shop Copy it now. It is not shown again.")
-    p.happens(web.Happened { what: "go", text: "/settings/you" })
+    p.goes("/settings/you")
     p.settles()
-    p.happens(web.Happened { what: "go", text: "/settings/connections" })
+    p.goes("/settings/connections")
     assert !p.shows("Copy it now")
 }
 
@@ -185,20 +185,20 @@ test "a key that was refused is not shown, though a colleague made one with that
 }
 
 test "whoever likes a page of its own better has names in lists lead there" {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("people")] }
+    let site = a_site([web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("people")])
     let own = staff_kind("member", "Colleagues", "name", [field("name", "Name", "text"), field("places", "Places", "choices"), field("opens", "Records open", "choice")])
     let p = web.trial(site.clone(), "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]"), ("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":null}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])},$own]")
     // The server has "page" for whoever came from the system before, and that is no choice of theirs.
     p.becomes("member", "[{\"id\":\"$SARA\",\"places\":null,\"opens\":\"page\"}]")
-    p.happens(web.Happened { what: "go", text: "/people" })
+    p.goes("/people")
     p.settles()
     assert !p.has_attr("href", "/people/$SARA?full=yes")
-    p.happens(web.Happened { what: "go", text: "/settings/look" })
+    p.goes("/settings/look")
     p.settles()
     p.press("On a separate page")
     assert !p.sent.any({ one => one.contains("\"opens\"") && one.contains("profile.change") })
     p.settles()
-    p.happens(web.Happened { what: "go", text: "/people" })
+    p.goes("/people")
     p.settles()
     assert p.has_attr("href", "/people/$SARA?full=yes")
     // The keyboard opens it beside the list all the same.
@@ -208,7 +208,7 @@ test "whoever likes a page of its own better has names in lists lead there" {
     let alone = web.trial(site, "/settings/look", [("person", "[{\"id\":\"$SARA\",\"name\":\"Kim Lind\"}]")], kinds: "[${staff_kind("person", "People", "name", [field("name", "Name", "text")])}]")
     alone.press("On a separate page")
     alone.settles()
-    alone.happens(web.Happened { what: "go", text: "/people" })
+    alone.goes("/people")
     alone.settles()
     assert alone.has_attr("href", "/people/$SARA?full=yes")
     // What somebody has chosen for themselves is nothing that they have begun.

@@ -12,7 +12,7 @@ pub const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Stro
 pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
 /// How wide a list is, beside the pages and what is open.
 pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_px(mut v).0 } else { 0 }) }
-fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 84 } else { 224i64 }) * v.tongue.likes.scale() / 100 } }
+fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 56 } else { 224i64 }) * v.tongue.likes.scale() / 100 } }
 /// The width of .Waits at the usual text size, before a panel is adjusted.
 pub const WAITS_PX: i64 = 344
 /// How wide what is open is beside its list, and the most that it may be: as somebody has made it in this browser, or as wide as usual. A list keeps room for its names.
@@ -46,7 +46,7 @@ pub const TOGETHER: web.Look = web.look("together", [.Weight(.Strong), .PadSide(
 /// For whoever does not see the screen.
 pub const ONLY_SAID: web.Look = web.look("only-said", [.OnlySaid])
 /// Our own logo, where it is to be known at once.
-pub const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Corner)])])
+pub const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Tile)])])
 pub const LINES_CLOSE: web.Look = web.look("lines-close", [.Stack(.S3), .Keep])
 pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
 
@@ -159,9 +159,11 @@ const BRAND: web.Look = web.look("brand", [.Row(.S4), .Centered, .Keep, .High(.B
 const BRAND_SIGN: web.Look = web.look("brand-sign", [.Square(.Who), .Keep])
 const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Shrink, .OneLine, .Unfolded([.Seen])])
 const PLACE: web.Look = web.look("place", [
-    .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Place), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen), .Ink(.ActInk)])]),
-    .Unfolded([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text), .Round(.Full)]), .Narrow([.Grow, .Is("here", [.Back(.None), .Flat])]),
+    .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Catch), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Close, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen), .Ink(.ActInk)])]),
+    .Unfolded([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text), .Round(.Full)]), .Narrow([.Grow, .High(.Place), .Is("here", [.Back(.None), .Flat])]),
 ])
+/// In the rail the signs stand alone. Their names come with a pointer, and are said to whoever does not see them.
+const PLACE_NAME: web.Look = web.look("place-name", [.Gone, .Shrink, .OneLine, .Unfolded([.Seen]), .Narrow([.Seen])])
 const SIDE_GAP: web.Look = web.look("side-gap", [.Grow, .Narrow([.Gone])])
 const MAIN: web.Look = web.look("main", [.Focus([.Ring(.ActInk)]), .Grow, .Row(.None), .Across(.Stretch), .Holds, .Clips, .Back(.Sheet), .Is("report", [.Print([.Seen, .Flow, .Flat])])])
 const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), .Is("report", [.Print([.Seen, .Flow])])])
@@ -326,9 +328,9 @@ pub fn jumps(v: web.View) -> Vec<Jump> {
 }
 const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Unfolded([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
 fn finder(mut v: web.View) {
-    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
+    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Attr("title", v.tongue.says(t"Search")), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
         sign(mut v, .Find, place: true)
-        v.el("span", web.PLAIN, []) { v => v.say(t"Search") }
+        v.el("span", PLACE_NAME, []) { v => v.say(t"Search") }
         v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
     }
 }
@@ -366,10 +368,10 @@ pub fn way_of(page: str) -> str { if page == "list" { "/lists" } else { "/$page"
 /// `beaten` is when something that is kept is what one is at. Then that has the ground, and the place only its colour.
 fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false, has_lists: bool = false) {
     let here = first_of(a) == page || way_of(page) == "/${first_of(a)}" || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && (first_of(a) is "designer" | "designs" || first_of(a) is "list" | "lists" && !has_lists)
-    let set: Vec<web.Set> = [.To(way_of(page)), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
+    let set: Vec<web.Set> = [.To(way_of(page)), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
     set.append_move(more)
     v.el("a", PLACE, set) { v =>
         sign(mut v, of, place: big_place(of), meets: here)
-        v.say(words)
+        v.el("span", PLACE_NAME, []) { v => v.say(words) }
     }
 }
