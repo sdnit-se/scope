@@ -69,7 +69,7 @@ test "it is filtered by any field, and that stands in the address" {
     p.press("Åsa Ek")
     p.settles()
     assert p.sent.any({ one => one.contains("\"field\":\"owner\",\"is\":\"$B\"") }) && p.address().contains("only=")
-    p.press("Take away")
+    p.press("Remove")
     assert p.address() == "/customers?view=all"
     p.press("Filter by")
     p.press("City")
@@ -403,7 +403,7 @@ test "a condition without a field has a chip that removes just that condition" {
     let tests = r#"[{"any":[{"all":[{"field":"name","has":"A"},{"field":"name","has":"C"}]},{"field":"name","has":"B"}]},{"field":"stage","is":"won"}]"#
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
     assert p.shows("More conditions") && p.shows("Sales stage: Won")
-    p.press("Take away")
+    p.press("Remove")
     assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions") && p.shows("Name: B")
 }
 
@@ -469,7 +469,7 @@ test "the exact time on a dashboard stays on the server and is removable beside 
     assert p.shows("Starts: before now")
     p.press("Starts: before now")
     assert p.shows("Until")
-    p.press("Take away")
+    p.press("Remove")
     assert p.address() == "/deal?view=all"
 }
 
@@ -551,7 +551,7 @@ test "both conditions on the same collection can be read, changed and removed se
         let popup = p.app.v.deeds.find_index({ one => one.on == .Shut }) ?? 0
         p.happens(web.Happened { what: "shut", node: p.app.drawn.nodes[p.app.v.deeds[popup].node].dom })
         assert p.shows("Skills: $other") && !p.shows("Skills: Nokia")
-        p.press("Take away")
+        p.press("Remove")
         assert !p.address().contains("only=")
     }
 }
@@ -627,7 +627,7 @@ test "of two rules both have to fit, or one of them is enough, and that is a pre
     p.settles()
     assert p.sent.any({ one => one.contains("{\"all\":[{\"any\":[") && one.contains("]},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && in_order(p, ["or", "Company: nothing", "and", "Name: Net"])
     // Without the first of them the other stands by itself.
-    p.press("Take away")
+    p.press("Remove")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"company\",\"empty\":true},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && !p.shows(" or ")
 }
@@ -722,5 +722,43 @@ test "a choice is found by its name in either language" {
     p.types("Search", "vunnen")
     assert p.shows("Network")
     p.types("Search", "won")
+    assert p.shows("Network")
+}
+
+test "what the browser did not copy is not said to be copied, and what it did is said once" {
+    let p = a_list("/deal?view=all")
+    p.hits("Mod+a")
+    p.copies = 403
+    p.hits("Mod+c")
+    assert p.shows("Your browser did not let Scope copy it.") && !p.shows("copied.")
+    p.copies = 200
+    p.hits("Mod+c")
+    assert p.shows("3 rows copied.") && !p.shows("Copied.")
+}
+
+fn goes_on_to(mut p: web.Trial, address: str) { p.happens(web.Happened { what: "back", text: address.clone() }) }
+test "while somebody searches a list and its columns become others, what stands there is still read" {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let choices = ",\"choices\":[{\"is\":\"note\",\"words\":\"Note\"}]"
+    let note: Vec<str> = [field("title", "Title", "text"), field("sort", "Type", "choice", choices), field("origin", "Origin", "text", ",\"sets\":false")]
+    let kinds = "[{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${std.text.join(note, ",")}]}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+    let p = web.trial(site, "/note?view=all&by=sort&words=lunch&columns=title", [("note", "[{\"id\":\"$A\",\"title\":\"Lunch with Bo\",\"sort\":\"note\",\"origin\":null},{\"id\":\"$B\",\"title\":\"Called\",\"sort\":\"note\",\"origin\":null}]")], kinds: kinds)
+    assert p.shows("Lunch with Bo") && !p.shows("Called")
+    // The question is another one now, and the rows of the one before stand until its answer comes.
+    goes_on_to(mut p, "/note?view=all&by=sort&words=lunch&columns=title,origin")
+    assert p.shows("Lunch with Bo") && !p.shows("Called")
+    p.settles()
+    assert p.shows("Lunch with Bo") && !p.shows("Called")
+}
+
+test "two questions after each other, before the first is answered, leave no row of the one before" {
+    let p = a_list("/deal?view=all")
+    goes_on_to(mut p, "/deal?view=all&only=${web.encoded("[{\"field\":\"stage\",\"is\":\"won\"}]")}")
+    assert p.shows("Network")
+    // Of another company nothing of this stands there, not even while it waits.
+    goes_on_to(mut p, "/deal?view=all&only=${web.encoded("[{\"field\":\"company\",\"is\":\"$B\"}]")}")
+    assert !p.shows("Network")
+    p.settles()
     assert p.shows("Network")
 }

@@ -142,7 +142,17 @@ test("what is closed to an agent is as closed to its program, in the same words"
   assert.equal((await runs(`try { await scope.all([${JSON.stringify(way_in)}]) } catch (e) { return e.message }`)).gives, direct.sentence)
 })
 
+test("a call that is on its way when the program is stopped is counted with what it wrote", async () => {
+  // A thousand and one calls at once: the last one that is let through writes, and the one after it stops the program while all of them are on their way.
+  const stopped = await runs(`await Promise.all(Array.from({ length: 1001 }, (_, n) => n === 999 ? scope("change", { changes: [{ kind: "company", id: "${uuid(70)}", make: true, set: { name: "On its way" } }] }) : scope("me")))`, { id: uuid(904) })
+  assert.match(stopped, /^The program made more than 1000 calls and was stopped\..*stands: lines of history by kind {"company":1}, in 1000 calls/)
+  assert.ok((await companies()).includes("On its way"))
+})
+
 test("a program that takes too long is stopped: what it wrote stands and is said, and it writes nothing after that", async () => {
+  // Only this trial needs a short deadline. The ones that count calls get the usual thirty seconds.
+  await it.stop()
+  await it.start([], { seconds: 2 })
   const slow = await runs(`
     await scope("change", { changes: [{ kind: "company", id: "${uuid(60)}", make: true, set: { name: "In time" } }] })
     await new Promise((go) => setTimeout(go, 3000))
@@ -152,11 +162,4 @@ test("a program that takes too long is stopped: what it wrote stands and is said
   await new Promise((go) => setTimeout(go, 2000))
   const now = await companies()
   assert.deepEqual([now.includes("In time"), now.includes("Too late")], [true, false])
-})
-
-test("a call that is on its way when the program is stopped is counted with what it wrote", async () => {
-  // A thousand and one calls at once: the last one that is let through writes, and the one after it stops the program while all of them are on their way.
-  const stopped = await runs(`await Promise.all(Array.from({ length: 1001 }, (_, n) => n === 999 ? scope("change", { changes: [{ kind: "company", id: "${uuid(70)}", make: true, set: { name: "On its way" } }] }) : scope("me")))`, { id: uuid(904) })
-  assert.match(stopped, /^The program made more than 1000 calls and was stopped\..*stands: lines of history by kind {"company":1}, in 1000 calls/)
-  assert.ok((await companies()).includes("On its way"))
 })
