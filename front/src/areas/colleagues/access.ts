@@ -27,6 +27,7 @@ export const WORKS: Record<string, string[]> = {
   'Write mail, and keep mail on a customer': ['mail.write', 'mail.settle', 'mail.log', 'mail.search', 'mail.open'],
   'Answer from the shared addresses': ['reply.write', 'reply.settle'],
   'Take care of what comes in through the forms': ['form.assign', 'form.deal'],
+  'See and try the answer that a form gives at once': ['form.letter', 'form.try'],
   'Add or decline contacts from new senders': ['person.answer'],
   'Write mailings': ['mailing.write', 'mailing.move'],
   'Test and stop mailings': ['mailing.test', 'mailing.stop', 'mailings.turn'],

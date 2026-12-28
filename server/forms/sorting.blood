@@ -36,6 +36,8 @@ priv fn sort_form(ask: SortForm) -> scope.Nothing needs { scope.Records, scope.V
     if one.came.sorted {
         let changes: Vec<scope.Change> = [scope.Change.to("submission", one.id, [scope.to("state", "open")])]
         if one.came.task is .Some(task) { changes.push(scope.Change.to("task", task, [scope.to("state", "todo")])) }
+        // Nobody has to answer a sign-up for the newsletter, so that is not opened again.
+        if one.came.sort != "newsletter" { changes.append_move(its_conversation(one.id, false)?) }
         let _ = scope.Records.put(changes)?
         return scope.Nothing {}
     }
@@ -44,7 +46,7 @@ priv fn sort_form(ask: SortForm) -> scope.Nothing needs { scope.Records, scope.V
         let went = try scope.Records.put(answered_for(one)?)
         // One that could not be asked is asked again.
         if went is .Err(e) && e.code is .Busy { fail e.clone() }
-        if went is .Err(e) { held = e.sentence.clone() } else { agreed(one)? }
+        if went is .Err(e) { held = e.sentence.clone() } else { agreed(one)?; answers(one)? }
     }
     if !held.is_empty() { hold(one, held)? }
     tell(one)?
@@ -67,7 +69,7 @@ priv fn unsorted(id: scope.Id) -> Option<Sorting> needs { scope.Records } fails 
         FROM submission s JOIN submission_said x ON x.id = s.id LEFT JOIN form f ON trim(f.source) = s.source
           LEFT JOIN form_all w ON w.id = s.form
           LEFT JOIN member m ON m.id = f.owner AND m.left_at IS NULL LEFT JOIN task k ON k.id = s.task
-        WHERE s.id = $id AND s.state = 'new' ORDER BY f.state = 'retired' LIMIT 1
+        WHERE s.id = $id AND s.state = 'new' ORDER BY f.sort IS NOT 'application', f.state = 'retired', f.id LIMIT 1
         """)?
     let .Some(came) = found else { return .None }
     let (page, due): (Option<str>, Option<str>) = (page_of(came.body), .None)

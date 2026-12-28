@@ -1005,7 +1005,7 @@ const short = async () => {
   })
   const there = page.getByRole('region', { name: 'In short' }), text = page.getByRole('textbox', { name: 'Write a note' }), top = async () => Math.round((await text.boundingBox())!.y), at_ = '/customers/0a0b0c0d-0000-4000-800c-000000000003?full=yes'
   await tells(page, 'what is prepared', async () => {
-    await page.goto(at + at_); await there.getByText('Being written ...').waitFor(); await page.waitForFunction(() => !document.body.innerText.includes('Fetching')); const before = await top()
+    await page.goto(at + at_); await text.waitFor(); await page.waitForFunction(() => !document.body.innerText.includes('Fetching')); const before = await top()
     // Something new has been said, so all that rests on it is asked for again.
     state = 'ready'; await text.click(); const line = `Trial short ${Date.now() % 100_000}`; await page.keyboard.type(line); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await there.getByRole('button', { name: 'Show 5 lines' }).waitFor()
     is('what is written meanwhile does not move the place where one writes', Math.abs((await top()) - before) <= 1)
@@ -2139,7 +2139,8 @@ const rollout = async () => {
     const home = await colleague(browser), today = seen(await home.newPage()), answer = Promise.withResolvers<void>()
     let visits = 0
     await today.route('**/do', async (route) => {
-      if (route.request().postData()?.includes('"do":"house"')) { visits++; await answer.promise }
+      const asked = route.request().postData() ?? ''
+      if (asked.includes('"do":"me"') && asked.includes('"do":"house"')) { visits++; await answer.promise }
       await route.continue().catch(() => {})
     })
     try {
@@ -2147,9 +2148,13 @@ const rollout = async () => {
       await today.waitForURL(at + '/next/today', { waitUntil: 'commit' })
     } finally { answer.resolve() }
     await today.waitForSelector('.today-row')
-    is('Today keeps the pending answer when the home address takes its name', visits === 1)
+    is(`Today keeps the pending answer when the home address takes its name (asked ${visits} times)`, visits === 1)
     await close(home)
     const slow = await colleague(browser, { width: 390 }), list = seen(await slow.newPage()), font = Promise.withResolvers<void>()
+    const start = await (await list.request.get(at + '/customers')).text()
+    await list.setContent(start.slice(0, start.lastIndexOf('<style media=')).replace(/<script[^>]*>[\s\S]*?<\/script>/, ''))
+    const desktop = list.locator('#waiting > .broad')
+    is('a phone never shows the desktop while its own frame is on the way', await desktop.count() === 1 && await desktop.isHidden())
     await list.route('**/*.scope.woff2', async (route) => { await font.promise; await route.continue().catch(() => {}) })
     await tells(list, 'the letters come after the first rows', async () => {
       await list.goto(at + '/customers', { waitUntil: 'commit' })
