@@ -1,0 +1,117 @@
+/// Something new: what somebody is asked for, one thing after the other in one small form, and what is made of it. It opens when the server has it. Until then the form stands there with all that they
+/// wrote, and so it does when the server says no, with why at the field that it is about.
+namespace part
+
+/// What is to be made, with what it is given already: what the list is filtered to, the lane that it is made in, what one stands on.
+@derive(std.Json)
+pub struct Newly {
+    pub kind: str, pub given: Vec<web.Put> = [],
+    /// Where it opens, with `TYPED` for its id. Without a word it is beside the list of its kind, and `here` is where one is already.
+    pub leads: str = "",
+    /// What it is about: of which kind that is, its id, and what it is called.
+    pub of: str = "", pub on: str = "", pub called: str = "",
+    /// It is called by somebody, who is asked for instead of a name: the person who applies.
+    pub whose: str = "",
+}
+pub const HERE: str = "here"
+/// What only a program makes, since it goes by a name that the program gives it or by what is in it, and what is made where it stands: an entry in the menu at the side, and a saved list from a list.
+const BY_PROGRAMS: Vec<str> = ["file", "label", "mark", "entry", "view"]
+
+/// What somebody has to be asked for when these are given already, what it is called first. Nothing when it cannot be made so: what it needs besides has a page of its own, or comes from a program.
+pub fn asks_new(k: scope.Kind, whose: str, given: Vec<str>) -> Option<Vec<scope.Field>> {
+    if !k.may.contains("make") || BY_PROGRAMS.contains(k.name) { return .None }
+    let (out, first): (Vec<scope.Field>, str) = ([], if whose.is_empty() { k.label.clone() } else { whose.clone() })
+    // A person is called by two names, and says both at once.
+    for f in k.fields { if f.name == first && (f.sets || k.name == "person") && !given.contains(first) { out.push(scope.Field { needed: true, ..f.clone() }) } }
+    for f in k.fields {
+        // Whose it is, is whoever makes it. What has a usual value is given that by the server.
+        if !f.needed || f.name == first || given.contains(f.name) || f.links == .Some("member") || (f.choices ?? []).any({ one => one.is_given() }) { continue }
+        if !f.sets || f.holds is .Any | .Data | .Secret | .Links | .Id { return .None }
+        out.push(f.clone())
+    }
+    .Some(out)
+}
+/// Whether a new one can be made where a link is picked, by what is typed there.
+pub fn by_name_alone(k: scope.Kind, given: Vec<str>) -> bool { asks_new(k, "", given) is .Some(all) && all.len() == 1 && all[0].name == k.label }
+fn Newly.has(new: Newly) -> Vec<str> { [one.field.clone() for one in new.given] }
+/// The button that makes one, where that can be.
+pub fn new_one(k: scope.Kind, words: web.Words, new: Newly) -> Option<Item> {
+    let all = asks_new(k, new.whose, new.has())?
+    if all.is_empty() { .None } else { .Some(Item { words: words.clone(), act: web.nothing(), sign: .New, body: .New(new.clone()) }) }
+}
+
+/// The form, at what is asked for now.
+fn asks_newly(mut v: web.View, words: web.Words, new: Newly) {
+    let .Some(kind) = v.kind(new.kind) else { return }
+    let (k, form) = (kind.to_owned(), v.open.clone())
+    let m = if v.making.form == form { v.making.clone() } else { web.Making {} }
+    // While it is on its way what was asked last stands there still, and after a no the field that it is about.
+    let again: str = if !m.field.is_empty() { m.field.clone() } else if !m.call.is_empty() && !m.given.is_empty() { m.given[m.given.len() - 1].field.clone() } else { "" }
+    let has = new.has()
+    let now: str = "null"
+    for one in m.given { if one.field == again { now = one.shown.clone() } else { has.push(one.field.clone()) } }
+    let .Some(wants) = asks_new(k, new.whose, has) else { return }
+    if wants.is_empty() { return }
+    let f = wants[0].clone()
+    let is_first = f.name == k.label || f.name == new.whose
+    let text = v.open_text.clone()
+    // What somebody had written before they opened it is what it is called, and nothing else.
+    if !is_first || now != "null" { v.open_text = "" }
+    let c = Change { what: "$form ${f.name}", now, writes: gives(form, new, f.name), done: web.nothing(), is_new: true, sorry: m.sorry.clone(), makes: if f.name == new.whose && v.kind(web.or_empty(f.links)) is .Some(to) && by_name_alone(to, []) { .Some(gives(form, new, f.name)) } else { .None } }
+    asks(mut v, f, c, if is_first { words.clone() } else { web.Words { key: f.words.clone() } })
+    v.open_text = text
+}
+fn gives(form: str, new: Newly, field: str) -> web.Act { web.does(Do.Give { form: form.clone(), new: new.clone(), field: field.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) }
+
+/// One more answer, and the record itself once there are all.
+fn is_given(form: str, new: Newly, field: str, value: std.json.Value, shown: std.json.Value, mut d: web.Data) {
+    let .Some(it) = d.kind(new.kind) else { return }
+    let k = it.to_owned()
+    if d.making.form != form { d.making = web.Making { form: form.clone() } }
+    // One that is on its way is not made twice.
+    if !d.making.call.is_empty() { return }
+    d.making.field = ""
+    d.making.sorry = ""
+    d.making.given.retain({ one => one.field != field })
+    d.making.given.push(web.put_shown(field, value, if std.json.encode(shown) == std.json.encode(web.SHOWN) { value } else { shown }))
+    let has = new.has()
+    has.append_move([one.field.clone() for one in d.making.given])
+    let .Some(left) = asks_new(k, new.whose, has) else { return }
+    if left.is_empty() { is_made(new, k, mut d) }
+}
+fn is_made(new: Newly, k: scope.Kind, mut d: web.Data) {
+    let (id, name): (scope.Id, str) = (d.fresh(), "")
+    let (puts, more, writes): (Vec<web.Put>, Vec<web.Put>, Vec<web.Write>) = ([], [], [])
+    for one in d.making.given.clone() {
+        if one.field == new.whose {
+            let who: Option<web.Link> = (try std.json.decode<web.Link>(one.shown)).ok()
+            if who.is_none() {
+                // Nobody was found who is called that, so they are new too.
+                let (words, there) = ((try std.json.decode<str>(one.shown)).ok() ?? "", d.fresh())
+                let to = web.or_empty(if k.fields.find_index({ f => f.name == new.whose }) is .Some(i) { k.fields[i].links.clone() } else { .None })
+                writes.push(web.make(to, there, web.named(to, if d.kind(to) is .Some(it) { it.label.clone() } else { "name" }, words)))
+                who = .Some(web.Link { id: there, name: .Some(words.trim().clone()) })
+            }
+            if who is .Some(it) { name = web.or_empty(it.name); more.push(web.put_link(new.whose, it)) }
+            puts.append_move(web.named(new.kind, k.label, name))
+        } else if one.field == k.label && k.fields.any({ f => f.name == k.label && f.holds is .Text }) {
+            name = (try std.json.decode<str>(one.shown)).ok() ?? ""
+            puts.append_move(web.named(new.kind, k.label, name))
+        } else { more.push(one.clone()) }
+    }
+    puts.append_move(new.given.clone())
+    puts.append_move(more)
+    if d.member is .Some(me) { for f in k.fields {
+        // Whoever makes something for themselves is whose it is.
+        let mine = f.needed && f.links == .Some("member") || k.name == "task" && f.name == "owner"
+        if mine && f.sets && !puts.any({ one => one.field == f.name }) { puts.push(web.put(f.name, me)) }
+    } }
+    let back: str = if d.kind(new.of) is .Some(of) { leads_back(k, of) ?? "" } else { "" }
+    let target: Option<scope.Id> = if back.is_empty() { .None } else { (try scope.Id.parse(new.on)).ok() }
+    if target is .Some(it) && back != "about" { puts.push(web.put_link(back, web.Link { id: it, name: .Some(new.called.clone()) })) }
+    let made = web.make(new.kind, id, puts)
+    if target is .Some(it) && back == "about" { writes.push(made.beside("about", it)); writes.push(web.make("about", d.fresh(), [web.put("item", id), web.put("target", it)])) } else { writes.push(made) }
+    let called = name.trim()
+    let leads: str = if new.leads == HERE { "" } else if new.leads.is_empty() { beside_of(new.kind, "$id") } else { new.leads.replace(web.encoded(web.TYPED), "$id") }
+    d.makes_by(writes, if called.is_empty() { t"It is there now." } else { t"$called is there now." }, leads)
+}
