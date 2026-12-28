@@ -40,6 +40,7 @@ fn somebody(at: LetterAt) -> scope.designer.Values {
 }
 
 fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
+    if !s.here && s.is_gone(mut v) { v.el("section", part.PANE, [.Label(t"Letter")]) { v => part.gone(mut v, if s.what == "design" { "/designs" } else { "/mailings" }) }; return }
     let l = s.letter()
     let locked = s.is_locked() || v.kind(s.what) is .Some(k) && !k.may.contains("change")
     let on = if !s.on.is_empty() && (s.on is "page" | "history" || l.find(s.on).is_some() || l.section(s.on).is_some()) { s.on.clone() } else { "" }
@@ -52,17 +53,17 @@ fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
         s.head(at, mut v, locked)
         s.told(mut v, locked)
         v.el("div", BENCH, []) { v =>
-            if s.here && !s.brand.is_empty() { s.stage(at, mut v, l, on, locked) } else { v.el("div", STAGE, [.Key("waits")]) { v => s.not_here(mut v) } }
+            if s.here && !s.brand.is_empty() { s.stage(at, mut v, l, on, locked) } else { v.el("div", STAGE, [.Key("waits")]) { v => part.empty(mut v, t"Fetching ...") } }
             if s.here && !locked && at.preview.is_empty() && (!v.narrow || !on.is_empty()) { s.panel(mut v, l, on) }
         }
     }
 }
 
-/// While it is on its way, or why it does not come.
-fn Writes.not_here(s: Writes, mut v: web.View) {
-    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => { part.empty(mut v, t"This is not there any more, or closed to you."); return } }
+/// Whether there is no such letter, or none that they may see. Then nothing around it says that it is on its way.
+fn Writes.is_gone(s: Writes, mut v: web.View) -> bool {
+    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return true }
     let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
-    if v.answer<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask) is .Sorry(why) { part.empty(mut v, web.Words { key: why.clone() }) } else { part.waits(mut v) }
+    v.answer<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask) is .Sorry(_)
 }
 fn Writes.stands_with(s: Writes, locked: bool) -> web.Words {
     if locked { t"Locked" } else if !s.sorry.is_empty() || s.moved { t"Not saved" } else if s.late { t"Waiting for the line" } else if s.dirty { t"Saving ..." } else if s.here { t"Saved" } else { t"Fetching ..." }
