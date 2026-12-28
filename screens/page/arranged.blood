@@ -172,7 +172,17 @@ fn Sheet.groups(s: Sheet, usual: Vec<str>, lists: Vec<Listed>) -> Vec<FieldsOf> 
         } else if p.text("type") == "field" && stands_for(p, lists).is_empty() && !p.text("field").is_empty() { out.push(FieldsOf { key: p.id.clone(), title: "", fields: [p.text("field")] }) }
     } }
     if out.is_empty() { out.push(FieldsOf { key: "", title: "", fields: usual.clone() }) }
+    each_once(mut out)
     out
+}
+/// A field stands at its first place, also where a company has named it in two groups.
+fn each_once(mut groups: Vec<FieldsOf>) {
+    let seen: Vec<str> = []
+    for i in 0..groups.len() {
+        let its: Vec<str> = []
+        for name in groups[i].fields { if !seen.contains(name) { seen.push(name.clone()); its.push(name.clone()) } }
+        groups[i].fields = its
+    }
 }
 /// Before a field moves its groups are written down, and there is a block that has them. Where nobody has made groups today's page shows every field, and still does: those that are not `usual` go along, and
 /// only this page folds them.
@@ -243,7 +253,9 @@ fn Sheet.drops_group(mut s: Sheet, key: str) {
         let _ = all.try_remove(n)
         if !all.is_empty() { let to = names_in(all[0].lookup("fields") ?? .Null); for one in fields { if folded.contains(one) { to.push(one.clone()) } }; all[0].insert("fields", as_value(to)) }
     }
-    s.folds([one.clone() for one in fields if !folded.contains(one)])
+    // One that another group names as well stays there.
+    let still = s.groups([], [])
+    s.folds([one.clone() for one in fields if !folded.contains(one) && !still.any({ g => g.fields.contains(one) })])
 }
 /// Before another group, also where that is in another block of today's page, or last in its own. Gives the key that it has from then on.
 fn Sheet.moves_group(mut s: Sheet, key: str, before: str) -> str {

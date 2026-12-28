@@ -1,8 +1,8 @@
 // The real modules with the meter on them, run on this machine. `program` is scope.wasm.
 import { mkdtempSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs"
-import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { laid, MODULES } from "../config.ts"
+import { asks_by_hand } from "../hands.ts"
 import { started } from "../local.ts"
 
 const cloud = `${import.meta.dir}/..`, WORD = "a word that keeps nothing secret here"
@@ -30,7 +30,7 @@ export const office = async (program: string, front?: string, more: { port?: num
   const ask = async (path: string, how: RequestInit = {}) => { const got = await fetch(at + path, how), text = await got.text(); if (!got.ok) throw new Error(`${path} ${got.status}: ${text.slice(0, 600)}\n${said.slice(-1500)}`); return text }
   return {
     at, ask, log: () => said,
-    command: async (...words: string[]) => (await ask("/hands", { method: "POST", headers: { "x-hands": createHmac("sha256", WORD).update("scope: hands").digest("hex") }, body: JSON.stringify({ words }) })).trim(),
+    command: async (...words: string[]) => { const got = await asks_by_hand(`${at}/hands`, WORD, { method: "POST", body: JSON.stringify({ words }) }), text = await got.text(); if (!got.ok) throw new Error(`/hands ${got.status}: ${text.slice(0, 600)}\n${said.slice(-1500)}`); return text.trim() },
     sql: async (...texts: string[]) => JSON.parse(await ask("/bill", { method: "POST", body: JSON.stringify(texts) })) as Record<string, unknown>[][],
     /** What each of these questions costs, and how SQLite goes about it. */
     tried: async (...texts: string[]) => JSON.parse(await ask("/bill?tried", { method: "POST", body: JSON.stringify(texts) })) as { rows: number; read: number; written: number; plan: string[] }[],

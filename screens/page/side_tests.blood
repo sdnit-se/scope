@@ -18,7 +18,7 @@ fn side_entries() -> str {
 /// What the server has of somebody's own order from now on.
 fn has_places(mut p: web.Trial, places: str) { p.settles(); p.becomes("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]") }
 fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null", own: str = "places") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let others = std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}," for one in ["company", "assignment", "application", "mailing", "dashboard"]], "")
     others.push("{\"name\":\"view\",\"words\":\"Views\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("kind", "Kind", "text")},${field("looks", "Looks", "text")},${field("ask", "Ask", "data")}]},")
     let kinds = "[$others{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join([field(one, one, "text") for one in ["name", "address", "kind", "sort", "place", "target", "folder", "member", "takes_away"]], ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field(own, "Own", "choices")}]}]"
@@ -74,7 +74,7 @@ test "a changed or removed list at the side never shows the rows of the earlier 
 
 test "a saved list that is not at the side waits for its own question" {
     let p = with_side("/people", 1_440, "[]")
-    p.happens(web.Happened { what: "go", text: "/deal?view=$VIEW" })
+    p.goes("/deal?view=$VIEW")
     assert last_sent(p).contains("\"kind\":\"view\"") && !last_sent(p).contains("\"do\":\"find\",\"with\":{\"kind\":\"deal\"")
     p.settles()
     assert last_sent(p).contains("\"field\":\"stage\",\"is\":\"won\"")
@@ -296,9 +296,9 @@ test "the eye keeps the keyboard when a place is hidden, and shows it again" {
 
 test "on the rail what one had open lately is a press away, also for whoever keeps nothing" {
     let p = with_side("/people", 950, "[]")
-    p.happens(web.Happened { what: "go", text: "/people/$A?full=yes" })
+    p.goes("/people/$A?full=yes")
     p.settles()
-    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.goes("/deal")
     p.settles()
     p.press("All")
     p.settles()
@@ -310,13 +310,13 @@ test "what one had open lately of a kind of one's own stands with the sign that 
     let own = staff_kind("c_contracts", "Contracts", "name", [field("name", "Name", "text")]).replace("\"label\":", "\"icon\":\"IconReceipt\",\"label\":")
     p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$own,"))
     p.has_now("c_contracts", "[{\"id\":\"$A\",\"name\":\"Cleaning\"}]")
-    p.happens(web.Happened { what: "said", text: "bye" })
+    p.hears("bye")
     p.settles()
     let its = "#${part.Sign.Invoice.name()}"
     assert !p.has_attr("href", its)
-    p.happens(web.Happened { what: "go", text: "/c_contracts/$A?full=yes" })
+    p.goes("/c_contracts/$A?full=yes")
     p.settles()
-    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.goes("/deal")
     p.settles()
     assert p.shows("Cleaning") && p.has_attr("href", its)
 }
@@ -331,7 +331,7 @@ test "the first press can pass the whole menu and the browser has the name of th
 }
 
 fn first_side(names: Vec<str>, sends: bool = false, own: str = "null", role: str = "custom", wide: u64 = 950) -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
     let kinds = ["{\"name\":\"$one\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}" for (one, name) in [("person", "People"), ("company", "Companies"), ("application", "Applications"), ("opening", "Jobs"), ("list", "Mailing lists"), ("mailing", "Mailings"), ("note", "Notes"), ("deal", "Deals")] if names.contains(one) || one == "person"]
     kinds.push("{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("places", "Places", "choices")}]}")
     let letters: Vec<str> = if sends { ["mailing.write"] } else { [] }
