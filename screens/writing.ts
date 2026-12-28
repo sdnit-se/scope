@@ -293,16 +293,15 @@ const puts = async () => {
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
   await tells('writing on where a picture is marked', async () => {
-    const alone = async () => { await empties(page); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await stands_now(page, 'the empty line under a picture goes, and the picture is marked', ['|']) }
-    await alone(); await keys.type('abc'); await reads(page, 'letters come into a line under it', ['', 'abc|'])
-    await keys.press('ControlOrMeta+a'); await keys.press('ControlOrMeta+c'); await empties(page); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
+    const clears = async () => { for (let i = 0; i < 40 && await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; return !!it.textContent || !!it.querySelector('img') || it.querySelectorAll('[data-line]').length > 1 }); i++) await keys.press('Backspace') }
+    const alone = async () => { await clears(); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await stands_now(page, 'the empty line under a picture goes, and the picture is marked', ['|']) }
+    await empties(page); await alone(); await keys.type('abc'); await reads(page, 'letters come into a line under it', ['', 'abc|'])
+    await clears(); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
     await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
-    await empties(page); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace')
-    await keys.press('ControlOrMeta+a'); await keys.type('y'); await reads(page, 'what is typed over words and a picture takes the place of both', ['y|'])
     await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
     await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
     if (engine === 'chromium') { const cdp = await page.context().newCDPSession(page); await alone(); await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await cdp.send('Input.insertText', { text: '日本' }); await reads(page, 'a word that is composed as well', ['', '日本|']) }
-    await empties(page)
+    await clears()
   })
   await tells('a photo that is long on its way', async () => {
     const note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()

@@ -171,7 +171,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   const shut = (here: HTMLElement, at: Place) => here.querySelector<HTMLElement>(`[data-line="${at.line}"]`)?.contentEditable === 'false'
   root.addEventListener('keydown', (event) => {
     // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
-    const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey)
+    // Safari pastes nothing where nobody can write, and says nothing of it either.
+    const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey || !event.altKey && event.key.toLowerCase() === 'v')
     if (writes && !event.isComposing) makes_room(text_of(event.target as Node))
   }, true)
   root.addEventListener('paste', (event) => makes_room(text_of(event.target as Node)), true)
