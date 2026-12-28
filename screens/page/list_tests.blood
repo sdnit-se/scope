@@ -363,10 +363,20 @@ test "customers stand in the order of the days that one reads there" {
 
 test "what is done with a row and what it is sorted by is asked for also where it is no column" {
     let p = a_list("/company?columns=name&sort=-last_said")
-    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\",\"customer\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+}
+
+test "picking asks for no other list, even after a colleague has added a row" {
+    let p = a_list("/company?columns=name")
+    p.sent.clear()
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
-    p.settles()
-    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\",\"customer\"]") })
+    assert p.shows("1 picked") && p.sent.is_empty()
+    p.press("Clear selection")
+    let added = "00000000-0000-4000-8000-00000000000d"
+    p.becomes("company", companies().replace(A, added).replace("Öberg Data", "Draken"))
+    p.sent.clear()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: added })
+    assert p.shows("1 picked") && p.shows("Draken") && p.sent.is_empty()
 }
 
 test "a new one gets only what a filter says for certain, and what may be written" {
