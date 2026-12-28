@@ -51,6 +51,8 @@ fn headings() -> Vec<Head> {
 
 /// Only those who are customers now stand under a heading. Of the others it is only known when anything was.
 fn has_headings(at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) -> bool { (at.view == "active" || grouped && at.view.is_empty()) && at.trashed.is_empty() && !tests_of(at).any({ one => speaks_of(one, "customer") }) && (kinds.is_empty() || part.path_in(kinds, "company", "customer").is_some()) }
+/// When something was, as a phone has room for it.
+fn briefly(by: web.Tongue, of: web.Moment) -> str { let (day, time) = by.day_and_time(of); if day == by.today() { time } else { by.day_alone(day) } }
 fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool, by: web.Tongue) -> Lay {
     let owner = part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot }
     if !grouped && !(at.view is "active" | "prospects" | "former") {
@@ -65,12 +67,12 @@ fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool, by
     let (widest, on_phone): (i64, i64) = (0, 0)
     if headed { for one in all { if web.moment(one.says(by).1) is .Some(moment) {
         widest = std.num.max(widest, part.letters_wide(by.says(t"$moment")) + 6)
-        on_phone = std.num.max(on_phone, part.letters_wide(by.day_alone(by.clock(moment).0)) + 6)
+        on_phone = std.num.max(on_phone, part.letters_wide(briefly(by, moment)) + 6)
     } } }
     let extra: Vec<part.Column> = [
         part.Column { key: "placed", words: t"Consultants", px: if all.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true },
         owner,
-        part.Column { key: "last_said", words: if headed { t"When" } else { t"Last in touch" }, px: if headed { 90 } else { 110 }, needs: widest.to_u64(), phone: on_phone.to_u64(), still: true, spot: .Corner },
+        part.Column { key: "last_said", words: if headed { t"When" } else { t"Last in touch" }, px: if headed { 90 } else { 110 }, needs: widest.to_u64(), widest: widest.to_u64(), whole: true, phone: on_phone.to_u64(), still: true, spot: .Corner },
     ]
     // Under headings it is `customers.standing` that says these, and when anything was. Elsewhere that and the months are fields of the company.
     let (with, fills): (Vec<str>, Vec<str>) = (["owner", "city", "domain", "logo"], ["placed"])
@@ -166,9 +168,8 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
             // When that was which stands beside it, and nothing where nothing stands. Where nobody stands under headings it is when anything was.
             let when: str = if one is .Some(it) { it.says(v.tongue).1 } else { r.text("last_said") }
             if web.moment(when) is .Some(moment) {
-                let (day, time) = v.tongue.day_and_time(moment)
                 v.el("span", OLD, [.IsIf("late", one is .Some(it) && it.under(v.tongue) == "late"), .Attr("title", v.tongue.says(t"$moment"))]) { v =>
-                    if v.narrow { v.text(if day == v.tongue.today() { time } else { v.tongue.day_alone(day) }) } else { v.say(t"$moment") }
+                    if v.narrow { v.text(briefly(v.tongue, moment)) } else { v.say(t"$moment") }
                 }
             }
         },

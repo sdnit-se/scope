@@ -9,8 +9,10 @@ pub struct Column {
     pub grows: bool = false, pub end: bool = false,
     /// It gets some of that too, since a name in it would be cut beside one that has more than it needs.
     pub gains: bool = false,
-    /// How wide the widest that stands in it is, or 0 where nobody knows, and the same on a phone where that says less.
-    pub needs: u64 = 0, pub phone: u64 = 0,
+    /// How wide nine rows of ten need it, or 0 where nobody knows, how wide the widest does, and that on a phone where it says less.
+    pub needs: u64 = 0, pub widest: u64 = 0, pub phone: u64 = 0,
+    /// A number or a day is never cut.
+    pub whole: bool = false,
     /// Nothing in it can be come to, so the arrows pass it by.
     pub still: bool = false,
     /// What all of it comes to, below it, what sort of figure that is where it is no sum, and what else could stand there.
@@ -52,7 +54,7 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     let out: Vec<Column> = []
     for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
     for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
-    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0 } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100 } }
+    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0; one.widest = 0; one.whole = false } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100; one.widest = one.widest * scale.to_u64() / 100 } }
     out
 }
 
@@ -101,7 +103,7 @@ const SORT: web.Look = web.look("sort", [.Row(.S1), .High(.Tab), .Apart(.Right, 
 const EDGE: web.Look = web.look("edge", [.Over(.Right), .Beyond(.S6), .Pad(.S5, .S5), .Above, .Widens, .StillUnderFinger, .NoMarking, .Is("last", [.Beyond(.Line)])])
 const EDGE_LINE: web.Look = web.look("edge-line", [.High(.Whole), .Edge(.Left, .Edge)])
 const LINE: web.Look = web.look("line", [
-    .Over(.Top), .Grid(.S6), .Tall(.Row), .Pad(.None, .S4), .Round(.Corner), .Under, .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Ring(.ActInk)]), .Is("chosen", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("picked", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
+    .Over(.Top), .Grid(.S6), .Tall(.Row), .Pad(.None, .S4), .Round(.Corner), .Under, .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Ring(.ActInk)]), .Is("chosen", [.Edge(.Left, .ActInk), .Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("picked", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
     .Narrow([.Grid(.S4)]),
     // A finger that is held on it asks for its menu, and would mark its words besides.
     .Touch([.NoMarking]),
@@ -161,13 +163,17 @@ pub fn table_with_mark(mut v: web.View, of: Table, key: u64 -> str, items: Which
     let columns = if of.compact { one_line(of.columns) } else if v.narrow { on_a_phone(of.columns) } else {
         let scale = v.tongue.likes.scale()
         let shown = arranged(of.columns, own.now, scale)
+        let by = of.sort.strip_prefix("-") ?? of.sort
         for one in mut shown {
             if own.now.wide.lookup(one.key).is_some() { continue }
             if one.grows && of.room.is_some() { one.px = std.num.min(one.px, 76) }
             let heading = (((letters_wide(v.tongue.says(one.words), true) + 12) * scale + 99) / 100).to_u64()
-            one.px = std.num.max(one.px, heading)
             // Beside its own words the sign of what it is sorted by has room too.
-            if one.needs > 0 { one.needs = std.num.max(std.num.max(one.needs, heading + 8), if one.sum.is_empty() { 0 } else { ((letters_wide(one.sum) + 20) * scale / 100).to_u64() }) }
+            one.px = std.num.max(one.px, if one.key == by { heading + 24 } else { heading })
+            if one.needs == 0 { continue }
+            one.needs = std.num.max(one.needs, heading + 24)
+            one.widest = std.num.max(std.num.max(one.widest, one.needs), if one.sum.is_empty() { 0 } else { ((letters_wide(one.sum) + 20) * scale / 100).to_u64() })
+            if one.whole { one.px = one.widest }
         }
         evened(if of.room is .Some(px) { within(shown, px) } else { shown }, of.across)
     }
@@ -397,7 +403,7 @@ fn dots(mut v: web.View, menu: web.Own<str>, id: str, items: Vec<Item>, quick: b
 fn tracks(short: bool, columns: Vec<Column>, scale: u64) -> Vec<web.Track> {
     if short {
         let out: Vec<web.Track> = []
-        for one in columns { out.push(match one.spot { .Below => .Share(2), .Corner => { let needs = if one.phone > 0 { one.phone } else { one.needs }; if needs == 0 { .Hug } else { .Px(needs * 6 * scale / 700) } }, _ => .Share(3) }) }
+        for one in columns { out.push(match one.spot { .Below => .Share(2), .Corner => { let needs = if one.phone > 0 { one.phone } else { one.widest }; if needs == 0 { .Hug } else { .Px(needs * 6 * scale / 700) } }, _ => .Share(3) }) }
         return out
     }
     let out: Vec<web.Track> = [if one.grows { .Least(one.px) } else if one.gains { .Gains(one.px) } else { .Px(one.px) } for one in columns]
@@ -406,20 +412,26 @@ fn tracks(short: bool, columns: Vec<Column>, scale: u64) -> Vec<web.Track> {
 }
 /// With the space between them, and that at both ends.
 fn wide(columns: Vec<Column>) -> u64 { columns.fold(12u64, { sum, one => sum + one.px + 20 }) }
-/// None is wider than what stands in it needs, and those that would be cut share what that leaves. The rest is for the one that grows.
+/// None is wider than what stands in it needs. Where all of them have no room, those that have some over give it first, and what is cut then is shared, so that none loses all. The rest is for the one that grows.
 fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
     let out = [one.clone() for one in columns]
-    // Where it scrolls to the last ones already, it does not become narrower than it was while a name is cut.
-    let room = std.num.max(across, wide(out).to_i64())
-    for one in mut out { if across > 0 && one.needs > 0 {
-        one.px = std.num.min(one.px, one.needs)
-        one.gains = false
-    } }
-    while true {
-        let short = [i for i in 0..out.len() if out[i].needs > out[i].px]
-        let left = room - wide(out).to_i64()
-        if short.is_empty() || left < short.len().to_i64() { break }
-        for i in short { out[i].px += std.num.min(left.to_u64() / short.len(), out[i].needs - out[i].px) }
+    if across <= 0 { return out }
+    for one in mut out { if one.needs > 0 { one.gains = false; if !one.whole { one.px = std.num.min(one.needs, 100) } } }
+    // So many that they would be nothing but dots scroll, as wide together as they are by themselves.
+    let room = across
+    if wide(out).to_i64() > across {
+        room = wide(columns).to_i64()
+        for i in 0..out.len() { if out[i].needs > 0 { out[i].px = std.num.min(columns[i].px, columns[i].widest) } }
+    }
+    // First what most rows need, and then the longest.
+    for all in [false, true] {
+        while true {
+            let short: Vec<(u64, u64)> = []
+            for i in 0..out.len() { let to = if all { out[i].widest } else { out[i].needs }; if to > out[i].px { short.push((i, to - out[i].px)) } }
+            let left = room - wide(out).to_i64()
+            if short.is_empty() || left < short.len().to_i64() { break }
+            for (i, lacks) in short { out[i].px += std.num.min(left.to_u64() / short.len(), lacks) }
+        }
     }
     out
 }
