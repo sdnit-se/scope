@@ -8,7 +8,7 @@ const bad: string[] = []
 let good = 0
 const is = (what: string, now: unknown, wants: unknown = true) => { if (JSON.stringify(now) === JSON.stringify(wants)) good++; else bad.push(`${what}: ${JSON.stringify(now)} and not ${JSON.stringify(wants)}`) }
 mkdirSync(pictures, { recursive: true })
-ends_by(engine === 'chromium' ? 100 : 240, () => `${good} held\n${bad.join('\n')}`)
+ends_by(engine === 'chromium' ? 160 : 300, () => `${good} held\n${bad.join('\n')}`)
 const browser = await starts()
 
 /** A company, and what to write in there. Each trial of each engine has one of its own, or they would change each other's, and what is written is taken back, since a customer stands where the last note puts it. */
@@ -306,6 +306,12 @@ const puts = async () => {
     }
     await clears(); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await keys.press('ControlOrMeta+a')
     await keys.press('Alt+d'); await text(page).focus(); await stands_now(page, 'a key of the browser with Alt takes nothing away', ['|some words', ''])
+    // What is marked up to a picture in the middle is that and no more, also when it has gone and come back.
+    await clears(); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.type('under')
+    await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; getSelection()!.setBaseAndExtent(it.querySelector('[data-line]')!.firstChild!, 0, it, 2) }); await page.waitForTimeout(80)
+    for (const what of ['', ' again']) { await keys.press('Backspace'); await reads(page, `what is marked up to a picture goes${what}`, ['|', 'under']); if (!what) { await keys.press('ControlOrMeta+z'); await page.waitForTimeout(80) } }
+    // Pasting and Enter take the place of what is marked from a picture on too.
+    for (const [key, wants] of [['ControlOrMeta+v', ['word|']], ['Enter', ['', '|']]] as [string, string[]][]) { await clears(); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.type('under'); await keys.press('ControlOrMeta+a'); await keys.press(key); await reads(page, `${key} takes the place of a text with a picture at its front`, wants) }
     if (engine === 'chromium') { const cdp = await page.context().newCDPSession(page); await alone(); await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await cdp.send('Input.insertText', { text: '日本' }); await reads(page, 'a word that is composed as well', ['', '日本|']) }
     await clears()
   })
