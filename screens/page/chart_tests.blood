@@ -8,7 +8,7 @@ impl web.Page<ChartAt, str> for ChartPage {
     fn asks(mut _s: Self, _at: ChartAt, mut _d: web.Data) {}
     fn on(mut _s: Self, mut _at: ChartAt, _what: str, mut _d: web.Data) {}
     fn view(_s: Self, at: ChartAt, mut v: web.View) {
-        if at.open.starts_with("0000") { invoiced(mut v, at.open, web.go("/month?where=${web.encoded(web.TYPED)}")); return }
+        if at.open.starts_with("0000") { invoiced(mut v, at.open, web.go("/month?view=all&only=${web.encoded(web.TYPED)}")); return }
         let points: Vec<Point> = [
             Point { label: "Jan", shown: "12", value: 12.0, press: web.go("/chart/january") },
             Point { label: "Feb", shown: "18", value: 18.0, press: web.go("/chart/february") },
@@ -57,12 +57,14 @@ test "a credit stays below zero and never becomes a slice" {
 test "the twelve months cross a year, with gaps, credits and a filter that stays on the company" {
     let company = scope.Id.parse("00000000-0000-4000-8000-000000000001")?
     let groups = std.json.decode<Vec<Invoiced>>(r#"[{"key":"2026-12-01","amount":{"SEK":-1425.5}},{"key":"2027-02-01","amount":{"SEK":100}}]"#)?
-    let points = twelve_months(web.Tongue {}, groups, std.time.parse_date("2026-03-01")?, company, web.go("/month?where=${web.encoded(web.TYPED)}"))
+    let points = twelve_months(web.Tongue {}, groups, std.time.parse_date("2026-03-01")?, company, web.go("/month?view=all&only=${web.encoded(web.TYPED)}"))
     assert points.len() == 12 && points[9].label == "December 2026" && points[9].value == -1425.5
     assert points[9].shown == "-1,426\u{a0}kr"
     assert points[10].shown == "No invoices" && points[10].press.is_nothing()
     assert points[11].label == "February 2027" && points[11].partial
-    assert points[9].press.steps[0] is .Go(address) && address.contains("$company") && address.contains("2026-12-01") && address.contains("2027-01-01")
+    // The list reads only as a sequence of tests. A single object would open every invoice.
+    let filters: Vec<scope.Where> = [web.is("company", company), scope.Where { field: .Some("month"), from: .Some(.Str { value: "2026-12-01" }), before: .Some(.Str { value: "2027-01-01" }) }]
+    assert points[9].press.steps[0] is .Go(address) && address == "/month?view=all&only=${web.encoded(std.json.encode(filters))}"
 }
 
 test "the invoice chart only asks when the amount is open, and never lends a total to another company" {
