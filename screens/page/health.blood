@@ -6,23 +6,25 @@ pub struct Told_ { pub id: scope.Id, pub page: Option<str>, pub words: Option<st
 @derive(std.Json, web.Row)
 pub struct Pause_ { pub id: scope.Id, pub starts_at: Option<str>, pub ends_at: Option<str>, pub link: Option<str> }
 
-const STOPPED: web.Look = web.look("job", [.Row(.S5), .Keep, .Wrap, .Pad(.S4, .S4), .Beyond(.S4), .Edge(.Top, .Line)])
+const STOPPED: web.Look = web.look("job", [.Row(.S4), .Keep, .Wrap, .LowAtLeast(.Row), .Narrow([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line)])
 const HEALTH_LINE: web.Look = web.look("health-line", [.Ink(.Soft), .PadSide(.Top, .S4)])
 const JOB_WORDS: web.Look = web.look("job-words", [.Stack(.S1), .Grow, .AtLeast(.Name)])
 
 fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_page(mut v, "/settings/health", t"System health") { v =>
-        if s.told.len() > 0 { part.settings_group(mut v, t"Problem reports") { v => for i in 0..s.told.len() { let one = s.told.row(i).to_owned(); v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
+    part.settings_page(mut v, "/settings/health", t"System health") { v => v.el("div", part.SET_GROUP, []) { v =>
+        let reports = s.told.len()
+        if reports > 0 { part.folded_settings(mut v, "reports", t"Problem reports", .Check, t"$reports", false) { v => for i in 0..s.told.len() { let one = s.told.row(i).to_owned(); v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
             v.el("div", JOB_WORDS, []) { v =>
                 v.el("span", part.STRONG, []) { v => if one.words is .Some(it) && !it.is_empty() { v.text(it) } else { v.text(web.or_empty(one.page)) } }
                 let who = web.name_of(one.made_by)
                 v.el("span", part.QUIET_LINES, []) { v => if web.moment(web.or_empty(one.made_at)) is .Some(when) { v.say(t"$who, $when") } }
             }
-            part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), sign: .Done)
+            part.button(mut v, t"I have looked", runs(.Looked { wrong: "${one.id}" }), kind: .Bare, sign: .Done, alone: true)
         } } } }
-        part.settings_group(mut v, t"Interrupted jobs") { v =>
-            let all: Vec<scope.Job> = if s.jobs.now is .Some(it) { it.jobs.clone() } else { [] }
-            let stuck = [one.clone() for one in all if one.state is "unsure" | "stopped"]
+        let all: Vec<scope.Job> = if s.jobs.now is .Some(it) { it.jobs.clone() } else { [] }
+        let stuck = [one.clone() for one in all if one.state is "unsure" | "stopped"]
+        let (state, word): (part.Status, web.Words) = if s.jobs.state() is .Sorry(_) { (.Check, t"Unavailable") } else if s.jobs.now.is_none() { (.Empty, t"Checking…") } else if stuck.is_empty() { (.Ready, t"No interrupted jobs") } else { (.Check, t"${stuck.len()}") }
+        part.folded_settings(mut v, "jobs", t"Interrupted jobs", state, word, false) { v =>
             if s.jobs.now.is_none() { part.stands(mut v, s.jobs.state(), 0, t"Fetching ...") } else if stuck.is_empty() { v.says("p", HEALTH_LINE, t"No interrupted jobs") }
             for one in stuck { v.el("article", STOPPED, [.Key("${one.id}")]) { v =>
                 v.el("div", JOB_WORDS, []) { v =>
@@ -41,11 +43,12 @@ fn set_health(mut v: web.View, s: Settings, at: SettingsAt) {
             if waits > 0 { v.says("p", HEALTH_LINE, t"$waits scheduled [job|jobs]") }
         }
         pause(mut v, s, at)
-        part.settings_group(mut v, t"Storage") { v => if s.stands.now is .Some(now) {
-            part.setting(mut v, "backup", t"Last backup", .None, at.at == "backup") { v => if now.backup is .Some(when) && web.moment(when) is .Some(it) { let much = size_said(v.tongue, now.backup_bytes ?? 0); v.say(t"$it, $much") } else { v.say(t"No backup reported") } }
+        let (backup, status): (part.Status, web.Words) = if s.stands.state() is .Sorry(_) { (.Check, t"Unavailable") } else if s.stands.now is .Some(now) { if now.backup.is_some() { (.Ready, t"${size_said(v.tongue, now.bytes)}") } else { (.Check, t"No backup reported") } } else { (.Empty, t"Checking…") }
+        part.folded_settings(mut v, "storage", t"Storage", backup, status, at.at == "backup") { v => if s.stands.now is .Some(now) {
+            part.setting(mut v, "backup", if now.backup.is_some() { t"Last backup" } else { t"Backup" }, .None, at.at == "backup") { v => if now.backup is .Some(when) && web.moment(when) is .Some(it) { let much = size_said(v.tongue, now.backup_bytes ?? 0); v.say(t"$it, $much") } else { v.say(t"Not reported") } }
             part.setting(mut v, "records", t"Data size", .None, false) { v => let (n, much) = (now.records, size_said(v.tongue, now.bytes)); v.say(t"$n [record|records], $much") }
         } else { part.stands(mut v, s.stands.state(), 0, t"Fetching ...") } }
-    }
+    } }
 }
 /// The server is asked first what comes of it. Of a part of a mailing it says how many get it and that some may have it already, and that is a question for whoever presses.
 fn tries_again(mut v: web.View, one: scope.Job) {
@@ -70,10 +73,10 @@ fn size_said(by: web.Tongue, bytes: u64) -> str {
 
 /// One that is planned stands here as it is and is changed there. When it is, everybody sees it again.
 fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
-    part.settings_group(mut v, t"Planned pause") { v =>
+    part.folded_settings(mut v, "pause", t"Planned pause", if s.pauses.len() > 0 { .Info } else { .Ready }, if s.pauses.len() > 0 { t"Scheduled" } else { t"None" }, at.at == "pause") { v =>
         if s.pauses.len() > 0 {
             let r = web.record_of(s.pauses.row(0))
-            for name in ["starts_at", "ends_at", "link"] { if part.field_of(v, "pause", name) is .Some(f) { part.setting(mut v, name, web.Words { key: f.words.clone() }, .None, at.at == "pause" && name == "starts_at") { v => part.value(mut v, "pause", f, r) } } }
+            for name in ["starts_at", "ends_at", "link"] { if part.field_of(v, "pause", name) is .Some(f) { part.setting(mut v, name, web.Words { key: f.words.clone() }, .None, at.at == "pause" && name == "starts_at") { v => part.value(mut v, "pause", f, r, setting: true) } } }
             part.bar(mut v) { v => part.button(mut v, t"Remove the pause", web.does(part.Do.Trash { kind: "pause", ids: [r.id.clone()] }), sign: .Trash) }
             return
         }
@@ -97,7 +100,7 @@ fn pause(mut v: web.View, s: Settings, at: SettingsAt) {
 
 /// Somebody says that something is wrong here, in their own words.
 fn set_wrong(mut v: web.View) {
-    part.settings_page(mut v, "/settings/wrong", t"Something is wrong") { v => part.settings_group(mut v, t"What happened?") { v =>
+    part.settings_page(mut v, "/settings/wrong", t"Report a problem") { v => v.el("div", part.SET_GROUP, []) { v =>
         let draft = v.kept("wrong", "")
         let sends = if draft.now.trim().is_empty() { web.nothing() } else { web.sends(draft, "", runs(.Wrong { words: draft.now.clone() })) }
         part.text(mut v, t"What happened?", draft, sends, first: true)
