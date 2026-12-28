@@ -518,7 +518,6 @@ struct How_ { time: str = "", sort: str = "" }
 /// What it can be, in this order. Mail is another thing to write, and stands last.
 const SORTS: [(str, str); 4] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting"), ("mail", "Mail")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
-const WHAT_IT_IS: web.Look = web.look("what-it-is", [.Row(.S3), .Along(.Between), .Wrap, .Keep])
 /// At rest the place to write is one line, with the others that it can be beside it.
 const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests", [.Row(.S4)])])
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
@@ -544,10 +543,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record) {
         let writes = if v.touch { web.nothing() } else { web.focus("write") }
         let sorts = [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }).and(if open { web.nothing() } else { writes.clone() }) }, on: open && one.0 == sort } for one in SORTS if (one.0 != "mail" || can_mail) && (open || one.0 != "note")]
         let (today, day) = (v.tongue.today(), web.day(picked.now) ?? v.tongue.today())
-        if open { v.el("div", WHAT_IT_IS, [.Key("what it is")]) { v =>
-            part.tabs(mut v, t"Activity type", sorts)
-            if sort == "note" { part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED), day == today) }
-        } }
+        if open && sort == "mail" { part.tabs(mut v, t"Activity type", sorts) }
         if sort == "mail" && can_mail && w.id_() is .Some(key) {
             let log = w.writes.replace(slot, "log")
             if w.writing == "log" {
@@ -577,7 +573,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record) {
                 asks_whom(mut v, w, how, sort, slot, whoms)
             } }
             v.el("div", TO_WRITE, [.Key("to write"), .IsIf("rests", !open)]) { v =>
-                part.writer(mut v, t"Write a note", draft, goes_on_, w.id_(), if open { .Sends(saves) } else { .Rests(opens.set(true)) }, name: "write")
+                part.writer(mut v, t"Write a note", draft, goes_on_, w.id_(), if open { .Sends(part.Sends_ { act: saves, day: if sort == "note" { .Some(day) } else { .None }, picks: picked.set(web.TYPED), today: day == today, kinds: [part.Item { words: one.words.clone(), act: if one.to.is_empty() { one.does.clone() } else { web.go(one.to).and(one.does.clone()) }, on: one.on, marks: .One } for one in sorts], kind: match sort { "call" => .Call, "meeting" => .People, _ => .Note } }) } else { .Rests(opens.set(true)) }, name: "write")
                 if !open { part.tabs(mut v, t"Activity type", sorts) }
             }
         }

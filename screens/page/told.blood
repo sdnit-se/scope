@@ -27,6 +27,8 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     for e in entries {
         // The picture of somebody stands beside the name.
         if e.kind == "file" && s.files.by(e.id) is .Some(it) && it.picture == .Some(true) { continue }
+        // What its writer puts into a note right after it was saved, such as a photo that was still on its way, belongs to that and is no news.
+        if e.kind == "note" && e.did is .Changed && e.fields.all({ f => f.name is "body" | "blocks" }) && entries.any({ w => w.id == e.id && w.did is .Linked && w.who == e.who && is_soon(w.at, e.at) }) { continue }
         // A note that is not among all of them lies in the trash, and is no more than something that was done.
         let lies = e.kind == "note" && e.did is .Linked && s.notes.state() is .Here && s.notes.len() < s.many && s.notes.by(e.id).is_none()
         let its: Option<Note> = if e.kind == "note" && e.did is .Linked && s.notes.by(e.id) is .Some(it) { .Some(it.to_owned()) } else { .None }
@@ -38,6 +40,7 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     out.sort_by { a, b => b.at.cmp(a.at) }
     out
 }
+fn is_soon(was: str, now: str) -> bool { if web.moment(was) is .Some(a) && web.moment(now) is .Some(b) { b.ms >= a.ms && b.ms - a.ms < 10 * 60_000 } else { false } }
 /// Whether a note stands in the history as far as that is shown now.
 fn Open.is_drawn(s: Open, record: str, note: scope.Id) -> bool {
     let shown = [line.clone() for line in lines_told(s, record) if line.part != "tasks"]

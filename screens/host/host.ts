@@ -5,6 +5,7 @@ import { href } from './link.ts'
 import { packs, type Part } from './pack.ts'
 import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
+import { over_words } from './over.ts'
 import { pictured, type Cut } from './picture.ts'
 
 type Errand =
@@ -117,8 +118,9 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
+const bars = over_words(root)
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); changing = false } }
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); bars(); changing = false } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -604,7 +606,7 @@ root.addEventListener('touchstart', (event) => {
 }, { passive: true })
 root.addEventListener('touchend', (event) => { clearTimeout(holds); if (held) { const { x, y } = held; held = undefined; event.preventDefault(); setTimeout(() => menu(event, x, y)) } })
 for (const one of ['touchmove', 'touchcancel', 'contextmenu']) root.addEventListener(one, () => { clearTimeout(holds); held = undefined }, { passive: true, capture: true })
-root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
+root.addEventListener('toggle', (event) => { if ((event as ToggleEvent).newState === 'closed' && (event.target as HTMLElement).dataset.bar === undefined && (event.target as Node).isConnected) hears_it(event, 'shut') }, true)
 const writable = 'input,textarea,select,[contenteditable=true]', in_field = (event: Event) => (event.target as Element).matches?.(writable)
 document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.

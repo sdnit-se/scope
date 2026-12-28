@@ -80,13 +80,12 @@ const plain = async () => {
     await text(page).locator('[data-line]').first().click({ position: { x: 2, y: 8 } }); await keys.type('2'); await reads(page, 'where one presses', ['2|abcdUVWXYZ1efgh'])
   })
   await tells('back where one was', async () => {
-    const button = (name: string) => page.getByRole('toolbar', { name: 'Formatting' }).getByRole('button', { name, exact: true })
+    const plus = () => page.getByRole('button', { name: 'Insert', exact: true })
     const shut = () => page.waitForFunction(() => !document.querySelector('[popover]:popover-open'))
     // What the browser closes itself, as at Android's way back, gives the keyboard to the text and says so only later.
     const native = () => page.evaluate(() => { for (const one of document.querySelectorAll<HTMLElement>('[popover]:popover-open')) one.hidePopover() })
     const ways: [string, () => Promise<unknown>, () => Promise<unknown>][] = [
-      ['the line', () => keys.press('ControlOrMeta+k'), () => keys.press('Escape')], ['a menu', () => button('Text style').click(), () => keys.press('Escape')], ['where a link leads', () => button('Link').click(), () => keys.press('Escape')],
-      ['a menu that the browser closes', () => button('Text style').click(), native], ['a link that the browser closes', () => button('Link').click(), native],
+      ['the line', () => keys.press('ControlOrMeta+k'), () => keys.press('Escape')], ['a menu', () => plus().click(), () => keys.press('Escape')], ['a menu that the browser closes', () => plus().click(), native],
     ]
     for (const [what, opens, closes] of ways) {
       await empties(page); await keys.type('before after'); for (let n = 0; n < 5; n++) await keys.press('ArrowLeft')
@@ -160,7 +159,7 @@ const composed = async () => {
 /** Lists, marks and links: by what one types, by a key and by a button, with the keyboard in the text all the while. */
 const tools = async () => {
   const page = await opens(3), keys = page.keyboard, looks = () => page.evaluate(() => document.querySelector('[contenteditable=true]')!.innerHTML.replace(/ (class|data-[a-z]+|type|style|contenteditable|role|aria-[a-z]+)="[^"]*"/g, '').replace(/<svg.*?<\/svg>|<br>/g, ''))
-  const has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
+  const bar = page.getByRole('toolbar', { name: 'Formatting' }), has = () => page.evaluate(() => document.activeElement?.getAttribute('contenteditable')), press = async (name: string) => { await page.getByRole('button', { name, exact: true }).click(); await page.waitForTimeout(40) }
   await tells('what one types makes something of a line', async () => {
     await text(page).click(); await keys.type('# Head'); await keys.press('Enter'); await keys.type('- one'); await keys.press('Enter'); await keys.type('two'); await keys.press('Tab'); await keys.press('Enter'); await keys.press('Enter'); await keys.press('Enter'); await keys.type('and **bold** too')
     is('a heading, a list in a list, and bold', await looks(), '<h3>Head</h3><ul><li><p>one</p><ul><li><p>two</p></li></ul></li></ul><p>and <span>bold</span> too</p>')
@@ -189,9 +188,12 @@ const tools = async () => {
     await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
   })
   await tells('what a line is', async () => {
+    // What stands over marked words is gone when none are.
+    await keys.press('ArrowRight'); await bar.waitFor({ state: 'hidden' }); good++; await keys.press('Shift+Home'); await bar.waitFor(); good++
+    is('it stands clear of the words that are marked', await page.evaluate(() => { const bar = document.querySelector('[data-bar]')!.getBoundingClientRect(), words = getSelection()!.getRangeAt(0).getBoundingClientRect(); return bar.bottom <= words.top || bar.top >= words.bottom }))
     await press('Text style'); await page.getByRole('menuitemradio', { name: 'Quote' }).click(); await page.waitForTimeout(80)
     is('is picked from a menu, and one goes on writing', [(await looks()).startsWith('<blockquote><p>a '), await has()], [true, 'true'])
-    await press('To-do list'); await page.getByRole('checkbox', { name: 'Done' }).click(); await page.waitForTimeout(40); is('what is done is ticked', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'true')
+    await press('Insert'); await page.getByRole('menuitemradio', { name: 'To-do list' }).click(); await page.getByRole('checkbox', { name: 'Done' }).click(); await page.waitForTimeout(40); is('what is done is ticked', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'true')
     await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and that is taken back too', await page.getByRole('checkbox', { name: 'Done' }).getAttribute('aria-checked'), 'false')
     await page.screenshot({ path: `${pictures}/writer-tools.png` })
   })
@@ -355,6 +357,9 @@ const others = async () => {
     await page.evaluate(() => { const line = document.querySelector('[contenteditable=true] [data-line]')!, it = getSelection()!; it.setBaseAndExtent(line.firstChild!, 5, line.firstChild!, 8) }); await page.waitForTimeout(40)
     // As a phone does it when one takes another word than the one that was typed.
     await page.evaluate(() => { document.execCommand('insertText', false, 'Kimberly') }); await reads(page, 'another word in the place of one', ['Ring Kimberly|'])
+    // By finger what one does with words stands at the foot of what is seen, whether some are marked or not, and leaves the keyboard in the text.
+    const bar = page.getByRole('toolbar', { name: 'Formatting' }); await bar.waitFor(); is('the bar stands at the foot of what is seen', await bar.evaluate((it) => Math.abs(it.getBoundingClientRect().bottom - (visualViewport!.offsetTop + visualViewport!.height)) < 2 && it.clientWidth >= innerWidth - 4))
+    await bar.getByRole('button', { name: 'Bold' }).tap(); await keys.type(' now'); await reads(page, 'a tap there and one writes on', ['Ring Kimberly now|'])
     await page.screenshot({ path: `${pictures}/writer-950.png` })
   })
   await tells('what is pasted', async () => {
