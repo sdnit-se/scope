@@ -139,13 +139,16 @@ pub fn sum_said(text: str, before: str, signs: (str, str) = either_way()) -> Opt
     for space in ["\u{a0}", "\u{202f}", "\u{2009}", "\u{2007}", "\t"] { bare = bare.replace(space, " ") }
     bare = bare.trim().upper()
     for end in [":-", ",-", ".-", ":–", ",–", ".–", ":—", ",—", ".—"] { if (try bare.strip_suffix(end)).ok() is .Some(rest) { bare = rest.trim().clone(); break } }
+    // `-€40` has its sign before the currency.
+    let below = bare.starts_with("-") || bare.starts_with("−")
+    if below { bare = bare.replace("−", "-")[1..].trim().clone() }
     // Letters stand before the number or behind it, and never within.
     let (head, number, tail): (str, str, str) = ("", "", "")
     for c in bare.chars() {
         let one = std.text.from_scalar(c)
         if c >= 'A' && c <= 'Z' || c > 0xbf && c != 0x2212 && c != 0x2019 || c == 0xa3 || c == '$' { if number.trim().is_empty() { head.push(one) } else { tail.push(one) } }
         // `kr. 500`: the point is the end of the word before it.
-        else if c == '.' && !head.is_empty() && number.trim().is_empty() { continue }
+        else if c == '.' && head == "KR" && number.is_empty() { continue }
         else if !tail.is_empty() { tail.push(if c == '.' { " " } else { one }) } else { number.push(one) }
     }
     if number.contains("%") { return .None }
@@ -153,8 +156,11 @@ pub fn sum_said(text: str, before: str, signs: (str, str) = either_way()) -> Opt
     let (places, behind) = scale_said([one.clone() for one in tail.split(" ") if !one.is_empty()], before) ?? return .None
     if !named.is_empty() && !behind.is_empty() && named != behind { return .None }
     let digits = number.replace(" ", "")
+    if below { if digits.starts_with("-") || digits.starts_with("−") { return .None }; digits = "-$digits" }
     // For whoever has a comma before what is less than one it is that with three digits after it as well, and more zeros say so.
-    if signs.0 is "," | "." { digits = without_thousands(digits, signs.0) } else if signs.1 == "," && digits.split(",").len() == 2 && !digits.contains(".") { digits = "${digits.replace(",", ".")}0000" }
+    if signs.0 is "," | "." { digits = without_thousands(digits, signs.0) }
+    if digits.len() > 1 && (digits.ends_with(".") || digits.ends_with(",")) && std.text.is_ascii_digit(digits.byte(digits.len() - 2)) { digits = digits[..digits.len() - 1].clone() }
+    if signs.1 == "," && digits.split(",").len() == 2 && !digits.contains(".") && std.bytes.of_str(digits).any({ c => std.text.is_ascii_digit(c) }) { digits = "${digits.replace(",", ".")}0000" }
     let currency = if !named.is_empty() { named } else if !behind.is_empty() { behind } else { before.clone() }
     .Some((moved_on(number_said(digits) ?? return .None, places), currency))
 }
