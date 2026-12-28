@@ -11,7 +11,11 @@ struct Deliveries { rows: Vec<Delivery> }
 /// The queue accepting a write does not mean Gmail accepted the letter.
 /// This copy belongs to the same member and record as the draft.
 @derive(std.Json)
-struct QueuedLetter { note: scope.Id, letter: PersonalLetter }
+struct QueuedLetter {
+    note: scope.Id, letter: PersonalLetter,
+    /// Somebody has seen that it did not go, and it is not said any more until they come to the letter.
+    aside: bool = false,
+}
 
 @derive(std.Json, web.Row)
 struct Correspondent { id: scope.Id, sender: Option<str> }
@@ -82,8 +86,6 @@ struct MailDesk {
     checked: web.Review = web.Review.none(),
     sending: str = "",
     last: Option<scope.Id> = .None,
-    /// Where the last letter was written, until it is known what became of it.
-    at: str = "",
 }
 
 @derive(std.Json)
@@ -132,16 +134,6 @@ fn MailDesk.asks(mut mail: MailDesk, id: scope.Id, writing: str, back: str, mut 
         && !d.flights.any({ f => f.id == "preview:${mail.checked.id}" }) { mail.check(mut d) }
 }
 
-/// The place to write is one line again when Gmail says no, so that is said with a way back to the letter.
-fn MailDesk.hears(mut mail: MailDesk, notes: web.Asked<Note>, mut d: web.Data) {
-    if mail.at.is_empty() { return }
-    let note = notes.by(mail.last ?? return) ?? return
-    let went = note.went ?? return
-    if went == "sending" { return }
-    if went == "not_sent" { d.tell(how_it_went(went).key, true, "", [], mail.at) }
-    mail.at = ""
-}
-
 fn MailDesk.on(mut mail: MailDesk, id: scope.Id, what: MailAction, mut d: web.Data) {
     if what is .Withdraw(call) {
         if mail.sending == call { d.withdraw(call) }
@@ -180,7 +172,6 @@ fn MailDesk.on(mut mail: MailDesk, id: scope.Id, what: MailAction, mut d: web.Da
             if d.confirm(mut mail.checked, call, "mail.write", write, t"Mail queued.", "mail $id") {
                 d.after(call, here, Carries.One { said: .Mail(.Gone(rest.clone())) })
                 mail.last = .Some(look.mail.note)
-                mail.at = here.clone()
                 mail.asked = .None
                 mail.shown = web.Learnt.none()
             }
@@ -275,14 +266,33 @@ fn uncertain_mail(mut v: web.View, note: scope.Id, subject: str) {
     }
 }
 
+fn became_of(mut v: web.View, note: scope.Id) -> Option<Delivery> {
+    let ask = scope.Find { fields: .Some(["went", "went_why", "title"]), ..web.only("note", note) }
+    let .Here(all) = v.answer<scope.Find, Deliveries>("find", ask) else { return .None }
+    all.rows.find({ one => one.id == note })
+}
+/// The place to write is one line by the time that Gmail says no, or cannot say. That stands under it until somebody goes to the letter or puts it aside.
+fn did_not_go(mut v: web.View, id: scope.Id, to_mail: str) {
+    let queued = v.kept<Option<QueuedLetter>>("queued mail $id", .None)
+    let .Some(copy) = queued.now else { return }
+    let went = web.or_empty((became_of(mut v, copy.note) ?? return).went)
+    if went == "sent" { v.becomes(queued, .None) }
+    if copy.aside || !(went is "not_sent" | "unsure") { return }
+    v.el("div", DID_NOT_GO, [.Key("did not go"), .Role("status")]) { v =>
+        v.el("span", UNSENT, [.Is("stuck")]) { v => v.say(how_it_went(went)) }
+        v.texts("span", FROM_ADDRESS, copy.letter.subject)
+        part.button(mut v, if went == "unsure" { t"Look at it" } else { t"Back to draft" }, web.go(to_mail), kind: .Bare)
+        part.button(mut v, t"Got it", queued.set(.Some(QueuedLetter { aside: true, ..copy.clone() })), kind: .Bare, sign: .Close, alone: true)
+    }
+}
+const DID_NOT_GO: web.Look = web.look("did-not-go", [.Row(.S3), .Keep])
+
 fn MailDesk.status(mail: MailDesk, mut v: web.View, box: scope.mail.Begun, letter: web.Own<PersonalLetter>, queued: web.Own<Option<QueuedLetter>>) {
     if !mail.settling.is_empty() { part.empty(mut v, t"Saving…"); return }
     for old in box.unsure { uncertain_mail(mut v, old.note, old.subject) }
     let id = if queued.now is .Some(copy) { copy.note } else { mail.last ?? return }
     if box.unsure.any({ it => it.note == id }) { return }
-    let ask = scope.Find { fields: .Some(["went", "went_why", "title"]), ..web.only("note", id) }
-    let .Here(all) = v.answer<scope.Find, Deliveries>("find", ask) else { return }
-    let .Some(last) = all.rows.find({ note => note.id == id }) else { return }
+    let .Some(last) = became_of(mut v, id) else { return }
     // That it is on its way or has gone stands in the history, right below.
     match last.went ?? "" {
         "sent" => { if queued.now.is_some() { v.becomes(queued, .None) } },
