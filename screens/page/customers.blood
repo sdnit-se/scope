@@ -127,6 +127,21 @@ fn placed(mut v: web.View, one: Placed) { part.colleague(mut v, web.Link { id: o
 fn first_day(days: Vec<str>) -> str { days.fold("", { first, one => if first.is_empty() || !one.is_empty() && one < first { one.clone() } else { first.clone() } }) }
 const WHOS: web.Look = web.look("whos", [.Row(.S1)])
 
+/// On a phone a row has a second line in any case. Of one that nothing was heard of it says who works there, or where it is.
+fn unheard(mut v: web.View, it: view Stood, r: web.Record) {
+    if it.placed.is_empty() {
+        let city = text_in(r, "city")
+        if city.is_empty() { v.say(t"Nothing noted yet") } else { v.text(city) }
+        return
+    }
+    if it.placed.len() == 1 { part.colleague(mut v, web.Link { id: it.placed[0].id, name: .Some(it.placed[0].name.clone()) }); return }
+    let seen: u64 = if it.placed.len() > 6 { 5 } else { it.placed.len() }
+    v.el("div", WHOS, []) { v =>
+        for i in 0..seen { placed(mut v, it.placed[i]) }
+        if it.placed.len() > seen { v.el("span", part.QUIET, []) { v => v.text("+${it.placed.len() - seen}") } }
+    }
+}
+
 fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
     if key == "owner" { if part.field_of(v, "company", "owner") is .Some(f) { part.value(mut v, "company", f, r, place: .Cell, short: true) }; return }
     match key {
@@ -135,7 +150,7 @@ fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
             let when: str = if one is .Some(it) { if it.heard is .Some(heard) { heard.at.clone() } else { "" } } else { (try std.json.decode<str>(r.field("last_said"))).ok() ?? "" }
             if web.moment(when) is .Some(moment) { v.el("span", OLD, []) { v => v.say(t"$moment") } }
         },
-        "heard" => { if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
+        "heard" => { if one is .Some(it) && it.heard.is_none() && v.narrow { unheard(mut v, it, r) } else if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
             // A bubble says that somebody is known to have said it. An old letter of which nobody knows has an envelope.
             if heard.who is .Some(who) { if web.or_empty(who.kind) == "person" { part.contact(mut v, web.or_empty(who.name), named: false) } else { part.colleague(mut v, who, named: false) } } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if heard.sort == .Some("email") { .Mail } else { .Note }) } }
             v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(part.plain(heard.line)) }

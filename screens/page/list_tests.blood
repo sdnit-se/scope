@@ -79,6 +79,17 @@ test "a list is filtered by a sum as people write one" {
     assert p.sent.any({ one => one.contains("\"field\":\"amount\",\"from\":250000") })
 }
 
+fn firm_of(n: str, who: str) -> str { "{\"id\":\"00000000-0000-4000-8000-0000000001$n\",\"name\":\"Firm $n\",\"owner\":{$who,\"name\":\"Kim Lind\"}}" }
+test "each colleague is one group, however their rows came to be theirs, and two of the same name are two" {
+    let p = a_list("/customers?view=all&by=owner")
+    // The second was given to Kim here, and the server has not answered yet.
+    p.becomes("company", "[${firm_of("10", "\"id\":\"$A\"")},${firm_of("11", "\"id\":\"$A\",\"kind\":\"member\"")},${firm_of("12", "\"id\":\"$B\"")},${firm_of("13", "\"id\":\"$A\"")}]")
+    p.settles()
+    let ids: Set<u64> = Set.new()
+    for one in p.app.drawn.nodes { assert ids.insert(one.id) }
+    assert in_order(p, ["Kim Lind 3", "Firm 10", "Firm 11", "Firm 13", "Kim Lind 1", "Firm 12"])
+}
+
 test "it is filtered by any field, and that stands in the address" {
     let p = a_list("/customers?view=all")
     p.press("Filter by")
