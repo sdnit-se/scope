@@ -626,13 +626,13 @@ test "every field that the company has laid out is there, however many they are"
     assert p.shows("Field 0") && p.shows("Field 8")
 }
 
-fn with_top(top: str) -> str { "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"top\":$top,\"old\":\"Kim Lind <kim.lind@example.test>\",\"long\":12}]" }
-fn laid_in(rest: str) -> str { "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"title\":\"Relations\",\"fields\":[\"firm\",\"top\"]},{\"title\":\"The rest\",\"fields\":$rest}]}]}]}}]" }
+fn with_top(top: str) -> str { "[{\"id\":\"$A\",\"name\":\"Saltkråkan\",\"berth\":\"a\",\"firm\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"top\":$top,\"by\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"old\":\"Kim Lind <kim.lind@example.test>\",\"long\":12}]" }
+fn laid_in(rest: str) -> str { "[{\"id\":\"$C\",\"layout\":{\"tabs\":[{\"blocks\":[{\"type\":\"fields\",\"groups\":[{\"title\":\"Relations\",\"fields\":[\"firm\",\"top\",\"by\"]},{\"title\":\"The rest\",\"fields\":$rest}]}]}]}}]" }
 test "a field stands once, at its first place, and nothing says again who the customer is" {
-    let more: Vec<str> = [field("top", "Account", "link", ",\"links\":\"company\",\"sets\":false"), field("old", "HubSpot owner", "text", ",\"sets\":false")]
+    let more: Vec<str> = [field("top", "Account", "link", leads_by("company", "firm")), field("by", "Blocked by", "link", ",\"links\":\"company\",\"sets\":false"), field("old", "HubSpot owner", "text", ",\"sets\":false")]
     let laid = laid_in("[\"long\",\"firm\",\"old\",\"long\"]")
     let p = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
-    assert in_order(p, ["Relations", "Company", "The rest", "Length", "12", "HubSpot owner", "Kim Lind"])
+    assert in_order(p, ["Relations", "Company", "Blocked by", "The rest", "Length", "12", "HubSpot owner", "Kim Lind"])
     let once = a_record("/boat/$A?full=yes", nothing_told(), [("nine", std.text.join(more, ",")), ("page", laid_in("[\"long\",\"old\"]")), ("boat", with_top("{\"id\":\"$B\",\"name\":\"Stenvik Energi\"}"))])
     assert p.reads() == once.reads()
     assert !p.shows("Account") && !p.shows("kim.lind@example.test") && p.has_attr("title", "kim.lind@example.test")
