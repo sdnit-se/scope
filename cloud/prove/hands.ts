@@ -29,11 +29,13 @@ try {
   is("and with the right one again", (await hand(["key"])).status === 200)
   const twice = JSON.stringify({ words: ["emptied"], object: "put-back-twice" }), empties = makes(undefined, twice), emptied = () => with_mark("", empties, { method: "POST", body: twice })
   is("what empties an object does not forget that it was asked", (await emptied()).status === 204 && (await emptied()).status === 403)
+  const inside = async (...words: string[]) => (await asks_by_hand(`${at}/hands`, WORD, { method: "POST", body: JSON.stringify({ words, object: "hands" }) })).status
+  is("and nobody has the object that remembers it do anything", (await Promise.all([inside("emptied"), inside("put-back", "one"), inside("back-to", "2026-12-28"), inside("key", "Kim", "owner")])).every((one) => one === 400) && (await emptied()).status === 403)
   is("a mark has four parts, and its time is written in one way", (await hand(["key"], `${makes()}.more`)).status === 403 && (await hand(["key"], makes().replace(/^/, "+"))).status === 403)
   const time_of = async (mark: string) => (await hand(["key"], mark)).headers.get("x-hands-now")
   is("only who has the word is told the time", !(await time_of("x".repeat(64))) && !(await time_of(makes().replace(/.$/, "x"))) && /^\d{13}\.[0-9a-f]{64}$/.test((await time_of(makes(Date.now() - 60_000))) ?? ""))
 
-  const heard: string[] = [], tomorrow = Date.now() + 86_400_000, lies: Record<string, string>[] = [{ "x-hands-now": `${tomorrow}` }, { "x-hands-now": `${tomorrow}.${"0".repeat(64)}` }, { "x-hands-now": (await time_of(makes(Date.now() - 60_000)))! }, { "x-hands-now": "NaN" }, {}]
+  const heard: string[] = [], tomorrow = Date.now() + 86_400_000, lies: Record<string, string>[] = [{ "x-hands-now": `${tomorrow}` }, { "x-hands-now": `${tomorrow}.${"0".repeat(64)}` }, { "x-hands-now": (await time_of(makes(Date.now() - 60_000)))! }, { "x-hands-now": "NaN" }, { "x-hands-now": `${tomorrow}.${"\u00e9".repeat(64)}` }, {}]
   const between = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: (request) => { heard.push(request.headers.get("x-hands") ?? ""); return Response.json({ sentence: "That is not the word that Scope was put here with." }, { status: 403, headers: lies[heard.length - 1] }) } })
   for (const _ of lies) await asks_by_hand(`http://127.0.0.1:${between.port}/hands`, WORD, { method: "POST", body: said_by_hand(["key"]) })
   const by_themselves = heard.splice(0)

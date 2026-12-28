@@ -11,8 +11,8 @@ export const hands = (word: string, method: string, url: URL, body: Asks["body"]
 }
 
 const told_by_the_door = (word: string, mark: string, said: string | null) => {
-  const [now = "", proof = ""] = (said ?? "").split("."), ours = marked(word, `hands-now ${mark.split(".")[1]} ${now}`)
-  return /^\d{13}$/.test(now) && proof.length === ours.length && timingSafeEqual(Buffer.from(proof), Buffer.from(ours)) ? Number(now) : undefined
+  const [now, proof] = /^(\d{13})\.([0-9a-f]{64})$/.exec(said ?? "")?.slice(1) ?? []
+  return now && proof && timingSafeEqual(Buffer.from(proof), Buffer.from(marked(word, `hands-now ${mark.split(".")[1]} ${now}`))) ? Number(now) : undefined
 }
 
 const ahead = new Map<string, number>()

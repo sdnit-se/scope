@@ -198,6 +198,7 @@ const by_hand = async (url, request, env, ctx) => {
   const text = await request.text()
   if (!same(createHash("sha256").update(text).digest("hex"), sum)) return refused("That was signed for something else.")
   const { words: [what, ...words], comes, object = env.OBJECT } = JSON.parse(text), it = object && objects(env, ctx).getByName(object)
+  if (object === "hands") return no(400, "invalid", "That object only remembers what was done by hand.")
   const first = await objects(env, ctx).getByName("hands").once(mark, Number(until)).catch((e) => { if (/does not implement/.test(e.message)) return "elsewhere"; throw e })
   if (first === "elsewhere") return new Response(first, { status: 503 })
   if (!first) return refused("That has been done already.")
