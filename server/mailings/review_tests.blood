@@ -43,7 +43,7 @@ test "stopping in the middle distinguishes letters leaving from letters in doubt
             let fields = "state gone leaving unsure unsent"
             assert fields_of(by, "mailing", mailing, fields)? == "stopped 50 50 0 20"
             assert nothing_in_hand()? && all_done()? == 0 && mail_out()?.len() == 100
-            assert fields_of(by, "mailing", mailing, fields)? == "stopped 50 0 50 20"
+            assert fields_of(by, "mailing", mailing, fields)? == "unsure 50 0 50 20"
         }
     }
 }
@@ -211,6 +211,38 @@ test "after stopping a mailing a refusal restores the draft before the retry" {
             }
             wrote(by, [Change.to("draft", draft, [to("name", "Ready")])])?
             assert mail_out()?.is_empty()
+        }
+    }
+}
+
+test "stopping an agreed retry leaves the first handover in doubt until its receipt comes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            amazon_may_call()?
+            let by = olga()?
+            let (list, _) = listed_people(by, ["bo@acme.example"])?
+            let draft = mail_to(by, list, "business")?
+            let mailing = uuid(pressed(by, draft))?
+            assert !cut_off(3)? && nothing_in_hand()? && went_to()? == "bo"
+            let job = uuid(Db.ask(sql"SELECT uid FROM job WHERE record = $mailing")?)?
+            let again = TryAgain { job, once_more: true }
+            assert refusal(by, "job.again", again) == "done" && all_done()? == 0
+            let counts = "gone leaving unsure unsent waiting"
+            assert fields_of(by, "mailing", mailing, counts)? == "0 0 1 0 0"
+            stopped(by, mailing)?
+            assert fields_of(by, "mailing", mailing, counts)? == "0 0 1 0 0"
+            assert fields_of(by, "mailing", mailing, "state")? == "unsure"
+            assert fields_of(by, "draft", draft, "state")? == "unsure"
+            assert std.json.encode(looked(by, draft)?).contains("under_way")
+            due_now()?
+            let _ = all_done()?
+            assert went_to()? == "bo" && copies("$mailing")? == "bo:waits"
+            let arrived = ",\"delivery\":{\"timestamp\":\"2026-12-01T10:00:05Z\",\"smtpResponse\":\"250 ok\"}"
+            assert amazon_tells("m1", event_of(letter_to_name("bo")?, "Delivery", arrived, "bo@acme.example"))? == 200
+            assert fields_of(by, "mailing", mailing, counts)? == "1 0 0 0 0"
+            assert fields_of(by, "draft", draft, "state")? != "draft"
+            assert went_to()? == "bo" && copies("$mailing")? == "bo:sent"
         }
     }
 }

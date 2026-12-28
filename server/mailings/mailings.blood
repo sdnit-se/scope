@@ -42,7 +42,7 @@ priv fn mailing(mut b: scope.Book) {
     b.field("stopped_by", "Stopped by", .Link, to: "member", program: true)
     // The words, the look and the brand as they were when somebody pressed.
     b.field("content", "What it says", .Data, closed: true, fixed: true, program: true)
-    b.field("state", "Status", .Choice, choices: "$STATES, never=Never sent", formula: STATE, reads: STATE_READS)
+    b.field("state", "Status", .Choice, choices: "$STATES, never=Never sent", formula: STATE, reads: "$STATE_READS address.*")
 }
 
 priv const GROUNDS: str = "newsletter=Newsletter, business=To business contacts"
@@ -105,6 +105,9 @@ priv fn done(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vaul
 /// itself.
 priv const LEFT: str = "j.does = 'mailing.send' AND ${scope.JOB_STATE} <> 'unsure'"
 
+/// A queued retry of an uncertain handover remains uncertain while it waits for receipts.
+priv const NO_PRIOR_DOUBT: str = "j.input ->> '$$.uncertain_since' IS NULL"
+
 /// Only actual open letters count. The job may also name people who were skipped or whose receipt came first.
 priv const OPEN_COPY: str = """
     mailed_all c JOIN letter_all l ON l.id = c.letter
@@ -113,7 +116,8 @@ priv const OPEN_COPY: str = """
 
 /// How it stands with a mailing `t`. One that an older program sent has that written down.
 priv const STATE: str = """
-    coalesce((SELECT x.state FROM mailing_result x WHERE x.id = t.id), CASE WHEN t.stopped_at IS NOT NULL THEN 'stopped'
+    coalesce((SELECT x.state FROM mailing_result x WHERE x.id = t.id), CASE
+      WHEN t.stopped_at IS NOT NULL THEN iif(${leaving(false)} > 0, 'unsure', 'stopped')
       WHEN t.goes_at > :now THEN 'scheduled' WHEN EXISTS (SELECT 1 FROM job j WHERE j.record = t.id
         AND $LEFT) THEN 'going'
       WHEN EXISTS (SELECT 1 FROM $OPEN_COPY) THEN 'unsure' ELSE 'sent' END)
@@ -125,7 +129,7 @@ priv const MAY_HAVE_GONE: str = """
     $OPEN_COPY AND c.address NOT IN (
       SELECT a.id FROM job j CROSS JOIN json_each(j.input, '$$.to') k
         CROSS JOIN address_all a ON lower(a.key) = k.value ->> 'key'
-      WHERE j.record = t.id AND j.does = 'mailing.send' AND j.began IS NULL)
+      WHERE j.record = t.id AND j.does = 'mailing.send' AND j.began IS NULL AND $NO_PRIOR_DOUBT)
     """
 
 /// A mailing `m` that its mail is locked by: one that waits, is on its way, or has left for somebody.
@@ -200,7 +204,7 @@ priv fn standing_now(_ask: scope.Nothing) -> Standing needs { scope.Records } fa
 
 /// Some of those that a mailing is still to go to.
 @derive(std.Json, scope.Row)
-priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets> }
+priv struct Waits { job: str, mailing: scope.Id, to: Vec<Gets>, uncertain: bool }
 
 /// The jobs of mailings `m` that a test holds for, in the order that they go.
 priv fn waits(of: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } { jobs_of(sql"${sql.frag(LEFT)} AND $of")? }
@@ -220,7 +224,8 @@ pub fn goes_twice(job: scope.Id) -> Option<str> needs { scope.Records } fails { 
 
 priv fn jobs_of(which: sql.Query) -> Vec<Waits> needs { scope.Records } fails { scope.Refusal } {
     scope.known_unseen("How many wait comes out of it, and of who they are what whoever asks may see.", sql"""
-        SELECT j.uid AS job, m.id AS mailing, j.input ->> '$$.to' AS "to" FROM job j
+        SELECT j.uid AS job, m.id AS mailing, j.input ->> '$$.to' AS "to",
+          NOT (${sql.frag(NO_PRIOR_DOUBT)}) AS uncertain FROM job j
           JOIN mailing_all m ON m.id = j.record
         WHERE $which ORDER BY j.id
         """)?
@@ -328,7 +333,7 @@ priv fn ended(mailing: scope.Id) needs { scope.Records } fails { scope.Refusal }
     ])])?
     for one in waits(sql"m.id = $mailing AND NOT ${sql.frag(UNDER_WAY)}")? {
         scope.Records.job(scope.uuid(one.job)?, false)?
-        kept_back(mailing, one.to, "ended")?
+        if !one.uncertain { kept_back(mailing, one.to, "ended")? }
     }
 }
 
