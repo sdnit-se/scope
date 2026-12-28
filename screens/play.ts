@@ -1628,6 +1628,8 @@ const makes = async () => {
       await page.goto(`${at}/${{ company: 'customers', person: 'people', file: 'files' }[name] ?? name}?view=all`)
       await page.locator('header').first().waitFor(); await page.waitForFunction(() => !document.querySelector('main')!.innerText.includes('Fetching'))
       const button = page.locator('header').getByRole('button', { name: /^New / })
+      // It comes with the rights, which can be later than the head.
+      if (!without[as].split(' ').includes(name)) await button.first().waitFor().catch(() => {})
       if (!(await button.count())) { none.push(name); return }
       await button.first().click()
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
