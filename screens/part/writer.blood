@@ -23,9 +23,9 @@ pub fn Draft.is_empty(d: Draft) -> bool { prose.words(d.own.now.lines).trim().is
 
 const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Tail(.Right), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge)]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand])])
 const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink, .Is("rests", [.Grow, .LowAtLeast(.Sign), .Pad(.S2, .None)]), .Touch([.Is("rests", [.Pad(.S4, .None)])])])
-const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking, .Is("rests", [.Over(.All), .Cell, .Pad(.None, .S5)]), .Is("files", [.PadSide(.Right, .S7)])])
-/// What stands with a text that somebody sends. At rest it is one line, which `opens` when the keyboard comes and with a press, and on a record a file is put beside it. Open it is sent from the end of its tools.
-pub enum Foot { None, Rests { comes: web.Act, press: web.Act, files: bool }, Sends }
+const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking, .Is("rests", [.Over(.All), .Cell, .Pad(.None, .S5)])])
+/// What stands with a text that somebody sends. At rest it is one line, which opens when the keyboard comes and with a press. Open it is sent from the end of its tools.
+pub enum Foot { None, Rests { comes: web.Act, press: web.Act }, Sends }
 /// Something to write in. `sends` is done with Ctrl and Enter.
 pub fn writer(mut v: web.View, label: web.Words, d: Draft, sends: web.Act, about: Option<scope.Id> = .None, foot: Foot = .Sends, more: Field = Field {}) {
     written_in(mut v, label, web.Own { now: true, slot: d.own.slot }, d.own.now, sends, more, .None, 0, [], about, foot)
@@ -103,7 +103,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     let has_tab = in_list && !w.lets_go && w.may("points in points")
     // A press on a button in here leaves the keyboard in the text.
-    let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some() && !rests
+    let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
     v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("rests", rests), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id)) } else { .None }]) { v =>
         let lines = lines_for(h, web.focus(name), w)
         let (found, waits__) = sought(mut v, h, w, lines, web.focus(name))
@@ -125,9 +125,9 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             if has_tab && n == 0 { .Keys("Escape", h.tell(prose.Did.LetsGo)) } else { .None }, if in_list && w.may("points in points") { .Aria("description", v.tongue.says(t"Tab moves a point in. Escape and then Tab leaves the text.")) } else { .None },
             if whole { .Keys("Backspace Delete", h.tell(prose.Did.Remove)) } else { .None }, if whole { .Keys("ArrowUp ArrowLeft", h.tell(prose.Did.Before)) } else { .None }, if whole { .Keys("ArrowDown ArrowRight Enter", h.tell(prose.Did.After)) } else { .None },
         ]) { v => blocks(mut v, w.lines, 0, w.lines.len(), 0, Hand { own: .Some(web.Own { now: true, slot: h.slot }), marked: w.marked_whole(), open: w.open.clone() }) }
-        if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true"), .IsIf("rests", rests), .IsIf("files", foot is .Rests { files, .. } && files)]) { v => v.say(label) } }
+        if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true"), .IsIf("rests", rests)]) { v => v.say(label) } }
         if n > 0 || waits__ { finds_here(mut v, found, now, waits__, h.tell(prose.Did.NotNow)) }
-        if foot is .Rests { files, .. } { if files { v.el("div", web.PLAIN, [.Chooses]) { v => button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }; return }
+        if rests { return }
         if !(foot is .Sends) { tools(mut v, h, w, name, lines, says, puts, takes, false); return }
         v.el("div", DOES_IT, []) { v =>
             tools(mut v, h, w, name, lines, says, puts, takes, true)

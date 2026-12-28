@@ -427,7 +427,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"The one before", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
                 part.button(mut v, t"The next one", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
-            if has_two(v, w) { part.actions(mut v, "head", w.calls, true) }
+            if has_two(v, w) { does_with(mut v, w, k, r) }
             star(mut v, w, k, r, name, does)
             let more = [it.clone() for it in behind(does) if it.key != "F"]
             if !more.is_empty() { part.menu(mut v, "record", t"More", more) }
@@ -436,6 +436,11 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
         }
     }
     if !w.alone { under(mut v, w, k, r, name, does) }
+}
+/// A file on it, and how one calls them.
+fn does_with(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
+    if r.raw != "{}" && r.field("trashed_at") == "null" && !(k.name is "note" | "task" | "message" | "reply") && !(takes_files(v, k) is .None) { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Add a file", web.nothing(), kind: .Bare, sign: .Attach, alone: true) } }
+    part.actions(mut v, "head", w.calls, true)
 }
 /// Keeps it at the side with a press, or no more.
 fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
@@ -450,7 +455,7 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
-                if !has_two(v, w) && !w.calls.is_empty() { v.el("div", CALLS, [.Key("calls")]) { v => part.actions(mut v, "head", w.calls, true) } }
+                if !has_two(v, w) { v.el("div", CALLS, [.Key("calls")]) { v => does_with(mut v, w, k, r) } }
                 // The address that they gave, and why nobody was chosen by it.
                 if k.name == "application" && r.field("person") == "null" && part.unknown(text_in(r, "name")) is .Some(it) { v.el("div", UNDER, [.Key("unknown")]) { v =>
                     v.el("a", part.QUIET, [.To("mailto:${it.email}")]) { v => v.text(it.email) }
@@ -492,7 +497,7 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         let closed_ = k.name == "application" && is_over(r)
         in_short(mut v, s, w)
         if closed_ { case_step(mut v, s, w, k, r) } else { next_step(mut v, s, w, k, r, may) }
-        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, r, !(takes_files(v, k) is .None)) }
+        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, r) }
     }
     written_there(mut v, s)
     confidential(mut v, s, w.id, k)
@@ -512,7 +517,7 @@ const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests"
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
 /// Whoever picks what it is has said so of what is written there.
 fn is_said_as(how: web.Own<How_>, what: str) -> web.Act { how.set(How_ { sort: what.clone(), ..how.now.clone() }) }
-fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
+fn composer(mut v: web.View, s: Open, w: Way, r: web.Record) {
     let id = w.id.clone()
     v.el("section", WRITES, [.Key("write $id"), .Label(t"Write a note")]) { v =>
         let draft = part.draft(mut v, "note $id")
@@ -556,7 +561,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
                 .and(if w.writing.is_empty() { web.nothing() } else { web.go(w.writes.replace(slot, "")) })
         }
         // Once it is saved it is one line again. The keyboard comes back to it, which opens nothing until somebody writes.
-        let saves = if draft.is_empty() { sends } else { sends.and(opens.set("saved")).and(writes) }
+        let saves = if draft.is_empty() { sends } else { sends.and(opens.set(if v.touch { "" } else { "saved" })).and(writes) }
         // One, two and three are whom it was with, wherever the keyboard is here but in the text.
         v.el("div", WRITES, if sort == "note" { [] } else { whom_by_number(w, how, sort, slot, whoms) }) { v =>
             if sort != "note" { v.el("div", ABOUT_WHEN, []) { v =>
@@ -565,8 +570,7 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
                 asks_whom(mut v, w, how, sort, slot, whoms)
             } }
             v.el("div", TO_WRITE, [.Key("to write"), .IsIf("rests", !open)]) { v =>
-                // On the customer itself. While somebody writes a file goes where they write.
-                part.writer(mut v, t"Write a note", draft, saves, w.id_(), if open { .Sends } else { .Rests { comes: opens.set(if opens.now == "saved" { "" } else { "open" }), press: opens.set("open"), files: puts_files } }, name: "write")
+                part.writer(mut v, t"Write a note", draft, saves, w.id_(), if open { .Sends } else { .Rests { comes: opens.set(if opens.now == "saved" { "" } else { "open" }), press: opens.set("open") } }, name: "write")
                 if !open { part.tabs(mut v, t"Activity type", sorts) }
             }
         }
