@@ -49,18 +49,18 @@ fn file_called(by: web.Tongue, name: str, type: str, made_at: str) -> str {
     let sort = by.says(file_sort(type, name).0)
     if web.moment(made_at) is .Some(at) { "$sort, ${by.date(by.clock(at).0)}" } else { sort }
 }
-/// A document that is called by a number is mostly called by its own, such as that of an invoice, and only a very long one says nothing.
+fn only_digits(text: str) -> bool { std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) }) }
+/// `image.png` is what a browser calls each one that is pasted, and a very long number or an id is what a program does. A shorter number is one that somebody has given it, such as that of an invoice,
+/// and a phone calls a photo by its day and time or `IMG_2041`: these are what it is found by.
 fn is_nameless(name: str, drawn: bool) -> bool {
     let parts = name.lower().split(".")
-    // All but the ending.
-    let stem = std.text.join([parts[i].clone() for i in 0..parts.len() if i == 0 || i + 1 < parts.len()], "")
-    // `image.png` is what a browser calls each one that is pasted. `IMG_2041` is what it is called in somebody's phone, and stays.
-    if drawn { stem = stem.replace("image", "") }
-    for sign in [" ", "-", "_", "(", ")"] { stem = stem.replace(sign, "") }
-    let all = std.bytes.of_str(stem)
-    if stem.is_empty() { return drawn || name.is_empty() }
-    let digits = all.fold(0u64, { n, c => if std.text.is_ascii_digit(c) { n + 1 } else { n } })
-    if digits == all.len() { drawn || digits > 11 } else { digits > 3 && all.len() >= 16 && all.all({ c => std.enc.hex_nibble(c).is_some() }) }
+    // All but the ending, and what tells one copy from the next.
+    let stem: str = std.text.join([parts[i].clone() for i in 0..parts.len() if i == 0 || i + 1 < parts.len()], "").split(" (")[0].trim().clone()
+    if stem.is_empty() { return true }
+    if drawn && stem.starts_with("image") && only_digits(stem[5..]) { return true }
+    if only_digits(stem) { return stem.len() > 9 }
+    let bare = std.bytes.of_str(stem.replace("-", ""))
+    bare.len() >= 16 && !only_digits(stem.replace("-", "").replace("_", "")) && bare.any({ c => std.text.is_ascii_digit(c) }) && bare.all({ c => std.enc.hex_nibble(c).is_some() })
 }
 const SEEN: web.Look = web.look("seen-small", [.Square(.Who), .Round(.Small), .Keep, .Fits])
 /// Before its name: the picture itself, small, or a sign of what it is. One that is large is not fetched to be so small.
