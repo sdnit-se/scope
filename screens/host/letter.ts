@@ -61,6 +61,7 @@ const soon = (frame: HTMLIFrameElement, it: Letter) => {
   it.timer = setTimeout(() => (follows ? go() : requestAnimationFrame(() => { it.timer = setTimeout(go) })), follows ? 60 : 0)
 }
 export const letter = (frame: HTMLIFrameElement, name: string, value: string) => {
+  listens()
   let it = letters.get(frame)
   if (!it) { letters.set(frame, (it = { ask: '', page: '', shown: '', at: -Infinity })); const made = it; frame.addEventListener('load', () => { made.shown = ''; shows(frame) }) }
   if (name === 'letter') it.ask = value; else it.page = value
@@ -121,5 +122,11 @@ const follows = () => {
 }
 let follow = 0
 const again = () => { cancelAnimationFrame(follow); follow = requestAnimationFrame(follows) }
-document.addEventListener('selectionchange', () => { if (letters.size) again() })
-addEventListener('resize', () => { if (letters.size) again() })
+let hears = false
+/** From the first letter on, since whoever only draws one has no page. */
+const listens = () => {
+  if (hears) return
+  hears = true
+  document.addEventListener('selectionchange', () => { if (letters.size) again() })
+  addEventListener('resize', () => { if (letters.size) again() })
+}
