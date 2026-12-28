@@ -22,8 +22,8 @@ pub fn Draft.words(d: Draft) -> str { prose.words(d.own.now.lines) }
 pub fn Draft.is_empty(d: Draft) -> bool { prose.words(d.own.now.lines).trim().is_empty() }
 
 /// A text that is there is read more than it is written in, so nothing stands around it until a pointer or the keyboard comes. Its words stand on the line of the page all the while, and the box comes outside of them.
-const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge), .Pad(.S5, .S4), .Beyond(.S4)]), .Is("read", [.Back(.None), .Flat, .Hover([.Back(.Near), .Edge(.All, .Edge)])]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand]), .Is("over", [.Pad(.None, .None), .Back(.None), .Flat])])
-const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink, .Is("bare", [.LowAtLeast(.Sign)]), .Is("rests", [.Grow, .LowAtLeast(.Sign), .Pad(.S2, .None)]), .Is("over", [.Flow]), .Touch([.Is("rests", [.Pad(.S4, .None)])])])
+const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge), .Pad(.S5, .S4), .Beyond(.S4)]), .Is("whole", [.Pad(.None, .None)]), .Is("read", [.Back(.None), .Flat, .Hover([.Back(.Near), .Edge(.All, .Edge)])]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand]), .Is("over", [.Pad(.None, .None), .Back(.None), .Flat])])
+const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink, .Is("bare", [.LowAtLeast(.Sign)]), .Is("whole", [.Pad(.S5, .S4)]), .Is("rests", [.Grow, .LowAtLeast(.Sign), .Pad(.S2, .None)]), .Is("over", [.Flow]), .Touch([.Is("rests", [.Pad(.S4, .None)])])])
 const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking, .Is("bare", [.Pad(.S5, .S4)]), .Is("rests", [.Over(.All), .Cell, .Pad(.None, .S5)])])
 /// What stands with a text that somebody sends. At rest it is one line, and this is done when the keyboard comes or somebody presses there. Open it is sent from the end of its tools.
 /// One that is mostly read, such as the text of a task, has its foot once somebody has come to write in it.
@@ -105,7 +105,8 @@ fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: 
 /// that takes back what is written here together with all else on it, so that there is one order in which things were done.
 /// `fields` are offered after `@` where nobody can be named, and `enters` is what Enter does at the end of a text that is one line.
 pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None, steps: Option<Steps> = .None, fields: Vec<Item> = [], enters: web.Act = web.nothing()) {
-    let (rests, over) = (foot is .Rests(_), foot is .Over)
+    // Until somebody writes in it the text is the whole of its box, so that a press anywhere there comes to it.
+    let (rests, over, alone) = (foot is .Rests(_), foot is .Over, foot is .Reads(_))
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     let has_tab = in_list && !w.lets_go && w.may("points in points")
@@ -113,14 +114,14 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
     let in_cell = !in_list && w.is_in_table()
     // A press on a button in here leaves the keyboard in the text.
     let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
-    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("read", foot is .Reads(_) && !prose.is_empty(w.lines)), .IsIf("rests", rests), .IsIf("over", over), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id).and(web.shuts()).and(web.focus(name))) } else { .None }]) { v =>
+    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("whole", alone), .IsIf("read", foot is .Reads(_) && !prose.is_empty(w.lines)), .IsIf("rests", rests), .IsIf("over", over), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id).and(web.shuts()).and(web.focus(name))) } else { .None }]) { v =>
         let lines = lines_for(h, web.focus(name), w)
         let (found, waits__) = sought(mut v, h, w, lines, web.focus(name), fields)
         let at = v.own("found", 0u64)
         let (n, now) = (found.len(), if at.now < found.len() { at.now } else { 0 })
         let picks = if n > 0 { at.set(0).and(found[now].act.clone()) } else { web.nothing() }
         v.el("div", TEXT, [
-            .IsIf("bare", says.is_some()), .IsIf("rests", rests), .IsIf("over", over), if foot is .Rests(opens) | .Reads(opens) { .Enter(opens.clone()) } else { .None }, if foot is .Rests(opens) | .Reads(opens) { .Press(opens.clone()) } else { .None },
+            .IsIf("bare", says.is_some()), .IsIf("whole", alone), .IsIf("rests", rests), .IsIf("over", over), if foot is .Rests(opens) | .Reads(opens) { .Enter(opens.clone()) } else { .None }, if foot is .Rests(opens) | .Reads(opens) { .Press(opens.clone()) } else { .None },
             .Name(name.clone()), .Role("textbox"), .Aria("multiline", "true"), .Label(label.clone()), .Attr("spellcheck", "true"), .Writes(h.hears()), if says.is_some() { .Rest(h.tell(prose.Did.Rests)) } else { .None }, if unsaved > 0 { .Attr("data-unsaved", "$unsaved") } else { .None }, .Marked(w.places()), if w.copied() is .Some(it) { .Copies { text: it.0, own: it.1 } } else { .None }, if more.first { .Last } else { .None },
             .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", if steps is .Some(it) { it.back.clone() } else { h.tell(prose.Did.Undo) }), .Keys("Mod+Shift+z Mod+y", if steps is .Some(it) { it.on.clone() } else { h.tell(prose.Did.Redo) }),
             .Keys("Mod+b", marks(h, "bold")), .Keys("Mod+i", marks(h, "italic")), .Keys("Mod+u", marks(h, "underline")), .Keys("Mod+e", marks(h, "code")), .Keys("Mod+Shift+x", marks(h, "strike")),
