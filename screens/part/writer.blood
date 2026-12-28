@@ -255,13 +255,22 @@ const NAMED_KINDS: [str; 6] = ["person", "company", "deal", "opening", "task", "
 struct Colleagues { rows: Vec<Colleague> = [] }
 @derive(std.Json)
 struct Colleague { id: scope.Id, name: Option<str> = .None }
+@derive(std.Json)
+struct Phrases { rows: Vec<Phrase_> = [] }
+@derive(std.Json)
+struct Phrase_ { id: scope.Id, name: Option<str> = .None, text: Option<str> = .None }
 /// What is found for what somebody looks for in the middle of their text: colleagues and records after `@`, and what the line can be after `/`. The second is `true` while more is on its way.
 fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>, back: web.Act) -> (Vec<Item>, bool) {
     let .Some(it) = w.seeks() else { return ([], false) }
     let (words, out, waits_): (str, Vec<Item>, bool) = (sorts_as(it.words.trim()), [], false)
     if it.sign == "/" {
+        // What a line can be, and the texts that are saved for this.
         for one in lines { if sorts_as(v.tongue.says(one.words)).contains(words) { out.push(Item { act: h.tell(prose.Did.Sought).and(one.act.clone()), marks: .None, on: false, apart: false, ..one.clone() }) } }
-        return (out, false)
+        if !w.only.is_empty() || !may(v, "phrase see") { return (out, false) }
+        let fits: Option<scope.Where> = if words.is_empty() { .None } else { .Some(scope.Where { field: .Some("name"), has: .Some(it.words.trim()) }) }
+        let (still, saved) = v.looks<scope.Find, Phrases>("find", scope.Find { kind: "phrase", fields: .Some(["name", "text"]), order: .Some(["name"]), limit: .Some(6), fits })
+        if saved is .Some(those) { for one in those.rows { if !web.or_empty(one.text).is_empty() { let name = web.or_empty(one.name); out.push(Item { words: t"$name", act: h.tell(prose.Did.Phrase(web.or_empty(one.text))).and(back.clone()), sign: .Quote, level: true }) } } }
+        return (out, still && saved.is_none())
     }
     // Colleagues are few and all here, and mostly it is one of them that is meant.
     let (waits_1, all) = v.looks<scope.Find, Colleagues>("find", scope.Find { kind: "member", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200), fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }) })
