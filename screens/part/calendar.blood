@@ -10,7 +10,7 @@ const DAY: web.Look = web.look("day", [
     // Today is a colour, and what is picked is a ground of it. Nothing else says either, here or in any list.
     .Is("other", [.Ink(.Faint)]), .Is("today", [.Ink(.ActInk), .Weight(.Strong)]), .Is("picked", [.Back(.Act), .Ink(.OnAct), .Weight(.Strong), .Tail(.Right), .Hover([.Back(.ActPoint)])]),
 ])
-const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .PadSide(.Top, .S2)])
+const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .Wrap, .AtMost(.Beside), .PadSide(.Top, .S2)])
 
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
 /// there when it may be no day at all. `what` is where the words go that are typed before a day. Where a
@@ -25,16 +25,20 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
     // Where it is asked what is to be done as well, both can be said at once: `call Adam on Tuesday`.
     let (words, both): (str, Option<std.time.Date>) = if said.is_none() && what.is_some() { parted(typed.now, today) } else { ("", .None) }
     if said.is_none() { said = both }
-    let takes = if what is .Some(it) && both.is_some() { it.set(words).and(picks.clone()) } else { picks.clone() }
+    // `next week` and `8 j` are a day that is not finished or not understood, and nothing to do. Before a day that was found only `next` is none: `1:1` and `Jan` are.
+    let is_none = if both.is_none() { like_a_day(words) } else { words.lower() is "next" | "this" | "nästa" | "denna" }
+    if is_none { words = "" }
+    // Whichever way a day is taken, the words that were typed go along, those that name no day as well.
+    if what is .Some(it) && !words.is_empty() { picks = it.set(words).and(picks.clone()) }
     // What is typed leads the month along, and the arrows go on from there. Beside a time it stays what was said while one looks about, which `led` knows by its text.
     let led = v.own("led", "")
-    let looks = if beside.is_some() { led.set(typed.now.clone()) } else { typed.set("") }
+    let looks = if beside.is_some() || !words.is_empty() { led.set(typed.now.clone()) } else { typed.set("") }
     let day = if !led.now.is_empty() && led.now == typed.now { web.day(at.now) ?? today } else { said ?? web.day(at.now) ?? today }
     let first = std.time.Date { day: std.time.Day(1), ..day }
     let begins = after(first, 0 - weekday(first))
     v.el("div", CALENDAR, []) { v =>
-        v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none())]) { v =>
-            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", takes.with(iso(d))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
+        v.el("label", FIELD, [.IsIf("wrong", !typed.now.is_empty() && said.is_none() && words.is_empty())]) { v =>
+            v.leaf("input", INNER, [.Label(t"A day, such as fri 8 or +2w"), .Hint(t"fri 8, 8 jan, +2w"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), if said is .Some(d) { .Keys("Enter", picks.with(iso(d))) } else if what is .Some(it) && !words.is_empty() { .Keys("Enter", it.set(words).and(typed.set(""))) } else { .None }, .Keys("ArrowDown", web.focus("day ${iso(day)}")), if v.open_text.is_empty() { .First } else { .Last }, .Attr("autocomplete", "off")])
             if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
         }
         v.el("div", MONTH, []) { v =>
@@ -96,7 +100,7 @@ pub fn date(mut v: web.View, what: str, label: web.Words, value: Option<std.time
 }
 
 /// From one day until another, either of which may be open. Each is typed as people say it, and what is meant most is a press.
-pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from: web.Act, sets_to: web.Act) {
+pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from: web.Act, sets_to: web.Act, near: Vec<Item>) {
     popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", CALENDAR, []) { v =>
         let today = v.tongue.today()
         for (words, now, sets) in [(t"From", from.clone(), sets_from.clone()), (t"Until", to.clone(), sets_to.clone())] {
@@ -109,10 +113,7 @@ pub fn between(mut v: web.View, label: web.Words, from: str, to: str, sets_from:
                 if said is .Some(d) { v.el("span", FAINT, []) { v => v.say(t"$d") } }
             }
         }
-        v.el("div", NEAR_DAYS, []) { v =>
-            button(mut v, t"Last 30 days", sets_from.with(iso(after(today, -30))).and(sets_to.with(iso(today))).and(web.shuts()))
-            button(mut v, t"Next 30 days", sets_from.with(iso(today)).and(sets_to.with(iso(after(today, 30)))).and(web.shuts()))
-        }
+        v.el("div", NEAR_DAYS, []) { v => for one in near { button(mut v, one.words, one.act.clone().and(web.shuts()), on: one.on) } }
     } }
 }
 

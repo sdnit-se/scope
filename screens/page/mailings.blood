@@ -200,7 +200,9 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
 
     fn view(s: Self, at: MailingsAt, mut v: web.View) {
         if !at.open.is_empty() && s.live().is_none() && s.is_draft(at.open) { mail_writes(mut v, s, at); return }
-        part.beside(mut v) { v =>
+        // Escape closes what is open, also for whoever has just pressed a row.
+        let shuts = web.go(web.to("mailings", MailingsAt { open: "", ..at.clone() }))
+        part.beside(mut v, [.Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]) { v =>
             all_of_them(mut v, s, at)
             if !at.open.is_empty() { mail_came_of(mut v, s, at) }
         }
@@ -289,9 +291,7 @@ fn Mailings.record(s: Mailings, i: u64) -> view web.Record { if s.lines.all[i].d
 fn Mailings.place_of(s: Mailings, id: str) -> Option<u64> { s.lines.all.find_index({ one => one.id == id }) }
 
 fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
-    // Escape closes what is open, also for whoever has just pressed a row.
-    let shuts = web.go(web.to("mailings", MailingsAt { open: "", ..at.clone() }))
-    v.el("section", part.PANE, [.Label(t"Mailings"), .Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]) { v =>
+    v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
             v.el("h1", HIDDEN, []) { v => v.say(t"Mailings") }
             mail_tabs(mut v, "mailings", .Some(s.lines.all.len()))
