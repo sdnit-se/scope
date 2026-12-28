@@ -31,18 +31,18 @@ fn lets(tests: Vec<scope.Where>, field: str, key: str, me: Option<scope.Id>) -> 
 }
 
 /// Numbers also hold positions, changes and averages. Only an amount or
-/// a count has a meaningful sum.
+/// a count has a meaningful sum. Money has one too, unless it says that
+/// several records share it.
 fn summable(f: scope.Field) -> bool {
-    if f.holds is .Money { return true }
-    if f.holds is .Number && f.shown is .Some(shown) && shown.get_view("measure") is .Some(.Str { value }) { return value is "amount" | "count" }
-    false
+    if f.holds is .Money | .Number && f.shown is .Some(shown) && shown.get_view("measure") is .Some(.Str { value }) { return value is "amount" | "count" }
+    f.holds is .Money
 }
 
 fn lane_amount(at: ListAt, k: scope.Kind, columns: Vec<str>) -> Option<str> {
     if at.sum is "none" | "count" { return .None }
     if k.fields.any({ f => f.name == at.sum && summable(f) }) { return .Some(at.sum.clone()) }
-    for f in k.fields { if f.holds is .Money && columns.contains(f.name) { return .Some(f.name.clone()) } }
-    for f in k.fields { if f.holds is .Money { return .Some(f.name.clone()) } }
+    for f in k.fields { if f.holds is .Money && summable(f) && columns.contains(f.name) { return .Some(f.name.clone()) } }
+    for f in k.fields { if f.holds is .Money && summable(f) { return .Some(f.name.clone()) } }
     for f in k.fields { if summable(f) { return .Some(f.name.clone()) } }
     .None
 }
