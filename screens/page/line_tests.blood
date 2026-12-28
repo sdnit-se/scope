@@ -1,12 +1,11 @@
 namespace page
 
 /// Customers, people and deals as the line holds them, and what the server finds besides.
-fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], company_name: str = "Öberg Data") -> web.Trial {
+fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], company_name: str = "Öberg Data", more: str = "", may: str = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]") -> web.Trial {
     let site = web.Site { around: part.site, aliases: [("companies", "customers")], does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
-    let may = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("last_said", "Last in touch", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
-    let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]},{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",$may,\"fields\":[${std.text.join(company, ",")}]},{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",$may,\"fields\":[${std.text.join(person, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"thread\",\"words\":\"Conversations\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[]}$more,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]}]"
     let people = "[{\"id\":\"00000000-0000-4000-8000-0000000000a1\",\"name\":\"Sten Lager\",\"company\":{\"id\":\"$A\",\"name\":\"Öberg Data\"},\"phone\":\"+46701234567\"},{\"id\":\"00000000-0000-4000-8000-0000000000a2\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"phone\":null}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
@@ -225,9 +224,10 @@ test "of a name that nobody has the form opens with the name in it, once somebod
     // Enter has opened it, and nothing is written.
     assert p.holds("New company") == "Kustfrys" && !p.sent.any({ one => one.contains("\"make\":true") })
     p.keys("New company", "Enter")
-    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\"}") }) && p.address().starts_with("/customers/")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\"}") }) && p.address() == "/customers?view=all"
+    // It opens when it is there.
     p.settles()
-    assert p.shows("Kustfrys is there now. Undo")
+    assert p.address().starts_with("/customers/") && p.shows("Kustfrys is there now. Undo")
 }
 
 test "a press makes nothing by itself either" {
@@ -317,6 +317,59 @@ test "two tabs with a record each do not write over what the other has opened, a
 
 test "every kind that the line finds has a page that knows it" {
     for (kind, page) in [("note", "note"), ("task", "task"), ("file", "files"), ("deal", "deal"), ("assignment", "assignment")] { assert part.address_of(kind, A).starts_with("/$page/") }
+}
+
+test "something new from a record is about that: a contact, a customer, or whom a task is for" {
+    let deal: Vec<str> = [field("name", "Name", "text"), field("owner", "Seller", "link", ",\"links\":\"member\""), field("company", "Company", "link", ",\"links\":\"company\""), field("contact", "Contact person", "link", ",\"links\":\"person\"")]
+    let more = ",{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",\"may\":[\"see\",\"make\"],\"fields\":[${field("title", "Title", "text")}]}"
+    let sten = "00000000-0000-4000-8000-0000000000a1"
+    let p = a_line("/person/$sten?view=all", "[]", [], "Öberg Data", more)
+    looks_for(mut p, "new deal")
+    // It is offered once, with whom it is about.
+    assert p.reads().split("New deal").len() == 2 && in_order(p, ["Sten Lager", "New deal"])
+    p.keys("Search Scope", "Enter")
+    p.types("New deal", "Two sites")
+    p.keys("New deal", "Enter")
+    assert p.sent.any({ one => one.contains("\"kind\":\"deal\"") && one.contains("\"make\":true,\"set\":{\"name\":\"Two sites\",\"contact\":\"$sten\"}") })
+    // The beginning of a place leads there, also from a record that something new can be begun with.
+    let begins = a_line("/customers/$B?view=all", "[]", [], "Öberg Data", more)
+    looks_for(mut begins, "deal")
+    assert in_order(begins, ["Go to", "Deals", "Make", "New deal"])
+    begins.keys("Search Scope", "Enter")
+    assert begins.address() == "/deal"
+    // And so does the menu of the record itself: the box for its name stands where the menu was.
+    let page = a_line("/customers/$B?full=yes&view=all", "[]", [], "Öberg Data", more)
+    page.press("More")
+    page.press("New deal")
+    page.types("New deal", "Two sites")
+    page.keys("New deal", "Enter")
+    assert page.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Two sites\",\"company\":\"$B\"}") })
+    let company = a_line("/customers/$B?view=all", "[]", [], "Öberg Data", more)
+    looks_for(mut company, "new deal")
+    company.keys("Search Scope", "Enter")
+    company.types("New deal", "Two sites")
+    company.keys("New deal", "Enter")
+    assert company.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Two sites\",\"company\":\"$B\"}") })
+    let task = a_line("/customers/$B?view=all", "[]", [], "Öberg Data", more)
+    looks_for(mut task, "new task")
+    task.keys("Search Scope", "Enter")
+    task.types("New task", "Ring them")
+    task.keys("New task", "Enter")
+    assert task.sent.any({ one => one.contains("\"title\":\"Ring them\"") && one.contains("\"kind\":\"about\"") && one.contains("\"target\":\"$B\"") })
+    // Whoever may only look at a customer makes a task of their own, which is about nothing.
+    let looks = a_line("/customers/$B?view=all", "[]", [], "Öberg Data", more, "\"label\":\"name\",\"may\":[\"see\"]")
+    looks_for(mut looks, "new task")
+    looks.keys("Search Scope", "Enter")
+    looks.types("New task", "Read up")
+    looks.keys("New task", "Enter")
+    assert looks.sent.any({ one => one.contains("\"title\":\"Read up\"") }) && !looks.sent.any({ one => one.contains("\"kind\":\"about\"") })
+    // In a list where nothing is open it is about nobody.
+    let nobody = a_line("/customers?view=all", "[]", [], "Öberg Data", more)
+    looks_for(mut nobody, "new deal")
+    nobody.keys("Search Scope", "Enter")
+    nobody.types("New deal", "Loose")
+    nobody.keys("New deal", "Enter")
+    assert nobody.sent.any({ one => one.contains("\"set\":{\"name\":\"Loose\"}") })
 }
 
 test "to write a note on what is open leads to where one writes, whatever part of it was open" {
