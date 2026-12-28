@@ -1,0 +1,86 @@
+/// Plain excerpts for readers without a screen. One stored part at most, one small XML budget for the
+/// whole workbook, no document images and no formatting or cell tree retained for the reply.
+namespace scope.preview
+
+pub const EXCERPT: u64 = 64_000
+const XML_LIMIT: u64 = 512_000
+const SMALL_BOOK: zip.Options = zip.Options {
+    max_entries: 256, max_archive_bytes: 1_048_576, max_entry_bytes: XML_LIMIT,
+    max_inflate_bytes: XML_LIMIT, max_inflated_bytes: XML_LIMIT,
+}
+
+/// Each field, cell and separator is charged while building the reply.
+struct Words { brief: bool = false, text: str = "", full: bool = false }
+
+fn Words.add(mut out: Words, part: str) {
+    if out.full { return }
+    let left = EXCERPT - out.text.len()
+    if part.len() >= left { out.text.push(part[..part.floor_char_boundary(left)]); out.full = true }
+    else { out.text.push(part) }
+}
+
+fn Words.cell(mut out: Words, index: u64, value: str) {
+    if index == 0 {
+        if !out.text.is_empty() { out.add("\n") }
+        out.add("[")
+    } else { out.add(",") }
+    if !out.full { out.add(std.json.encode(value)) }
+}
+
+fn Words.row(mut out: Words, cells: Vec<str>) {
+    for i in 0..cells.len() {
+        out.cell(i, cells[i])
+        if out.full { return }
+    }
+    out.add("]")
+}
+
+/// The prefix is chosen before converting from UTF-16 or Windows-1252. At worst 192,000 bytes
+/// after conversion. Never report a cut final row as complete.
+pub fn delimited(name: str, bytes: [u8], mut more: bool) -> Option<str> {
+    let n = std.num.min(bytes.len(), EXCERPT)
+    if n < bytes.len() {
+        more = true
+        let wide = bytes[0] == 255 && bytes[1] == 254
+        while n > 0 && bytes[n - 1] != 10 { n -= 1 }
+        if n == 0 { return .None }
+        if wide && n < bytes.len() && bytes[n] == 0 { n += 1 }
+    }
+    let words = Words { brief: true }
+    let sheet = sheet_or_words(name, bytes[..n], true, mut more, mut words) ?? return .None
+    more = more || sheet.more_rows || sheet.more_columns
+    if words.text.is_empty() { .None } else { .Some(words.text) }
+}
+
+/// The document may contain large pictures. Inspect its directory, but open only the main text once.
+pub fn word_text(bytes: [u8], mut more: bool) -> Option<str> {
+    let archive = office_archive(bytes, PREVIEW_LIMITS, mut more) ?? return .None
+    let path = "word/document.xml"
+    let i = archive.find(path) ?? return .None
+    if archive.entries()[i].uncompressed_size > XML_LIMIT { more = true; return .None }
+    let main = (try archive.bytes(path, SMALL_BOOK)).ok() ?? return .None
+    let scan = xml.Scanner.new()
+    scan.push(main)
+    scan.finish()
+    let (out, reading) = (Words {}, false)
+    while !out.full {
+        let step = (try scan.next()).ok() ?? return .None
+        if step is .Eof { break }
+        let .Token { token: t } = step else { return .None }
+        let buf = scan.buffer()
+        if t.kind is .Text | .Cdata {
+            if reading { out.add(xml.decode(t.content(buf))) }
+            continue
+        }
+        if !(t.kind is .StartTag | .EmptyTag | .EndTag) { continue }
+        match std.text.from_utf8_lossy(t.local(buf)) {
+            "t" => reading = t.kind is .StartTag,
+            "tab" => out.add("\t"),
+            "br" | "cr" => out.add("\n"),
+            "p" if t.kind is .EndTag && !out.text.is_empty() => out.add("\n"),
+            _ => (),
+        }
+    }
+    more = more || out.full
+    if out.text.is_empty() { .None } else { .Some(out.text) }
+}
