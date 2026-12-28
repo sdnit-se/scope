@@ -284,22 +284,34 @@ pub fn sends_here(mut v: web.View) -> bool {
 pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "", compact: bool = false) {
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", FACT, [.Key("$kind $name"), .IsIf("compact", compact)]) { v =>
-        let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
+        // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
+        let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
+        let by_sign = !text.is_empty() && is_first_of_its_sort(v, kind, f)
+        let is_long = !by_sign && !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
+        // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
-            v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
-            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
+            if by_sign { v.el("div", ITS_SIGN, [.Key("name")]) { v => reached_by(mut v, kind, name, f, r, text, writes) } } else { v.el("span", FACT_KEY, [.Key("name")]) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) } }
+            v.el("div", TOLD_VALUE, [.Key("value"), .IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
         }
+        if !by_sign && !text.is_empty() { reached_by(mut v, kind, name, f, r, text, writes) }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
-        let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
-        // The letter goes to their first address, so another one that a company has made a field for still opens the mail program.
-        if name == "email" && kind == "person" && !text.is_empty() && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
-            v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text")]) { v => sign(mut v, .Mail) }
-            return
-        }
-        let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call $text"), .Email => (Sign.Mail, "mailto:$text", t"Write to $text"), .Web => (Sign.Web, "https://$text", t"Open $text"), _ => (Sign.None, "", t"") }
-        if f.holds is .Phone && !text.is_empty() && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) } }
-        else if !text.is_empty() && !to.is_empty() { v.el("a", WAY_THERE, [.To(to), .Label(words), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) } }
     }
+}
+fn is_first_of_its_sort(v: web.View, kind: str, f: scope.Field) -> bool {
+    let .Some(k) = v.kind(kind) else { return true }
+    for one in k.fields { if one.holds == f.holds { return one.name == f.name } }
+    true
+}
+const ITS_SIGN: web.Look = web.look("its-sign", [.Keep, .Beyond(.S3)])
+/// The sign that calls, writes or opens. The letter goes to their first address, so another one that a company has made a field for still opens the mail program.
+fn reached_by(mut v: web.View, kind: str, name: str, f: scope.Field, r: web.Record, text: str, writes: str) {
+    if name == "email" && kind == "person" && v.kind(kind) is .Some(k) && k.may.contains("change") && sends_here(mut v) {
+        v.el("a", WAY_THERE, [.To(mail_at(address_of(kind, r.id))), .Label(t"Write to $text"), .Attr("title", v.tongue.says(t"Write to $text"))]) { v => sign(mut v, .Mail) }
+        return
+    }
+    if f.holds is .Phone && !writes.is_empty() { v.el("button", WAY_THERE, [.Attr("type", "button"), .Press(rings(writes, text)), .Label(t"Call $text"), .Attr("title", v.tongue.says(t"Call $text"))]) { v => sign(mut v, .Call) }; return }
+    let (sign_, to, words) = match f.holds { .Phone => (Sign.Call, "tel:$text", t"Call $text"), .Email => (Sign.Mail, "mailto:$text", t"Write to $text"), _ => (Sign.Web, "https://$text", t"Open $text") }
+    v.el("a", WAY_THERE, [.To(to), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .Attr("target", if f.holds is .Web { "_blank" } else { "_self" }), .Attr("rel", "noreferrer")]) { v => sign(mut v, sign_) }
 }
 
 // ── Shown ──
