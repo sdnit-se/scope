@@ -102,6 +102,7 @@ const follows = () => {
   const box = document.querySelector<HTMLElement>('[data-lies][aria-pressed=true]'), id = box?.dataset.lies ?? '', is_new = id !== chosen
   const frame = box && [...letters.keys()].find((one) => one.parentElement!.contains(box)), part = frame?.contentDocument?.querySelector<HTMLElement>(`[data-id="${CSS.escape(id)}"]`)
   const text = document.activeElement?.matches('[data-text] [role=textbox]') ? document.activeElement : undefined, caret = getSelection()
+  if (!box) chosen = ''
   if (!frame || !part || !(text || is_new)) return
   chosen = id
   let share = 0

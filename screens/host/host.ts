@@ -724,11 +724,18 @@ export const ahead = (revision: string): number | undefined => window.requestIdl
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
 /** How much of it one sees. The keyboard of an iPhone lies over the page and leaves it as high as it was, where others make it lower. Who has drawn the page larger sees less of it too, and is left alone. */
 const high = () => (zoomed() ? innerHeight : Math.round(visualViewport?.height ?? innerHeight))
-const size = () => `${wide()} ${Math.floor(high() / 50)}`
+/** Whether the keyboard of a phone is up: somebody writes, and what one sees is much lower than it has been at this width. A small phone is low without one. */
+let tallest = [wide(), high()]
+const is_typed = () => {
+  if (tallest[0] !== wide()) tallest = [wide(), high()]
+  tallest[1] = Math.max(tallest[1]!, high())
+  return !!document.activeElement?.matches('input,textarea,[contenteditable]') && tallest[1]! - high() > 150
+}
+const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
-const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high() }) } }
+const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
 addEventListener('resize', sized)
-visualViewport?.addEventListener('resize', () => { sized(); if (high() < innerHeight) scrollTo(0, 0) })
+visualViewport?.addEventListener('resize', () => { sized(); if (is_typed() && high() < innerHeight) scrollTo(0, 0) })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
