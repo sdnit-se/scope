@@ -302,9 +302,10 @@ const puts = async () => {
     await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
     await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
     await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
-    for (const [what, words, wants] of [['at its end', 'some words', ['|some words', '']], ['at its front', '', ['', 'under|']]] as [string, string, string[]][]) for (const key of ['Backspace', 'y']) {
+    for (const [what, words, wants] of [['at its end', 'some words', ['|some words', '']], ['at its front', '', ['', 'under|']]] as [string, string, string[]][]) for (const key of ['Backspace', 'y', 'z']) {
       await clears(); await keys.type(words); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); if (words) await keys.press('Backspace'); else await keys.type('under')
-      await keys.press('ControlOrMeta+a'); await stands_now(page, `Ctrl A marks all of a text with a picture ${what}`, wants); await keys.press(key); await reads(page, `and ${key} takes its place`, [key === 'y' ? 'y|' : '|'])
+      await keys.press('ControlOrMeta+a'); await stands_now(page, `Ctrl A marks all of a text with a picture ${what}`, wants); await keys.press(key); await reads(page, `and ${key} takes its place`, [key === 'Backspace' ? '|' : `${key}|`])
+      if (key === 'z') { await keys.press('ControlOrMeta+z'); await page.waitForTimeout(80); is('and one step back has all of it again', [(await now(page)).length, await text(page).locator('img').count()], [2, 1]) }
     }
     await clears(); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await keys.press('ControlOrMeta+a')
     await keys.press('Alt+d'); await text(page).focus(); await stands_now(page, 'a key of the browser with Alt takes nothing away', ['|some words', ''])
