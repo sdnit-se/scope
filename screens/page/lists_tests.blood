@@ -12,7 +12,7 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
     let p = lists_trial("/lists/$K")
-    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people", "A newsletter reaches 1 of them now and leaves out 2. A mailing to business contacts reaches 2 and leaves out 1.", "Nora Nykund", "Olle Myr", "No consent to newsletters", "Somebody closed to you", "Closed to you"])
+    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people", "Newsletter", "1 get it, 2 do not", "To business contacts", "2 get it, 1 do not", "Nora Nykund", "Olle Myr", "No consent to newsletters", "Somebody closed to you", "Closed to you"])
     let all = lists_trial("/lists")
     assert in_order(all, ["Follows", "Changed", "Customers", "3", "20 Dec"])
     // Only what a hand put there is taken off by one.
@@ -123,7 +123,7 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     // The server says no to the whole question, as it does for more than 2,000.
     full.closed.push("audience")
     full.settles()
-    assert full.shows("It is gone, or closed to you.") && !full.shows("A newsletter reaches")
+    assert full.shows("It is gone, or closed to you.") && !full.shows("get it")
     full.press("Remove Nora Nykund")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     // Those who were picked before the list went by a view are not said to be on it.
@@ -132,5 +132,36 @@ test "each reason is said that somebody is left out for, and one is taken off a 
         by_view.closed.push("audience")
         by_view.settles()
         assert by_view.shows("It is gone, or closed to you.") && !by_view.shows("Nora Nykund")
+    }
+}
+
+test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
+    for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
+        let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
+        let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+        let p = web.trial(site, address, [("$kind", "[{\"id\":\"$A\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"$B\",\"name\":\"South\",\"blocked_at\":null},{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\",\"blocked_why\":\"Never again\"}]")], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")])
+        p.hits("Mod+a")
+        p.press("Stop mailings")
+        p.settles()
+        // For companies it is said how many below them go along.
+        if kind == "company" {
+            assert p.shows("Stop mailings to 2 companies and 3 below them?")
+            p.types("Reason", "Asked by phone")
+            press_last(mut p, "Stop mailings")
+        } else {
+            p.types("Stop mailings", "Asked by phone")
+            p.press("Save")
+        }
+        let sent = p.sent[p.sent.len() - 1].clone()
+        p.settles()
+        assert p.shows(said) && p.shows("Undo")
+        assert sent.contains("\"kind\":\"$kind\",\"id\":\"$A\"") && sent.contains(B) && sent.contains("\"blocked_at\":\"2026-12-27T") && sent.contains("Asked by phone")
+        // One that is stopped already keeps its day and its reason, also when a colleague was first a moment ago.
+        assert !sent.contains(C) && sent.contains("\"from\":{\"blocked_at\":null}")
+        // The number by which the server knows an address says nothing to anybody.
+        assert !p.shows("What the address has said")
+        p.becomes(kind, "[{\"id\":\"$C\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\"}]")
+        p.hits("Mod+a")
+        assert p.shows("1 picked") && !p.shows("Stop mailings")
     }
 }

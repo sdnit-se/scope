@@ -19,7 +19,7 @@ await page.goto('http://localhost:18779/customers?words=ha'); await page.waitFor
 await page.locator('[role=row] a').nth(2).click(); await page.waitForSelector('aside article')
 const text = page.getByRole('textbox', { name: 'Write a note' })
 await text.click(); await page.keyboard.type('half written'); await page.keyboard.press('ArrowLeft')
-await page.getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[popover]')
+await page.locator('aside').getByRole('button', { name: /^When/ }).click(); await page.waitForSelector('[popover]')
 await page.evaluate(() => { (globalThis as any).mine = document.querySelector('[contenteditable]') })
 const state = () => page.evaluate(() => JSON.stringify([location.href, document.querySelector('[contenteditable]')!.textContent, getSelection()!.focusOffset, !!document.querySelector(':popover-open'), document.querySelector('[contenteditable]') === (globalThis as any).mine, document.activeElement?.textContent]))
 const before = await state(), took: number[] = []
