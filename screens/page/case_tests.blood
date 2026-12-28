@@ -6,7 +6,7 @@ const NOTE_ONE: str = "00000000-0000-4000-8000-0000000000d2"
 struct There { application: str = "", person: str = "", company: str = "", sealed: bool = true }
 fn a_case(address: str, there: There = There {}) -> web.Trial {
     let may = "\"see\",\"make\",\"change\",\"trash\",\"erase\""
-    let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"open\",\"words\":\"Kept while it is open\"},{\"is\":\"check\",\"words\":\"Somebody has to look at it\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
+    let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"open\",\"words\":\"Kept while it is open\"},{\"is\":\"held\",\"words\":\"On legal hold\"},{\"is\":\"check\",\"words\":\"Somebody has to look at it\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
     let of_application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("opening", "Job", "link", ",\"links\":\"opening\""), field("stage", "Stage", "choice", ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"hired\",\"words\":\"Hired\"}]"), field("keeping", "Retention", "choice", keeping), field("closed_on", "Case closed on (from source)", "date"), field("confirmed_at", "Confirmed", "time", ",\"sets\":false"), field("kept_until", "Evidence kept until", "date", ",\"sets\":false"), field("review", "Next review", "time"), field("owner", "Owner", "link", ",\"links\":\"member\"")]
     let of_person: Vec<str> = [field("name", "Name", "text"), field("candidate", "Candidate status", "choice", ",\"choices\":[{\"is\":\"warm_up\",\"words\":\"To warm up\"}]"), field("pool", "Talent pool", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"in\",\"words\":\"In the talent pool\"},{\"is\":\"review\",\"words\":\"No reason to keep it: ask or erase\"}]"), field("pool_consent", "Talent pool consent given", "date"), field("pool_evidence", "Talent pool consent evidence", "text"), field("pool_until", "Talent pool consent expires", "date", ",\"sets\":false")]
     let of_company: Vec<str> = [field("name", "Name", "text")]
@@ -91,6 +91,8 @@ test "a case whose time is over is erased where it stands, after it has said wha
     // The day that was written stands among the details once nobody is asked for it, so that a wrong one can be put right.
     let written = applying("over", "lost").replace("\"keeping\"", "\"closed_on\":\"2016-01-31\",\"keeping\"")
     let old = a_case("/application/$A?full=yes", application: written, sealed: false)
+    old.press("Details")
+    old.settles()
     old.press("All fields")
     assert old.shows("Case closed on (from source)") && old.shows("31 Jan 2016")
     // One that is not over offers it nowhere, and one from before asks for its day.
@@ -119,7 +121,7 @@ test "a customer says what it owes first, and nothing of the books to whoever ma
 
 test "an address that leads to no record says so, and nobody waits there" {
     let p = a_case("/application/0000-cut?full=yes", application: applying("open", "application"))
-    assert p.shows("This is not there any more, or closed to you.")
+    assert p.shows("Gone, or closed to you")
 }
 
 test "a master account says what it and the companies below it were invoiced together, and one that has none says nothing of that" {
@@ -149,13 +151,44 @@ test "what a customer owes is seen beside the list, in a narrow window and on a 
     }
 }
 
+test "the day of the next review stands over an application, and a sign to set it where there is none" {
+    let on = applying("open", "application").replace("\"keeping\"", "\"review\":\"2027-01-08T08:00:00Z\",\"keeping\"")
+    let p = a_case("/application/$A?full=yes", application: on, sealed: false)
+    assert p.shows("Fri 8 Jan") && !p.shows("Next review")
+    let none = a_case("/application/$A?full=yes", application: applying("open", "application"), sealed: false)
+    assert none.has_attr("aria-label", "Next review")
+    // One that is closed is looked at for another reason, which stands on the page.
+    assert !a_case("/application/$A?full=yes", application: applying("over", "lost"), sealed: false).has_attr("aria-label", "Next review")
+}
+
+test "a confidential note that is half written is there again after a look at the details, and never in another application" {
+    for wide in [390u64, 950] {
+        let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
+        p.wide(wide)
+        p.settles()
+        p.types("Write a confidential note", "Asked for a quiet room")
+        p.press("Details")
+        p.settles()
+        assert !p.has_attr("placeholder", "Write a confidential note")
+        p.press("History")
+        p.settles()
+        assert p.holds("Write a confidential note") == "Asked for a quiet room"
+        // Whoever closes it has left it, and nothing of it lies in the browser.
+        p.press("Close")
+        p.settles()
+        p.happens(web.Happened { what: "go", text: "/application/$A?full=yes" })
+        p.settles()
+        assert p.holds("Write a confidential note") == ""
+    }
+}
+
 test "what goes on and is on legal hold keeps its next step, and says that nothing of it is erased" {
     let p = a_case("/application/$A?full=yes", application: applying("held", "application"), sealed: false)
     p.settles()
-    assert p.shows("Retention")
+    assert p.shows("On legal hold")
     let over = a_case("/application/$A?full=yes", application: applying("held", "lost"), sealed: false)
     over.settles()
-    assert !over.shows("Retention")
+    assert over.shows("On legal hold")
 }
 
 test "a confidential note that was first written today is made now, and one from before has its day" {

@@ -5,6 +5,8 @@ type Answer = { status: number; body: Uint8Array<ArrayBuffer> }
 const WIDEST = 1440, PART = 600_000, encoder = new TextEncoder()
 const no = (sentence: string): Answer => ({ status: 400, body: encoder.encode(JSON.stringify({ sentence, code: 'invalid' })) })
 
+export const sha256 = async (bytes: Uint8Array<ArrayBuffer>) => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (one) => one.toString(16).padStart(2, '0')).join('')
+
 /** What stays of a picture so wide and so high, in thousandths of it: as large as this shape can be in it, or closer, and where between the edges. */
 export const stays = (width: number, height: number, { wide, high, across, down, closer, own }: Cut) => {
   const whole = width / height, shape = wide && high ? (wide / high) * (own ? whole : 1) : whole
@@ -28,7 +30,7 @@ const kept = async (file: Blob, cut: Cut | undefined) => {
 export const pictured = async (file: Blob, name: string, cut: Cut | undefined, asks: (body: string) => Promise<Answer>): Promise<Answer> => {
   const made = await kept(file, cut).catch(() => null)
   if (!made) return no('The file could not be read as a picture.')
-  const bytes = new Uint8Array(await made.file.arrayBuffer()), sha = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (one) => one.toString(16).padStart(2, '0')).join('')
+  const bytes = new Uint8Array(await made.file.arrayBuffer()), sha = await sha256(bytes)
   const parts = Math.max(1, Math.ceil(bytes.length / PART))
   for (let part = 0; part < parts; part++) {
     let data = ''
