@@ -292,6 +292,17 @@ const puts = async () => {
     is('and a colleague sees the picture', await there.locator('img').evaluate(async (it) => { const one = it as HTMLImageElement; if (!one.complete) await new Promise((done) => { one.onload = done; one.onerror = done }); return one.naturalWidth }), 40); await theirs.context().close()
     await page.getByRole('button', { name: 'Undo' }).last().click({ timeout: 2_000 }).catch(() => undefined); await page.waitForTimeout(300)
   })
+  await tells('writing on where a picture is marked', async () => {
+    const clears = async () => { for (let i = 0; i < 40 && await page.evaluate(() => { const it = document.querySelector('[contenteditable=true]')!; return !!it.textContent || !!it.querySelector('img') || it.querySelectorAll('[data-line]').length > 1 }); i++) await keys.press('Backspace') }
+    const alone = async () => { await clears(); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await stands_now(page, 'the empty line under a picture goes, and the picture is marked', ['|']) }
+    await empties(page); await alone(); await keys.type('abc'); await reads(page, 'letters come into a line under it', ['', 'abc|'])
+    await clears(); await keys.type('word'); await keys.press('Shift+Home'); await keys.press('ControlOrMeta+c')
+    await alone(); await keys.press('ControlOrMeta+v'); await reads(page, 'what is pasted does too', ['', 'word|'])
+    await alone(); await keys.press('Enter'); await keys.type('x'); await reads(page, 'and Enter makes one', ['', 'x|'])
+    await alone(); await keys.press('Backspace'); await reads(page, 'and Backspace takes it away', ['|'])
+    if (engine === 'chromium') { const cdp = await page.context().newCDPSession(page); await alone(); await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await cdp.send('Input.insertText', { text: '日本' }); await reads(page, 'a word that is composed as well', ['', '日本|']) }
+    await clears()
+  })
   await tells('a photo that is long on its way', async () => {
     const note = (page: Page) => page.locator('aside article').filter({ hasText: 'Quay' }).first()
     // Held back in the page: a request that Playwright holds in WebKit goes on without what is in it at times.
