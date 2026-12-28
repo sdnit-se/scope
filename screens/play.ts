@@ -214,7 +214,7 @@ const people_lists = async () => {
     const seller = await colleague(browser, { as: 'seller', width: 950 }), theirs = await seller.newPage(); theirs.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
     const stopped = async () => (await does('find', { kind: 'company', fields: ['blocked_at'], where: { field: 'blocked_at', empty: false } })).rows.length, before = await stopped()
     await theirs.goto(`${at}/customers?view=all`); const firms = theirs.locator('[role=row][tabindex]'); await firms.nth(2).waitFor()
-    for (const n of [0, 1]) await firms.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 300, y: 18 } })
+    for (const n of [0, 1]) await firms.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 540, y: 18 } })
     await theirs.getByRole('toolbar', { name: 'Picked' }).getByRole('button', { name: 'Stop mailings' }).click(); await theirs.getByRole('textbox', { name: 'Stop mailings' }).fill('Only trying'); await theirs.keyboard.press('Enter')
     await theirs.getByText('2 companies get no more mailings.').waitFor(); const during = await stopped()
     await theirs.getByRole('button', { name: 'Undo' }).last().click(); for (let n = 0; n < 20 && await stopped() !== before; n++) await theirs.waitForTimeout(200)
