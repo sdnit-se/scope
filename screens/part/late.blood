@@ -2,11 +2,16 @@
 namespace part
 
 /// The day that something is to be done by, the field that says how it stands, and when it is done.
-pub struct Due { pub day: str, pub stands: str, pub done: Vec<str> }
+pub struct Due {
+    pub day: str, pub stands: str, pub done: Vec<str>,
+    /// The `sort` of those that nobody is reminded of.
+    pub but: str = "",
+}
+pub fn Due.fields(of: Due) -> Vec<str> { if of.but.is_empty() { [of.day.clone(), of.stands.clone()] } else { [of.day.clone(), of.stands.clone(), "sort"] } }
 pub fn due_in(kind: str) -> Option<Due> {
     match kind {
         "task" => .Some(Due { day: "due", stands: "state", done: ["done"] }),
-        "deal" => .Some(Due { day: "closes", stands: "stage", done: ["won", "lost"] }),
+        "deal" => .Some(Due { day: "closes", stands: "stage", done: ["won", "lost"], but: "recruitment" }),
         "application" => .Some(Due { day: "review", stands: "stage", done: ["hired", "lost"] }),
         _ => .None,
     }
@@ -14,7 +19,7 @@ pub fn due_in(kind: str) -> Option<Due> {
 /// Of one that has not said how it stands, or that lies in the trash, nobody knows that it is late.
 pub fn Due.late(of: Due, by: web.Tongue, r: web.Record) -> bool {
     let (day, stands) = (bare(r.field(of.day)), bare(r.field(of.stands)))
-    if day == "null" || stands == "null" || of.done.contains(stands) || r.field("trashed_at") != "null" { return false }
+    if day == "null" || stands == "null" || of.done.contains(stands) || r.field("trashed_at") != "null" || !of.but.is_empty() && bare(r.field("sort")) == of.but { return false }
     let on: std.time.Date = if web.day(day) is .Some(it) { it } else if web.moment(day) is .Some(it) { by.clock(it).0 } else { return false }
     on < by.today()
 }

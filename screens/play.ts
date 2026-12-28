@@ -661,6 +661,12 @@ const lists = async () => {
     const finds = page.getByRole('textbox', { name: 'Search' }); await finds.fill('net'); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.type('x'); await painted(page)
     is(`in a field the same keys are its own (${await finds.inputValue()})`, (await finds.inputValue()) === 'x' && !(await picked()))
   })
+  await tells(page, 'what is late', async () => {
+    await page.goto(`${at}/deal?by=stage`); await page.locator('[role=row]:has(h2)', { hasText: /\d+ late/ }).first().waitFor(); const head = await page.locator('[role=row]:has(h2)').first().innerText(), said = Number(/(\d+) late/.exec(head)?.[1])
+    // Up to the next heading, which stands lower.
+    const marked = await page.evaluate(() => { const [one, two] = [...document.querySelectorAll('[role=row]:has(h2)')].map((head) => head.getBoundingClientRect().top); return [...document.querySelectorAll('[role=row][tabindex]')].filter((row) => { const { top } = row.getBoundingClientRect(); return top > one! && (two === undefined || top < two) && /late$/m.test(row.textContent!.replace(/late/, 'late\n')) }).length })
+    is(`as many rows are marked as the heading says (${head.replace(/\s+/g, ' ')}, ${marked})`, said > 0 && marked === said); await reads(page, 'a list with some that are late')
+  })
   await tells(page, 'two rules', async () => {
     const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
     await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))
