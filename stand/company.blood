@@ -9,6 +9,7 @@ priv const FIRST: [str; 40] = [
     "Ida", "Ingrid", "Ivar", "Jonna", "Karin", "Kim", "Lars", "Lea", "Love", "Majken", "Mats", "Nils", "Oskar", "Petra", "Ragna", "Sixten", "Stina", "Sven", "Tove", "Ylva",
 ]
 priv const LAST: [str; 20] = ["Ahlgren", "Alm", "Asp", "Backlund", "Berg", "Björk", "Blom", "Boström", "Dahl", "Ek", "Falk", "Fors", "Gran", "Hed", "Holm", "Kvist", "Lind", "Nord", "Sjö", "Ström"]
+priv const SECOND: [str; 5] = ["Sebastian", "Elisabeth", "Alexander", "Charlotta", "Benjamin"]
 priv const TITLES: [str; 8] = ["IT-chef", "Inköpare", "VD", "Driftansvarig för nätverk och telefoni", "Nätverkstekniker", "Ekonomichef", "Projektledare", "Systemutvecklare / Projektledare Infrastruktur"]
 priv const CITIES: [str; 6] = ["Umeå", "Växjö", "Falun", "Visby", "Kalmar", "Luleå"]
 
@@ -84,7 +85,11 @@ pub fn company(now: i64) -> Vec<str> {
         let address = "${plain(first)}.${plain(last)}@$place"
         let set: Vec<(str, std.json.Value)> = [("phone", text("+4670174${1000 + n}")), ("title", one_of(TITLES, n + n / 40)), ("email", text(address))]
         // Of some it is only known where they get their mail.
-        if n > at_work(0) && n % 200 == 80 { set.push(("given", text(address))) } else { set.append_move([("given", text(first)), ("family", text(last))]) }
+        if n > at_work(0) && n % 200 == 80 { set.push(("given", text(address))) } else {
+            // Many have a second name, or a family name of two.
+            let (more, two) = (n > at_work(0) && n % 3 == 1, n > at_work(0) && n % 3 == 2)
+            set.append_move([("given", text(if more { "$first ${SECOND[n % 5]}" } else { first })), ("family", text(if two { "$last-${LAST[(n / 40 + 7) % 20]}" } else { last }))])
+        }
         if n < CONSULTANTS { set.append_move([("subcontractor", .Bool(true)), ("known_as", texts(["broker"]))]) }
         else if n < at_work(0) { set.append_move([("known_as", texts(["recruitment"])), ("candidate", one_of(["warm_up", "hot_lead", "not_ready"], n))]) }
         else { set.append_move([("known_as", texts(["customer"])), ("company", led(COMPANY, n % COMPANIES))]) }
