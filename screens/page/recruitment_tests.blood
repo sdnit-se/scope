@@ -160,6 +160,13 @@ test "the arrows go past a job that nobody has applied for, to whose it is and b
     assert went == ["name", "applications", "owner", "applications"]
 }
 
+test "a job that nobody has given a status does not stand among the closed ones" {
+    let p = recruits("/application?view=jobs")
+    p.becomes("opening", "[{\"id\":\"$A\",\"name\":\"Technician\",\"state\":null},{\"id\":\"$B\",\"name\":\"Project lead\",\"state\":\"open\"}]")
+    p.settles()
+    assert in_order(p, ["Open now 1", "Project lead", "Without a status 1", "Technician"]) && !p.shows("Closed 1")
+}
+
 test "applicants stand by the name that one reads, and the server is asked for that when they are many" {
     assert in_order(recruits("/application?view=all&sort=name"), ["Kim Ek", "Nora Nykund"])
     let (k, lay) = (scope.Kind { name: "application", words: "Applications", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("person", "Person", .Link), scope.Field.plain("review", "Next review", .Time)] }, Lay { page: "application", kind: "application", whose: "person" })
@@ -255,6 +262,8 @@ test "how it ended is there when it says something, and that no day is known is 
     let lost = no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"why_not\":null,\"keeping\":\"check\"")
     let p = recruits("/application?view=closed", 1440, true, false, lost)
     assert !column_heads(p).contains("How it ended") && !p.shows("No reason") && !p.shows("No closing date") && p.shows("Applicant 0")
+    // Nothing says until when they are kept, so they go by who they are.
+    assert !column_heads(p).contains("Kept until") && [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-sort") == .Some("ascending")].any({ one => one.contains("Applicant") })
     // Of one who was hired it says so, though there is no reason why not.
     let one = lost.replace("\"name\":\"The last one\"", "\"name\":\"Kim Ek\"")
     let hired = "${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[0]}{\"id\":\"00000000-0000-4000-8000-000000000199\"${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[1].replace("\"stage\":\"lost\"", "\"stage\":\"hired\"").replace("\"keeping\":\"check\"", "\"keeping\":\"over\"")}"
