@@ -350,7 +350,7 @@ test "all spellings of one mailbox are one, for how often it is written to, for 
             ])?
             let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-3 days")}")?
             form_sent("visit-0006", "site:contact", r#"{"email":"victim@gmail.com"}"#)?
-            assert of_submission(sven, "visit-0006", "unanswered")?.starts_with("Nothing arrives at the address") && gone_to("gmail.com").len() == 1
+            assert of_submission(sven, "visit-0006", "unanswered")?.starts_with("Nothing arrives at the address") && gone_to("v").filter({ one => one.contains("gmail.com") }).len() == 1
         }
     }
 }
@@ -478,12 +478,20 @@ test "a form for applications answers only when whoever is responsible for it ha
             let olga = olga()?
             let gone = hired("Gun", ["recruiter"])?
             wrote(olga, [Change.to("form", form, [to("answers", false)])])?
+            let (gun, his) = (gone.member ?? new_id(), sven.member ?? new_id())
+            let _ = as_scope([Change.to("member", gun, [to("email", "gun@elsewhere.test")])])?
             let on = to("answers", true)
             assert refusal(olga, "change", these_changes([Change.to("form", form, [on.clone(), to("owner", std.json.Value.Null)])])).contains("Choose who is responsible for the form.")
             // Letters do not come from every address.
             assert refusal(olga, "change", these_changes([Change.to("form", form, [on.clone(), to("owner", gone.member)])])).contains("Letters do not come from the address of whoever is responsible")
             wrote(olga, [Change.to("form", form, [on, to("owner", sven.member)])])?
             assert refusal(olga, "change", these_changes([Change.to("form", form, [to("owner", std.json.Value.Null)])])).contains("Choose who is responsible for the form.")
+            // Whoever leaves leaves all the same. The form goes to somebody who cannot answer from their address, and an applicant hears nothing, which stands with what they sent.
+            let _ = tried(olga, "member.leave", scope.colleagues.Leave { member: his, to: gun })?
+            assert Db.ask(sql"SELECT r.uid FROM form f JOIN record r ON r.id = f.owner WHERE f.id = $form AND f.answers")? == "$gun"
+            let source = Db.ask(sql"SELECT source FROM form WHERE id = $form")?
+            form_sent("visit-0001", source, r#"{"email":"kim@kund.test","message":"One"}"#)?
+            assert gone_to("kund.test").is_empty() && of_submission(olga, "visit-0001", "unanswered")?.starts_with("Letters do not come from the address of whoever is responsible")
             // One that does not answer is handed to anybody, or to nobody yet.
             wrote(olga, [Change.to("form", form, [to("answers", false), to("owner", gone.member)])])?
         }
@@ -514,7 +522,7 @@ test "whoever may see a form sees what it answers and from where" {
             let ask = scope.forms.FormLetter { form: .Some(form), subject: "Thanks", text: "Hi {{firstName|there}}", name: "Anna" }
             for who in [sven.clone(), rut.clone()] { assert at(tried(who, "form.letter", ask)?, "from.address") == "sven@boats.test" }
             assert at(tried(rut, "form.try", ask)?, "to") == "rut@example.test"
-            wrote(sven, [Change.to("form", form, [to("sort", "contact")])])?
+            wrote(olga()?, [Change.to("form", form, [to("sort", "contact")])])?
             assert at(tried(rut, "form.letter", ask)?, "from.address") == "info@boats.test"
             // A form of a kind that answers from a shared address says which.
             assert refusal(sven, "change", these_changes([Change.to("form", form, [to("answer_from", std.json.Value.Null)])])) == "invalid: Choose which shared address it goes from."
