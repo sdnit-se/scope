@@ -41,3 +41,29 @@ test "a link straight to a file has the list behind it and a failed read leaves 
     p.hits("Escape")
     assert p.address() == "/files"
 }
+
+test "a file on a note and one in Today both open over the same page and leave its work there" {
+    let contract = "{\"id\":\"$P1\",\"name\":\"Plan.csv\",\"type\":\"text/csv\",\"on\":{\"id\":\"$C\"}}"
+    let note = "{\"id\":\"$N1\",\"title\":\"Plans\",\"body\":\"Plans\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"note\"}"
+    for today in [true, false] {
+        let p = if today { team_trial("needs_reply", "", true, web.Begins {}, ME, true) } else {
+            a_record("/customers/$B?full=yes", nothing_told(), [("note", "[$note]"), ("file", "[${contract.replace(C, N1)}]")], true)
+        }
+        if today {
+            p.becomes("file", "[$contract]")
+            p.press("Shared inbox 2")
+            p.press("Kim, A quote")
+            p.settles()
+        } else { p.writes("Write a note", "Keep this") }
+        let before = p.address()
+        assert p.has_attr("href", "/files/$P1?full=yes")
+        p.happens(web.Happened { what: "go", text: "/files/$P1?full=yes" })
+        p.settles()
+        p.happens(web.Happened { what: "read", text: "/file/$P1", status: 200 }, "Port,Price\nBergen,3\n")
+        assert p.shows("Bergen") && p.has_attr("inert", "")
+        p.hits("Escape")
+        p.settles()
+        assert p.address() == before && !p.has_attr("inert", "")
+        if today { assert p.shows("What about weekends?") } else { assert p.holds("Write a note") == "Keep this" }
+    }
+}

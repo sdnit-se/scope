@@ -6,7 +6,7 @@ namespace page
 struct FileView {
     id: str = "", info: web.Asked<Filed> = web.Asked.none(),
     reading: bool = false, asked: bool = false, failed: bool = false,
-    sheets: Vec<part.Sheet> = [], passages: Vec<part.Passage> = [],
+    sheets: Vec<part.Sheet> = [], columns: Vec<u64> = [], passages: Vec<part.Passage> = [],
 }
 
 fn FileView.asks(mut s: FileView, id: str, mut d: web.Data) {
@@ -34,8 +34,8 @@ fn FileView.asks(mut s: FileView, id: str, mut d: web.Data) {
     if file_read.status != 200 || file_read.bytes.len() > 8_000_000 { return }
     if word { s.passages = part.document(file_read.bytes) ?? [] }
     else if book { s.sheets = part.workbook(file_read.bytes, true) ?? [] }
-    else if part.text_sheet(name, file_read.bytes) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
-    if s.sheets.any({ page => page.rows.len() > 10_012 || page.rows.any({ r => r.cells.len() > 128 }) }) { s.sheets = [] }
+    else if part.text_sheet(name, file_read.bytes, true) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+    for sheet in s.sheets { s.columns.push(sheet.rows.fold(0u64, { n, row => std.num.max(n, row.cells.len()) })) }
     s.failed = s.sheets.is_empty() && s.passages.is_empty()
 }
 
@@ -46,8 +46,8 @@ const FILE_BODY: web.Look = web.look("file-body", [.Grow, .Stack(.None), .Holds,
 const FILE_CENTER: web.Look = web.look("file-center", [.Grow, .Stack(.S4), .Across(.Middle), .Along(.Middle), .Back(.Well)])
 const FILE_FIT: web.Look = web.look("file-fit", [.AtMost(.Whole), .LowAtMost(.Whole)])
 const FILE_FRAME: web.Look = web.look("file-frame", [.Grow, .Wide(.Whole)])
-const FILE_READ: web.Look = web.look("file-read", [.Grow, .Scrolls, .Pad(.S6, .S5)])
-const FILE_WORDS: web.Look = web.look("file-words", [.Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
+const FILE_READ: web.Look = web.look("file-read", [.Grow, .Scrolls, .Stack(.None), .Across(.Middle), .Pad(.S6, .S5)])
+const FILE_WORDS: web.Look = web.look("file-words", [.Keep, .Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
 const FILE_SECTION: web.Look = web.look("file-section", [.Weight(.Strong), .Type(.Large)])
 const FILE_LINE: web.Look = web.look("file-line", [.Over(.Top), .High(.Row), .Row(.None), .Across(.Stretch)])
 const FILE_CELL: web.Look = web.look("file-cell", [.Cell, .Keep, .Wide(.Column), .Pad(.None, .S4), .OneLine, .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("number", [.Wide(.Chart), .Back(.Well), .Ink(.Soft), .AtEnd])])
@@ -98,7 +98,8 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                 else {
                     part.sign(mut v, .Files)
                     v.text(what_and_how_large(v.tongue, one))
-                    v.say(t"Download this file to open it.")
+                    if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"Download the presentation to see its slides.") }
+                    else { v.say(t"Download this file to open it.") }
                     v.el("a", part.BUTTON, [.Is("edged"), .To("$src?save=1"), .Attr("download", "")]) { v => v.say(t"Download") }
                 }
             }
@@ -116,12 +117,15 @@ fn FileView.table(s: FileView, mut v: web.View) {
     } }
     let sheet = s.sheets[which]
     v.el("div", FILE_ROWS, [.Role("table"), .Called(sheet.name.clone()), .Scroll { list: "file ${s.id}", words: "$which" }]) { v =>
-        v.many(sheet.rows.len(), .None) { v, i =>
-            let row = sheet.rows[i]
-            v.el("div", FILE_LINE, [.Role("row"), .At(i, "$i")]) { v =>
-                v.el("div", FILE_CELL, [.Role("rowheader"), .Is("number")]) { v => v.text("${row.nr}") }
-                for value in row.cells {
-                    v.el("div", FILE_CELL, [.Role("cell"), .Attr("title", value.clone())]) { v => v.text(value) }
+        // Even a short row keeps the width of the sheet as longer rows scroll away.
+        v.el("div", web.PLAIN, [.Least(64 + 112 * s.columns[which])]) { v =>
+            v.many(sheet.rows.len(), .None) { v, i =>
+                let row = sheet.rows[i]
+                v.el("div", FILE_LINE, [.Role("row"), .At(i, "$i")]) { v =>
+                    v.el("div", FILE_CELL, [.Role("rowheader"), .Is("number")]) { v => v.text("${row.nr}") }
+                    for value in row.cells {
+                        v.el("div", FILE_CELL, [.Role("cell"), .Attr("title", value.clone())]) { v => v.text(value) }
+                    }
                 }
             }
         }

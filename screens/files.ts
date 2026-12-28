@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Only the stand's file store. No document is allowed to phone home.
 import assert from 'node:assert/strict'
-import { at, colleague, ends_by, starts, engine } from './stage.ts'
+import { at, colleague, ends_by, starts, engine, pictures } from './stage.ts'
 
 assert(process.env.SCREENS_TRIAL === '1' && process.env.CONTROL?.startsWith('http://localhost:') && at.startsWith('http://localhost:'))
 const clock = ends_by(165)
@@ -26,7 +26,7 @@ try {
     await act('file.done', { id, on: company, size: bytes.length, picture: false })
     return id
   }
-  const csv = await put('Cargo.csv', Buffer.from('Port,Count\n' + Array.from({ length: 2000 }, (_, i) => 'Boat ' + i + ',' + i).join('\n')))
+  const csv = await put('Cargo.csv', Buffer.from('Boat,Count,Port,Delivery,Status,Colour,Carrier,Load,Depot\n' + Array.from({ length: 2000 }, (_, i) => 'Boat ' + i + ',' + i + ',Oslo,Monday,Ordered,Blue,AB,Herrings,West').join('\n')))
   const large = await put('Tall.csv', Buffer.from('One\n'.repeat(1_000_000)))
   const word = await put('Report.docx', await Bun.file('screens/samples/view.docx').bytes().then(data => Buffer.from(data)))
   const book = await put('Offers.xlsx', await Bun.file('screens/samples/view.xlsx').bytes().then(data => Buffer.from(data)))
@@ -41,52 +41,68 @@ try {
     await page.route('https://elsewhere.test/**', route => { calls.push(route.request().url()); return route.abort() })
     const dialog = page.getByRole('dialog')
     const button = (name: string) => dialog.getByRole('button', { name, exact: true })
-    await page.goto(at + '/customers/' + company + '?full=yes')
-    const card = page.getByRole('link', { name: /Cargo\.csv/ }).first()
-    await card.waitFor()
-    const before = page.url()
-    await card.click()
-    await dialog.getByText('Boat 0', { exact: true }).waitFor()
-    assert(page.url().includes('/files/' + csv))
-    assert(await dialog.getByRole('row').count() < 150)
-    await dialog.getByRole('table').evaluate(el => { el.scrollTop = el.scrollHeight })
-    await dialog.getByText('Boat 1999', { exact: true }).waitFor()
-    const direction = await button('Next file').isEnabled() ? 'Next' : 'Previous'
-    if (width === 1440) await page.keyboard.press(direction === 'Next' ? 'ArrowRight' : 'ArrowLeft')
-    else {
-      await dialog.locator('[data-swipe]').first().evaluate((el, forward) => {
-        for (const start of [true, false]) {
-          const point = { identifier: 1, clientX: start === forward ? 260 : 100, clientY: 40 }
-          const e = new Event(start ? 'touchstart' : 'touchend', { bubbles: true })
-          Object.assign(e, { touches: start ? [point] : [], changedTouches: [point] })
-          el.dispatchEvent(e)
-        }
-      }, direction === 'Next')
-    }
-    await page.waitForURL(url => !url.href.includes(csv))
-    await page.goBack()
-    await dialog.waitFor({ state: 'hidden' })
-    assert.equal(page.url(), before)
-    await page.getByRole('link', { name: /Report\.docx/ }).first().click()
-    await dialog.getByRole('heading', { name: 'At sea' }).waitFor()
-    assert(page.url().includes(word) && !calls.length)
-    await dialog.getByText('Two ships').waitFor()
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
-    await page.getByRole('link', { name: /Offers\.xlsx/ }).first().click()
-    await dialog.getByText('Oslo', { exact: true }).waitFor()
-    await button('Second').click()
-    await dialog.getByText('Kiruna', { exact: true }).waitFor()
-    assert(page.url().includes(book))
-    await button('Close').click()
-    await page.getByRole('link', { name: /Tall\.csv/ }).first().click()
-    await dialog.getByText(/too large/).waitFor()
-    assert(page.url().includes(large))
-    await button('Close').click()
-    assert.equal(page.url(), before)
-    assert.deepEqual(errors, [])
-    assert.deepEqual(calls, [])
-    console.log(engine, width, 'returned to the company after CSV, Word, Excel and one million rows')
-    await context.close()
+    try {
+      await page.goto(at + '/customers/' + company + '?full=yes')
+      const card = page.getByRole('link', { name: /Cargo\.csv/ }).first()
+      await card.waitFor()
+      const before = page.url()
+      await card.click()
+      await dialog.getByText('Boat 0', { exact: true }).waitFor()
+      assert(page.url().includes('/files/' + csv))
+      assert(await dialog.getByRole('row').count() < 150)
+      await page.screenshot({path: `${pictures}/viewer-${engine}-${width}.png`})
+      await dialog.getByRole('table').evaluate(el => { el.scrollTop = el.scrollHeight; el.scrollLeft = el.scrollWidth })
+      if (width < 1000) assert(await dialog.getByRole('table').evaluate(el => el.scrollLeft > 0))
+      await dialog.getByText('Boat 1999', { exact: true }).waitFor()
+      const direction = await button('Next file').isEnabled() ? 'Next' : 'Previous'
+      if (width === 1440) await page.keyboard.press(direction === 'Next' ? 'ArrowRight' : 'ArrowLeft')
+      else {
+        await dialog.locator('[data-swipe]').first().evaluate((el, forward) => {
+          for (const start of [true, false]) {
+            const point = { identifier: 1, clientX: start === forward ? 260 : 100, clientY: 40 }
+            const e = new Event(start ? 'touchstart' : 'touchend', { bubbles: true })
+            Object.assign(e, { touches: start ? [point] : [], changedTouches: [point] })
+            el.dispatchEvent(e)
+          }
+        }, direction === 'Next')
+      }
+      await page.waitForURL(url => !url.href.includes(csv), { waitUntil: 'commit' }).catch(async error => {
+        console.log(engine, width, direction, page.url(), await dialog.getByRole('heading').allTextContents(), errors)
+        console.log(await dialog.getByRole('button').evaluateAll(nodes => nodes.map(n => [n.getAttribute('aria-label'), n.getAttribute('aria-disabled')])))
+        throw error
+      })
+      await button(direction === 'Next' ? 'Previous file' : 'Next file').click()
+      await page.waitForURL(url => url.href.includes(csv), { waitUntil: 'commit' })
+      await dialog.getByRole('table', { name: 'Cargo.csv' }).getByRole('row').first().waitFor()
+      await page.goBack()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(page.url(), before)
+      await page.getByRole('link', { name: /Report\.docx/ }).first().click()
+      await dialog.getByRole('heading', { name: 'At sea' }).waitFor()
+      assert(page.url().includes(word) && !calls.length)
+      await dialog.getByText('Two ships').waitFor()
+      await page.screenshot({path: `${pictures}/word-${engine}-${width}.png`})
+      await page.keyboard.press('Escape')
+      await dialog.waitFor({ state: 'hidden' })
+      await page.getByRole('link', { name: /Offers\.xlsx/ }).first().click()
+      await dialog.getByText('Oslo', { exact: true }).waitFor()
+      await button('Second').click()
+      await dialog.getByText('Kiruna', { exact: true }).waitFor()
+      assert(page.url().includes(book))
+      await button('Close').click()
+      await page.getByRole('link', { name: /Tall\.csv/ }).first().click()
+      await dialog.getByText(/too large/).waitFor()
+      assert(page.url().includes(large))
+      await button('Close').click()
+      await dialog.waitFor({ state: 'hidden' })
+      assert.equal(page.url(), before)
+      assert.deepEqual(errors, [])
+      assert.deepEqual(calls, [])
+      console.log(engine, width, 'returned to the company after CSV, Word, Excel and one million rows')
+    } catch (e) {
+      console.log(engine, width, page.url(), (await page.locator('body').innerText()).slice(-320), errors)
+      await page.screenshot({path: `${pictures}/stopped-${engine}-${width}.png`})
+      throw e
+    } finally { await context.close() }
   }
 } finally { await browser.close(); clearTimeout(clock) }

@@ -216,9 +216,7 @@ const taken = (node: Node | undefined, all: Iterable<File>) => {
 let disconnected = false
 // A bounded read from the same file store as a picture. Never follow a redirect.
 let reading: AbortController | undefined
-const readFile = async (path: string) => {
-  reading?.abort()
-  const controller = reading = new AbortController()
+const readFile = async (path: string, controller: AbortController) => {
   const timeout = setTimeout(() => controller.abort(), 15000)
   try {
     const response = await fetch(path, { redirect: 'error', signal: controller.signal })
@@ -251,7 +249,12 @@ const errand = (one: Errand) => {
     picked.delete(one.key)
     const failed = () => tell({ what: 'read', text: one.key, status: 0 })
     if (/^\/file\/[a-f0-9-]{36}$/.test(one.key)) {
-      void readFile(one.key).then(bytes => tell({ what: 'read', text: one.key, status: 200 }, bytes), failed)
+      // A late answer from the first A must not finish the last read in A → B → A.
+      reading?.abort()
+      const current = reading = new AbortController()
+      void readFile(one.key, current).then(bytes => {
+        if (reading === current) tell({ what: 'read', text: one.key, status: 200 }, bytes)
+      }, () => { if (reading === current) failed() })
     } else if (!file) queueMicrotask(failed)
     else void file.arrayBuffer().then((bytes) => tell({ what: 'read', text: one.key, status: 200 }, new Uint8Array(bytes)), failed)
   } else if (one.do === 'Download') {
@@ -410,6 +413,7 @@ root.addEventListener('contextmenu', (event) => menu(event, event.clientX, event
 let holds: ReturnType<typeof setTimeout> | undefined, held: { x: number; y: number } | undefined
 // On a surface that asks for it, a horizontal swipe acts like an arrow key.
 let swipe: Touch | undefined
+root.addEventListener('touchcancel', () => { swipe = undefined }, { passive: true })
 root.addEventListener('touchstart', (event) => {
   swipe = event.touches.length === 1 && (event.target as Element).closest('[data-swipe]') ? event.touches[0] : undefined
 }, { passive: true })
@@ -418,7 +422,7 @@ root.addEventListener('touchend', (event) => {
   swipe = undefined
   if (!start || !end || start.identifier !== end.identifier) return
   const dx = end.clientX - start.clientX, dy = end.clientY - start.clientY
-  if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) hears_it(event, 'keys', {}, dx < 0 ? 'ArrowRight' : 'ArrowLeft')
+  if (Math.abs(dx) > Math.max(60, Math.abs(dy) * 2)) hears_it(event, 'writing', {}, dx < 0 ? 'ArrowRight' : 'ArrowLeft')
 }, { passive: true })
 root.addEventListener('touchstart', (event) => {
   const { clientX: x, clientY: y } = event.touches[0]!
