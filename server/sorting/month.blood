@@ -1,0 +1,198 @@
+/// Only a deliberate look back may list messages by date. A page is small
+/// enough to read in one turn, even when everybody in it is a customer.
+namespace scope.sorting
+
+priv fn month(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let own = "Only the colleague's own Gmail, limited to contacts they can see."
+    let connected = "It needs a colleague who has turned on automatic mail."
+    b.asks_twice("mail.month", "Preview the last 30 days of customer mail. If retry is true, discard the preview and try again. Otherwise follow next until empty before offering to keep the pages.",
+        past, try_headers, check_preview, preview_bodies, counted, open: .Granted, knows: own.clone(), keeps: true, untried: connected.clone())?
+    b.asks_twice("mail.import", "Keep a page of customer mail you looked at, rechecking it first.",
+        selected, try_selected, release_import, import_ready, keep_selected, open: .Granted, knows: own, keeps: true, untried: connected)?
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Past { pub next: str = "" }
+
+@derive(std.Json, scope.Ts)
+pub struct PastPage {
+    pub count: u64,
+    pub people: Vec<scope.Id>,
+    pub next: str,
+    pub approval: str,
+    pub retry: bool = false,
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Approved { pub approval: str }
+
+@derive(Copy, std.Json, scope.Ts)
+pub struct BroughtIn { pub kept: u64 }
+
+@derive(std.Json)
+priv struct Window { until: str, next: str = "" }
+@derive(std.Json)
+priv struct LookingBack { plan: Collect, period: Window }
+@derive(std.Json)
+priv struct ListedPage {
+    @std.Json(omit_empty) messages: Vec<scope.mail.GmailMessage> = [],
+    @std.Json(rename: "nextPageToken", omit_empty) next: str = "",
+}
+@derive(std.Json)
+priv struct PastHeaders { found: CheckedMail, next: str }
+@derive(std.Json)
+priv struct Selection { matched: Vec<Matched>, until: str, own: Vec<str> }
+@derive(std.Json)
+priv struct TakePage { plan: Collect, page: Selection }
+
+priv fn for_month() -> Collect needs { scope.Records } fails { scope.Refusal } {
+    let way = scope.gmail.way("read")?
+    let all = scope.mail.readers(sql"c.id = ${way.connection}")?
+    if all.get_view(0) is .Some(r) && !r.place.is_empty() && scope.Records.may("mail.log") && r.current()? {
+        if r.busy > scope.moment() { fail scope.Refusal.new(.Busy, "New mail is being checked. Try again shortly.") }
+        return Collect { reader: r.to_owned(), way }
+    }
+    fail scope.Refusal.new(.Forbidden, "Turn on automatic mail first.")
+}
+
+/// A look back shares the reader's reservation. Notifications while it is out
+/// leave one request for fresh mail. The history cursor is left where it was.
+priv fn reserved(plan: Collect) -> Collect needs { scope.Records } fails { scope.Refusal } {
+    let reader = scope.mail.Reader { busy: scope.moment_after(scope.moment(), "5 minutes"), asked: "", ..plan.reader.clone() }
+    reader.save()?
+    Collect { reader, ..plan.clone() }
+}
+
+priv fn release_month(r: scope.mail.Reader) needs { scope.Records } fails { scope.Refusal } {
+    if !r.current()? { fail scope.Refusal.new(.Forbidden, "Automatic mail has stopped.") }
+    let all = scope.mail.readers(sql"c.id = ${r.id}")?
+    let ready = scope.mail.Reader { busy: "", asked: "", ..r.clone() }
+    ready.save()?
+    if all.any({ now => !now.asked.is_empty() }) { look_later(r.id)? }
+}
+
+priv fn bound_to(r: scope.mail.Reader, what: str) -> str { "mail.$what ${r.id} ${r.choice} ${r.account}" }
+
+priv fn check_window(until: str) needs { scope.Records } fails { scope.Refusal } {
+    if until < scope.moment_after(scope.moment(), "-1 hour") || until > scope.moment() {
+        fail scope.Refusal.new(.Invalid, "Look at the last 30 days again.")
+    }
+}
+
+priv fn past(ask: Past) -> LookingBack needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let plan = for_month()?
+    let period = if ask.next.is_empty() { Window { until: scope.moment() } } else {
+        let saved = scope.Secret.found(ask.next, bound_to(plan.reader, "next"))
+        scope.decoded<Window>(scope.Vault.open(saved)?)?
+    }
+    check_window(period.until)?
+    LookingBack { plan: reserved(plan)?, period }
+}
+
+priv fn past_headers(look: LookingBack) -> PastHeaders needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let gmail = scope.gmail.opened(look.plan.way)?
+    let before = scope.seconds_of(look.period.until)
+    let since = scope.moment_after(look.period.until, "-30 days")
+    let q = scope.gmail.percent("after:${scope.seconds_of(since)} before:$before")
+    let tail = if look.period.next.is_empty() { "" } else { "&pageToken=${scope.gmail.percent(look.period.next)}" }
+    let page = gmail.get<ListedPage>("messages?maxResults=$TURNS&q=$q$tail")?
+    let heads = Heads {}
+    let ids = [m.id.clone() for m in page.messages]
+    let own = own_in(gmail, look.plan.reader.account)
+    let names = if ids.is_empty() { GmailLabels {} } else { gmail.get<GmailLabels>("labels")? }
+    let found = checked_mail(gmail, ids, since, own, [], mut heads, names)?
+    PastHeaders { found, next: page.next.clone() }
+}
+
+/// A forward may be recognisable only inside its body. Check only matched
+/// envelopes, while still holding the reservation, before showing any count.
+@derive(std.Json)
+priv struct MonthPreview { plan: Collect, until: str, next: str, matched: Vec<Matched>, own: Vec<str> }
+
+priv fn try_headers(look: LookingBack) -> Option<PastHeaders> needs { scope.Outside, scope.Vault } {
+    try past_headers(look)
+}
+
+priv fn check_preview(look: LookingBack, headers: Option<PastHeaders>) -> scope.Then<Option<MonthPreview>, PastPage>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let r = look.plan.reader.clone()
+    let .Some(got) = headers else { release_month(r)?; return .Out(.None) }
+    if !r.current()? { fail scope.Refusal.new(.Forbidden, "Automatic mail has stopped.") }
+    let matched = matches_for(r.member, got.found)?
+    .Out(.Some(MonthPreview { plan: look.plan.clone(), until: look.period.until.clone(), next: got.next.clone(), matched, own: got.found.own.clone() }))
+}
+
+priv fn preview_bodies(what: Option<MonthPreview>) -> Option<CheckedMail> needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let .Some(page) = what else { fail scope.Refusal.new(.Invalid, "Could not read the last month. Try again.") }
+    let result: Option<CheckedMail> = try bodies(page.plan.way, page.matched, scope.moment_after(page.until, "-30 days"))
+    result
+}
+
+priv fn after_release(reader: scope.mail.Reader) -> scope.mail.Reader needs { scope.Records } fails { scope.Refusal } {
+    let r = scope.mail.Reader { busy: "", ..reader.clone() }
+    if !r.current()? { fail scope.Refusal.new(.Invalid, "Automatic mail has changed. Look again.") }
+    r
+}
+
+priv fn counted(what: Option<MonthPreview>, checked: Option<CheckedMail>) -> PastPage needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let look = what.clone() ?? fail scope.Refusal.broken()
+    let r = look.plan.reader.clone()
+    release_month(r)?
+    // Refusing here would roll back the release. A failed page invalidates
+    // the whole preview and never offers a partial selection for import.
+    let .Some(found) = checked else { return PastPage { count: 0, people: [], next: "", approval: "", retry: true } }
+    let matched = matches_for(r.member, CheckedMail { own: look.own.clone(), ..found.clone() })?
+    let people: Vec<scope.Id> = []
+    for m in matched { for id in m.on.people { if !people.contains(id) { people.push(id) } } }
+    let until = look.until.clone()
+    let next = if look.next.is_empty() { "" } else {
+        scope.Vault.seal(std.json.encode(Window { until: until.clone(), next: look.next.clone() }), bound_to(r, "next")).text()
+    }
+    let count = matched.len()
+    let approval = if count == 0 { "" } else {
+        let page = Selection { matched, until, own: look.own.clone() }
+        scope.Vault.seal(std.json.encode(page), bound_to(r, "keep")).text()
+    }
+    PastPage { count, people, next, approval }
+}
+
+priv fn selected(ask: Approved) -> TakePage needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let plan = for_month()?
+    let saved = scope.Secret.found(ask.approval, bound_to(plan.reader, "keep"))
+    let page = scope.decoded<Selection>(scope.Vault.open(saved)?)?
+    check_window(page.until)?
+    let visible: Vec<Matched> = []
+    for one in page.matched {
+        if scope.Records.mail_targets(plan.reader.member, one.on.people, one.on.companies)? { visible.push(one.clone()) }
+    }
+    page.matched = move visible
+    TakePage { plan: reserved(plan)?, page }
+}
+
+@derive(std.Json)
+priv struct Importing { reader: scope.mail.Reader, page: Selection, found: Option<CheckedMail> }
+
+priv fn try_selected(look: TakePage) -> Option<CheckedMail> needs { scope.Outside, scope.Vault } {
+    try bodies(look.plan.way, look.page.matched, scope.moment_after(look.page.until, "-30 days"))
+}
+
+priv fn release_import(look: TakePage, found: Option<CheckedMail>) -> scope.Then<Importing, BroughtIn>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    release_month(look.plan.reader)?
+    .Out(Importing { reader: look.plan.reader.clone(), page: look.page.clone(), found: found.clone() })
+}
+
+priv fn import_ready(page: Importing) -> scope.Nothing fails { scope.Refusal } {
+    if page.found.is_none() { fail scope.Refusal.new(.Invalid, "Could not read these messages. Try again.") }
+    scope.Nothing {}
+}
+
+priv fn keep_selected(look: Importing, _ok: scope.Nothing) -> BroughtIn needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let r = after_release(look.reader)?
+    let found = look.found.clone() ?? fail scope.Refusal.broken()
+    BroughtIn { kept: keep_matches(r, look.page.matched, found, look.page.own)? }
+}

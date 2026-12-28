@@ -96,7 +96,7 @@ impl web.Page<EverythingAt, EverythingSaid> for Everything {
                 if !s.gone && s.call.is_empty() { part.button(mut v, t"Back to person", web.go(part.address_of("person", at.open)), kind: .Bare, sign: .Left, alone: true) }
                 v.el("h1", part.TOP_NAME, []) { v => if name.is_empty() { v.say(t"Everything about a person") } else { v.say(t"Everything about $name") } }
                 v.leaf("div", part.GAP, [])
-                if s.all.now.is_some() { part.button(mut v, t"Download file", web.say(EverythingSaid.Take), sign: .Download, alone: v.narrow, off: !s.is_whole()) }
+                if !v.narrow { s.offers(mut v) }
             }
             v.el("div", READ, [.Scroll { list: "everything ${at.open}", words: "" }]) { v =>
                 if s.gone {
@@ -108,8 +108,9 @@ impl web.Page<EverythingAt, EverythingSaid> for Everything {
                 part.sorry(mut v, s.refused)
                 if !s.all.sorry.is_empty() { part.sorry(mut v, s.all.sorry) } else if s.all.now.is_none() { part.empty(mut v, t"Fetching ...") }
                 for one in s.opened { part.sorry(mut v, if one.notes.sorry.is_empty() { one.wrote.sorry } else { one.notes.sorry }) }
+                // Its words say that it may not be all there is, so on a phone it stands where they have room.
+                if v.narrow { v.el("div", web.PLAIN, []) { v => s.offers(mut v) } }
                 if s.all.now is .Some(all) {
-                    v.el("p", web.PLAIN, []) { v => v.say(t"Restricted records are erased too. A complete export requires full access.") }
                     let may = if v.kind("person") is .Some(k) { k.may.contains("erase") } else { false }
                     for (ends, title) in endings() { if all.parts.any({ one => one.ends == ends }) { ending(mut v, s, all, ends, title, may && is_asked(ends)) } }
                     if may && s.call.is_empty() { last(mut v, s, name) }
@@ -119,11 +120,13 @@ impl web.Page<EverythingAt, EverythingSaid> for Everything {
     }
 }
 
+fn Everything.offers(s: Everything, mut v: web.View) { if s.all.now.is_some() { part.button(mut v, t"Download what you may see", web.say(EverythingSaid.Take), sign: .Download, off: !s.is_whole()) } }
+
 const READ: web.Look = web.look("everything", [.Grow, .Stack(.S6), .Scrolls, .Pad(.S4, .Line), .PadSide(.Bottom, .S7)])
 const TELLS: web.Look = web.look("everything-tells", [.Ink(.Soft), .AtMost(.Reading), .Keep])
 const ENDING: web.Look = web.look("everything-ending", [.Stack(.S3), .AtMost(.Reading), .Keep])
 const ABOUT_LINE: web.Look = web.look("everything-line", [.Row(.S4), .Wrap, .Keep])
-const ONE_OF: web.Look = web.look("everything-one", [.Stack(.S2), .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S2), .PadSide(.Bottom, .S2)])
+const ONE_OF: web.Look = web.look("everything-one", [.Stack(.S2), .Keep, .Edge(.Top, .Line), .PadSide(.Top, .S1), .PadSide(.Bottom, .S1)])
 const OPENS: web.Look = web.look("everything-opens", [.Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Shrink, .AtMost(.Whole), .Weight(.Firm), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 const FACT_OF: web.Look = web.look("everything-fact", [.Row(.S5), .Across(.Start), .PadSide(.Left, .S7), .Narrow([.PadSide(.Left, .S4)])])
 const FACT_NAME: web.Look = web.look("everything-name", [.Wide(.Column), .Keep, .Ink(.Soft)])
@@ -134,11 +137,11 @@ fn ending(mut v: web.View, s: Everything, all: Dossier, ends: str, title: web.Wo
     for one in all.parts { if one.ends == ends { for r in one.rows { ids.push(r.id.clone()) } } }
     v.el("section", ENDING, [.Key(ends.clone()), .Label(title.clone())]) { v =>
         v.el("div", ABOUT_LINE, []) { v =>
-            v.el("h2", web.PLAIN, []) { v => v.say(title) }
+            v.says("h2", web.PLAIN, title)
             v.leaf("span", part.GAP, [])
             if asks && ids.len() > 1 { part.button(mut v, t"All go", web.say(EverythingSaid.Say { ids: ids.clone(), goes: true })); part.button(mut v, t"All stay", web.say(EverythingSaid.Say { ids, goes: false })) }
         }
-        if asks && ends == "shared" { v.el("p", TELLS, []) { v => v.say(t"Remove personal details from shared records you keep.") } }
+        if asks && ends == "shared" { v.says("p", TELLS, t"Remove personal details from shared records you keep.") }
         for one in all.parts { if one.ends == ends { of_kind(mut v, s, one, asks) } }
     }
 }
@@ -146,8 +149,8 @@ fn of_kind(mut v: web.View, s: Everything, one: KeptOf, asks: bool) {
     let known: Option<scope.Kind> = if v.kind(one.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }
     let .Some(k) = known else { return }
     let many = one.rows.len()
-    v.el("h3", TELLS, []) { v => v.say(t"${v.tongue.word(k.words)} $many") }
-    if one.why is .Some(why) { v.el("p", TELLS, []) { v => v.text(v.tongue.word(why)) } }
+    v.says("h3", TELLS, t"${v.tongue.word(k.words)} $many")
+    if one.why is .Some(why) { v.texts("p", TELLS, v.tongue.word(why)) }
     for r in one.rows { v.el("article", ONE_OF, [.Key(r.id.clone())]) { v =>
         // What has to be decided on stands open. Of the rest there may be hundreds.
         let open = v.own("open", asks)
@@ -157,21 +160,22 @@ fn of_kind(mut v: web.View, s: Everything, one: KeptOf, asks: bool) {
                 part.sign(mut v, if open.now { .Down } else { .Right })
                 part.named(mut v, name)
             }
-            if r.field("trashed_at") != "null" { v.el("span", part.QUIET, []) { v => v.say(t"In the trash") } }
+            if r.field("trashed_at") != "null" { v.says("span", part.QUIET, t"In the trash") }
             v.leaf("span", part.GAP, [])
             if asks { for (goes, words) in [(true, t"Goes with them"), (false, t"Stays")] { let is = s.verdict(r.id) == .Some(goes); v.el("span", web.PLAIN, [.Role("group"), .Called(name.clone()), .Key("$goes")]) { v => part.button(mut v, words, web.say(EverythingSaid.Say { ids: [r.id.clone()], goes }), on: is) } } }
         }
-        if open.now { for (words, text) in s.facts(v.tongue, k, r, false) { v.el("div", FACT_OF, []) { v => v.el("span", FACT_NAME, []) { v => v.text(words) }; v.el("span", part.PROSE, []) { v => v.text(text) } } } }
+        if open.now { for (words, text) in s.facts(v.tongue, k, r, false) { v.el("div", FACT_OF, []) { v => v.texts("span", FACT_NAME, words); v.texts("span", part.PROSE, text) } } }
     } }
 }
 fn last(mut v: web.View, s: Everything, name: str) {
     let asked = s.ids(true)
     let left = asked.filter({ id => s.verdict(id).is_none() }).len()
     let goes = s.ids(false).len() + asked.filter({ id => s.verdict(id) == .Some(true) }).len()
+    let stays = asked.filter({ id => s.verdict(id) == .Some(false) }).len()
     v.el("section", LAST, [.Key("last"), .Label(t"Erase for good")]) { v =>
         if left > 0 { v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(t"$left [record|records] awaiting review") } } else {
-            v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(t"$goes [record|records] and history of retained records will be erased.") }
-            erases(mut v, "erase the person", t"Erase personal data for $name? This can't be undone.", web.say(EverythingSaid.Erase))
+            v.el("p", TELLS, [.Aria("live", "polite")]) { v => v.say(if stays == 0 { t"$goes [record|records] and all traces" } else { t"$goes [record|records] and all traces, and the history of $stays that [stays|stay]" }) }
+            erases(mut v, "erase the person", t"Erase $name, also what you may not see? This can't be undone.", web.say(EverythingSaid.Erase))
         }
     }
 }

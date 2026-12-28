@@ -53,7 +53,7 @@ test "nobody changes their own role, and a seller sees only who works here" {
 
 test "whoever leaves hands over their work, and it says what comes of it" {
     let p = staff_at("/colleagues/$KIM")
-    assert p.shows("transfer all work, including 3 customers, 0 deals and 0 tasks")
+    assert in_order(p, ["3 customers", "0 deals", "0 tasks", "Sign out and transfer everything"])
     p.press("Choose who takes over")
     p.settles()
     p.types("Choose who takes over", "alma")
@@ -83,7 +83,8 @@ test "many are invited at once, and what was written is there again when it is r
 test "the role that was picked stays with the addresses while somebody looks at something else" {
     let p = staff_at("/colleagues/new")
     p.types("Email addresses", "per@aspvik.example, kaj@aspvik.example")
-    p.press("Administrator Send customer mailings")
+    p.press("Administrator")
+    assert p.shows("Send customer mailings")
     p.press("Close")
     p.press("Invite")
     assert p.holds("Email addresses") == "per@aspvik.example, kaj@aspvik.example"
@@ -173,8 +174,10 @@ test "a recovery code belongs to the colleague that it was made for, and is show
     p.types("Your authenticator code", "123456")
     p.press("Make a code")
     assert !p.shows("Read once to")
+    let hash = std.enc.hex_str(std.crypto.sha256("X".repeat(16)))
+    assert last_of(p).contains("\"hash\":\"$hash\",\"code\":\"123456\"") && !last_of(p).contains("XXXX")
     p.settles()
-    assert p.shows("Read once to Kim")
+    assert p.shows("Read once to Kim") && p.shows("XXXX-XXXX-XXXX-XXXX")
     // The next one has none yet, and a wrong code of one's own makes none.
     p.goes("/colleagues/$IDA")
     p.settles()

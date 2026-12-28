@@ -18,6 +18,14 @@ See [what comes with a page](../SIZE.md) for the sizes of the programs and how t
 
 If a reply is lost, the call goes again with the same id. Writes wait in order in the open tab. After a 401 only a check of who is signed in may go out until the same colleague is back. A newer release leaves the tab alone. Keep anything that should survive closing it with `v.kept`, which is the same in all tabs of the browser.
 
+## Letters
+
+The host asks for the variable font when it starts. A preload in the head can hold the first drawing back for 100 ms in Chromium. The waiting frame uses the system letters while the font and the program are on the way. The rows use the font when it is ready in time. If it comes later the browser keeps what it has drawn for that visit.
+
+The two subsets of [Mona Sans](https://github.com/github/mona-sans) are called Scope Sans in keeping with the [font licence](mona-sans-OFL.txt). Their source is `screens/host/mona-sans.woff2` at `c5896597`. The two files together have all 257 characters of the original. `scope.woff2` has the 95 printable ASCII characters and ` £©«®°·»ÄÅÉÖ×äåéö–—‘’“”•…€↑↓−`, beginning with a non-breaking space. `latin.woff2` has the rest. The extended Latin file is unchanged. The ranges in `index.html` let a name such as Łukasz bring in the letters it needs.
+
+To divide the font again, use FontTools 4.68 with the layout features `ccmp liga locl tnum kern mark`. Keep the weight axis, the copyright and the licence in each file. Update the ranges from the character maps. The release and development builds use the same files.
+
 ## Two faults in Safari
 
 Both were found in December 2026 with Playwright's WebKit, on Linux. Whether an iPhone has them has not been tried.

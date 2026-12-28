@@ -144,9 +144,11 @@ test "several are picked, and one press changes them all" {
     assert p.shows("2 picked") || p.shows("3 picked")
     p.press("Account owner")
     p.settles()
+    assert p.shows("Account owner on 3 companies")
     p.press("Åsa Ek")
     let sent = p.last()
     assert sent.split("\"set\":{\"owner\":\"$B\"}").len() == 4 && p.shows("ÅE")
+    assert sent.split("\"from\":{\"owner\":\"$A\"}").len() == 4
     p.settles()
     // What is said in passing stands over the bar, and leaves that to be pressed.
     assert p.has_attr("data-is", "foot")
@@ -203,14 +205,50 @@ test "several are given one sum, and what was half written for some is not there
     p.shuts()
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
     sums_them(mut p)
-    assert p.holds("Amount") == ""
+    assert p.holds("Amount") == "" && p.shows("Amount on 1 deal") && p.shows("Change 1 deal")
     p.shuts()
     p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
     sums_them(mut p)
     assert p.holds("Amount") == "250 tkr" && p.shows("Begin again")
-    p.press("Save")
+    assert p.shows("Amount on 2 deals") && !p.shows("own currency")
+    p.press("Change 2 deals")
     let sent = p.last()
     assert sent.split("\"set\":{\"amount\":{\"amount\":250000,\"currency\":\"SEK\"}}").len() == 3
+}
+
+test "what was seen goes with the sum through a live update, and only the one left out is changed anyway" {
+    let p = a_list("/deal?view=all")
+    for one in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: one.clone() }) }
+    assert p.has_attr("data-is", "under")
+    sums_them(mut p)
+    p.types("Amount", "4400")
+    let deal = "\"company\":null,\"stage\":\"won\",\"closes\":null,\"starts\":null"
+    p.becomes("deal", "[{\"id\":\"$A\",\"name\":\"Network\",\"amount\":{\"amount\":86000,\"currency\":\"SEK\"},$deal},{\"id\":\"$B\",\"name\":\"Switches\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},$deal}]")
+    p.settles()
+    p.answers.insert("change", "{\"touched\":1,\"skipped\":[\"$A\"]}")
+    p.press("Change 2 deals")
+    let sent = p.last()
+    assert sent.contains("\"skip_moved\":true") && sent.contains("\"from\":{\"amount\":{\"amount\":85000,") && !sent.contains("86000")
+    p.settles()
+    assert p.shows("1 changed. 1 left out: Network") && p.shows("Undo")
+    p.press("Change anyway")
+    let again = p.last()
+    assert again.contains(A) && !again.contains(B) && !again.contains("\"from\"") && again.contains("4400")
+}
+
+test "Undo of a change on the picked records names the one left alone and never offers to write over it" {
+    let p = a_list("/deal?view=all")
+    for one in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: one.clone() }) }
+    sums_them(mut p)
+    p.types("Amount", "44")
+    p.press("Change 2 deals")
+    p.settles()
+    p.press("Clear selection")
+    p.answers.insert("undo", "{\"touched\":1,\"skipped\":[\"$B\"]}")
+    p.press("Undo")
+    assert p.last().contains("\"skip_moved\":true")
+    p.settles()
+    assert p.shows("Switches has been changed since.") && !p.shows("Change anyway")
 }
 
 test "each of several keeps its currency unless another is said, and nothing empties them all" {
@@ -222,7 +260,9 @@ test "each of several keeps its currency unless another is said, and nothing emp
         p.settles()
         for one in [A, B, C] { let grid = p.node_of("grid"); p.happens(web.Happened { what: "pick", node: grid, text: one.clone() }) }
         sums_them(mut p)
+        assert p.shows("Amount on 3 deals") && p.shows("in each deal's own currency")
         p.types("Amount", typed)
+        assert p.shows("own currency") == (typed == "40 000" || typed.is_empty())
         p.keys_if("Amount", "Enter")
         p.settles()
         let sent = [one.clone() for one in p.sent if one.contains("\"do\":\"change\"")]
@@ -323,7 +363,20 @@ test "customers stand in the order of the days that one reads there" {
 
 test "what is done with a row and what it is sorted by is asked for also where it is no column" {
     let p = a_list("/company?columns=name&sort=-last_said")
-    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+    assert p.sent.any({ one => one.contains("\"kind\":\"company\",\"fields\":[\"name\",\"owner\",\"last_said\",\"customer\"]") }) && in_order(p, ["Stenvik Energi", "Öberg Data", "Alnö Bygg"])
+}
+
+test "picking asks for no other list, even after a colleague has added a row" {
+    let p = a_list("/company?columns=name")
+    p.sent.clear()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: A })
+    assert p.shows("1 picked") && p.sent.is_empty()
+    p.press("Clear selection")
+    let added = "00000000-0000-4000-8000-00000000000d"
+    p.becomes("company", companies().replace(A, added).replace("Öberg Data", "Draken"))
+    p.sent.clear()
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: added })
+    assert p.shows("1 picked") && p.shows("Draken") && p.sent.is_empty()
 }
 
 test "a new one gets only what a filter says for certain, and what may be written" {
@@ -476,9 +529,10 @@ test "nobody is an answer when one filters by whose they are" {
 
 // ── What the real company has, and the invented one had not ──
 
-fn with_note(title: str, body: str) -> web.Trial {
+fn with_note(title: str, body: str) -> web.Trial needs { std.test.Asserts } {
     let p = a_list("/customers/$A")
     p.becomes("note", "[{\"id\":\"$C\",\"title\":${std.json.encode(title)},\"body\":${std.json.encode(body)},\"at\":\"2026-12-24T10:00:00Z\"}]")
+    p.unfolds("Thu")
     p
 }
 
@@ -500,11 +554,10 @@ test "a note does not say its first line twice, and a long one opens" {
     assert times(with_note("Called them", "Called them"), "Called them") == 1
     let line = "They want two more consultants after New Year, both of whom know the network well enough to begin alone"
     let p = with_note("${line[..79]}…", "$line\n\nAnd a price.")
-    assert times(p, "They want two more") == 1 && p.shows(line) && p.shows("And a price.") && !p.shows("All of it")
+    assert times(p, "They want two more") == 1 && p.shows(line) && p.shows("And a price.")
     let long = with_note("Minutes", std.text.join(["Point number ${i} of many, with some words after it." for i in 0..60u64], "\n\n"))
-    assert long.shows("Point number 3 ") && !long.shows("Point number 59 ")
-    long.press("All of it")
-    assert long.shows("Point number 59 ")
+    // Once it is open all of it is there, however long.
+    assert long.shows("Point number 3 ") && long.shows("Point number 59 ")
     // Of a hundred letters the latest are drawn.
     long.becomes("note", "[${std.text.join(["{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"title\":\"Letter $i.\",\"body\":\"x\",\"at\":\"2026-12-24T10:00:00Z\"}" for i in 0..40u64], ",")}]")
     assert long.shows("Letter 23.") && !long.shows("Letter 24.")
@@ -739,6 +792,19 @@ fn a_list_liked(address: str, likes: str) -> web.Trial {
     let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     web.trial(site, address, [("deal", "[{\"id\":\"$A\",\"name\":\"Network\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\"},{\"id\":\"$B\",\"name\":\"Switches\",\"amount\":null,\"closes\":null}]"), ("member", "[{\"id\":\"00000000-0000-4000-8000-0000000000ff\",\"name\":\"Kim Lind\",$likes}]")],
         kinds: "[$member,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(deal, ",")}]}]", says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")])
+}
+
+test "deals on a phone show the amount except when sorted by closing date" {
+    let p = a_list_liked("/deal?view=all", "\"numbers\":\"dot_comma\"")
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.shows("85.000\u{a0}kr")
+    p.goes("/deal?view=all&sort=-amount")
+    assert p.shows("85.000\u{a0}kr")
+    // Those that are open come by their closing day, which nobody has asked for.
+    p.goes("/deal")
+    assert p.shows("85.000\u{a0}kr")
+    p.goes("/deal?view=all&sort=-closes")
+    assert !p.shows("85.000\u{a0}kr") && p.shows("8 Jan")
 }
 
 test "numbers and calendars are as whoever sits here wants them, and this browser keeps it for the first drawing" {
@@ -1018,4 +1084,15 @@ test "a company beside a name gets some of the room that is left, and a colleagu
     company.links = .Some("company")
     made_by.links = .Some("member")
     assert column(company, false).gains && !column(made_by, false).gains
+}
+
+test "a stage column fits the bars and the longest name in the language of the list" {
+    let f = scope.Field.plain("stage", "Sales stage", .Choice)
+    f.choices = .Some([scope.Choice.of(one) for one in ["qualification=Qualification", "meeting=Meeting", "proposal=Proposal", "negotiation=Negotiation", "won=Won", "lost=Lost"]])
+    let swedish = web.Tongue { language: .Swedish }
+    swedish.other.insert("Qualification", "Kvalificering")
+    swedish.other.insert("Meeting", "Första mötet med kunden")
+    assert column(f, false).px >= 34 + 6 + part.letters_wide("Qualification").to_u64()
+    assert column(f, false, swedish).px >= 34 + 6 + part.letters_wide("Första mötet med kunden").to_u64()
+    assert column(f, false, swedish).px > column(f, false).px
 }

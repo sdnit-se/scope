@@ -56,13 +56,13 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     let sheet = s.sheet()
     for name in sheet.order(s.lists(k)) { at_its_place(mut v, s, w, k, r, sheet, name) }
     // One in the trash has nobody in the middle.
-    if s.applicants(k) is .Some(side) && s.gone.at(w.id).is_some() && side.rows.len() > 0 { listed(mut v, w, k, side) }
+    if s.applicants(k) is .Some(side) && s.gone.at(w.id).is_some() && side.rows.len() > 0 { listed(mut v, w, k, r, side) }
     adds(mut v, s, k, r)
 }
 /// One of the things that stand at the side, where the company has it. What the books say of a customer goes with the fields.
 fn at_its_place(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet, name: str) {
     if name == DETAILS { if k.name == "company" { in_the_books(mut v, r) }; details(mut v, s, w, k, r, sheet); return }
-    for side in s.sides { if side.name == name && side.rows.len() > 0 { if side.kind == "month" { by_month(mut v, w, side) } else { listed(mut v, w, k, side) } } }
+    for side in s.sides { if side.name == name && side.rows.len() > 0 { if side.kind == "month" { by_month(mut v, w, side) } else { listed(mut v, w, k, r, side) } } }
     // Some blocks of today's page are for a phone alone, or for all but that, and beside a list there is as little room.
     if sheet.own(name) is .Some(p) && !p.is_blank() && p.text("only") != (if v.narrow || !w.alone { "screen" } else { "phone" }) { v.el("section", SECTION, [.Key(name.clone())]) { v => own_block(mut v, p) } }
 }
@@ -73,10 +73,8 @@ fn told_together(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record)
     for name in sheet.order(s.lists(k)) { if name == DETAILS || name.starts_with("#") || s.sides.any({ side => side.name == name && side.kind == "month" }) { at_its_place(mut v, s, w, k, r, sheet, name) } }
     adds(mut v, s, k, r)
 }
-/// What stands below the fields, with one column too: how long it is kept, and what can be put there.
+/// What stands below the fields, with one column too: what a candidate and a person have said yes to, and what can be put there.
 fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
-    // One that is closed asks of that in the place of the next step.
-    if k.name == "application" && s.has_come(r.id) && !is_over(r) { keeping(mut v, s, k, r) }
     if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r); part.consents(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
@@ -105,7 +103,7 @@ fn joins_here(v: web.View, side: Side) -> Vec<part.Item> {
 
 /// The five that came last, so that somebody new is seen at once, and the rest behind a press.
 const AT_FIRST: u64 = 5
-fn listed(mut v: web.View, w: Way, k: scope.Kind, side: Side) {
+fn listed(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, side: Side) {
     v.el("section", SECTION, [.Key("side ${side.name}"), .Label(side_words(k, side))]) { v =>
         let (open, n) = (v.own("all", false), side.rows.len())
         v.el("div", SECTION_TOP, []) { v =>
@@ -114,50 +112,61 @@ fn listed(mut v: web.View, w: Way, k: scope.Kind, side: Side) {
             v.leaf("span", part.GAP, [])
             part.actions(mut v, "add ${side.name}", joins_here(v, side), true)
         }
-        for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i)) }
+        v.el("div", LINES_OF, [.Key("lines")]) { v => for i in 0..(if open.now || w.side == side.name { n } else { std.num.min(n, AT_FIRST) }) { belonging(mut v, w, side, side.rows.row(i), text_in(r, k.label)) } }
         if n > AT_FIRST && w.side != side.name { let more = n - AT_FIRST; part.unfold(mut v, t"$more more", t"Less", open) }
     }
 }
 
-const BELONGS: web.Look = web.look("belongs", [.Row(.S4), .Keep, .Holds, .Pad(.S2, .S4), .Beyond(.S4), .Round(.Corner), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
-const BELONGS_TO: web.Look = web.look("belongs-to", [.Grow, .Row(.S5)])
+const BELONGS: web.Look = web.look("belongs", [.Row(.S4), .Keep, .Holds, .Pad(.S3, .S4), .Beyond(.S4), .Round(.Corner), .Hover([.Back(.Point)]), .Within([.Back(.Point)]), .Touch([.LowAtLeast(.Catch)])])
+const BELONGS_TO: web.Look = web.look("belongs-to", [.Grow, .Shrink, .Row(.S4)])
+/// What one does with it comes in the place of what stands last. A finger finds it where the line leads.
+const BELONGS_DOES: web.Look = web.look("belongs-does", [.Over(.Right), .Row(.S1), .PadSide(.Left, .S7), .PadSide(.Right, .S2), .Round(.Corner), .Fades, .WhenNear, .NotUnseen])
 const TWO_LINES: web.Look = web.look("two-lines", [.Grow, .Stack(.None)])
-const SECOND: web.Look = web.look("second", [.Row(.S4), .Ink(.Soft), .Type(.Small), .OneLine])
-/// One of them: who or what it is, what one wants to know of it below, and what one does with it at the end.
-fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record) {
+const SECOND: web.Look = web.look("second", [.Grow, .Ink(.Soft), .OneLine])
+const LAST_OF_IT: web.Look = web.look("last-of-it", [.Keep, .Type(.Small), .Ink(.Soft)])
+/// One of them on one line: who or what it is, what says most of it, and how much or since when. With a finger somebody's line opens where it stands, since what one does with them has no other place there.
+fn belonging(mut v: web.View, w: Way, side: Side, r: web.Record, here: str) {
     let .Some(there) = v.kind(side.kind) else { return }
     let k = there.to_owned()
     if !side.other.is_empty() { joined(mut v, side, k, r); return }
-    let name = called(r, .Some(k))
-    v.el("div", BELONGS, [.Key(r.id.clone())]) { v =>
-        v.el("a", BELONGS_TO, [.To(part.address_of(side.kind, r.id))]) { v =>
-            if (try scope.Id.parse(r.id)).ok() is .Some(id) { let to = web.Link { id, name: .Some(name.clone()) }; if side.kind == "assignment" { part.colleague(mut v, to, named: false) } else if side.kind is "person" | "company" { part.face(mut v, side.kind, to, (try std.json.decode<web.Link>(r.field(if side.kind == "company" { "logo" } else { "picture" }))).ok()) } }
-            v.el("span", TWO_LINES, []) { v =>
+    let (name, what, to) = (called(r, .Some(k)), "side ${side.name} ${r.id}", part.address_of(side.kind, r.id))
+    v.el("div", web.PLAIN, [.Key(r.id.clone())]) { v =>
+        let open = v.own("open", false)
+        let opens = v.touch && side.kind == "person"
+        let (items, reached) = (behind_it(v, side, k, r), ["phone", "email"].any({ name => r.field(name) != "null" }))
+        v.el("div", BELONGS, [if items.is_empty() { .None } else { .Menu(web.opens(what)) }]) { v =>
+            let leads: Vec<web.Set> = if opens { [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))] } else { [.To(to.clone())] }
+            v.el(if opens { "button" } else { "a" }, BELONGS_TO, leads) { v =>
+                if (try scope.Id.parse(r.id)).ok() is .Some(id) { let it = web.Link { id, name: .Some(name.clone()) }; if side.kind == "assignment" { part.colleague(mut v, it, named: false) } else if side.kind is "person" | "company" { part.face(mut v, side.kind, it, (try std.json.decode<web.Link>(r.field(if side.kind == "company" { "logo" } else { "picture" }))).ok()) } }
                 v.el("span", NAME_OF, []) { v => if name.is_empty() { v.say(t"Without a name") } else { v.text(name) } }
-                v.el("span", SECOND, []) { v => second_line(mut v, side, k, r) }
+                v.el("span", SECOND, []) { v => what_it_is(mut v, side, k, r, here) }
+                if (try std.json.decode<scope.Money>(r.field("amount"))).ok() is .Some(sum) { v.says("span", LAST_OF_IT, t"$sum") } else { since_when(mut v, side, r) }
             }
+            if !(opens && open.now) && (reached || !items.is_empty()) { v.el("div", BELONGS_DOES, [.IsIf("open", v.open == what)]) { v => reaches(mut v, w, side, r, name); if !items.is_empty() { part.menu(mut v, what, t"More for $name", items) } } }
         }
-        if (try std.json.decode<scope.Money>(r.field("amount"))).ok() is .Some(sum) { v.says("span", part.STRONG, t"$sum") }
-        let (phone, email) = ((try std.json.decode<str>(r.field("phone"))).ok() ?? "", (try std.json.decode<str>(r.field("email"))).ok() ?? "")
-        if !phone.is_empty() { v.el("button", part.WAY_THERE, [.Key("phone"), .Attr("type", "button"), .Press(part.rings(w.writes.replace(web.encoded(web.TYPED), "call.${r.id}"), phone)), .Label(t"Call $name"), .Attr("title", v.tongue.says(t"Call $name"))]) { v => part.sign(mut v, .Call) } }
-        if !email.is_empty() {
-            let here = side.kind == "person" && (w.kind is "company" | "deal") && !w.writes.is_empty() && part.may(v, "${w.kind} change") && part.sends_here(mut v)
-            let to = if here { w.writes.replace(web.encoded(web.TYPED), "mail.${r.id}") } else { "mailto:$email" }
-            v.el("a", part.WAY_THERE, [.Key("email"), .To(to), .Label(t"Write to $name"), .Attr("title", v.tongue.says(t"Write to $name"))]) { v => part.sign(mut v, .Mail) }
-        }
-        take_off(mut v, side, k, r, name)
+        if opens && open.now { v.el("div", BELONGS_OPEN, []) { v => reaches(mut v, w, side, r, name); part.button(mut v, t"Open", web.go(to), kind: .Bare, sign: .Beside, alone: true); if !items.is_empty() { part.menu(mut v, what, t"More for $name", items) } } }
     }
 }
-fn take_off(mut v: web.View, side: Side, k: scope.Kind, r: web.Record, name: str) {
-    // Who has come to the wrong place is taken off again. What only the program fills is not.
-    if !k.may.contains("change") { return }
+const BELONGS_OPEN: web.Look = web.look("belongs-open", [.Row(.S5), .PadSide(.Left, .S7), .PadSide(.Bottom, .S4)])
+/// How one reaches somebody, each by its sign.
+fn reaches(mut v: web.View, w: Way, side: Side, r: web.Record, name: str) {
+    let (phone, email) = ((try std.json.decode<str>(r.field("phone"))).ok() ?? "", (try std.json.decode<str>(r.field("email"))).ok() ?? "")
+    if !phone.is_empty() { v.el("button", part.WAY_THERE, [.Key("phone"), .Attr("type", "button"), .Press(part.rings(w.writes.replace(web.encoded(web.TYPED), "call.${r.id}"), phone)), .Label(t"Call $name"), .Attr("title", v.tongue.says(t"Call $name"))]) { v => part.sign(mut v, .Call) } }
+    if email.is_empty() { return }
+    let here = side.kind == "person" && (w.kind is "company" | "deal") && !w.writes.is_empty() && part.may(v, "${w.kind} change") && part.sends_here(mut v)
+    let to = if here { w.writes.replace(web.encoded(web.TYPED), "mail.${r.id}") } else { "mailto:$email" }
+    v.el("a", part.WAY_THERE, [.Key("email"), .To(to), .Label(t"Write to $name"), .Attr("title", v.tongue.says(t"Write to $name"))]) { v => part.sign(mut v, .Mail) }
+}
+/// What stands behind its dots, or nothing where one could only open it. Who has come to the wrong place is taken off again. What only the program fills is not.
+fn behind_it(v: web.View, side: Side, k: scope.Kind, r: web.Record) -> Vec<part.Item> {
+    if !k.may.contains("change") { return [] }
     let to = part.address_of(side.kind, r.id)
     let items: Vec<part.Item> = [part.Item { words: t"Open", act: web.go(to), sign: .Beside }]
     if k.name == "application" && part.can_one("stage", k, part.On { r: r.clone(), opens: to.clone() }) is .Some(change) { items.push(change) }
     if k.fields.any({ f => f.name == side.field && f.sets && !f.needed }) && (try scope.Id.parse(r.id)).ok() is .Some(id) {
         items.push(part.Item { words: t"Remove from here", act: one(.Part { kind: side.kind.clone(), field: side.field.clone(), id }), sign: .Close, apart: true })
     }
-    if items.len() > 1 { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
+    if items.len() > 1 { items } else { [] }
 }
 /// One that a third record joins with this one: what it leads to, and a press that takes it off.
 fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
@@ -172,24 +181,28 @@ fn joined(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
         if k.may.contains("trash") && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.button(mut v, t"Remove $name from here", one(.Unlink { kind: side.kind.clone(), id }), kind: .Bare, sign: .Close, alone: true) }
     }
 }
-const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine])
-/// What says most of each: what somebody does there, how far a deal has come, since when. Nothing where nothing is known.
-fn second_line(mut v: web.View, side: Side, k: scope.Kind, r: web.Record) {
-    if side.kind == "assignment" {
-        let role = (try std.json.decode<str>(r.field("role"))).ok() ?? ""
-        // The books know months, and only somebody of ours knows the last day.
-        let (since, last, until) = (web.day(text_in(r, "since")), web.day(text_in(r, "last")), web.day(text_in(r, "until")))
-        if !role.is_empty() { v.text(role) }
-        if until is .Some(day) { v.says("span", web.PLAIN, t"until $day") } else if r.field("runs_on") == "true" { v.says("span", web.PLAIN, t"runs on") } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
-            if last is .Some(day) { let month = v.tongue.month_of(day); v.says("span", web.PLAIN, t"last invoiced $month") }
-        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.says("span", web.PLAIN, t"since $month") }
-        return
+const NAME_OF: web.Look = web.look("name-of", [.Weight(.Firm), .OneLine, .Shrink])
+/// Since when somebody works there, or until when. The books know months, and only somebody of ours knows the last day.
+fn since_when(mut v: web.View, side: Side, r: web.Record) {
+    if side.kind != "assignment" { return }
+    let (since, last, until) = (web.day(text_in(r, "since")), web.day(text_in(r, "last")), web.day(text_in(r, "until")))
+    v.el("span", LAST_OF_IT, []) { v =>
+        if until is .Some(day) { v.say(t"until $day") } else if r.field("runs_on") == "true" { v.say(t"runs on") } else if r.field("state") is "\"may_have_ended\"" | "\"ended\"" {
+            if last is .Some(day) { let month = v.tongue.month_of(day); v.say(t"last invoiced $month") }
+        } else if since is .Some(day) { let month = v.tongue.month_of(day); v.say(t"since $month") }
     }
+}
+/// A company with and without the letters that say what sort of one it is.
+fn company_alone(name: str) -> str { let it = name.trim().lower(); (it.strip_suffix(" ab") ?? it.clone()).trim().clone() }
+/// What says most of each: what somebody does there, how far a deal has come. Nothing where nothing is known.
+fn what_it_is(mut v: web.View, side: Side, k: scope.Kind, r: web.Record, here: str) {
+    // The books often call a role by the customer, whose page this is.
+    if side.kind == "assignment" { let role = (try std.json.decode<str>(r.field("role"))).ok() ?? ""; if company_alone(role) != company_alone(here) { v.text(role) }; return }
     // Who has applied is what an application is called.
     let (n, own): (u64, str) = (0, text_in(r, k.label))
     for name in side.fields {
         if name == k.label || side.name == "people" && name == "interests" || name is "logo" | "picture" | "phone" | "email" | "amount" || n >= 1 { continue }
-        for f in k.fields { if f.name == name { let now = r.field(name); if now != "null" && n < 1 && part.said(v.tongue, f, now) != own { n += 1; part.shows(mut v, f, now) } } }
+        for f in k.fields { if f.name == name { let now = r.field(name); if now != "null" && n < 1 && part.said(v.tongue, f, now) != own { n += 1; part.shows(mut v, f, now, side.kind == "deal") } } }
     }
 }
 
@@ -202,8 +215,14 @@ fn said_once(v: web.View, r: web.Record, first: Vec<str>, mut fields: Vec<scope.
         let (words, value) = (v.tongue.word(f.words), part.said(v.tongue, f, r.field(f.name)))
         if !said.any({ one => one.0 == words && one.1 == value }) { said.push((words, value, f.name.clone())) }
     } } }
-    fields.retain({ f => r.field(f.name) == "null" || said.any({ one => one.2 == f.name }) })
+    let filled = fields.clone()
+    fields.retain({ f => (r.field(f.name) == "null" || said.any({ one => one.2 == f.name })) && !filled.any({ one => repeats(f, one, r) && (first.contains(one.name) || !first.contains(f.name)) }) })
 }
+/// A link that is worked out from others says nothing where it leads to the same as one that somebody has set. Who did something is a fact of its own.
+fn repeats(f: scope.Field, set: scope.Field, r: web.Record) -> bool {
+    f.reads.is_some() && set.sets && f.holds is .Link && set.holds is .Link && f.links == set.links && leads_to(r, f.name) is .Some(to) && leads_to(r, set.name) == .Some(to)
+}
+fn leads_to(r: web.Record, name: str) -> Option<str> { .Some("${(try std.json.decode<web.Link>(r.field(name))).ok()?.id}") }
 
 /// Each person's choices keep their own wording and stay on that person, also when the company has the same one.
 fn their_interests(v: web.View, s: Open) -> Vec<(str, str, str)> {
@@ -237,16 +256,29 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let usual = usual_fields(k)
         if k.name == "company" && !v.first.groups() { usual.retain({ name => name != "customer" }) }
         let groups = sheet.groups(usual, s.lists(k))
-        let above = [name.clone() for name in under_name(k) if part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
+        let above = [name.clone() for name in under_name(k) if k.name != "company" && part.field_of(v, k.name, name) is .Some(f) && !leads_on(f) && r.field(name) != "null"]
         // Nor what has a place of its own on the record: the same value twice would open and shut at once.
         if k.name == "application" { if r.field("person") == "null" { above.push("person") }; if r.field("keeping") == "\"check\"" { above.push("closed_on") } }
         if k.name == "person" && is_candidate(r) { for (name, _) in POOL_FIELDS { above.push(name.clone()) } }
         let interests = if k.name == "company" { their_interests(v, s) } else { [] }
         let first: Vec<str> = []
-        for g in groups { for name in g.fields { first.push(as_said(name, k)) } }
+        for i in 0..groups.len() { let its = [as_said(name, k) for name in groups[i].fields]; groups[i].fields = its }
+        each_once(mut groups)
+        for g in groups { for name in g.fields { first.push(name.clone()) } }
+        // Who applied and for what stand over the page, and why not is asked once it is so.
+        if k.name == "application" {
+            let told = [name.clone() for name in ["person", "opening", "review", "why_not"] if if name == "why_not" { r.field("stage") != "\"lost\"" } else { name == "review" || r.field(name) != "null" }]
+            first.retain({ name => !told.contains(name) })
+            for g in mut groups { g.fields.retain({ name => !told.contains(name) }) }
+        }
         let fields = [f.clone() for f in tellable(k) if !above.contains(f.name) && !(k.name == "person" && f.name is "blocked_at" | "blocked_why" && part.has_consents(v))]
         said_once(v, r, first, mut fields)
-        v.el("div", SECTION_TOP, []) { v => v.says("h2", web.PLAIN, t"Details") }
+        // Beside a list its tab says so, and the heading is there only for what can be pressed in it.
+        let holds_it = k.name == "application" && !is_over(r) && s.holds.len() == 0 && part.field_of(v, k.name, "keeping").is_some()
+        if w.alone || holds_it { v.el("div", SECTION_TOP, []) { v =>
+            v.says("h2", web.PLAIN, t"Details")
+            if holds_it { v.leaf("span", part.GAP, []); put_on_hold(mut v, s) }
+        } }
         if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
         // What is empty stands behind the press. But what was refused is seen until somebody lets it be, what was emptied while it is open stays where it is, and a record with nothing in these yet shows them all.
         let filled = [f.name.clone() for f in fields if first.contains(f.name) && (r.field(f.name) != "null" || v.why(r.id, f.name).is_some() || f.name == "interests" && !interests.is_empty())]
@@ -257,9 +289,8 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet
         let hidden: u64 = 0
         let writes = if k.may.contains("change") && part.may(v, "note make") { w.writes.replace(web.encoded(web.TYPED), "call") } else { "" }
         for g in groups {
-            let its = [as_said(name, k) for name in g.fields]
             let shown: Vec<str> = []
-            for name in its { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
+            for name in g.fields { for f in fields { if f.name != name || !f.sets && !filled.contains(name) { continue }; if all.now || were.is_empty() || were.contains(name) { shown.push(name.clone()) } else { hidden += 1 } } }
             if shown.is_empty() { continue }
             if !g.title.trim().is_empty() { v.el("h3", GROUP_HEAD, [.Key("group ${g.key}")]) { v => v.text(v.tongue.word(g.title)) } }
             for name in shown { detail(mut v, k, name, r, writes, interests) }

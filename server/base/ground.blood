@@ -142,7 +142,16 @@ pub fn text_of(value: std.json.Value) -> str { if value is .Str(text) { text.clo
 
 @derive(std.Json, Ts)
 @std.Json(deny_unknown_fields)
-pub struct Changes { pub changes: Vec<Change> }
+pub struct Changes {
+    pub changes: Vec<Change>,
+    @std.Json(omit_empty) pub skip_moved: Option<bool> = .None,
+}
+
+@derive(std.Json, Ts)
+pub struct Changed {
+    pub touched: u64,
+    @std.Json(omit_empty) pub skipped: Vec<Id> = [],
+}
 
 /// How many records were touched.
 @derive(Copy, std.Json, Ts)
@@ -202,6 +211,7 @@ pub struct Undo {
     pub call: Id,
     /// Others that are taken back with it, such as two changes of the same field, the one after the other.
     pub also: Vec<Id> = [],
+    @std.Json(omit_empty) pub skip_moved: Option<bool> = .None,
 }
 
 @derive(std.Json, Ts)
@@ -238,11 +248,11 @@ priv fn beside(ask: Beside) -> Neighbours needs { Records } fails { Refusal } { 
 priv fn total(ask: Total) -> Totals needs { Records } fails { Refusal } { Records.total(ask)? }
 priv fn search(ask: Search) -> Hits needs { Records } fails { Refusal } { Records.search(ask)? }
 priv fn changes(ask: Since) -> Lines needs { Records } fails { Refusal } { let (changes, upto) = Records.told_upto(ask)?; Lines { changes, upto } }
-priv fn change(ask: Changes) -> Touched needs { Records } fails { Refusal } { Touched { touched: Records.put(ask.changes)? } }
+priv fn change(ask: Changes) -> Changed needs { Records } fails { Refusal } { Records.change(ask)? }
 priv fn undo(ask: Undo) -> Undone needs { Records } fails { Refusal } {
     let calls: Vec<Id> = [ask.call]
     calls.append_cloned(ask.also)
-    Records.undo(calls)?
+    Records.undo(calls, ask.skip_moved == .Some(true))?
 }
 
 /// The SQL that the server goes by is nobody else's business.
@@ -284,7 +294,7 @@ priv fn screens_send(_ask: Nothing) -> ScreensSend needs { Records } fails { Ref
         WHERE m.id = ${it(Records.by().member)} AND lower(s.name) = 'screens.sends' AND json_type(s.value) = 'array' AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
         """)?
     let letters = [what.clone() for what in ["mail.write", "mail.log", "mailing.write"] if Records.may(what)]
-    let may = [what.clone() for what in ["sort.on", "second.recover", "key.end"] if Records.may(what)]
+    let may = [what.clone() for what in ["sort.on", "second.recover", "key.end", "mail.automatic", "mail.keeping", "mail.remove", "mail.restore", "mail.month", "mail.import", "person.erase"] if Records.may(what)]
     ScreensSend { sends: !named.is_empty(), letters, may, rests: ["setting", "member", "role", "rights", "holds"] }
 }
 

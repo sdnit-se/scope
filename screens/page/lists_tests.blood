@@ -12,7 +12,7 @@ fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool 
 
 test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
     let p = lists_trial("/lists/$K")
-    assert in_order(p, ["Mailings", "Lists 1", "Customers", "Picked by hand", "3 people", "Newsletter", "1 get it, 2 do not", "To business contacts", "2 get it, 1 do not", "Nora Nykund", "Olle Myr", "No consent to newsletters", "Somebody closed to you", "Closed to you"])
+    assert in_order(p, ["Mailings", "Lists 1", "Customers", "3", "Picked by hand", "Newsletter", "1", "2", "Business", "2", "1", "Nora Nykund", "Olle Myr", "Somebody closed to you", "Closed to you"]) && !p.shows("No consent to newsletters")
     let all = lists_trial("/lists")
     assert in_order(all, ["Follows", "Changed", "Customers", "3", "20 Dec"])
     // Only what a hand put there is taken off by one.
@@ -118,12 +118,13 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     let p = lists_trial("/lists/$K")
     p.answers.insert("audience", "{\"name\":\"Customers\",\"people\":[{\"id\":\"$A\",\"name\":\"Nora Nykund\",\"business\":\"private\"},{\"id\":\"$B\",\"name\":\"Olle Myr\",\"newsletter\":\"blocked\",\"business\":\"blocked\"}],\"rests\":[\"listed\"]}")
     p.becomes("listed", "[{\"id\":\"$C\",\"person\":{\"id\":\"$A\",\"name\":\"Nora Nykund\"}}]")
-    assert in_order(p, ["Nora Nykund", "No business mailings: private address", "Olle Myr", "Stopped by a colleague"]) && p.reads().split("No business mailings").len() == 2
+    // Whoever is reached by one of the two has no reason beside them: the bars say how many, and the mailing who.
+    assert in_order(p, ["Newsletter", "1", "1", "Business", "0", "2", "Nora Nykund", "Olle Myr", "Stopped by a colleague"]) && !p.shows("Private address")
     let full = lists_trial("/lists/$K", "null", "", true)
     // The server says no to the whole question, as it does for more than 2,000.
     full.closed.push("audience")
     full.settles()
-    assert full.shows("It is gone, or closed to you.") && !full.shows("get it")
+    assert full.shows("It is gone, or closed to you.") && !full.shows("Business")
     full.press("Remove Nora Nykund")
     assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"$C\"") && one.contains("\"trash\":true") })
     // Those who were picked before the list went by a view are not said to be on it.
@@ -135,6 +136,7 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     }
 }
 
+fn not_stopped(id: str) -> str { "{\"id\":\"$id\",\"name\":\"North\",\"blocked_at\":null}" }
 test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
     for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
         let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
@@ -146,10 +148,26 @@ test "mailings are stopped to those who are picked, people and companies alike, 
         // For companies it is said how many below them go along.
         if kind == "company" {
             assert p.shows("Stop mailings to 2 companies and 3 below them?")
+            // What is half written there again after a press beside, as in every small form.
+            p.types("Reason", "Asked by")
+            p.shuts()
+            p.press("Stop mailings")
+            assert p.holds("Reason") == "Asked by" && p.shows("Begin again")
+            // It comes back when a colleague was first with one of them, for the others.
             p.types("Reason", "Asked by phone")
+            p.refuses("A colleague was first.")
+            press_last(mut p, "Stop mailings")
+            p.becomes(kind, "[${not_stopped(A).replace("\"blocked_at\":null", "\"blocked_at\":\"2026-12-27T09:00:00Z\"")},${not_stopped(B)},${not_stopped(C)}]")
+            p.press("Stop mailings")
+            assert p.shows("Stop mailings to 2 companies") && p.holds("Reason") == "Asked by phone" && p.shows("A colleague was first.")
+            // Nor does it go while somebody writes, when one of them leaves the list and the others stand in another order.
+            p.becomes(kind, "[${not_stopped(B)},${not_stopped(A)}]")
+            assert p.shows("2 picked") && p.holds("Reason") == "Asked by phone"
             press_last(mut p, "Stop mailings")
         } else {
             p.types("Stop mailings", "Asked by phone")
+            p.becomes(kind, "[${not_stopped(B)},${not_stopped(A)}]")
+            assert p.shows("2 picked") && p.holds("Stop mailings") == "Asked by phone"
             p.press("Save")
         }
         let sent = p.last()

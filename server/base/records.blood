@@ -20,6 +20,11 @@ pub service Records {
 
     /// The only way to write. Says how many records it touched. Many at once cost little more than one.
     fn put(changes: Vec<Change>) -> u64 fails { Refusal };
+    fn mail_targets(member: Id, people: Vec<Id>, companies: Vec<Id>) -> bool fails { Refusal };
+    /// One new automatic note and its links, made with the current rights of
+    /// the colleague whose Gmail was read. Only mail metadata is program-owned.
+    fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal };
+    fn change(ask: Changes) -> Changed fails { Refusal };
     /// The same, and with what the caller writes go these fields that only Scope fills in, such as who saved it last: one line of history for both.
     fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal };
     /// The same for records that Scope works out and can make anew, such as what a customer was invoiced in a month: no line of history says so, and nothing of it can be taken back.
@@ -29,7 +34,7 @@ pub service Records {
     /// The same for many, which takes little longer than for one.
     fn erase_all(ids: Vec<Id>) fails { Refusal };
     /// Puts back everything these calls changed, and what followed from it, and says what could not come back.
-    fn undo(calls: Vec<Id>) -> Undone fails { Refusal };
+    fn undo(calls: Vec<Id>, skip_moved: bool) -> Undone fails { Refusal };
 
     /// What the program needs to know, whoever asks: every row of a question, as JSON. `known` and `known_one` read it.
     /// While an operation is done for somebody it reads only what they may see. More than that it reads as Scope, or when it says why (`known_unseen`).
@@ -83,6 +88,9 @@ pub service Records {
     fn by() -> Actor;
     /// Whether the caller was given this by name.
     fn may(what: str) -> bool;
+    /// A background reader can check a colleague's current grant, even when a webhook woke it.
+    /// This grants the caller nothing.
+    fn may_for(member: Id, what: str) -> bool;
     /// What somebody with the roles of `by` may see and do, kind by kind.
     fn sights(by: Actor) -> Vec<Sight> fails { Refusal };
     /// Whether these roles may still change all that says who may do what.
@@ -133,7 +141,7 @@ priv service Working {
 
 /// What one hand writes in one go is one act. `call` is the act of the whole call.
 @derive(Eq)
-priv struct Pen { call: i64, act: i64, rule: Option<str>, acted: bool, untold: bool }
+priv struct Pen { call: i64, act: i64, member: Option<Id>, rule: Option<str>, acted: bool, untold: bool }
 
 /// A `put` that is refused at once when the call is done again.
 @derive(Eq, std.Json)
@@ -299,9 +307,35 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn told_upto(ask: Since) -> (Vec<Told>, Option<u64>) fails { Refusal } { recalled(at_home()?.by, ask)? }
     fn kinds() -> Vec<Kind> fails { Refusal } { shapes(at_home()?.by)? }
     fn put(changes: Vec<Change>) -> u64 fails { Refusal } { let w = at_home()?; if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? } }
+    fn change(ask: Changes) -> Changed fails { Refusal } {
+        let w = at_home()?
+        if ask.changes.is_empty() { Changed { touched: 0 } } else { apart({ => try changed_together(w, ask.changes, ask.skip_moved == .Some(true)) })? }
+    }
     fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal } {
         let w = Work { untold: true, ..at_home()? }
         if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? }
+    }
+    fn mail_targets(member: Id, people: Vec<Id>, companies: Vec<Id>) -> bool fails { Refusal } {
+        let w = at_home()?
+        if !w.free { fail Refusal.broken() }
+        let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
+        for (name, ids) in [("person", people.clone()), ("company", companies.clone())] {
+            let kind = shape(by, name)?
+            if Db.ask(sql"SELECT count(*) FROM ${kind.rows()} WHERE t.id IN ${these(ids)} AND t.trashed = 0 AND ${kind.guard()}")? != "${ids.len()}" { return false }
+        }
+        true
+    }
+    fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal } {
+        let w = at_home()?
+        if !w.free || changes.is_empty() || changes[0].kind != "note" || !changes.all({ c => c.make && (c.kind is "note" | "about") }) {
+            fail Refusal.broken()
+        }
+        let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
+        if !may(by, "mail.log")? || !may(by, "mail.automatic")? { fail Refusal.broken() }
+        for kind in ["person", "company"] { shape(by, kind)?.needs("change")? }
+        let _ = call_act(w)?
+        let own = Work { by, rule: .None, acted: false, ours: ["sender", "direction", "message_id", "mailed_at", "thread_id"], ..w }
+        let _ = apart({ => try written(own, changes) })?
     }
     fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal } {
         let w = Work { ours: ours.clone(), ..at_home()? }
@@ -314,7 +348,7 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         // Whatever erases says that it cannot be taken back, also when there was nothing.
         if !ids.is_empty() { apart({ => try erased(w, ids) })? }
     }
-    fn undo(calls: Vec<Id>) -> Undone fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls) })? }
+    fn undo(calls: Vec<Id>, skip_moved: bool) -> Undone fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls, skip_moved) })? }
     fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
     fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal } {
         if at_home()?.rule.is_none() { fail Refusal.new(.Broken, "Only Scope reads all of a record, whatever the caller may see of it.") }
@@ -363,6 +397,10 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn runs(roles: Vec<str>) -> bool { runs_all(roles) ?? false }
     fn jobs() -> Vec<Job> fails { Refusal } { let _ = at_home()?; jobs_listed_now()? }
     fn may(what: str) -> bool { may(Working.now().by, what) ?? false }
+    fn may_for(member: Id, what: str) -> bool {
+        let .Ok(now) = try colleague(member, "later") else { return false }
+        may(now, what) ?? false
+    }
     fn by() -> Actor { let w = Working.now(); if w.side is .Within { w.by } else { Actor.scope() } }
     fn address() -> str { let w = Working.now(); if w.side is .Within { w.home } else { "" } }
     fn abroad(url: str) -> str { let w = Working.now(); if w.side is .Within { w.reach.of(url) } else { "" } }

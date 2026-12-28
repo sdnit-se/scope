@@ -93,7 +93,7 @@ test("an errand that wants more memory than there is breaks off alone, and a lar
 test("ciphers are those of the rest of the world", async () => {
   const seals = createCipheriv("aes-256-gcm", createHash("sha256").update("key").digest(), createHash("sha1").update("nonce").digest().subarray(0, 12)).setAAD(Buffer.from("here"))
   const sealed = Buffer.concat([seals.update("a secret"), seals.final(), seals.getAuthTag()]).toString("hex")
-  assert.equal(await text("/crypto"), `${sealed} a secret true true ${createHmac("sha256", "key").update("data").digest("hex")} ${createHmac("sha1", "key").update("data").digest("hex")}`)
+  assert.equal(await text("/crypto"), `${sealed} a secret true true true ${createHmac("sha256", "key").update("data").digest("hex")} ${createHmac("sha1", "key").update("data").digest("hex")}`)
 })
 test("the alarm wakes the program, and a window hears of it", async () => {
   // What a window hears comes by a line of its own, so it may be there somewhat later than the answer to whoever caused it.
