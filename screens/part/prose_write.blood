@@ -891,6 +891,12 @@ fn Writing.block_at(w: Writing, i: u64) -> (u64, u64, u64) {
     }
     (i, i + 1, deep)
 }
+/// The same for one end of what is marked. When the other one is outside of its cell that is all of the table.
+fn Writing.end_block(w: Writing, i: u64, other: u64) -> (u64, u64) {
+    if w.cell_of(i) != 0 && w.cell_of(i) != w.cell_of(other) && w.table_at(i) is .Some(t) { return (t.from, t.to) }
+    let (from, to, _) = w.block_at(i)
+    (from, to)
+}
 fn is_in(l: Line, around: Vec<Around>) -> bool { l.within.len() >= around.len() && [a.id for a in l.within.slice(0, around.len())] == [a.id for a in around] }
 /// These lines go, which stand so deep in the same.
 fn Writing.throws_away(mut w: Writing, from: u64, to: u64, deep: u64) {
@@ -905,10 +911,15 @@ fn Writing.throws_away(mut w: Writing, from: u64, to: u64, deep: u64) {
 fn Writing.does_block(mut w: Writing, how: str) {
     let (a, _, b, end_at) = w.span()
     // A line of which not a letter is marked is not meant.
-    if b > a && end_at == 0 && has_letters(w.lines[b].is) { b -= 1 }
+    if b > a && end_at == 0 && has_letters(w.lines[b].is) {
+        let last = Place { line: w.lines[b - 1].id, at: size(w.lines[b - 1].runs) }
+        if w.marked.to.line == w.lines[b].id { w.marked.to = last } else { w.marked.from = last }
+        b -= 1
+    }
     let (from, to, deep) = w.block_at(a)
     // When more is marked, what goes or comes twice is that and no more. To another place it takes along all that both ends stand in, such as the list after a heading. No table is taken apart by either.
-    let (first_of, last_of) = (from, std.num.max(to, w.block_at(b).1))
+    let (one_end, other_end) = (w.end_block(a, b), w.end_block(b, a))
+    let (first_of, last_of) = (std.num.min(one_end.0, other_end.0), std.num.max(one_end.1, other_end.1))
     if to <= b {
         let (one, two, shared): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
         while shared < one.len() && shared < two.len() && one[shared].id == two[shared].id { shared += 1 }

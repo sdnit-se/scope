@@ -432,3 +432,22 @@ test "a table takes no other in, stands beside a list and not in it, and has a l
     std.test.assert_eq_str("the last column", celled(w).replace("|", ""), "a\nb\n")
     holds("without it", w.lines)
 }
+
+test "what is marked from a picture in a table to elsewhere takes all of the table, and the marking goes along with what it is of" {
+    for (first, last) in [("image", 3u64), ("image", 6)] {
+        // `| a | b |` over two rows, with a picture in the first cell, and words after it.
+        let w = text("before\n\n|")
+        w.does(.Table("new"))
+        w.does(.Files { all: [NewFile { id: "00000000-0000-4000-8000-000000000001", name: "p", size: 5, picture: true }] })
+        holds("a picture in a cell", w.lines)
+        let i = w.lines.find_index({ l => l.is == first }) ?? 0
+        let k = std.num.min(i + last, w.lines.len() - 1)
+        w.marked = Marked { from: Place { line: w.lines[i].id, at: 0 }, to: Place { line: w.lines[k].id, at: 0 } }
+        w.does(.Block("gone"))
+        holds("without the table", w.lines)
+        assert !w.lines.any({ l => around_at(l, "table").is_some() }) && text_of(w.lines[0].runs) == "before"
+    }
+    let w = text("|one\n\n|two\n\nthree")
+    w.does(.Block("down"))
+    std.test.assert_eq_str("the marking goes along", w.shown(), text("two\n\n|one|\n\nthree").shown())
+}

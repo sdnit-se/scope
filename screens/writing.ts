@@ -176,6 +176,16 @@ const tools = async () => {
     await keys.press('Alt+ArrowDown'); await keys.press('Shift+Home'); await press('More formatting'); await page.getByRole('menuitem', { name: 'Duplicate' }).click(); await stands_now(page, 'and it is copied from the menu', ['one', 'two', 'three', '|three'])
     await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await keys.press('ControlOrMeta+z'); await page.waitForTimeout(40); is('and all of it is taken back', (await now(page)).map((one) => one.replaceAll('|', '')), ['one', 'two', 'three'])
   })
+  await tells('a table', async () => {
+    const cells = () => page.evaluate(() => [...document.querySelectorAll('[contenteditable=true] tr')].map((row) => [...row.children].map((one) => one.textContent).join(',')))
+    await empties(page); await keys.type('/table'); await page.getByRole('option', { name: 'Table' }).waitFor(); await keys.press('Enter'); await page.waitForTimeout(60); await keys.type('Place'); await keys.press('Tab'); await keys.type('Masts')
+    for (let i = 0; i < 2; i++) await keys.press('Tab'); await keys.type('Quay'); await keys.press('Tab'); await keys.type('3'); await page.waitForTimeout(60); is('comes after a stroke, and Tab goes through its cells', await cells(), ['Place,Masts,', 'Quay,3,', ',,'])
+    await press('Insert'); await page.getByRole('menuitem', { name: 'Row below' }).click(); await page.waitForTimeout(60); await keys.type('School'); await press('Insert'); await page.getByRole('menuitem', { name: 'Column after' }).click(); await page.waitForTimeout(60); await keys.type('x')
+    is('it gets a row and a column', await cells(), ['Place,,Masts,', 'Quay,,3,', 'School,x,,', ',,,']); await page.screenshot({ path: `${pictures}/table-${engine}.png` })
+    await press('Insert'); await page.getByRole('menuitem', { name: 'Remove column' }).click(); await page.waitForTimeout(80); await keys.press('ArrowDown'); await page.waitForTimeout(80); await press('Insert'); await page.getByRole('menuitem', { name: 'Remove row' }).click(); await page.waitForTimeout(60); is('and loses them', await cells(), ['Place,Masts,', 'Quay,3,', 'School,,'])
+    await keys.press('Escape'); await keys.press('Tab'); is('Escape and then Tab leaves it', await page.evaluate(() => (document.activeElement as HTMLElement).contentEditable !== 'true')); await text(page).locator('td').first().click()
+    await press('Insert'); await page.getByRole('menuitem', { name: 'Remove table' }).click(); await page.waitForTimeout(60); is('and it goes as a whole', await cells(), [])
+  })
   await tells('one press takes one letter', async () => {
     await empties(page); await keys.type('- abc'); await keys.press('Enter'); await keys.type('de'); await keys.press('ArrowUp'); await keys.press('Home'); await keys.press('ArrowRight'); await keys.press('Delete')
     await stands_now(page, 'Delete in a line leaves the next one', ['a|c', 'de']); await keys.press('Backspace'); await stands_now(page, 'and Backspace on the first letter', ['|c', 'de'])

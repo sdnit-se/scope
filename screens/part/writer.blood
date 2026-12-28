@@ -162,7 +162,8 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
     let (now, sort, back) = (w.marks(), w.sort(), web.focus(name))
     let more: Vec<Item> = [one.1.clone() for one in [
         ("underline", letter_item(h, back, now, "underline", t"Underline", "Ctrl U")), ("strike", letter_item(h, back, now, "strike", t"Strikethrough", "")), ("code", letter_item(h, back, now, "code", t"Code", "Ctrl E")),
-        ("orderedList", line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.")), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
+        // Each group has signs or has none.
+        ("orderedList", Item { apart: true, ..line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.") }), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
         ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), sign: .Right, level: true, key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()), sign: .Left, level: true }),
     ] if w.may(one.0)]
     // A picture, a file or a line across that is marked has other things done to it than words have.
@@ -201,11 +202,12 @@ fn puts_in(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, puts:
     let all: Vec<Item> = if takes { [Item { words: t"Picture or file", act: web.nothing(), sign: .Picture, chooses: true, level: true }] } else { [] }
     if w.may("mention") { all.push(Item { words: t"Mention somebody", act: h.tell(prose.Did.Seeks { sign: "@" }).and(back.clone()), sign: .Mention, level: true }) }
     if w.may("taskList") { all.push(line_item(h, back, w.sort(), "taskList", t"To-do list", .Tasks, "[]")) }
+    if !w.is_in_table() && w.may("table") { all.push(Item { words: t"Table", act: h.tell(prose.Did.Table("new")).and(back.clone()), sign: .Columns, level: true }) }
+    if w.may("divider") { all.push(Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .Rule, level: true, key: "---" }) }
     // In a table the same place has what is done to that.
     if w.is_in_table() { for (words, how) in [(t"Row below", "row"), (t"Column after", "column"), (t"Remove row", "less row"), (t"Remove column", "less column"), (t"Remove table", "less table")] {
         all.push(Item { words: words.clone(), act: h.tell(prose.Did.Table(how.clone())).and(back.clone()), sign: if how is "row" | "column" { .New } else { .Trash }, level: true, apart: how is "row" | "less row" })
-    } } else if w.may("table") { all.push(Item { words: t"Table", act: h.tell(prose.Did.Table("new")).and(back.clone()), sign: .Columns, level: true }) }
-    if w.may("divider") { all.push(Item { words: t"Divider", act: h.tell(prose.Did.Rule).and(back.clone()), sign: .Rule, level: true, key: "---" }) }
+    } }
     for one in puts { all.push(one.clone()) }
     if !all.is_empty() { menu(mut v, "puts $name", t"Insert", all, .New) }
 }
@@ -230,7 +232,7 @@ fn lines_for(h: web.Own<bool>, back: web.Act, w: prose.Writing) -> Vec<Item> {
 }
 fn tool(mut v: web.View, words: web.Words, act: web.Act, of: Sign, on: bool) { button(mut v, words, act, kind: .Bare, sign: of, alone: true, on: on) }
 fn line_item(h: web.Own<bool>, back: web.Act, sort: str, into: str, words: web.Words, of: Sign, key: str) -> Item { Item { words: words.clone(), act: turns(h, into).and(back.clone()), sign: of, level: true, key: key.clone(), on: sort == into, marks: .One } }
-fn letter_item(h: web.Own<bool>, back: web.Act, now: Vec<str>, name: str, words: web.Words, key: str) -> Item { Item { words: words.clone(), level: true, sign: if name == "code" { .Code } else { .None }, act: marks(h, name).and(back.clone()), key: key.clone(), on: now.contains(name), marks: .Any } }
+fn letter_item(h: web.Own<bool>, back: web.Act, now: Vec<str>, name: str, words: web.Words, key: str) -> Item { Item { words: words.clone(), level: true, act: marks(h, name).and(back.clone()), key: key.clone(), on: now.contains(name), marks: .Any } }
 
 /// Where the marked letters lead, or an address that comes in where the caret is.
 fn link(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, on: bool, about: str) {
@@ -275,8 +277,10 @@ fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>,
         // What a line can be, and the texts that are saved for this. Until the answer to these letters is there the one before stands, of which only what is called so is offered, since Enter takes it.
         for one in lines { if sorts_as(v.tongue.says(one.words)).contains(words) { out.push(Item { act: h.tell(prose.Did.Sought).and(one.act.clone()), marks: .None, on: false, apart: false, ..one.clone() }) } }
         if !w.only.is_empty() || !may(v, "phrase see") { return (out, false) }
-        let fits: Option<scope.Where> = if words.is_empty() { .None } else { .Some(scope.Where { field: .Some("name"), has: .Some(it.words.trim()) }) }
-        let (still, saved) = v.looks<scope.Find, Phrases>("find", scope.Find { kind: "phrase", fields: .Some(["name", "text"]), order: .Some(["name"]), limit: .Some(6), fits })
+        // One can be a subject alone, which is nothing to put into a text.
+        let fits: Vec<scope.Where> = [scope.Where { field: .Some("text"), empty: .Some(false) }]
+        if !words.is_empty() { fits.push(scope.Where { field: .Some("name"), has: .Some(it.words.trim()) }) }
+        let (still, saved) = v.looks<scope.Find, Phrases>("find", scope.Find { kind: "phrase", fields: .Some(["name", "text"]), order: .Some(["name"]), limit: .Some(6), fits: .Some(scope.Where { all: .Some(fits) }) })
         if saved is .Some(those) { for one in those.rows { if !web.or_empty(one.text).is_empty() && sorts_as(web.or_empty(one.name)).contains(words) { let name = web.or_empty(one.name); out.push(Item { words: t"$name", act: h.tell(prose.Did.Phrase(web.or_empty(one.text))).and(back.clone()), sign: .Quote, level: true }) } } }
         return (out, still && saved.is_none())
     }
