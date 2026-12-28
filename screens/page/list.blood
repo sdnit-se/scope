@@ -9,6 +9,8 @@ pub struct ListAt {
     pub columns: str = "", pub by: str = "",
     /// Tests beside those of the view, as `find` takes them.
     pub only: str = "",
+    /// `yes` for what lies in the trash.
+    pub trashed: str = "",
     /// Whether the record that is open stands by itself, which part of what has happened with it is shown, and which part of it where there is one column.
     pub full: str = "", pub told: str = "", pub side: str = "",
     /// What is written there, when that is no note: `call`, `meeting` or `mail`, and with a dot after it whom it was with.
@@ -199,6 +201,8 @@ fn List.all_tabs(s: List, lay: Lay, whole: bool) -> Vec<Tab> {
     out
 }
 pub fn List.tab(s: List, at: ListAt, lay: Lay) -> Tab {
+    // The trash is one list, whatever sort of customer lies there.
+    if !at.trashed.is_empty() { return Tab { key: "trash", words: t"Trash", order: "-trashed_at", columns: [], trashed: true } }
     let all = s.tabs(lay)
     let now = all[0].clone()
     for one in all { if one.key == at.view { now = one.clone() } }
@@ -219,6 +223,13 @@ fn columns_of(at: ListAt, tab: Tab, lay: Lay, kind: Option<scope.Kind>) -> Vec<s
     // The first of these of which there is anything to see.
     for all in [if at.columns.is_empty() { [] } else { at.columns.split(",") }, tab.columns.clone(), lay.usual.clone(), if kind is .Some(k) { usual_of(k) } else { [] }] {
         let seen: Vec<str> = if kind is .Some(k) { [one.clone() for one in all if lay.fills.contains(one) && lay.extra.any({ x => x.key == one }) || k.fields.any({ f => f.name == one })] } else { all.clone() }
+        // Of what lies in the trash one asks first when it was thrown away.
+        if !seen.is_empty() && !at.trashed.is_empty() && at.columns.is_empty() && (kind is .None || kind is .Some(k) && k.fields.any({ f => f.name == "trashed_at" })) {
+            let first = seen[0].clone()
+            let rest: Vec<str> = [one.clone() for one in seen if one != first]
+            seen = [first, "trashed_at"]
+            seen.append_move(rest)
+        }
         if !seen.is_empty() { return seen }
     }
     []
@@ -287,7 +298,7 @@ pub fn List.asks(mut s: List, asked: ListAt, move lay: Lay, mut d: web.Data) {
     // has totals by lane from the server. Rows alone cannot say as much.
     let partial = is_large || s.rows.len() == MOST && counted.is_none()
     let totals: Vec<scope.Field> = if partial || board.is_some() || grouped.is_empty() && lay.heads.is_empty() { [] } else { [f.clone() for f in known if summable(f) && visible.contains(f.name)] }
-    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member, totals)
+    s.stands(grouped, "$sort ${at.words} ${lay.stamp}", lay, known, d.member, totals, at.trashed.is_empty())
     if board is .Some(f) {
         s.lays_lanes(lay, f, amount, tests, mut d)
     }
@@ -330,15 +341,16 @@ fn found_by(known: Vec<scope.Field>, r: web.Record, fields: Vec<str>) -> str {
 }
 
 /// Puts the rows under their headings. It is worked out again only when something of that has become another.
-fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>, totals: Vec<scope.Field>) {
-    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()} ${std.text.join([f.name.clone() for f in totals], ",")}"
+fn List.stands(mut s: List, by: str, more: str, lay: Lay, known: Vec<scope.Field>, me: Option<scope.Id>, totals: Vec<scope.Field>, headed: bool) {
+    let stamp = "${s.rows.stamp()} $by $more ${known.len()} ${me.is_some()} ${std.text.join([f.name.clone() for f in totals], ",")} $headed"
     if s.stamp == stamp { return }
     s.stamp = stamp
     // What is picked is changed all at once, so nothing is that is not in the list any more.
     if !s.picked.is_empty() { let there = [s.rows.key(i) for i in s.shown.rows]; s.picked.retain({ one => there.contains(one) }) }
     s.groups = []
     s.adds_up(known, me)
-    let own = by.is_empty() && !lay.heads.is_empty()
+    // What a page says of where somebody stands is not true of one that is thrown away.
+    let own = by.is_empty() && !lay.heads.is_empty() && headed
     if by.is_empty() && !own { s.order = s.shown.rows.clone(); return }
     // Under which each stands, and what says in which order these come.
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
