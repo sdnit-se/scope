@@ -21,18 +21,35 @@ fn team_trial(state: str = "needs_reply", mine: str = "", sends: bool = true, be
     web.trial(site, "/today", [("thread", "[$one,$two]"), ("message", "[$message]"), ("reply", replies), ("file", "[]"), ("member", "[{\"id\":\"$C\",\"name\":\"Sara\"}]")], kinds: kinds, says: says, begins: begins.clone(), me: "{\"member\":\"$member\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}")
 }
 
-test "a finished conversation opens straight from Mine and the waiting conversations are one press away" {
+test "a finished conversation opens straight from Mine and keeps its list when the others go behind More lists" {
     let p = team_trial("done")
     p.press("Answered and done")
     p.settles()
     p.press("Kim, A quote")
     p.settles()
-    assert p.shows("Reopen")
+    assert p.shows("Reopen") && p.shows("Answered and done") && !p.shows("Shared inbox 1")
+    p.press("More lists")
     p.press("Shared inbox 1")
     p.settles()
     p.press("Bo, Meeting")
     p.settles()
     assert p.shows("Done")
+}
+
+test "on a phone Today keeps the chosen list and a way to the others" {
+    let p = team_trial()
+    p.happens(web.Happened { what: "wide", text: "390" })
+    assert p.shows("Mine 0") && !p.shows("Answered and done")
+    p.press("More lists")
+    p.press("Answered and done")
+    p.settles()
+    assert p.shows("Answered and done") && p.address().contains("tray=archive")
+    p.press("More lists")
+    p.press("Shared inbox 2")
+    p.settles()
+    p.types("Search", "Kim")
+    p.settles()
+    assert p.shows("Kim") && !p.shows("Bo, Meeting")
 }
 
 fn looked_at(mut p: web.Trial, answer: str) -> str fails { std.json.Bad } {
@@ -198,7 +215,7 @@ test "the Team checks a letter without sending it again or listing a reply twice
     p.press("It didn’t arrive")
     let _ = looked_at(mut p, "{}")?
     p.press("Send again")
-    assert p.shows("Sending from here is not open yet") && !p.sent.any({ q => q.contains("\"expect\":") })
+    assert p.shows("You can’t send mail here yet. Use your usual Scope tab") && !p.sent.any({ q => q.contains("\"expect\":") })
     p.press("It arrived")
     let id = looked_at(mut p, "{}")?
     assert !p.shows("Send again") && p.shows("Confirm it arrived")
@@ -502,7 +519,7 @@ test "sending can be closed while reading, editing, reviewing and recording arri
     p.settles()
     let _ = preview_for_kim(mut p)?
     p.hits_in("Write a reply", "Mod+Enter")
-    assert p.shows("Sending from here is not open yet") && !p.sent.any({ q => q.contains("\"expect\":") })
+    assert p.shows("You can’t send mail here yet. Use your usual Scope tab") && !p.sent.any({ q => q.contains("\"expect\":") })
 
     assert p.holds("Write a reply") == "Sunday at noon"
     let waiting = team_trial("unsure", "", false)
@@ -512,7 +529,7 @@ test "sending can be closed while reading, editing, reviewing and recording arri
     waiting.press("It didn’t arrive")
     let _ = looked_at(mut waiting, "{}")?
     waiting.press("Send again")
-    assert waiting.shows("Sending from here is not open yet") && !waiting.sent.any({ q => q.contains("\"expect\":") })
+    assert waiting.shows("You can’t send mail here yet. Use your usual Scope tab") && !waiting.sent.any({ q => q.contains("\"expect\":") })
     waiting.press("It arrived")
     let _ = looked_at(mut waiting, "{}")?
     waiting.press("Confirm it arrived")

@@ -1,0 +1,38 @@
+namespace page
+
+fn taking_all() -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
+    let kinds = "[${staff_kind("setting", "Settings", "name", [field("name", "Name", "text"), field("secret", "Secret value", "secret")])},${staff_kind("pass", "Ways in", "name", [field("name", "Name", "text")])},${staff_kind("deal", "Deals", "name", [field("name", "Name", "text"), field("amount", "Amount", "money")])}]"
+    web.trial(site, "/settings/everything", [], kinds: kinds)
+}
+fn comes(mut p: web.Trial, is: str, of: str = "", count: u64 = 0) { p.happens(web.Happened { what: "taking", key: is.clone(), text: of.clone(), status: count }) }
+
+test "everything that somebody may see is taken along but for ways in and secrets, and it goes on whichever page is open" {
+    let p = taking_all()
+    p.press("Download archive")
+    let taken = std.json.encode(p.takes)
+    assert [one.kind.clone() for one in p.takes] == ["setting", "deal"] && !taken.contains("secret") && taken.contains("\"name\":\"amount\",\"words\":\"Amount\",\"type\":\"money\"")
+    comes(mut p, "kind", "deal", 90)
+    assert p.shows("Deals: 90") && p.shows("Keep this tab open") && !p.shows("Download archive")
+    // Another page is opened meanwhile, and it stands there as far as it has come.
+    p.happens(web.Happened { what: "go", text: "/settings/wrong" })
+    comes(mut p, "history", "", 1_200)
+    p.happens(web.Happened { what: "go", text: "/settings/everything" })
+    assert p.shows("The history: 1,200") && p.shows("Stop")
+    comes(mut p, "files", "", 1)
+    assert p.shows("1 file left")
+    comes(mut p, "saved", "", 2)
+    assert p.shows("Archive saved without 2 files") && p.shows("Download archive")
+}
+
+test "it is stopped by a press, and says why when it cannot go on" {
+    let p = taking_all()
+    p.press("Download archive")
+    comes(mut p, "kind", "deal", 90)
+    p.press("Stop")
+    assert p.takes.is_empty()
+    comes(mut p, "stopped")
+    assert p.shows("Export cancelled") && p.shows("Download archive")
+    comes(mut p, "no", "It could not be read to the end.")
+    assert p.shows("It could not be read to the end.")
+}

@@ -5,7 +5,7 @@ const DESK: web.Look = web.look("desk", [.Grow, .Stack(.None), .Shrink])
 const DESK_NAME: web.Look = web.look("desk-name", [.Grow, .AtMost(.Panel), .High(.Button), .Pad(.None, .S3), .Beyond(.S3), .Round(.Corner), .Type(.Read), .Weight(.Strong), .OneLine, .Hover([.Back(.Point)])])
 /// How it stands with saving, which gives way to the name.
 const DESK_STANDS: web.Look = web.look("desk-stands", [.Grow, .OneLine, .Ink(.Soft), .Type(.Small)])
-const BENCH: web.Look = web.look("bench", [.Grow, .Row(.None), .Across(.Stretch), .Holds, .Edge(.Top, .Line)])
+const BENCH: web.Look = web.look("bench", [.Grow, .Row(.None), .Across(.Stretch), .Holds, .Edge(.Top, .Line), .Narrow([.Stack(.None)])])
 const STAGE: web.Look = web.look("desk-stage", [.Grow, .Scrolls, .Back(.Well), .Stack(.S4), .Pad(.S5, .S6), .Narrow([.Pad(.S4, .S4)])])
 const INBOX: web.Look = web.look("inbox-line", [.Row(.S4), .Keep])
 const INBOX_WORD: web.Look = web.look("inbox-word", [.Ink(.Soft), .Wide(.Rail), .Keep])
@@ -23,6 +23,8 @@ const BETWEEN: web.Look = web.look("letter-between", [.Over(.Top), .High(.Sign)]
 const BESIDE_BOX: web.Look = web.look("letter-beside", [.Over(.Top), .Through, .Above])
 const PLUS: web.Look = web.look("letter-plus", [.Over(.Bottom), .Row(.None), .Along(.End), .Through])
 const PLUS_IN: web.Look = web.look("letter-plus-in", [.Solid, .Round(.Corner), .Back(.Near), .Float, .Row(.None)])
+/// A letter is made smaller where there is little room, and what one presses on it is not.
+const KEEPS: str = "scale:var(--larger,1)"
 const BAND_GRIP: web.Look = web.look("letter-grip", [.Over(.Left), .Row(.None), .Square(.Button), .Centered, .Round(.Corner), .Back(.Near), .Float, .Hand, .NoMarking, .Above, .Apart(.All, .S1)])
 const EMPTY_LANE: web.Look = web.look("letter-empty", [.Over(.All), .Row(.None), .Along(.Middle), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Well)])
 const LINE_AT: web.Look = web.look("letter-line", [.Over(.Right), .Beyond(.S4), .Pad(.None, .S4), .Widens, .StillUnderFinger, .Above, .Catch])
@@ -50,8 +52,8 @@ fn Writes.draws(s: Writes, at: LetterAt, mut v: web.View) {
         if on.is_empty() || locked { .None } else { .Keys("Mod+d", presses(.Double, on)) },
         if on.is_empty() { .None } else { .Keys("Escape", presses(.On, if part_on { if l.find(on) is .Some(f) { f.section.id.clone() } else { "" } } else { "" })) },
     ]) { v =>
-        v.el("h1", HIDDEN, []) { v => if s.name.trim().is_empty() { v.say(if s.what == "design" { t"Design" } else { t"Mailing" }) } else { v.text(s.name) } }
-        s.head(at, mut v, locked)
+        v.el("h1", part.ONLY_SAID, []) { v => if s.name.trim().is_empty() { v.say(if s.what == "design" { t"Design" } else { t"Mailing" }) } else { v.text(s.name) } }
+        s.head(at, mut v, locked, v.is_low() && !on.is_empty())
         s.told(mut v, locked)
         v.el("div", BENCH, []) { v =>
             if s.here && !s.brand.is_empty() { s.stage(at, mut v, l, on, locked) } else { v.el("div", STAGE, [.Key("waits")]) { v => part.empty(mut v, t"Fetching ...") } }
@@ -69,10 +71,10 @@ fn Writes.is_gone(s: Writes, mut v: web.View) -> bool {
 fn Writes.stands_with(s: Writes, locked: bool) -> web.Words {
     if locked { t"Locked" } else if !s.sorry.is_empty() || s.moved { t"Not saved" } else if s.late { t"Waiting for the line" } else if s.dirty { t"Saving ..." } else if s.here { t"Saved" } else { t"Fetching ..." }
 }
-fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
-    v.el("header", part.TOP, []) { v =>
+fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool, waits: bool) {
+    v.el("header", part.TOP, [if waits { .Attr("style", "display:none") } else { .None }]) { v =>
         part.button(mut v, if s.what == "design" { t"Designs" } else { t"The mailing" }, web.go(if s.what == "design" { "/designs" } else { "/mailings/${s.id}" }), kind: .Bare, sign: .Left, alone: true)
-        v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", "name", .Text))])
+        v.leaf("input", DESK_NAME, [.Label(t"Name"), .Value(s.name.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked || !s.here), .Type(sets(said, "", "name", .Text))])
         if !v.narrow { v.el("span", DESK_STANDS, [.Role("status")]) { v => v.say(s.stands_with(locked)) } }
         if !locked && !v.narrow {
             part.button(mut v, t"Undo", presses(.Undo), kind: .Bare, sign: .Undo, alone: true, off: s.done.is_empty())
@@ -158,7 +160,7 @@ fn Writes.stage(s: Writes, at: LetterAt, mut v: web.View, l: letter.Letter, on: 
     }
     let wide: u64 = if on_phone(at, v) { 375 } else { std.num.max(letter.page_of(l).width, 600) + 40 }
     v.el("div", STAGE, [.Key("stage"), .Name("stage"), if on.is_empty() || locked { .None } else { .Keys("Delete Backspace", presses(.Remove, on)) }]) { v =>
-        if s.what == "draft" { v.el("div", web.PLAIN, [.Key("inbox")]) { v => for (name, words, hint, value) in [("subject", t"Subject", t"What they see first", l.subject.clone()), ("preheader", t"Preview", t"The line after it in the inbox", l.preheader.clone())] {
+        if s.what == "draft" && !(v.narrow && !on.is_empty()) { v.el("div", web.PLAIN, [.Key("inbox")]) { v => for (name, words, hint, value) in [("subject", t"Subject", t"What they see first", l.subject.clone()), ("preheader", t"Preview", t"The line after it in the inbox", l.preheader.clone())] {
             v.el("label", INBOX, [.Key(name.clone())]) { v =>
                 v.el("span", INBOX_WORD, []) { v => v.say(words) }
                 v.leaf("input", INBOX_IN, [.Name(name.clone()), .Label(words.clone()), .Hint(hint.clone()), .IsIf("strong", name == "subject"), .Value(value.clone()), .Attr("autocomplete", "off"), .Flag("readonly", locked), .Type(sets(said, "", name, .Text))])
@@ -217,9 +219,9 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                         .Keys("ArrowDown ArrowRight", web.focus("box ${order[(at + 1) % order.len()]}")), .Keys("ArrowUp ArrowLeft", web.focus("box ${order[(at + order.len() - 1) % order.len()]}")),
                     ]) { _ => () }
                     if letter.leads_nowhere(p) && !l.is_design { v.el("div", BESIDE_BOX, [.Key("warns $id"), .Attr("data-lies", id.clone())]) { v =>
-                        v.el("button", WARNS, [.Attr("type", "button"), .Label(t"It leads nowhere yet. Write where."), .Attr("title", v.tongue.says(t"It leads nowhere yet. Write where.")), .Attr("style", "left:-24px;width:24px"), .Press(presses(.On, id).and(web.focus("link")))]) { v => part.sign(mut v, .Warning, same: true) }
+                        v.el("button", WARNS, [.Attr("type", "button"), .Label(t"It leads nowhere yet. Write where."), .Attr("title", v.tongue.says(t"It leads nowhere yet. Write where.")), .Attr("style", "left:-24px;width:24px;transform-origin:100% 50%;$KEEPS"), .Press(presses(.On, id).and(web.focus("link")))]) { v => part.sign(mut v, .Warning, same: true) }
                     } }
-                    if id == on { v.el("div", BESIDE_BOX, [.Key("beside $id"), .Attr("data-lies", id.clone())]) { v => v.el("div", PLUS, [.Attr("style", "top:calc(100% - 14px);bottom:auto;right:-31px")]) { v => v.el("div", PLUS_IN, []) { v =>
+                    if id == on { v.el("div", BESIDE_BOX, [.Key("beside $id"), .Attr("data-lies", id.clone())]) { v => v.el("div", PLUS, [.Attr("style", "top:calc(100% - 14px);bottom:auto;right:-31px;transform-origin:0 50%;$KEEPS")]) { v => v.el("div", PLUS_IN, []) { v =>
                         part.menu(mut v, "plus", t"Put something under it", puts_in("in ${c.id} ${if k + 1 < c.parts.len() { c.parts[k + 1].id() } else { "" }}"), .New)
                     } } } }
                 }
@@ -229,7 +231,7 @@ fn Writes.over(s: Writes, mut v: web.View, l: letter.Letter, on: str, phone: boo
                     v.el("div", LINE_AT, [web.widens(list: "lines", key: "${one.id} $i", now: now[i], least: 1, most: now[i] + now[i + 1] - 1, called: v.tongue.says(t"Width of column ${i + 1}"), done: sets(said, one.id, "line $i", .Number { least: 1, most: 11 }))]) { v => v.leaf("div", LINE_IN, []) }
                 }
             } }
-            if holds && body { v.el("button", BAND_GRIP, [.Attr("type", "button"), .Label(t"The section"), .Attr("title", v.tongue.says(t"Drag the section, or press for how it looks")), .Name("box ${one.id}"), .Press(presses(.On, one.id)), web.drags(list: "sections", key: one.id.clone(), called: v.tongue.says(name), drop: puts(one.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
+            if holds && body { v.el("button", BAND_GRIP, [.Attr("type", "button"), .Attr("style", "transform-origin:0 0;$KEEPS"), .Label(t"The section"), .Attr("title", v.tongue.says(t"Drag the section, or press for how it looks")), .Name("box ${one.id}"), .Press(presses(.On, one.id)), web.drags(list: "sections", key: one.id.clone(), called: v.tongue.says(name), drop: puts(one.id, web.TYPED))]) { v => part.sign(mut v, .Grip) } }
         }
     } }
 }

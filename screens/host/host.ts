@@ -3,6 +3,7 @@ import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { packs, type Part } from './pack.ts'
+import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
@@ -11,11 +12,11 @@ type Errand =
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Stays'; on: boolean }
-  | { do: 'Pack'; name: string; parts: Part[] }
+  | { do: 'Pack'; name: string; parts: Part[] } | { do: 'Take'; kinds: Kind[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean; gently: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string; is_place: boolean } | { do: 'CopyLink' } | { do: 'Chance' } | { do: 'Anew' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; clock?: number; took?: number; again?: boolean }
@@ -86,6 +87,8 @@ const becomes = (node: HTMLInputElement | HTMLTextAreaElement, was: string, now:
   node.value = before === undefined ? now : before + value
   if (document.activeElement === node && selectionStart !== null) { const at = selectionStart + (before?.length ?? 0); node.setSelectionRange(at, at) }
 }
+/** Pictures that somebody has put in a text here, by the address that they get. */
+const own = new Map<string, string>()
 const attribute = (node: Element, name: string, value: string | undefined) => {
   if (name === 'on') {
     const all = new Map<string, string[]>()
@@ -109,6 +112,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
     if (node.tagName === 'use') void drawings(firstSigns.has(value.slice(1)) ? 'signs.svg' : 'more.svg')
     else value = href(mount, value)
   }
+  if (name === 'src' && value !== undefined) value = own.get(value) ?? value
   if (value === undefined) node.removeAttribute(name); else node.setAttribute(name, value)
 }
 /** Texts of many lines that are written in where they stand. */
@@ -177,7 +181,8 @@ const grows = new ResizeObserver((all) => { for (const { target } of all) {
 } })
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const line = it.dataset.caret === undefined ? undefined : getSelection()?.rangeCount ? getSelection()!.getRangeAt(0).getClientRects()[0] : undefined
+  const by = line ?? (it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect())
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
@@ -197,6 +202,8 @@ const shows = (it: HTMLElement) => {
 /** Light, dark, or as the computer has it. */
 const lights = () => {
   document.documentElement.toggleAttribute('data-folded', localStorage.getItem(kept + 'folded') === 'true')
+  const size = (JSON.parse(localStorage.getItem(kept + 'likes') ?? '{}') as { size?: string }).size
+  if (size) document.documentElement.dataset.size = size; else delete document.documentElement.dataset.size
   const is = JSON.parse(localStorage.getItem(kept + 'look') ?? '""') as string; if (is) document.documentElement.dataset.theme = is; else delete document.documentElement.dataset.theme }
 lights()
 
@@ -247,18 +254,30 @@ const pours = async (id: string, file: File) => {
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
+/** Reads everything for the archive, one at a time. Without kinds it stops the one that is being read. */
+let taking: AbortController | undefined
+const takes_all = (kinds: Kind[]) => {
+  taking?.abort()
+  if (!kinds.length) return
+  under++; warn()
+  const mine = takes(kinds, ({ is, of, count }) => {
+    if (is === 'saved' || is === 'stopped' || is === 'no') { under--; warn(); if (taking === mine) taking = undefined; else return }
+    if (taking === mine || !taking) tell({ what: 'taking', key: is, text: of, status: count })
+  })
+  taking = mine
+}
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
-let onClose: { name: string; value: string } | undefined
+let onClose: Extract<Errand, { do: 'OnClose' }> | undefined
 const warn = () => {
-  if (under || onClose) addEventListener('beforeunload', stays)
+  if (under || onClose?.warn) addEventListener('beforeunload', stays)
   else removeEventListener('beforeunload', stays)
 }
 addEventListener('pagehide', (event) => {
   if (onClose?.value && !event.persisted) localStorage.setItem(kept + onClose.name, onClose.value)
 })
 const taken = (node: Node | undefined, all: Iterable<File>) => {
-  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size } })
+  const some = [...all].map((file) => { const key = crypto.randomUUID(); picked.set(key, file); return { key, name: file.name, size: file.size, type: file.type } })
   if (node && some.length) tell({ what: 'files', node: numbers.get(node)!, text: JSON.stringify(some) })
 }
 
@@ -316,8 +335,12 @@ const errand = (one: Errand) => {
   } else if (one.do === 'StopPour') {
     picked.delete(one.key)
     pouring.get(one.id)?.abort()
-  } else if (one.do === 'Pour') void pours(one.id, picked.get(one.key)!)
-  else if (one.do === 'Stays') { under += one.on ? 1 : -1; warn() }
+  } else if (one.do === 'Pour') {
+    // A picture in a text that is still being written is nobody's to give but this browser's, which has it.
+    const file = picked.get(one.key)!, at = `/file/${one.id}`
+    if (file.type.startsWith('image/')) { own.set(at, URL.createObjectURL(file)); for (const it of root.querySelectorAll(`img[src="${at}"]`)) it.setAttribute('src', own.get(at)!) }
+    void pours(one.id, file)
+  } else if (one.do === 'Stays') { under += one.on ? 1 : -1; warn() }
   else if (one.do === 'Read') {
     const file = picked.get(one.key)
     picked.delete(one.key)
@@ -362,7 +385,7 @@ const errand = (one: Errand) => {
     if (!one.push && location.pathname.startsWith(mount + '/files/') && history.state?.from === one.to) history.back()
     else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
   }
-  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; node?.focus(); if (one.back && node) goes_on(node, one.node) }
+  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Insert') {
     // Let the browser own the selection and undo. Input is heard once the patch has finished.
     const field = nodes.get(one.node)
@@ -379,7 +402,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Again') { const what = again; again = undefined; if (what) setTimeout(() => tell({ ...what, node: one.node, again: true })) }
   else if (one.do === 'Scroll') places.set(nodes.get(one.node) as HTMLElement, one.top)
   else if (one.do === 'Aside') aside = one.sheet
-  else if (one.do === 'OnClose') { onClose = one.warn ? one : undefined; warn() }
+  else if (one.do === 'OnClose') { onClose = one; warn() }
   else if (one.do === 'Keep') {
     // Several windows write in a text by turns. One that has not heard what another has just written there hears that first, and nothing is written over.
     if (one.name.startsWith('text ')) { if (differs(one.name)) return }
@@ -389,13 +412,14 @@ const errand = (one: Errand) => {
     const receipt = 'checking.' + one.name
     if (one.checking) sessionStorage.setItem(receipt, one.checking)
     else sessionStorage.removeItem(receipt)
-    if (one.name === 'look' || one.name === 'folded') lights()
+    if (one.name === 'look' || one.name === 'folded' || one.name === 'likes') lights()
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   // Nobody is asked whether to leave, and what is kept as a page closes is kept.
   else if (one.do === 'Anew') { removeEventListener('beforeunload', stays); location.reload() }
   else if (one.do === 'CopyLink') void copies(location.href).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
+  else if (one.do === 'Take') takes_all(one.kinds)
   else if (one.do === 'Copy') void copies(one.is_place ? location.origin + href(mount, one.text) : one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Knock') void fetch(one.to, one.body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body } : { redirect: 'manual' })
     .then(async (answer) => ({ status: answer.type === 'opaqueredirect' ? 302 : answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none })).then(({ status, body }) => tell({ what: 'heard', key: one.name, status }, body))
@@ -471,7 +495,7 @@ root.addEventListener('dragover', (event) => {
   if (node) { event.preventDefault(); node.setAttribute('data-drops', '') }
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
-root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); taken(near(event.target, 'files'), all) } })
+root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
 // Let go beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
 for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
@@ -533,7 +557,12 @@ const menu = (event: Event, x: number, y: number) => {
   if (in_field(event) || !near(event.target, 'menu')) return
   event.preventDefault()
   // What is pressed in it is meant, however near the last press it is.
-  const opens = () => { pointed = { x, y, at: performance.now() }; lastPress = undefined; hears_it(event, 'menu') }
+  const opens = () => {
+    pointed = { x, y, at: performance.now() }; lastPress = undefined
+    // A column that has grown to fill the list can be wider than its saved width.
+    const head = (event.target as Element).closest('[role=columnheader]')
+    hears_it(event, 'menu', head ? { text: String(Math.round(head.getBoundingClientRect().width)) } : {})
+  }
   if (!down) return opens()
   const up = new AbortController()
   for (const one of ['pointerup', 'pointercancel']) addEventListener(one, () => { up.abort(); setTimeout(opens) }, { signal: up.signal })
@@ -680,7 +709,7 @@ addEventListener('resize', () => { for (const node of nodes.values()) if (hears.
 // Whoever goes back leaves the field first, and what stands in it is saved where it was written.
 addEventListener('popstate', () => { if (document.activeElement?.matches(writable)) (document.activeElement as HTMLElement).blur(); tell({ what: 'back', text: here() }) })
 // Another tab of this browser has kept something else.
-addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded') lights()
+addEventListener('storage', ({ key, newValue }) => { if (key === kept + 'look' || key === kept + 'folded' || key === kept + 'likes') lights()
   if (key?.startsWith(kept + 'text ')) differs(key.slice(kept.length))
   else if (key?.startsWith(kept) && key !== kept + 'language') tell({ what: 'kept', key: key.slice(kept.length), text: newValue ?? '""' }) })
 addEventListener('pagehide', () => tell({ what: 'gone' }))
@@ -719,10 +748,20 @@ export const ahead = (revision: string): number | undefined => window.requestIdl
 }, { timeout: 5_000 })
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+/** How much of it one sees. The keyboard of an iPhone lies over the page and leaves it as high as it was, where others make it lower. Who has drawn the page larger sees less of it too, and is left alone. */
+const high = () => (zoomed() ? innerHeight : Math.round(visualViewport?.height ?? innerHeight))
+/** Whether the keyboard of a phone is up: somebody writes, and what one sees is much lower than it has been at this width. A small phone is low without one. */
+let tallest = [wide(), high()]
+const is_typed = () => {
+  if (tallest[0] !== wide()) tallest = [wide(), high()]
+  tallest[1] = Math.max(tallest[1]!, high())
+  return !!document.activeElement?.matches('input,textarea,[contenteditable]') && tallest[1]! - high() > 150
+}
+const size = () => `${wide()} ${Math.floor(high() / 50)} ${is_typed()}`
 let was_size = size()
-addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
-const spoken = localStorage.getItem(kept + 'language') ?? 'en'
+const sized = () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high(), key: is_typed() ? 'typed' : '' }) } }
+addEventListener('resize', sized)
+visualViewport?.addEventListener('resize', () => { sized(); if (is_typed() && high() < innerHeight) scrollTo(0, 0) })
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)
@@ -739,7 +778,7 @@ const prepare = () => {
 }
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
-  const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
+  const it = next.exports as unknown as Program, dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
   for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
@@ -749,7 +788,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language: document.documentElement.lang, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
@@ -758,7 +797,6 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   if (!mine) throw Error('The saved state is unreadable.')
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
   program = it; app = mine; spare = copy
-  document.documentElement.lang = language
   does(page, () => {
     if (!was) { document.getElementById('waiting')?.replaceChildren(); return }
     // The new one brings its own looks, and draws the page itself unless it has been told how that is.
@@ -829,7 +867,7 @@ const drawings = async (name: string) => {
 }
 export const start = async () => {
   void drawings('signs.svg')
-  const [module, text] = await Promise.all([prepare(), words(spoken)])
+  const [module, text] = await Promise.all([prepare(), words(document.documentElement.lang)])
   try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */

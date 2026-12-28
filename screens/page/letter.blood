@@ -55,10 +55,10 @@ pub struct Writes {
     heard: u64 = 0, branded: u64 = 0, waits: bool = false,
 }
 
-/// How what somebody types or picks is read: as it stands, as JSON, a number between two others, a colour, an address, words with their marks, in lines or as one, a picture
+/// How what somebody types or picks is read: as it stands, as JSON, a number between two others, a colour, an address, a picture
 /// that somebody has picked, or how one is cut (`web.Cut`).
 @derive(Copy, std.Json)
-pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, Words, Lines, File, Cut }
+pub enum As { Text, Json, Number { least: u64, most: u64 }, Paint, Link, File, Cut }
 
 /// What one press does: with what is chosen (`On` chooses a part, a section, or `page` for the letter as a whole), with the letter, with a design, or with what a colleague has saved meanwhile
 /// and what was left from before.
@@ -335,6 +335,7 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
         if name.starts_with("line ") { l.puts_section(one.lined(std.num.parse_u64(name[5..]) ?? 0, std.num.parse_u64(value) ?? 6)); s.becomes(l, "", mut d); return }
         l.puts_section(letter.Section { set: one.set.with(name, value), ..one.clone() })
     } else if l.find(id) is .Some(f) {
+        if name.starts_with("fallback ") { l.puts_part(f.part.with("text", letter.with_fallback(f.part.at("text"), name[9..].clone(), std.json.decode<str>(value) ?? ""))); s.becomes(l, "$id $name", mut d); return }
         // A heading of another size begins with that size's letters.
         let part = match name { "level" => f.part.with("size", "null"), "src" => f.part.with("crop", "null"), _ => f.part.clone() }
         l.puts_part(part.with_deep(name, value))
@@ -428,7 +429,6 @@ fn read_as(as_: As, text: str) -> Option<str> {
         .Number { least, most } => { let n = std.num.parse_u64(bare) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }; if n < least || n > most { .None } else { .Some("$n") } },
         .Paint => if bare.is_empty() { .Some("null") } else if part.paint_said(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
         .Link => if bare.is_empty() { .Some("null") } else if letter.link_of(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
-        .Words | .Lines => .Some(letter.from_words(text, as_ is .Lines)),
         // Those come later, from the browser.
         .File | .Cut => .None,
     }

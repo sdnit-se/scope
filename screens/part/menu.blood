@@ -1,8 +1,8 @@
 namespace part
 
 /// One that is higher than the screen scrolls, so that its last line can be reached on a phone too.
-const POPUP: web.Look = web.look("popup", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain), .LowAtMost(.InScreen), .Scrolls])
-pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None), .Is("gives", [.GivesWay])])
+const POPUP: web.Look = web.look("popup", [.AsPage, .Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain), .LowAtMost(.InScreen), .Scrolls])
+pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None), .AtMost(.Whole)])
 /// Whatever floats beside what opened it, until somebody presses elsewhere or on Escape. It is drawn right after that.
 @inline
 pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), .Role(role.clone()), .Label(label.clone()), if v.sheet && v.narrow { .Attr("data-sheet", "") } else { .None }], body) }
@@ -32,8 +32,6 @@ pub struct Item {
     pub lines: Vec<Item> = [],
     /// What it is called among those that are put in order by dragging, and what comes of that.
     pub rides: str = "", pub drop: web.Act = web.Act {},
-    /// It is called by a name of any length, which is cut where there is no room.
-    pub gives: bool = false,
     /// It opens what the computer has, to pick files for what `.Files` stands around it.
     pub chooses: bool = false,
 }
@@ -92,24 +90,26 @@ const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5
 fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
     popup(mut v, label, "dialog", web.shuts()) { v =>
         let day = v.own("on", "")
-        let what = v.own("what", v.tongue.says(likely))
+        let what = begun(mut v, "plan $id", v.tongue.says(likely))
         let .Some(picked) = web.day(day.now) else {
             // Once somebody has said what it is, only the day is asked for, and that stays what it is.
-            let is_said = !what.now.trim().is_empty() && what.now != v.tongue.says(likely)
-            if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.now}: on which day?") } }
+            let is_said = !what.text.trim().is_empty() && what.text != v.tongue.says(likely)
+            if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.text}: on which day?") } }
+            sorry(mut v, what.sorry)
             calendar(mut v, .None, day.set(web.TYPED), .None, true, if is_said { .None } else { .Some(what) })
             return
         }
-        let words = what.now.trim().clone()
-        let done = web.shuts().and(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) }))
+        let words = what.text.trim().clone()
+        let done = web.shuts().and(what.goes(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) })))
         v.el("div", FINDER, []) { v =>
             v.el("label", FIELD, []) { v =>
                 sign(mut v, .Tasks)
-                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.now.clone()), .Type(what.set(web.TYPED)), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
+                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.text.clone()), .Type(what.types()), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
             }
             bar(mut v) { v =>
                 button(mut v, t"$picked", day.set(""), kind: .Bare, sign: .Date)
                 button(mut v, t"Save", done, kind: .Main, off: words.is_empty())
+                begins_again(mut v, what.was_there, what.clears())
             }
         }
     }
@@ -139,9 +139,10 @@ pub fn assign_face(mut v: web.View, what: str, action: Item, owner: Option<web.L
 /// Actions beside each other, by their signs alone or with their words, each with what it opens.
 /// `main` is the one that a page is there for.
 pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false, main: bool = false, bare: bool = false) {
-    for one in items { v.el("div", AROUND, [.Key(one.words.key.clone()), .IsIf("gives", one.gives)]) { v =>
+    // Two that stand beside each other can both be called by a name alone, such as what is counted and how.
+    for one in items { v.el("div", AROUND, [.Key("$what ${one.words.key}")]) { v =>
         let open = v.open == "$what does ${one.words.key}"
-        if one.out.is_empty() { button(mut v, one.words, one.does(what), kind: if main { .Main } else if alone || bare { .Bare } else { .Edged }, sign: one.sign, sign_last: one.sign_last, alone: alone, on: one.on, wrong: one.bad && !alone, gives: one.gives && !alone, opens: if one.opens() { .Some(open) } else { .None }) } else { v.el("a", BUTTON, [.To(one.out.clone()), .Is("bare"), .IsIf("alone", alone), .Label(one.words.clone())]) { v => sign(mut v, one.sign) } }
+        if one.out.is_empty() { button(mut v, one.words, one.does(what), kind: if main { .Main } else if alone || bare { .Bare } else { .Edged }, sign: one.sign, sign_last: one.sign_last, alone: alone, on: one.on, wrong: one.bad && !alone, opens: if one.opens() { .Some(open) } else { .None }, name: "$what does ${one.words.key}") } else { v.el("a", BUTTON, [.To(one.out.clone()), .Is("bare"), .IsIf("alone", alone), .Label(one.words.clone())]) { v => sign(mut v, one.sign) } }
         bodied(mut v, what, one)
     } }
 }
@@ -206,12 +207,14 @@ fn inside(mut v: web.View, one: Item) {
     if one.on && one.marks != .None { v.el("span", ITEM_MARK, []) { v => sign(mut v, .Done) } }
 }
 /// The picture of whom or what a link leads to, before its name.
-pub fn face(mut v: web.View, kind: str, to: web.Link, mark: Option<web.Link> = .None, large: bool = false) {
+pub fn face(mut v: web.View, kind: str, to: web.Link, own: Option<web.Link> = .None, large: bool = false) {
+    let mark = if own.is_some() { own.clone() } else { to.mark() }
     v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false, large: large, picture: mark.clone()), "person" => contact(mut v, web.or_empty(to.name), named: false, large: large, picture: mark.clone()), "company" => logo(mut v, web.or_empty(to.name), mark, large), _ => () } }
 }
 /// Some things that are chosen, each with what takes it away, and what is done with rows that are picked.
 pub const CHIP: web.Look = web.look("chip", [.Row(.None), .Holds, .Round(.Corner), .Back(.Chosen), .Keep])
-pub const PICKED: web.Look = web.look("picked", [.Row(.S4), .Over(.Bottom), .Above, .Apart(.All, .S5), .Pad(.S4, .S5), .Round(.Large), .Tail(.Right), .Back(.Near), .Float, .Wide(.Hug), .AtMostWithin(.S5), .Wrap])
+/// It has a place of its own at the foot, so that no row and no sum ever lies under it.
+pub const PICKED: web.Look = web.look("picked", [.Row(.S4), .Keep, .Apart(.All, .S5), .Pad(.S4, .S5), .Round(.Large), .Tail(.Right), .Back(.Near), .Float, .Wide(.Hug), .AtMostWithin(.S5), .Wrap])
 /// Room for a sign that is as large as a face.
 pub const LEVEL: web.Look = web.look("level", [.Row(.None), .Centered, .Square(.Who)])
 const MORE: web.Look = web.look("more", [.Away, .Type(.Small), .Ink(.Faint), .OneLine])

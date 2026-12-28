@@ -68,11 +68,11 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
         v.tongue.says(t"Still in $state")
     } else if i.kind == "application" || i.kind == "submission" && !i.about.is_empty() { waiting_about(v, i) }
     else if i.kind == "thread" && i.state == "unsure" { v.tongue.says(t"Check before replying") }
-    else if i.kind == "submission" || i.title.is_empty() { state } else if i.kind == "task" { task_title(i.title, name) } else { i.title.clone() }
+    else if i.kind == "submission" || i.title.is_empty() { state } else { i.title.clone() }
     v.el("button", WAITING_ROW, [.Key(i.what.clone()), .Attr("type", "button"), .Press(act.clone()), .IsIf("chosen", chosen),
         .Called("$name, $subject"), .Flag("data-reveal", chosen), if i.kind == "application" { .Aria("description", what.clone()) } else { .None },
         if chosen { .Aria("current", "true") } else { .None }]) { v =>
-        if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, .None) }
+        if i.kind == "deal" || i.kind == "task" && i.person.is_none() { logo(mut v, name, face_of(i)) }
         else { contact(mut v, name, named: false) }
         v.el("span", TOPIC, []) { v =>
             v.el("span", SUBJECT, []) { v =>
@@ -94,14 +94,6 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
             }
         }
     }
-}
-
-fn task_title(title: str, name: str) -> str {
-    let short = name.strip_suffix(" AB") ?? name.clone()
-    for company in [name.clone(), short] {
-        if (try title.strip_suffix(" $company")).ok() is .Some(before) && !before.trim().is_empty() { return before.trim() }
-    }
-    title.clone()
 }
 
 /// Activity since the due date is a reason to look at tasks together,
@@ -136,6 +128,8 @@ fn these_ids(kind: str, ids: Vec<scope.Id>) -> scope.Find {
     scope.Find { kind: kind.clone(), fits: .Some(fits), limit: .Some(ids.len()) }
 }
 
+/// The logo of the company that it is about.
+pub fn face_of(i: scope.inbox.Item) -> Option<web.Link> { if i.face is .Some(id) { .Some(web.Link { id }) } else { .None } }
 /// The inbox drops until when a task returns. Its mark keeps the date,
 /// including for “Move to inbox”. Never put a reminder back in an old pile.
 pub fn Older.includes(o: Older, i: scope.inbox.Item, now: i64) -> bool {

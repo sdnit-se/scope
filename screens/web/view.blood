@@ -91,6 +91,8 @@ pub struct About {
     pub kind: str = "", pub ids: Vec<str> = [], pub opens: str = "", pub writes: str = "", pub leaves: str = "",
     /// They are picked in a list, so what is copied there is all of them and not the value that the keyboard is on.
     pub picks: bool = false,
+    /// Whether a bar stands at the foot of the page, which what is said in passing then stands over.
+    pub foot: bool = false,
 }
 
 pub struct Deed { pub node: u32, pub on: On_, pub keys: str = "", pub act: Act }
@@ -106,6 +108,8 @@ pub struct Slot {
     /// It goes along with a text and has begun anew, and this browser has not been told.
     pub anew: bool = false,
     @std.Json(omit_empty) pub elsewhere: Option<InTransit> = .None,
+    /// The name that it is kept by once Scope has said who is here, and what stood there first.
+    @std.Json(omit_empty) early: str = "", @std.Json(omit_empty) nothing: str = "",
 }
 
 pub const SPARE: u64 = 2
@@ -190,7 +194,7 @@ pub struct View {
     /// While it is drawn, what is known from the server: all kinds with their fields, the answers, and what was not taken.
     pub offline: bool = false,
     pub first: scope.menu.First = scope.menu.First {},
-    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub taking: Taking = Taking {}, pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
     pub me: scope.Me = nobody(),
     pub character_keys: bool = true,
     /// See `Data.may_send`.
@@ -207,8 +211,10 @@ pub struct View {
     pub cell: str = "",
     /// What is open or picked. A page says so while it is drawn, and what lies over it knows what is meant.
     pub about: About = About {},
+    /// Where it stands among the attributes whether there is a bar at the foot, until the page has said so.
+    foot: Option<u64> = .None,
     pub gallery: Vec<str> = [],
-    /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600.
+    /// How high a row is: 36 pixels, 40 for a finger, and 60 where it has two lines. That is where the page is narrower than 600. With another size of everything it is that, to a whole pixel, as in the CSS.
     pub row: u64 = 36, pub touch: bool = false, pub pdf: bool = false, pub narrow: bool = false,
     /// What opens now comes from below on a phone, where a thumb is.
     pub sheet: bool = false,
@@ -229,6 +235,8 @@ pub struct View {
     pub wake: i64 = std.i64.MAX,
     /// What parts want done when all is drawn.
     pub wants: Vec<Act> = [],
+    /// What this tab has left for a part of its own to go on with, by name. See `Data.goes_on_with`.
+    pub left_here: Vec<str> = [],
     /// What is kept and has become something else while this was drawn.
     pub changed: Vec<u64> = [],
     /// Each list in this drawing, where it stands and whether the search changed.
@@ -236,6 +244,8 @@ pub struct View {
     /// How many rows are drawn beyond those that are seen: some while somebody scrolls, and hardly any otherwise, since each costs as much as one that is seen.
     /// The height of the page until a list has been measured.
     pub high: f64 = 900.0,
+    /// The keyboard of a phone is up, which the browser says.
+    pub typed_on: bool = false,
     pub spare: u64 = SPARE,
     /// How much air there is in all between the rows that `many` draws next, such as over headings. Those below it say so with `.Lower`.
     pub air: u64 = 0,
@@ -245,13 +255,17 @@ pub struct View {
     pub still: bool = false,
     /// Where the page goes in what stands around it.
     pub hole: u32 = NONE, over: u32 = NONE,
+    /// The address of this page. What is written on it about one record or list is never there at another.
+    pub path: str = "",
     priv at: u32 = NONE,
     priv counts: Vec<(u64, u64)> = [],
 }
 
 fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
+/// Somebody writes on a phone, and its keyboard has taken half of the window.
+pub fn View.is_low(v: View) -> bool { v.narrow && v.typed_on }
 /// After `touch` or `wide` has become another.
-pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = if v.narrow { 60 } else if v.touch { 40 } else { 36 } }
+pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = ((if v.narrow { 60 } else if v.touch { 40 } else { 36i64 }) * v.tongue.likes.scale() + 50).to_u64() / 100 }
 /// Whether they are in and nobody has given them a role that sees anything. Then no page asks for what is closed to them, and `site` says it.
 pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
 pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
@@ -268,12 +282,13 @@ pub enum Keeping {
     Everybodys,
 }
 /// All that is kept, by how its name begins. The longest that fits is meant. A test in which a page keeps something else falls, whether it does so by a slot or by `d.keep`.
-pub const KEPT: [(str, Keeping); 42] = [
+pub const KEPT: [(str, Keeping); 47] = [
+    ("form", .Draft), ("form given", .Draft),
     ("note", .Draft), ("reply", .Draft), ("mail", .Draft), ("mailing", .Draft), ("arrange", .Draft), ("other mail", .Draft), ("text", .Draft), ("brand", .Draft), ("letter", .Draft), ("letters left", .Draft), ("visitor", .Draft), ("sender", .Draft), ("wrong", .Draft), ("invites", .Draft),
     ("new kind", .Draft), ("new field", .Draft), ("new label", .Draft), ("choices", .Draft), ("dashboard", .Draft), ("chart", .Draft), ("block", .Draft),
     ("day", .Along), ("how", .Along), ("invites role", .Along), ("new kind one", .Along), ("new label says", .Along), ("before chart", .Along), ("queued mail", .Along), ("source", .Along), ("type", .Along),
-    ("places", .Look), ("opens", .Look), ("folder", .Look), ("pause", .Look), ("import", .Look), ("character keys", .Look),
-    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys),
+    ("places", .Look), ("opens", .Look), ("folder", .Look), ("pause", .Look), ("import", .Look), ("read day", .Look), ("character keys", .Look),
+    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys), ("panel", .Everybodys), ("likes", .Everybodys),
 ]
 pub fn keeping(name: str) -> Option<Keeping> {
     if name.ends_with(".columns") { return .Some(.Everybodys) }
@@ -440,6 +455,7 @@ pub fn View.begin(mut v: View) {
     v.hole = NONE
     v.over = NONE
     v.about = About {}
+    v.foot = .None
     v.gallery.clear()
     v.at = v.tree.add(Node { id: 1, own: 1, tag: "" })
 }
@@ -476,6 +492,14 @@ pub fn View.goes_out(mut v: View, around: (u32, u64)) {
     while first < v.counts.len() && v.counts[first].0 != 0 { first += 1 }
     v.counts.truncate(first)
 }
+
+/// Something that is as high as the bar at the foot of the page, and nothing where there is none: `look` says how high in `.Is("foot", ..)`. What stands around the page is
+/// drawn before it, so what this is gets known when the page is there.
+pub fn View.over_foot(mut v: View, look: view Look) {
+    v.leaf("div", look, [.Key("over foot"), .Attr("data-is", "level")])
+    v.foot = v.tree.attrs.find_index({ one => one.name == "data-is" && one.value == "level" })
+}
+fn View.knows_foot(mut v: View) { if v.about.foot && v.foot is .Some(at) { v.tree.attrs[at].value = "foot" } }
 
 /// The page goes here, after all else that stands in the same element.
 pub fn View.here(mut v: View) { v.hole = v.at }
@@ -589,7 +613,8 @@ priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: 
         .Chooses => word(mut hears, "choose"),
         .Keys(keys, act) => {
             // A printable shortcut, or a sequence such as G C. Letter belongs to the field that has focus.
-            if !v.character_keys && (keys.len() == 1 || keys.contains(">")) { return }
+            let keys = if v.character_keys { keys } else { std.text.join([one.clone() for one in keys.split(" ") if one.len() != 1 && !one.contains(">")], " ") }
+            if keys.is_empty() { return }
             // In a field the keys of writing are the field's, unless it is the field itself that asks for them. The browser takes back letters, and this never something that was saved.
             let writing: Vec<str> = []
             let others: Vec<str> = []
@@ -709,18 +734,32 @@ pub fn View.returning(v: View, name: str) -> bool {
 pub fn View.is_folded(v: View) -> bool { if v.slots.get_view(mixed(7, "folded")) is .Some(s) { s.value == "true" } else { false } }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let (key, early) = (v.storage(name), mixed(11, name))
-    if key.is_empty() { return v.slot(early, "", first) }
-    let slot = mixed(7, key)
-    if v.slots.remove(early) is .Some(was) {
-        // What somebody wrote before Scope had said who they are is theirs, unless they had something there already.
+    let key = v.storage(name)
+    if key.is_empty() {
         let nothing = std.json.encode(first)
-        if was.value != nothing && (if v.slots.get_view(slot) is .Some(there) { there.value == nothing } else { true }) {
-            v.slots.insert(slot, Slot { kept: key.clone(), ..was })
-            v.changed.push(slot)
-        }
+        let own = v.slot(mixed(11, name), "", first)
+        if v.slots.lookup(own.slot) is .Some(s) && s.early.is_empty() { s.early = name.clone(); s.nothing = nothing; v.slots.insert(own.slot, s) }
+        return own
     }
-    v.slot(slot, key, first)
+    v.slot(mixed(7, key), key, first)
+}
+/// Who is here is known now. What they wrote before that is theirs, also when they have gone on to another page since.
+fn View.claims(mut v: View) {
+    let all: Vec<u64> = []
+    v.slots.for_each({ id, s => if !s.early.is_empty() { all.push(id) } })
+    for id in all {
+        let .Some(was) = v.slots.remove(id) else { continue }
+        let key = v.storage(was.early)
+        if was.value == was.nothing && was.sent.is_empty() || key.is_empty() { continue }
+        let slot = mixed(7, key)
+        // Of two texts none is lost: the one that was kept stands first.
+        let value = was.value.clone()
+        if v.slots.get_view(slot) is .Some(there) && there.value != was.nothing && there.value != was.value {
+            if (try std.json.decode<str>(there.value)).ok() is .Some(a) && (try std.json.decode<str>(was.value)).ok() is .Some(b) { if !a.is_empty() { value = std.json.encode("$a\n\n$b") } } else { continue }
+        }
+        v.slots.insert(slot, Slot { value, kept: key.clone(), early: "", ..was })
+        v.changed.push(slot)
+    }
 }
 
 /// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.

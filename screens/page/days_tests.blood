@@ -2,16 +2,16 @@
 namespace page
 
 fn closes(id: str, name: str, day: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"closes\":$day,\"amount\":null}" }
-fn work(address: str, views: str = "[]") -> web.Trial {
+fn work(address: str, views: str = "[]", begins: web.Begins = web.Begins {}) -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("closes", "Closes", "date"), field("amount", "Amount", "money")]
-    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time")]
+    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice")]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",$may,\"fields\":[${std.text.join(task, ",")}]}]"
     let deals = "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
     // The second is half past midnight in Stockholm, and still the day before in Greenwich.
     let tasks = "[{\"id\":\"$A\",\"title\":\"Call them\",\"due\":\"2026-12-28T08:30:00Z\"},{\"id\":\"$B\",\"title\":\"Late one\",\"due\":\"2026-12-28T23:30:00Z\"}]"
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("deal", deals), ("task", tasks), ("view", views.clone())], kinds: kinds)
+    web.trial(site, address, [("deal", deals), ("task", tasks), ("view", views.clone())], kinds: kinds, begins: begins.clone())
 }
 
 test "a list stands under days, weeks, months, quarters or years, as somebody likes" {
@@ -89,6 +89,18 @@ test "a phone says the days by their names, and a stretch of time can be kept" {
     assert p.sent.any({ one => one.contains("\"looks\":\"calendar\"") && one.contains("\"groups\":{\"by\":\"closes\",\"per\":\"week\"}") })
 }
 
+test "a calendar begins its weeks on the day that whoever sits here has said" {
+    // It is Sunday, so theirs has just begun, and the week that has a number begins tomorrow.
+    let kept: Map<str, str> = Map.new()
+    kept.insert("likes", "{\"week\":\"sunday\"}")
+    let p = work("/deal?view=all&looks=calendar&per=week", "[]", web.Begins { kept: kept.clone() })
+    assert p.shows("Network") && p.shows("Switches") && in_order(p, ["Week 53", "Sun 27", "Mon 28", "Sat 2"])
+    assert !work("/deal?view=all&looks=calendar&per=week").shows("Network")
+    // A month has whole weeks of theirs: December 2026 from Sunday 29 November, and from Monday 30 as usual.
+    let first = web.day("2026-12-01") ?? std.time.civil_from_days(0)
+    assert [std.time.format_date(week_of(first, from)) for from in [0i64, 5, 6]] == ["2026-11-30", "2026-11-28", "2026-11-29"]
+}
+
 test "in a calendar all are those of the days that stand there" {
     let p = work("/deal?view=all&looks=calendar")
     p.hits("Mod+a")
@@ -96,4 +108,10 @@ test "in a calendar all are those of the days that stand there" {
     let list = work("/deal?view=all")
     list.hits("Mod+a")
     assert list.shows("4 picked")
+}
+
+test "J leads from nowhere into a calendar, as into a list" {
+    let p = work("/deal?view=all&looks=calendar")
+    p.hits_from_nowhere("j")
+    assert p.focus.starts_with("card ")
 }
