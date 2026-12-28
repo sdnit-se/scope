@@ -527,6 +527,10 @@ const hears_it = (event: Event, what: string, more: Omit<Happened, 'what'> = {},
     else if (node.dataset.list !== undefined) return false
   }
   if (node) tell({ what: what === 'writing' ? 'keys' : what, node: numbers.get(node)!, ...(key !== undefined && { key }), ...more })
+  const activated = what === 'press' && event instanceof MouseEvent && !event.detail || what === 'keys' && (key === 'Enter' || key === 'Space')
+  if (activated && node?.matches('button,[role=button]') && (document.activeElement === document.body || document.activeElement === node)) {
+    root.querySelector<HTMLInputElement>('[popover=auto]:popover-open input[role=combobox]')?.focus()
+  }
   return !!node
 }
 /** What stands in a field, or which row it is. */
@@ -685,9 +689,16 @@ document.addEventListener('paste', (event) => {
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
 const closeBox = (box: HTMLElement, key = '') => {
+  const opener = box.previousElementSibling, row = box.closest<HTMLElement>('[data-key][tabindex]')
   box.hidePopover()
   // The next key may arrive before toggle. Close the picker in the page too.
-  if (box.isConnected && !box.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(box)!, key })
+  if (box.isConnected && !box.matches(':popover-open')) {
+    tell({ what: 'shut', node: numbers.get(box)!, key })
+    if (!key && document.activeElement === document.body) {
+      if (opener instanceof HTMLElement && opener.matches('[aria-expanded],[aria-haspopup]')) opener.focus()
+      if (document.activeElement === document.body) row?.focus()
+    }
+  }
 }
 // A form can already have an answer from an earlier step or from a paste.
 // Keep Tab in the form until Save, Cancel or Escape. A menu of choices
@@ -740,7 +751,8 @@ document.addEventListener('keydown', (event) => {
   const top = key === 'Escape' && [...document.querySelectorAll<HTMLElement>('[popover=auto]:popover-open')].at(-1)
   if (top) {
     event.preventDefault()
-    closeBox(top)
+    if (hears.get(top)?.get('keys')?.includes(key)) tell({ what: 'keys', node: numbers.get(top)!, key })
+    else closeBox(top)
     return
   }
   // Enter on a button in a row is the button's.
