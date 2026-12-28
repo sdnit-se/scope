@@ -30,7 +30,7 @@ fn Dice_.of(mut d: Dice_, many: u64) -> u64 { if many == 0 { 0 } else { d.next()
 fn World.does_hear(w: World, at: u32, what: str) -> bool {
     match what {
         "press" => w.hears(at, "press") || w.has(at, "href") || w.has(at, "data-key") && w.near(at, "press") != web.NONE || w.is_field(at),
-        "type" => w.is_field(at) && w.hears(at, "type"),
+        "type" => w.is_field(at) && w.hears(at, "type") && !w.has(at, "readonly") && !w.has(at, "disabled") && !(w.attr(at, "type") is "color" | "time" | "date" | "range" | "checkbox" | "radio"),
         "write" => w.is_text(at),
         "menu" | "pick" | "reach" | "near" => w.hears(at, what) || w.has(at, "data-key") && w.near(at, what) != web.NONE,
         "files" => w.hears(at, "files"),
@@ -150,7 +150,7 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
             return
         },
         "load" => { w.tells(web.Happened { what: "gone" }); w.begins(.None, 0); return },
-        "fall" => { let was = std.json.decode<web.Saved>(w.app.save(w.site, true)) catch { bad => { w.says("what is kept for a fall cannot be read: ${bad.format()}"); return } }; w.begins(.Some(was), 1); return },
+        "fall" => { let was = std.json.decode<web.Saved>(w.app.save(w.site, true)) catch { bad => { w.says("what is kept for a fall cannot be read: ${bad.format()}"); return } }; was.sheet = w.sheet.clone(); w.begins(.Some(was), 1); return },
         "colleague" => { w.colleague(s.n); return },
         "shut" => { let top = w.top(); if top != web.NONE { let node = w.app.drawn.nodes[top].dom; w.turns_to(web.NONE); w.tells(web.Happened { what: "shut", node }) }; return },
         "tab" => {
@@ -195,7 +195,7 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
             if !s.key.is_empty() { w.typed.retain({ one => one.on != "write" }) }
             if s.key.is_empty() { if w.node(dom).is_some() { w.typed.push(Typed { word: word_in(s.text), on: s.what.clone(), name: s.name.clone(), step }) }; w.writes(dom, s.text[..s.text.floor_char_boundary(std.num.min(s.text.len(), 60))].clone()) } else { w.asks_text(dom, s.key) }
         },
-        "menu" | "pick" | "reach" | "near" => { let on = w.near(at, s.what); if on != web.NONE { w.at_row(s.what, at, on) } },
+        "menu" | "pick" | "reach" | "near" => { if s.what == "menu" { w.turns_to(if w.app.drawn.nodes[at].tag is "button" | "a" | "input" | "textarea" || w.has(at, "tabindex") { at } else { web.NONE }) }; if w.node(dom) is .Some(still) { let on = w.near(still, s.what); if on != web.NONE { w.at_row(s.what, still, on) } } },
         "files" => w.tells(web.Happened { what: "files", node: dom, text: "[{\"key\":\"k$step\",\"name\":\"${["list.csv", "Bild å.png", "a.pdf"][s.n % 3]}\",\"size\":${s.n * 1_000}}]" }),
         "widen" => w.tells(web.Happened { what: "widened", node: dom, text: "${s.n}" }),
         "scroll" => w.tells(web.Happened { what: "scroll", node: dom, top: (s.n * 7).to_f64(), high: 600.0 }),
@@ -242,26 +242,26 @@ fn World.minds(mut w: World, s: Step, step: u64) {
     w.typed.retain({ one => !(one.on == s.what && one.name == s.name) })
     let word = word_in(s.text)
     let low = s.name.lower()
-    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as"].any({ one => low.contains(one) }) { return }
+    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
     // What finds one of several in a list below it is no text of anybody's.
     if w.focus != 0 && w.node(w.focus) is .Some(at) && (w.attr(at, "role") == "combobox" || w.has(at, "aria-controls") || w.app.drawn.nodes[at].name == "words") { return }
     let over = if w.focus != 0 && w.node(w.focus) is .Some(at) { let i = at; let found = false; while i != web.NONE { if w.has(i, "popover") { found = true }; i = w.app.drawn.nodes[i].parent }; found } else { false }
     w.typed.push(Typed { word, on: s.what.clone(), name: s.name.clone(), step, over })
 }
-fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
+fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.past.any({ one => one.contains(word) }) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
 fn head(one: str) -> str { one.split(": ")[0].clone() }
 fn World.looks(mut w: World, s: Step) {
     let ids: Set<u64> = Set.new()
     for n in w.app.drawn.nodes { if !ids.insert(n.id) { w.says("two things have one key: <${n.tag}> ${n.name}"); break } }
     if w.typed.is_empty() || w.careless { return }
     w.typed.retain({ one => !one.word.is_empty() })
-    let all = w.app.save(w.site, true)
+    // A sheet that waits beside another page is kept with all of it.
+    let all = w.app.save(w.site)
     let gone = [one.clone() for one in w.typed if !w.holds_word(all, one.word)]
     if gone.is_empty() { return }
-    // A press beside something shuts it, with what is half written there. That is known, and whether it is right is asked elsewhere.
-    let says_so = s.what is "load" | "shut" || s.what == "key" && s.key is "Escape" | "Mod+z" | "Delete" | "Backspace" || s.what == "press" && THROWS.any({ one => s.name.contains(one) }) || s.what == "write" && !s.key.is_empty()
-    // What lies over the page goes with whatever shuts it.
-    for one in gone { if !says_so && !one.over { w.says("what was typed in \"${one.name}\" is gone after ${s.what} ${s.name}${s.key}") } }
+    let says_so = s.what == "key" && s.key is "Mod+z" | "Escape" | "Delete" | "Backspace" || s.what == "press" && THROWS.any({ one => s.name.contains(one) }) || s.what == "write" && !s.key.is_empty()
+    // The browser asks before a page goes while a sheet is being put in.
+    for one in gone { if !says_so && !(s.what is "load" | "files" && one.name.starts_with("Row ")) && !(s.what == "load" && w.app.d.member.is_none()) { w.says("what was typed in \"${one.name}\" is gone after ${s.what} ${s.name}${s.key}") } }
     let words = [one.word.clone() for one in gone]
     w.typed.retain({ one => !words.contains(one.word) })
 }

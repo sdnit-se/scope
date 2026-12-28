@@ -106,6 +106,8 @@ pub struct Slot {
     /// It goes along with a text and has begun anew, and this browser has not been told.
     pub anew: bool = false,
     @std.Json(omit_empty) pub elsewhere: Option<InTransit> = .None,
+    /// The name that it is kept by once Scope has said who is here, and what stood there first.
+    @std.Json(omit_empty) early: str = "", @std.Json(omit_empty) nothing: str = "",
 }
 
 pub const SPARE: u64 = 2
@@ -710,18 +712,32 @@ pub fn View.returning(v: View, name: str) -> bool {
 pub fn View.is_folded(v: View) -> bool { if v.slots.get_view(mixed(7, "folded")) is .Some(s) { s.value == "true" } else { false } }
 
 pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
-    let (key, early) = (v.storage(name), mixed(11, name))
-    if key.is_empty() { return v.slot(early, "", first) }
-    let slot = mixed(7, key)
-    if v.slots.remove(early) is .Some(was) {
-        // What somebody wrote before Scope had said who they are is theirs, unless they had something there already.
+    let key = v.storage(name)
+    if key.is_empty() {
         let nothing = std.json.encode(first)
-        if was.value != nothing && (if v.slots.get_view(slot) is .Some(there) { there.value == nothing } else { true }) {
-            v.slots.insert(slot, Slot { kept: key.clone(), ..was })
-            v.changed.push(slot)
-        }
+        let own = v.slot(mixed(11, name), "", first)
+        if v.slots.lookup(own.slot) is .Some(s) && s.early.is_empty() { s.early = name.clone(); s.nothing = nothing; v.slots.insert(own.slot, s) }
+        return own
     }
-    v.slot(slot, key, first)
+    v.slot(mixed(7, key), key, first)
+}
+/// Who is here is known now. What they wrote before that is theirs, also when they have gone on to another page since.
+fn View.claims(mut v: View) {
+    let all: Vec<u64> = []
+    v.slots.for_each({ id, s => if !s.early.is_empty() { all.push(id) } })
+    for id in all {
+        let .Some(was) = v.slots.remove(id) else { continue }
+        let key = v.storage(was.early)
+        if was.value == was.nothing && was.sent.is_empty() || key.is_empty() { continue }
+        let slot = mixed(7, key)
+        // Of two texts none is lost: the one that was kept stands first.
+        let value = was.value.clone()
+        if v.slots.get_view(slot) is .Some(there) && there.value != was.nothing && there.value != was.value {
+            if (try std.json.decode<str>(there.value)).ok() is .Some(a) && (try std.json.decode<str>(was.value)).ok() is .Some(b) && !a.is_empty() { value = std.json.encode("$a\n\n$b") } else { continue }
+        }
+        v.slots.insert(slot, Slot { value, kept: key.clone(), early: "", ..was })
+        v.changed.push(slot)
+    }
 }
 
 /// Whether this part is drawn for the first time, and not again. What is written then is written once: two tabs that write the same thing whenever they are drawn would wake each other for ever.

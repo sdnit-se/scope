@@ -489,7 +489,7 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
     for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     // It may come back when nothing of the part is left, and then stands nowhere unless this browser keeps it.
-    assert !a.v.strict || !s.kept.is_empty()
+    assert !a.v.strict || !s.kept.is_empty() || !s.early.is_empty()
     // What a small form gives to the page alone, such as one of several answers, is there from now on.
     if call.is_empty() { if s.kept.starts_with("form ") { s.value = empty.clone(); a.keeps(slot, s) }; return }
     let checked: Option<scope.Step> = .None
@@ -560,7 +560,7 @@ priv fn App.knows(mut a: App, at_door: bool) {
     // The same browser, and another person in it, who signed in elsewhere while nobody looked here.
     if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it) && a.d.member.is_some() && it.member.is_some() && it.member != a.d.member { a.d.gives_way(); return }
     if looked<Kinds_>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.claims(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
     let writes_notes = a.v.kind("note") is .Some(notes) && notes.may.contains("make")
     a.d.letters = if mail is .Some(it) { [one.clone() for one in it.letters if writes_notes || one == "mailing.write"] } else { [] }
@@ -737,7 +737,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     let turn = a.v.turn
     let many = a.v.slots.len() > 400
     // While nobody is in, nothing is drawn that anything half written could stand in, however long it takes.
-    if !a.d.ended { a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || s.stays && !many }) }
+    if !a.d.ended { a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || !s.early.is_empty() || s.stays && !many }) }
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
         // The link already in the address bar gets its usual name. Back must not open the same page again.

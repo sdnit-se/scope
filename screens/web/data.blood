@@ -555,12 +555,12 @@ pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: s
     d.making.call = d.flights[last].id.clone()
 }
 
-/// What was given in this form before it was shut, or while the server had not said yes to it.
+/// What was given in this form before it was shut.
 fn Data.made_before(d: Data, form: str) -> Making {
     let given = std.json.decode<Vec<Put>>(d.kept("form given $form")) catch { std.json.Bad { .. } => return Making {} }
-    let call: str = ""
-    for f in d.flights { if f.form == form { call = f.id.clone() } }
-    Making { form: form.clone(), was_there: true, given, call }
+    // What is on its way is made by itself, and whoever opens the form meanwhile begins the next one.
+    if d.flights.any({ f => f.form == form }) { return Making {} }
+    Making { form: form.clone(), was_there: true, given }
 }
 /// The answers in a form stay in this browser until what they make is there, or somebody begins again.
 pub fn Data.keeps_given(mut d: Data) { if !d.making.form.is_empty() { d.keep("form given ${d.making.form}", if d.making.given.is_empty() { "" } else { std.json.encode(d.making.given) }) } }
@@ -1212,7 +1212,7 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
         // What a page hears by a name it says itself, where it was asked for.
         if f.name.is_empty() && (f.form.is_empty() || d.making.call != f.id) { d.tell(refusal, true) }
     }
-    if !f.form.is_empty() && refusal.is_empty() { d.keep("form given ${f.form}", "") }
+    if !f.form.is_empty() && refusal.is_empty() && (d.making.form != f.form || d.making.call == f.id) { d.keep("form given ${f.form}", "") }
     // The form that waits for this one, and no other that has the same name.
     if !f.form.is_empty() && d.making.call == f.id {
         if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {
