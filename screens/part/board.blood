@@ -7,7 +7,7 @@ namespace part
 pub enum Spread { Lanes, Week, Month, Agenda }
 pub struct Lane {
     /// The value that all in it have, as JSON. How many they are and what they come to is said of all of them, also of those that are not drawn.
-    pub key: str, pub count: u64 = 0, pub sum: str = "",
+    pub key: str, pub count: u64 = 0, pub sum: str = "", pub brief: str = "",
     /// The cards that are drawn, by their keys, and how many come with a press.
     pub cards: Vec<str> = [], pub more: u64 = 0,
     pub shut: bool = false, pub opens: web.Act = web.Act {},
@@ -27,35 +27,39 @@ pub struct Board {
     pub open: str = "", pub shows_more: web.Act = web.Act {},
 }
 
-const BOARD: web.Look = web.look("board", [.Grid(.None), .Across(.Stretch), .Grow, .Scrolls, .Holds, .Edge(.Top, .Line), .Is("lanes", [.Narrow([.Apart(.Top, .S4)])]), .Is("sheet", [.EvenRows(.DaySheet)]), .Is("agenda", [.Stack(.None)])])
+const BOARD: web.Look = web.look("board", [.Grid(.None), .Across(.Stretch), .Grow, .Scrolls, .Holds, .Edge(.Top, .Line), .Is("lanes", [.Narrow([.Apart(.Top, .S4)])]), .Is("stages", [.Grid(.S4), .Across(.Stretch), .Pad(.S4, .S4), .Edge(.Top, .None)]), .Is("sheet", [.EvenRows(.DaySheet)]), .Is("agenda", [.Stack(.None)])])
 const LANE: web.Look = web.look("lane", [
-    .Stack(.None), .Shrink, .LowAtLeast(.Bar), .Holds, .Edge(.Right, .Line), .Is("shut", [.Pad(.S4, .None)]), .Is("off", [.Back(.Point)]), .Is("sheet", [.Edge(.Bottom, .Line), .Clips]), .Is("agenda", [.Edge(.Right, .None), .Edge(.Bottom, .Line), .Keep]),
+    .Stack(.None), .Shrink, .LowAtLeast(.Bar), .Holds, .Edge(.Right, .Line), .Is("stage", [.Edge(.Right, .None), .Back(.Outside), .Round(.Large)]), .Is("off", [.Back(.Point)]), .Is("sheet", [.Edge(.Bottom, .Line), .Clips]), .Is("agenda", [.Edge(.Right, .None), .Edge(.Bottom, .Line), .Keep]),
 ])
 const LANE_HEAD: web.Look = web.look("lane-head", [.Stack(.None), .Pad(.S4, .S4), .Keep, .Is("sheet", [.Pad(.None, .S2)])])
-const LANE_NAME: web.Look = web.look("lane-name", [.Row(.S3), .Weight(.Strong), .High(.Button), .Shrink, .Is("today", [.Ink(.ActInk)]), .Is("other", [.Ink(.Faint), .Weight(.Plain)])])
-const LANE_NEW: web.Look = web.look("lane-new", [.Away, .Is("sheet", [.WhenNear])])
+const LANE_NAME: web.Look = web.look("lane-name", [.Row(.S2), .Weight(.Strong), .High(.Button), .Shrink, .Is("today", [.Ink(.ActInk)]), .Is("other", [.Ink(.Faint), .Weight(.Plain)])])
+const LANE_NEW: web.Look = web.look("lane-new", [.Away, .Is("sheet", [.WhenNear]), .Is("foot", [.Row(.None), .Along(.Middle), .Keep])])
+/// Where a card can be let go besides the lanes that show, as what is won or lost. It comes up when one is lifted.
+const ENDS: web.Look = web.look("lane-ends", [.Row(.S4), .Above, .Pad(.S4, .S4), .Round(.Large), .Back(.Near), .Float])
+const END: web.Look = web.look("lane-end", [.Row(.S3), .Along(.Middle), .AtLeast(.Name), .High(.Bar), .Round(.Corner), .Edge(.All, .Edge), .Weight(.Firm), .Is("won", [.Ink(.Good)]), .Is("lost", [.Ink(.Late)])])
+const LANE_SUM: web.Look = web.look("lane-sum", [.Away, .Shrink, .Clips])
 const LANE_WORDS: web.Look = web.look("lane-words", [.Shrink, .OneLine])
-const CARDS: web.Look = web.look("cards", [.Stack(.S3), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6), .Is("sheet", [.Stack(.S1), .Pad(.None, .S2)]), .Is("week", [.Pad(.None, .S2)]), .Is("agenda", [.Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S4)])])
+const CARDS: web.Look = web.look("cards", [.Stack(.S4), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6), .Is("sheet", [.Stack(.S1), .Pad(.None, .S2)]), .Is("week", [.Pad(.None, .S2)]), .Is("agenda", [.Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S4)])])
 const CARD: web.Look = web.look("card", [
-    .Stack(.S2), .Keep, .Holds, .Pad(.S4, .S5), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .NoMarking, .Hover([.Back(.Point), .Edge(.All, .Edge), .Lift]),
-    .Is("week", [.Pad(.S3, .S3)]), .Is("line", [.Row(.S3), .LowAtLeast(.Who), .Pad(.S1, .S3), .Round(.Small), .Type(.Small), .Back(.Sheet), .Flat, .Hover([.Back(.Press), .Flat])]),
+    .Stack(.S1), .Keep, .Holds, .Pad(.S4, .S5), .Round(.Corner), .Back(.Near), .Edge(.All, .Edge), .Lift, .Hand, .NoMarking, .Hover([.Back(.Point), .Edge(.All, .Edge), .Lift]),
+    .Is("week", [.Pad(.S3, .S3)]), .Is("line", [.Row(.S2), .LowAtLeast(.Who), .Pad(.S1, .S3), .Round(.Small), .Type(.Small), .Back(.Sheet), .Flat, .Hover([.Back(.Press), .Flat])]),
     .Is("chosen", [.Back(.Chosen), .Edge(.All, .Edge)]), .Is("picked", [.Back(.Chosen), .Ring(.ActInk)]),
 ])
-const SHUT: web.Look = web.look("lane-shut", [.Stack(.S3), .Across(.Middle), .Hand, .Wide(.Whole), .Type(.Small), .Round(.Corner), .Pad(.S2, .None), .Hover([.Back(.Point)])])
 const CARD_DOTS: web.Look = web.look("card-dots", [.Over(.Right), .High(.Hug), .Pad(.S2, .S2), .WhenNear, .Is("open", [])])
 
-const LANE_TOTAL: web.Look = web.look("lane-total", [.Row(.S2), .Hand, .Ink(.Soft), .Round(.Small), .Hover([.Back(.Point)]), .Is("name", [.Ink(.Ink)]), .Is("count", [.Ink(.Faint)])])
+const LANE_TOTAL: web.Look = web.look("lane-total", [.Row(.S2), .OnOneLine, .Weight(.Plain), .Type(.Small), .Hand, .Ink(.Soft), .Round(.Small), .Hover([.Back(.Point)]), .Is("name", [.Ink(.Ink)]), .Is("count", [.Ink(.Faint)])])
 
 /// The choice stays within reach even if the last choice was to show nothing.
-fn lane_total(mut v: web.View, of: Board, lane: Lane, totals: LaneTotals) {
+fn lane_total(mut v: web.View, of: Board, lane: Lane, totals: LaneTotals, compact: bool = false) {
+    let short = totals.sums && compact && !lane.brief.is_empty()
     let key = "totals ${lane.key}"
     let open = v.open == key
     v.el("div", AROUND, []) { v =>
-        v.el("button", LANE_TOTAL, [.Attr("type", "button"), .Attr("title", v.tongue.says(totals.hint)), .IsIf("name", totals.hidden), .IsIf("count", !totals.sums && !totals.hidden), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(key) })]) { v =>
+        v.el("button", LANE_TOTAL, [.Attr("type", "button"), .Attr("title", if short { "${lane.sum} · ${v.tongue.says(totals.hint)}" } else { v.tongue.says(totals.hint) }), if short { .Called(lane.sum.clone()) } else { .None }, .IsIf("name", totals.hidden), .IsIf("count", !totals.sums && !totals.hidden), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(key) })]) { v =>
             if totals.hidden { lane_named(mut v, of, lane) }
-            else if totals.sums { v.text(if lane.sum.is_empty() { "0" } else { lane.sum }) }
+            else if totals.sums { v.text(if short { lane.brief } else if lane.sum.is_empty() { "0" } else { lane.sum }) }
             else { v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") } }
-            sign(mut v, .Down)
+            if !compact { sign(mut v, .Down) }
         }
         if open { popup(mut v, totals.hint, "menu", web.shuts()) { v => items_of(mut v, totals.items, web.shuts()) } }
     }
@@ -67,7 +71,7 @@ fn lane_called(v: web.View, of: Board, lane: Lane) -> str {
     if of.shape != .Lanes && web.day(web.text_in(lane.key)) is .Some(on) { return v.tongue.day(on) }
     let said = said(v.tongue, of.by, lane.key); if said.is_empty() { v.tongue.word("None") } else { said }
 }
-fn lane_named(mut v: web.View, of: Board, lane: Lane) { if of.shape != .Lanes { v.text(lane_called(v, of, lane)) } else if said(v.tongue, of.by, lane.key).is_empty() { v.say(t"None") } else { shows(mut v, of.by, lane.key) } }
+fn lane_named(mut v: web.View, of: Board, lane: Lane) { if of.shape != .Lanes { v.text(lane_called(v, of, lane)) } else if said(v.tongue, of.by, lane.key).is_empty() { v.say(t"None") } else if of.by.holds is .Choice { v.text(lane_called(v, of, lane)) } else { shows(mut v, of.by, lane.key) } }
 
 /// `drops` is what becomes of a card with this key when it is let go, with `TYPED` for where (`web.Dropped`), `items` what can be done with one, and `card` draws what stands in it: `now` is the one that has the keyboard.
 @inline
@@ -77,7 +81,7 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
     let does: Vec<(str, Vec<Item>)> = []
     for id in [now.clone(), near.now.clone(), menu.now.clone(), if v.open.contains(" does ") { v.open.split(" ")[0].clone() } else { "" }] { if !id.is_empty() && !does.any({ it => it.0 == id }) { does.push((id.clone(), items(id))) } }
     let sets: Vec<web.Set> = [
-        .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([if one.shut { .Px(60) } else { .Least(if of.shape == .Week { 116 } else if v.narrow { 264 } else { 176 }) } for one in of.lanes]),
+        .List(of.name.clone()), .Role("group"), .Label(of.label.clone()), .Tracks([.Least(if of.shape == .Week { 116 } else if v.narrow { 304 } else { 208 }) for one in of.lanes if !one.shut]),
         .Menu(menu.set(web.TYPED)), .Near(near.set(web.TYPED)), .Enter(at.set(web.TYPED)),
     ]
     for (key, to) in of.goes(x, y) { if !to.is_empty() {
@@ -85,28 +89,22 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
         sets.push(.Keys(keys.clone(), at.set("0 $to").and(web.focus("card $to"))))
     } }
     sets.append_move(of.presses.hears(now, if v.has.starts_with("card ") && !does.is_empty() { does[0].1.clone() } else { [] }))
-    if of.shape == .Month { sets.push(.Tracks([.Share(1) for _ in 0..7])); sets.push(.Is("sheet")); sets.push(.Attr("data-across", "7")) } else { sets.push(.Is(if of.shape == .Agenda { "agenda" } else { "lanes" })) }
+    if of.shape == .Month { sets.push(.Tracks([.Share(1) for _ in 0..7])); sets.push(.Is("sheet")); sets.push(.Attr("data-across", "7")) } else { sets.push(.Is(if of.shape == .Agenda { "agenda" } else if of.shape == .Lanes { "stages" } else { "lanes" })) }
     let sheet = is_sheet(of)
-    v.el("div", BOARD, sets) { v => for lane in of.lanes {
-        let called = lane_called(v, of, lane)
-        v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("shut", lane.shut), .IsIf("sheet", sheet), .IsIf("agenda", of.shape == .Agenda), .IsIf("off", lane.is.contains("off") && of.shape != .Agenda), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
-            if lane.shut {
-                v.el("button", SHUT, [.Attr("type", "button"), .Press(lane.opens.clone())]) { v =>
-                    if stages(of.by) > 0 { shows(mut v, of.by, lane.key, true) }
-                    v.texts("span", LANE_WORDS, called)
-                    if !(of.totals is .Some(t) && t.hidden) { v.says("span", FAINT, t"${lane.count}") }
-                }
-            } else {
+    v.el("div", BOARD, sets) { v =>
+        for lane in of.lanes {
+            if lane.shut { continue }
+            let called = lane_called(v, of, lane)
+            v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("stage", of.shape == .Lanes), .IsIf("sheet", sheet), .IsIf("agenda", of.shape == .Agenda), .IsIf("off", lane.is.contains("off") && of.shape != .Agenda), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
                 v.el("div", LANE_HEAD, [.IsIf("sheet", sheet)]) { v =>
                     v.el("div", LANE_NAME, [.IsIf("today", lane.is.contains("today")), .IsIf("other", lane.is.contains("other"))]) { v =>
-                        v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .None }]) { v => if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) } else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) } }
+                        v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .Attr("title", called.clone()) }]) { v => if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) } else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) } }
                         if lane.week > 0 { v.says("span", FAINT, t"w. ${lane.week}") }
                         if of.totals is .Some(t) && !t.sums { if !t.hidden { lane_total(mut v, of, lane, t) } } else if !sheet && (lane.count > 0 || of.shape == .Lanes) { v.el("span", FAINT, [.Attr("data-count", "${lane.count}")]) { v => v.say(t"${lane.count}") } }
-                        if lane.new is .Some(new) { v.el("div", LANE_NEW, [.IsIf("sheet", sheet)]) { v => actions(mut v, "new ${lane.key}", [new.clone()], true) } }
+                        if of.totals is .Some(t) { if t.sums { v.el("div", LANE_SUM, []) { v => lane_total(mut v, of, lane, t, true) } } }
+                        else if !lane.sum.is_empty() { v.el("div", FAINT, []) { v => v.text(lane.sum) } }
+                        if lane.new is .Some(new) && of.shape != .Lanes { v.el("div", LANE_NEW, [.IsIf("sheet", sheet)]) { v => actions(mut v, "new ${lane.key}", [new.clone()], true) } }
                     }
-                    if of.totals is .Some(t) {
-                        if t.sums { lane_total(mut v, of, lane, t) }
-                    } else if of.lanes.any({ one => !one.sum.is_empty() }) { v.texts("div", QUIET, if lane.sum.is_empty() { "\u{a0}" } else { lane.sum }) }
                 }
                 v.el("div", CARDS, [.IsIf("sheet", sheet), .IsIf("week", of.shape == .Week), .IsIf("agenda", of.shape == .Agenda)]) { v =>
                     // The Tab key goes from lane to lane: to the one that has the keyboard, or to the first.
@@ -121,11 +119,22 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
                             for one in does { if one.0 == id { v.el("div", CARD_DOTS, [.Key("dots"), .IsIf("open", menu.now == id || v.open.starts_with("$id does "))]) { v => dots(mut v, menu, id, one.1) } } }
                         }
                     }
-                    if lane.more > 0 { button(mut v, if sheet { t"${lane.more} more" } else { t"Show ${lane.more} more" }, if sheet { lane.opens } else { of.shows_more }, kind: .Bare, sign: if sheet { .None } else { .Down }) }
+                    if lane.new is .Some(new) && of.shape == .Lanes { v.el("div", LANE_NEW, [.Is("foot")]) { v => actions(mut v, "new ${lane.key}", [new.clone()], true) } }
+                    if lane.more > 0 {
+                        if sheet { v.el("button", BUTTON, [.Is("bare"), .Label(t"${lane.more} more"), .Press(lane.opens.clone())]) { v => v.text("+${lane.more}") } }
+                        else { button(mut v, t"Show ${lane.more} more", of.shows_more, kind: .Bare, sign: .Down) }
+                    }
                 }
             }
         }
-    } }
+        if of.moves && of.lanes.any({ one => one.shut }) { v.el("div", ENDS, [.Key("ends"), .Attr("data-ends", ""), .Aria("hidden", "true")]) { v => for lane in of.lanes { if lane.shut {
+            let (won, lost) = (lane.key is "\"won\"" | "\"hired\"", lane.key == "\"lost\"")
+            v.el("div", END, [.Key(lane.key.clone()), .IsIf("won", won), .IsIf("lost", lost), web.zone(of.name, lane.key)]) { v =>
+                if won { sign(mut v, .Done, same: true) } else if lost { sign(mut v, .Close, same: true) }
+                v.texts("span", LANE_WORDS, lane_called(v, of, lane))
+            }
+        } } } }
+    }
 }
 /// The number of a day where the day of the week stands over it, with its month on the first, and else with that before it.
 fn day_short(by: web.Tongue, key: str, sheet: bool) -> str {

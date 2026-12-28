@@ -1,6 +1,6 @@
 namespace page
 
-fn without_dashboards(may: Vec<str>, invoiced: bool = true, address: str = "/figures", pages: str = "[]") -> web.Trial {
+fn without_dashboards(may: Vec<str>, invoiced: bool = true, address: str = "/figures", pages: str = "[]", amount: bool = true) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
     let owner = scope.Field { links: .Some("member"), ..scope.Field.plain("owner", "Owner", .Link) }
     let fields: Vec<scope.Field> = [scope.Field { links: .Some("company"), ..scope.Field.plain("company", "Company", .Link) }, scope.Field.plain("month", "Month", .Date)]
@@ -12,13 +12,14 @@ fn without_dashboards(may: Vec<str>, invoiced: bool = true, address: str = "/fig
         scope.Kind { name: "company", words: "Companies", label: "name", may: ["see"], fields: [owner] },
         scope.Kind { name: "month", words: "Months", label: "name", may: ["see"], fields },
     ]
+    if !amount { kinds[1].fields.retain({ field => field.name != "amount" }) }
     web.trial(site, address, [("dashboard", pages.clone())], kinds: std.json.encode(kinds), says: [("total", r#"{"groups":[{"key":"proposal","count":3,"amount":{"SEK":1000}}],"rests":["deal"]}"#)])
 }
 
 test "a seller's first figures ask for their open and late work, the two quarters and their customers' invoices" {
     let p = without_dashboards(["see", "make", "change"])
     assert p.address() == "/figures" && p.shows("My figures") && !p.shows("No dashboards")
-    assert p.shows("Open deals by stage") && p.shows("Won this quarter") && p.shows("3 last quarter") && p.shows("Open deals") && !p.has_attr("aria-label", "Dashboard tabs") && p.shows("Late tasks") && p.shows("Late deals") && p.shows("Invoiced by month")
+    assert p.shows("Open deals by stage · SEK") && !p.shows("stage · SEK kr") && p.shows("Won this quarter") && p.shows("3 last quarter") && p.shows("Open deals · SEK") && !p.has_attr("aria-label", "Dashboard tabs") && p.shows("Late tasks") && p.shows("Late deals") && p.shows("Invoiced by month")
     assert p.sent.any({ a => a.contains("\"by\":\"stage\"") && a.contains("\"not\":[\"won\",\"lost\"]") && a.contains("\"is\":\"me\"") })
     for (from, until) in [("quarter", "quarter+3m"), ("quarter-3m", "quarter")] {
         assert p.sent.any({ a => a.contains("\"is\":\"won\"") && a.contains("\"from\":\"$from\"") && a.contains("\"before\":\"$until\"") && a.contains("\"is\":\"me\"") })
@@ -34,6 +35,9 @@ test "a seller's first figures ask for their open and late work, the two quarter
 }
 
 test "a reader sees only the questions they may ask and an absent dashboard stays absent" {
+    let counts = without_dashboards(["see"], false, "/figures", "[]", false)
+    assert counts.shows("Open deals by stage") && !counts.shows("Open deals by stage · SEK")
+    assert counts.sent.any({ a => a.contains("\"by\":\"stage\"") && !a.contains("SEK") })
     let p = without_dashboards(["see"], false)
     assert p.shows("Late tasks") && !p.shows("Add block") && !p.shows("Invoiced by month")
     assert !p.sent.any({ a => a.contains("\"kind\":\"month\"") || a.contains("\"do\":\"change\"") })
@@ -48,10 +52,10 @@ test "only the first edit makes a dashboard and carries each viewer's own questi
     p.press("New dashboard")
     p.press("Cancel")
     assert !p.sent.any({ a => a.contains("\"do\":\"change\"") })
-    p.widens("Width of Open deals by stage", 7)
+    p.widens("Width of Open deals by stage · SEK", 7)
     assert p.sent.any({ a => a.contains("\"make\":true") && a.contains("\"columns\":7") && a.contains("\"is\":\"me\"") && a.contains("Won this quarter") })
     assert p.address().starts_with("/figures/")
-    p.widens("Width of Open deals by stage", 6)
+    p.widens("Width of Open deals by stage · SEK", 6)
     p.settles()
     assert p.sent.any({ a => a.contains("\"make\":false") && a.contains("\"from\":{\"layout\"") })
 }
@@ -81,7 +85,7 @@ test "the first resize keeps both the note being added and the chart being edite
     p.press("Edit chart")
     p.types("Chart title", "My wins")
     assert !p.sent.any({ a => a.contains("\"do\":\"change\"") })
-    p.widens("Width of Open deals by stage", 7)
+    p.widens("Width of Open deals by stage · SEK", 7)
     let made = p.app.d.pending[0]
     assert made.make && made.kind == "dashboard"
     p.has.insert("dashboard", "[{\"id\":\"${made.id}\",${made.set[1..]}]")
