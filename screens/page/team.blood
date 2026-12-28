@@ -38,12 +38,17 @@ struct Sending { call: str, open: str, withdrawing: bool = false }
 @derive(std.Json, web.Row)
 struct SignatureBrand { id: scope.Id, name: Option<str> }
 
+/// What one has read oneself, by its name and when. In the shared inbox that is `shared:` and the id, since one who looks at a conversation there has not read it as their own.
+@derive(std.Json, web.Row)
+struct ReadMark { id: scope.Id, what: str, read_at: Option<str> }
+
 @derive(std.Json)
 struct Team {
     short: Short = Short {},
     brand: web.Asked<SignatureBrand> = web.Asked.none(),
     letters: web.Asked<Uncertain> = web.Asked.none(),
     waiting: web.Asked<Conversation> = web.Asked.none(),
+    marks: web.Asked<ReadMark> = web.Asked.none(),
     mailbox: web.Asked<ReplyAddress> = web.Asked.none(),
     opened: web.Asked<Conversation> = web.Asked.none(),
     held: web.Asked<HeldReply> = web.Asked.none(),
@@ -77,6 +82,7 @@ pub enum TeamSaid {
 
 fn team_tray(at: TodayAt) -> bool { at.tray is "team" | "team-later" | "archive" }
 fn conversation_key(id: scope.Id) -> str { "thread:$id" }
+fn shared_key(key: str) -> str { "shared:${key.strip_prefix("thread:") ?? key}" }
 fn Team.rows(box: Team, at: TodayAt) -> view web.Asked<Conversation> from { box } {
     if at.tray == "archive" { box.archive } else { box.waiting }
 }
@@ -100,6 +106,12 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
         d.find(mut box.letters, scope.Find { kind: "letter", fits: .Some(scope.Where { field: .Some("state"), equals: .Some(.Str { value: "unsure" }) }), order: .Some(["-handed_at"]), limit: .Some(2000) })
     }
     if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
+    // Only of those that wait here: what somebody has read in all their time is more than is given at once.
+    if at.tray == "team" && d.kind("mark").is_some() && box.waiting.len() > 0 {
+        let keys: Vec<str> = []
+        for n in 0..box.waiting.len() { let key = conversation_key(box.waiting.row(n).id); keys.push(shared_key(key)); keys.push(key) }
+        d.find(mut box.marks, scope.Find { kind: "mark", fields: .Some(["what", "read_at"]), fits: .Some(scope.Where { field: .Some("what"), equals: .Some(scope.to("what", keys).1) }), limit: .Some(std.num.min(keys.len(), 2000)) })
+    }
     if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
     if !at.open.is_empty() && d.kind("brand").is_some() {
         d.find(mut box.brand, scope.Find { kind: "brand", fields: .Some(["name"]), limit: .Some(1) })
@@ -176,8 +188,25 @@ fn Team.count(box: Team, now: i64) -> u64 {
     count
 }
 
+/// Those of the shared inbox in which something has come since one read them. None while nobody knows.
+fn Team.news(box: Team, at: TodayAt) -> Vec<str> {
+    if at.tray != "team" || !(box.marks.state() is .Here) { return [] }
+    let read: Map<str, str> = Map.new()
+    for n in 0..box.marks.len() { let mark = box.marks.row(n); if mark.read_at is .Some(when) { read.insert(mark.what.clone(), when.clone()) } }
+    let out: Vec<str> = []
+    for n in 0..box.waiting.len() {
+        let c = box.waiting.row(n)
+        let (key, latest) = (conversation_key(c.id), web.or_empty(c.latest))
+        if !read_after(read, key, latest) && !read_after(read, shared_key(key), latest) { out.push(key) }
+    }
+    out
+}
+fn read_after(read: Map<str, str>, key: str, latest: str) -> bool { read.lookup(key) is .Some(when) && when >= latest }
+/// Whether that one opens it is news to the server. While nobody knows yet what has been read, it is.
+fn Team.is_unread(box: Team, at: TodayAt, key: str) -> bool { at.tray == "team" && key.starts_with("thread:") && (box.marks.state() is .Waits || box.news(at).contains(key)) }
+
 fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
-    let rows = box.rows(at)
+    let (rows, news) = (box.rows(at), box.news(at))
     let out: Vec<scope.inbox.Item> = []
     if at.tray == "team" {
         for n in 0..box.letters.len() {
@@ -204,7 +233,7 @@ fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
             what: conversation_key(c.id), kind: "thread", id: c.id, title: if subject.is_empty() { words.clone() } else { subject.clone() }, about: who.clone(),
             text: if words == subject || subject.is_empty() { .None } else { c.words.clone() },
             person: .None, at: c.latest.clone(), due: .None, state: c.state.clone(), facts: "", late: false,
-            read: true, dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
+            read: !news.contains(conversation_key(c.id)), dismissed: false, until: if at.tray == "team-later" { c.until.clone() } else { .None },
         })
     }
     out
