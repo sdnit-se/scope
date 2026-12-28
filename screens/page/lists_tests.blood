@@ -135,6 +135,7 @@ test "each reason is said that somebody is left out for, and one is taken off a 
     }
 }
 
+fn not_stopped(id: str) -> str { "{\"id\":\"$id\",\"name\":\"North\",\"blocked_at\":null}" }
 test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
     for (kind, address, said) in [("person", "/people?view=all", "2 people get no more mailings."), ("company", "/company?view=all", "2 companies get no more mailings.")] {
         let kinds = "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")},${field("blocked_at", "Mailings blocked", "time")},${field("blocked_why", "Reason", "text")},${field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
@@ -151,10 +152,21 @@ test "mailings are stopped to those who are picked, people and companies alike, 
             p.shuts()
             p.press("Stop mailings")
             assert p.holds("Reason") == "Asked by" && p.shows("Begin again")
+            // It comes back when a colleague was first with one of them, for the others.
             p.types("Reason", "Asked by phone")
+            p.refuses("A colleague was first.")
+            press_last(mut p, "Stop mailings")
+            p.becomes(kind, "[${not_stopped(A).replace("\"blocked_at\":null", "\"blocked_at\":\"2026-12-27T09:00:00Z\"")},${not_stopped(B)},${not_stopped(C)}]")
+            p.press("Stop mailings")
+            assert p.shows("Stop mailings to 2 companies") && p.holds("Reason") == "Asked by phone" && p.shows("A colleague was first.")
+            // Nor does it go while somebody writes, when one of them leaves the list and the others stand in another order.
+            p.becomes(kind, "[${not_stopped(B)},${not_stopped(A)}]")
+            assert p.shows("2 picked") && p.holds("Reason") == "Asked by phone"
             press_last(mut p, "Stop mailings")
         } else {
             p.types("Stop mailings", "Asked by phone")
+            p.becomes(kind, "[${not_stopped(B)},${not_stopped(A)}]")
+            assert p.shows("2 picked") && p.holds("Stop mailings") == "Asked by phone"
             p.press("Save")
         }
         let sent = p.last()
