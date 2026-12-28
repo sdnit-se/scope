@@ -69,6 +69,19 @@ struct AList { id: scope.Id, kind: Option<str> = .None, looks: Option<str> = .No
 @derive(std.Json)
 struct Asked_ { @std.Json(rename: "where") fits: Option<std.json.Value> = .None }
 
+/// With the columns and grouping, the list can ask for its rows as soon as somebody presses it.
+fn lists_ask(kinds: Vec<scope.Kind>, rows: Vec<Kept>) -> Option<scope.Find> {
+    // In an order of their own, so that it is the same question when something has been moved.
+    let ids = ["${to.id}" for one in rows if one.target is .Some(to) && to.kind == .Some("view")]
+    if ids.is_empty() { return .None }
+    ids.sort_by { a, b => a.cmp(b) }
+    .Some(scope.Find { kind: "view", fields: .Some(open_to(kinds, "view", ["kind", "looks", "ask", "columns", "groups"])), limit: .Some(500), fits: .Some(scope.Where { field: .Some("id"), equals: (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() }) })
+}
+pub fn lists_at_side(d: web.Data) -> Option<scope.Find> {
+    if d.kind("entry").is_none() { return .None }
+    lists_ask(d.kinds, d.remembers<Kept>(entries_ask(d.kinds)))
+}
+
 /// Something that is kept, and where it leads. `sign` is that of its kind when it has no face.
 struct Leading { id: str, name: str, to: str, face: web.Link, sign: Sign, folder: str, own: bool, gone: bool = false }
 /// A folder, or what stands in none: `mine` or `all`.
@@ -84,10 +97,7 @@ fn side_of(mut v: web.View, places: Vec<(str, web.Words, Sign)>, whole: bool = f
     in_places(mut rows)
     let out = Side {}
     for one in rows { if one.member.is_some() && one.sort == .Some("hides") { out.hidden = one.takes_away.clone() ?? []; out.hides = .Some(one.id) } }
-    // In an order of their own, so that it is the same question when something has been moved.
-    let ids = ["${to.id}" for one in rows if one.target is .Some(to) && to.kind == .Some("view")]
-    ids.sort_by { a, b => a.cmp(b) }
-    let lists: Lists = if ids.is_empty() { Lists {} } else { v.looks<scope.Find, Lists>("find", scope.Find { kind: "view", fields: .Some(open_to(v.kinds, "view", ["kind", "looks", "ask"])), limit: .Some(500), fits: .Some(scope.Where { field: .Some("id"), equals: (try std.json.decode<std.json.Value>(std.json.encode(ids))).ok() }) }).1 ?? Lists {} }
+    let lists: Lists = if lists_ask(v.kinds, rows) is .Some(ask) { v.looks<scope.Find, Lists>("find", ask).1 ?? Lists {} } else { Lists {} }
     for one in rows { let gone = one.member.is_none() && out.hidden.contains("${one.id}"); if one.sort == .Some("folder") && (whole || !gone) { out.folders.push(Folder { key: "${one.id}", name: web.or_empty(one.name), own: one.member.is_some(), gone }) } }
     for one in rows {
         let (id, own) = ("${one.id}", one.member.is_some())
