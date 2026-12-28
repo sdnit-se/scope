@@ -285,6 +285,84 @@ test "a key goes nowhere where one may see nothing, and the page of keys does no
     assert p.address() == a_line().address()
 }
 
+test "the word of a kind before the words narrows it to that, in English and in Swedish, and hides nothing" {
+    for words in ["people sten", "person sten", "personer sten"] {
+        let p = a_line("/note")
+        looks_for(mut p, words)
+        assert in_order(p, ["People", "Sten  Lager"]) && !p.shows("Sten vik Energi  Company")
+        p.keys("Search Scope", "Enter")
+        p.settles()
+        assert p.address().starts_with("/people/")
+    }
+    // The name alone is the place.
+    let p = a_line()
+    looks_for(mut p, "people")
+    p.keys("Search Scope", "Enter")
+    assert p.address() == "/people"
+}
+
+test "the menu is folded away and back from the line, by its old name too" {
+    let p = a_line("/note")
+    for words in ["Fold the menu away", "Unfold the menu", "Collapse sidebar", "Fäll ihop sidofältet"] {
+        let was = p.app.v.is_folded()
+        looks_for(mut p, words)
+        p.keys("Search Scope", "Enter")
+        assert p.app.v.is_folded() != was && (p.kept.lookup("folded") ?? "") == "${!was}"
+    }
+    p.happens(web.Happened { what: "wide", text: "950" })
+    looks_for(mut p, "fold the menu")
+    assert !p.shows("Fold the menu away")
+}
+
+test "a link is copied to the page one is on, and to a record, by its old name too" {
+    for words in ["copy link", "Copy link to page", "Kopiera länk till sidan"] {
+        let p = a_line("/customers?view=all&sort=-name")
+        looks_for(mut p, words)
+        p.keys("Search Scope", "Enter")
+        p.settles()
+        assert p.copied == "/customers?view=all&sort=-name" && p.shows("Copied.")
+    }
+    let p = a_line("/note")
+    looks_for(mut p, "stenvik")
+    p.keys("Search Scope", "Tab")
+    p.settles()
+    p.types("What to do with Stenvik Energi", "copy")
+    p.keys("What to do with Stenvik Energi", "Enter")
+    assert p.copied == "/customers/$B?full=yes"
+}
+
+test "a note whose title begins with the word of a kind is found beside those of that kind" {
+    let p = a_line("/note", "[{\"kind\":\"note\",\"id\":\"$C\",\"name\":\"Company Stenvik, minutes\"}]")
+    looks_for(mut p, "company stenvik")
+    assert in_order(p, ["Companies", "Stenvik", "Energi", "Also found", "minutes"])
+}
+
+test "what is picked in a list is made a favorite from the line too, by its old name as well" {
+    for words in ["Favorite", "Add to Favorites", "Ta bort från favoriter"] {
+        let p = a_line("/customers?view=all")
+        for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+        looks_for(mut p, words)
+        assert in_order(p, ["2 picked", "Favorite"])
+        // Whole records, since other things that are done with several look at more than the name.
+        assert p.sent.any({ one => one.contains("\"do\":\"find\",\"with\":{\"kind\":\"company\",\"where\":{\"field\":\"id\",\"is\":[\"$A\",\"$B\"]}") })
+    }
+}
+
+test "a press narrows it to one kind, and Backspace in the empty field takes that away" {
+    let p = a_line("/note")
+    looks_for(mut p, "sten")
+    assert p.shows("Sten  Lager") && in_order(p, ["Sten vik Energi", "Company"])
+    press_last(mut p, "People")
+    assert p.shows("Sten  Lager") && p.shows("Person") && !p.shows("Company") && p.focus == "line"
+    p.types("Search Scope", "zzz")
+    p.settles()
+    assert p.shows("New person") && !p.shows("New company")
+    p.types("Search Scope", "")
+    p.keys("Search Scope", "Backspace")
+    p.types("Search Scope", "sten")
+    assert in_order(p, ["Sten vik Energi", "Company"])
+}
+
 // ── What a second reader found before this was given out ──
 
 test "the list stays as somebody has it when something is done from the line with what is open or picked" {
@@ -417,6 +495,25 @@ test "to write a note on what is open leads to where one writes, whatever part o
     p.keys("Search Scope", "Enter")
     p.settles()
     assert p.address() == "/customers/$B?view=all&full=yes"
+}
+
+test "on the page of keys I can turn off both single characters and sequences and use search to turn them on again" {
+    let p = a_line()
+    p.hits("?")
+    p.press("Character shortcuts")
+    p.press("Close")
+    let before = p.address()
+    p.hits("g>c")
+    p.hits("?")
+    p.hits("m")
+    assert p.app.v.open.is_empty() && p.address() == before
+    looks_for(mut p, "Keys")
+    p.keys("Search Scope", "Enter")
+    assert p.app.v.open == "keys"
+    p.press("Character shortcuts")
+    p.press("Close")
+    p.hits("g>p")
+    assert p.address() == "/people"
 }
 
 test "a setting is found by the beginning of its name, also after the words that led to settings before" {

@@ -2,7 +2,7 @@ namespace part
 
 /// One that is higher than the screen scrolls, so that its last line can be reached on a phone too.
 const POPUP: web.Look = web.look("popup", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain), .LowAtMost(.InScreen), .Scrolls])
-pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None)])
+pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None), .Is("gives", [.GivesWay])])
 /// Whatever floats beside what opened it, until somebody presses elsewhere or on Escape. It is drawn right after that.
 @inline
 pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), .Role(role.clone()), .Label(label.clone()), if v.sheet && v.narrow { .Attr("data-sheet", "") } else { .None }], body) }
@@ -16,6 +16,8 @@ pub struct Item {
     pub sign: Sign = .None, pub sign_last: bool = false, pub key: str = "", pub bad: bool = false, pub on: bool = false,
     /// Whom or what it leads to, which is drawn before it, and something small at its end.
     pub to: Option<web.Link> = .None, pub more: str = "",
+    /// The colour of a choice, which is drawn before it.
+    pub hue: str = "",
     /// Its sign takes as much room as a face, among others that have one.
     pub level: bool = false,
     /// It is one of some that are on or not: one of them, or any.
@@ -30,6 +32,8 @@ pub struct Item {
     pub lines: Vec<Item> = [],
     /// What it is called among those that are put in order by dragging, and what comes of that.
     pub rides: str = "", pub drop: web.Act = web.Act {},
+    /// It is called by a name of any length, which is cut where there is no room.
+    pub gives: bool = false,
     /// It opens what the computer has, to pick files for what `.Files` stands around it.
     pub chooses: bool = false,
 }
@@ -135,9 +139,9 @@ pub fn assign_face(mut v: web.View, what: str, action: Item, owner: Option<web.L
 /// Actions beside each other, by their signs alone or with their words, each with what it opens.
 /// `main` is the one that a page is there for.
 pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false, main: bool = false, bare: bool = false) {
-    for one in items { v.el("div", AROUND, [.Key(one.words.key.clone())]) { v =>
+    for one in items { v.el("div", AROUND, [.Key(one.words.key.clone()), .IsIf("gives", one.gives)]) { v =>
         let open = v.open == "$what does ${one.words.key}"
-        if one.out.is_empty() { button(mut v, one.words, one.does(what), kind: if main { .Main } else if alone || bare { .Bare } else { .Edged }, sign: one.sign, sign_last: one.sign_last, alone: alone, on: one.on, wrong: one.bad && !alone, opens: if one.opens() { .Some(open) } else { .None }, name: "$what does ${one.words.key}") } else { v.el("a", BUTTON, [.To(one.out.clone()), .Is("bare"), .IsIf("alone", alone), .Label(one.words.clone())]) { v => sign(mut v, one.sign) } }
+        if one.out.is_empty() { button(mut v, one.words, one.does(what), kind: if main { .Main } else if alone || bare { .Bare } else { .Edged }, sign: one.sign, sign_last: one.sign_last, alone: alone, on: one.on, wrong: one.bad && !alone, gives: one.gives && !alone, opens: if one.opens() { .Some(open) } else { .None }, name: "$what does ${one.words.key}") } else { v.el("a", BUTTON, [.To(one.out.clone()), .Is("bare"), .IsIf("alone", alone), .Label(one.words.clone())]) { v => sign(mut v, one.sign) } }
         bodied(mut v, what, one)
     } }
 }
@@ -195,9 +199,10 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
 /// What a line has in it: whom it leads to or its sign, its words, and a key or a mark at the end.
 fn inside(mut v: web.View, one: Item) {
     if one.to is .Some(to) { face(mut v, web.or_empty(to.kind), to) } else if one.level { v.el("span", LEVEL, []) { v => sign(mut v, one.sign) } } else { sign(mut v, one.sign, same: one.bad, meets: one.on) }
+    hue_dot(mut v, one.hue)
     v.el("span", NAMED, []) { v => v.say(one.words) }
     if !one.more.is_empty() { v.el("span", MORE, []) { v => v.text(one.more) } }
-    if !one.key.is_empty() { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
+    if !one.key.is_empty() && (v.character_keys || one.key.len() > 1) { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
     if one.on && one.marks != .None { v.el("span", ITEM_MARK, []) { v => sign(mut v, .Done) } }
 }
 /// The picture of whom or what a link leads to, before its name.
@@ -236,6 +241,7 @@ pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<
             v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "${i == now}"), .IsIf("on", i == now), .Press(found[i].act.clone())]) { v => inside(mut v, found[i]) }
         } }
         if n == 0 && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing here is called that.") } }
+        button(mut v, t"Cancel", shuts, kind: .Bare)
     } }
 }
 fn item_goes(at: web.Own<u64>, to: u64) -> web.Act { at.set(to).and(web.focus("item $to")) }
