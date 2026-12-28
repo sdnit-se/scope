@@ -5,7 +5,7 @@ namespace page
 pub enum ListSaid {
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool },
-    Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
+    Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
 fn import_to(lay: Lay, at: ListAt) -> web.Act {
@@ -95,7 +95,26 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             let (from, to): (u64, u64) = (s.place_of(s.last) ?? 0, s.place_of(id) ?? return)
             for i in std.num.min(from, to)..std.num.max(from, to) + 1 { let one = s.row(i).id.clone(); if !s.picked.contains(one) { s.picked.push(one) } }
         },
+        .PickAll => {
+            // Of a calendar those that one sees, on the days that stand there.
+            let days = as_calendar(at, s.tab(at, lay), if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }).is_some()
+            let spans: Vec<(u64, u64)> = if days { [(one.at, one.at + one.came) for one in s.lanes] } else { [(0, s.order.len())] }
+            s.picked = []
+            for (from, to) in spans { for i in from..to { s.picked.push(s.row(i).id.clone()) } }
+            s.last = ""
+        },
         .LetGo => s.picked = [],
+        .Copy { id, columns } => {
+            let k = if d.kind(lay.kind) is .Some(it) { it.to_owned() } else { return }
+            // The menu of a row that is not among the picked is about that one alone.
+            let ids: Vec<str> = if id.is_empty() || s.picked.contains(id) { s.picked.clone() } else { [id.clone()] }
+            let n = ids.len()
+            if n > COPIES { d.tells(t"That is too much to copy. Export it as a file."); return }
+            // The words of Swedish are lent while a page hears of something, and there are none in English.
+            let by = web.Tongue { other: d.now_here.other.clone(), language: if d.now_here.other.is_empty() { .English } else { .Swedish }, ..clock_of(d) }
+            d.copies(s.as_text(by, k, lay, columns, ids))
+            d.tells(if n == 1 { t"Copied." } else { t"$n rows copied." })
+        },
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
             let writes: Vec<web.Write> = []
@@ -190,20 +209,26 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     // The line acts on what is open. A selection belongs to the list only while it is seen.
     let alone = !at.open.is_empty() && at.full == "yes"
     let ids: Vec<str> = if !alone && !s.picked.is_empty() { s.picked.clone() } else if !at.open.is_empty() { [at.open.clone()] } else { [] }
-    v.about = web.About { kind: k.name.clone(), opens: to_another(lay, at, web.TYPED, ""), writes: to_another(lay, at, web.TYPED, at.full), leaves: if ids.contains(at.open) { closed(lay, at) } else { "" }, ids }
+    v.about = web.About { kind: k.name.clone(), opens: to_another(lay, at, web.TYPED, ""), writes: to_another(lay, at, web.TYPED, at.full), leaves: if ids.contains(at.open) { closed(lay, at) } else { "" }, ids, picks: !alone && !s.picked.is_empty() }
     if alone { opened(mut v, s, at, lay, k); return }
     let tab = s.tab(at, lay)
     // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
+    // In the order that somebody has dragged them into, as they stand here.
+    let names = [one.key.clone() for one in part.arranged(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
     let fields = k.fields.clone()
     let letters = v.letters.clone()
     let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     if has_owners(v, lay, k) { keys.push(.Keys("m", mine(is_mine(v, at, tab)))) }
     if !lay.own { keys.append_move(keys_between(before, after)) }
+    let all: web.Set = if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }
+    let copies: web.Set = if s.picked.is_empty() { .None } else { .Keys("Mod+c", web.say(ListSaid.Copy { id: "", columns: names.clone() })) }
+    // With one open beside it the keyboard may be in that, where these are not meant.
+    if at.open.is_empty() { keys.push(all.clone()); keys.push(copies.clone()) }
     part.beside(mut v, keys) { v =>
-        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }]) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, all.clone(), copies.clone()]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
@@ -217,17 +242,50 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place: Option<u64> = match which { .Now { id, at: i } => .Some(s.place_of(id) ?? i), .Of(id) => s.place_of(id), .At(i) => .Some(i) }
-                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else { part.can(k, on(s, at, lay, r, letters)) }) } else { (place, "", []) }
+                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else if lay.own { part.can(k, on(s, at, lay, r, letters)) } else { s.with_copy(part.can(k, on(s, at, lay, r, letters)), names, r.id) }) } else { (place, "", []) }
             }) { v, i, key =>
                 let r = s.row(i)
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
             } }
             outside(mut v, s, at, lay)
-            chosen(mut v, s, at, lay, k)
+            chosen(mut v, s, at, lay, k, names)
         }
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
     }
 }
+/// More than this is a file, and not something to paste.
+const COPIES: u64 = 300
+/// Among what can be done with a row, before what is apart from the rest: it is copied as it stands here, or all that are picked.
+fn List.with_copy(s: List, move items: Vec<part.Item>, names: Vec<str>, id: str) -> Vec<part.Item> {
+    let at = items.find_index({ one => one.apart }) ?? items.len()
+    let out = items[..at].to_vec()
+    out.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: id.clone(), columns: names.clone() }), sign: .Files, key: if s.picked.is_empty() || s.picked.contains(id) { "Ctrl C" } else { "" } })
+    out.append_cloned(items[at..].to_vec())
+    out
+}
+const TAB: str = "\u{9}"
+/// Row by row in the order of the list, with a tab between the values, so that it can be pasted into a spreadsheet. All of it is as somebody reads it, but a day, which has its year.
+fn List.as_text(s: List, by: web.Tongue, k: scope.Kind, lay: Lay, names: Vec<str>, ids: Vec<str>) -> str {
+    let rows: Vec<str> = []
+    for at in s.order { if ids.contains(s.rows.key(at)) {
+        let r = s.rows.row(at).to_owned()
+        let cells: Vec<str> = if names.contains(k.label) { [] } else { [called(r, .Some(k))] }
+        for name in names {
+            if name == k.label { cells.push(called(r, .Some(k))); continue }
+            // What the page has filled in, as a file has it too.
+            if lay.fills.contains(name) {
+                if lay.page == "customers" { let one = lay.for_file.lookup(r.id) ?? ExtraCells {}; cells.push(match name { "heard" => part.plain(one.heard), "placed" => one.placed.clone(), "months" => if one.months.is_empty() { "" } else { by.whole(one.months, "SEK") }, _ => day_and_time(by, one.latest) }) }
+            } else if named_in(k.fields, name) is .Some(f) {
+                let raw = r.field(name)
+                cells.push(if f.holds is .Date | .Time { day_and_time(by, (try std.json.decode<str>(raw)).ok() ?? "") } else { part.said(by, f, raw) })
+            }
+        }
+        rows.push(std.text.join([one.replace(TAB, " ").replace("\u{a}", " ") for one in cells], TAB))
+    } }
+    std.text.join(rows, "\u{a}")
+}
+/// As a spreadsheet knows it: `2026-03-15`, or `2026-03-15 14:30` by the clock of whoever copies it.
+fn day_and_time(by: web.Tongue, text: str) -> str { if web.moment(text) is .Some(at) { let (day, time) = by.clock(at); "${std.time.format_date(day)} $time" } else { text.clone() } }
 /// What a list hears wherever the keyboard is in it, and when it is nowhere. Escape lets go of what is picked first, and then closes what is open.
 fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
     [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
@@ -700,7 +758,7 @@ fn tested(mut v: web.View, f: scope.Field, asked: scope.Where, index: u64, field
 }
 
 /// What is done with all that somebody has picked, over the foot of the list.
-fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
+fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) {
     let n = s.picked.len()
     if n == 0 { return }
     v.el("div", part.PICKED, [.Role("toolbar"), .Label(t"Picked")]) { v =>
@@ -715,6 +773,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
         if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
         for name in ["turn_down", "erase", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
+        items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Files })
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }

@@ -24,7 +24,7 @@ priv struct Source {
 
 @derive(std.Json)
 priv struct Evidence {
-    kind: str, sources: Vec<Source> = [], links: Vec<scope.Id> = [],
+    kind: str, sources: Vec<Source> = [], links: Vec<scope.Id> = [], facts: Option<Facts> = .None,
 }
 
 priv fn clipped(text: str, limit: u64) -> str {
@@ -86,8 +86,16 @@ priv fn gather(mut evidence: Evidence, sights: Vec<scope.Sight>, kind: str, link
 }
 
 priv fn evidence_for(target: Target) -> Evidence needs { scope.Records } fails { scope.Refusal } {
-    if !(target.kind is "company" | "person" | "deal") { fail scope.Refusal.on("kind", "Choose company, person or deal.") }
+    if target.kind == "day" { return morning(target.record)? }
+    // A delivery arrives through a public door. This flag is confined to the internal job left by the arrival rule.
+    // The public read rebuilds the same evidence under its own rights, even for an answer prepared ahead of time.
+    if target.kind == "thread" && target.on_arrival {
+        scope.Records.acting("prepare-incoming")?
+        return conversation(target.record, scope.Records.sights(scope.Actor.scope())?)?
+    }
     let sights = scope.Records.sights(scope.Records.by())?
+    if target.kind == "thread" { return conversation(target.record, sights)? }
+    if !(target.kind is "company" | "person" | "deal") { fail scope.Refusal.on("kind", "Choose company, person, deal or thread.") }
     let evidence = Evidence { kind: target.kind.clone() }
     if !sights.any({ one => one.kind == target.kind && one.may.contains("see") }) || !scope.sees(target.kind, target.record)? { return evidence }
     let about = equal("about", target.record)
@@ -105,6 +113,6 @@ priv struct Plan { target: Target, revision: str, evidence: Evidence, choice: Se
 
 priv fn plan(target: Target, choice: Setup) -> Plan needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let evidence = evidence_for(target)?
-    let revision = std.enc.hex_str(scope.Vault.sign("prepared 3 ${choice.model} ${std.json.encode(target)} ${std.json.encode(evidence)}"))
+    let revision = std.enc.hex_str(scope.Vault.sign("prepared 4 ${std.json.encode(choice.provider)} ${choice.account} ${choice.location} ${choice.model} ${target.record} ${std.json.encode(evidence)}"))
     Plan { target: target.clone(), revision, evidence, choice: choice.clone() }
 }
