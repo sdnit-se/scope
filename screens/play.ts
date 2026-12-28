@@ -177,21 +177,21 @@ const people_lists = async () => {
   const page = await mine.newPage()
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
-    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person is on the list').waitFor()
-    await page.getByRole('button', { name: 'Add the people of another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
-    await page.getByText('3 people are on the list').waitFor(); good++
-    await page.getByRole('button', { name: `Take Some0 ${mark} off the list` }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    await page.goto(`${at}/lists/${list}`); await page.getByText('1 person', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Add from another list' }).click(); await page.getByRole('combobox').fill(`Other ${mark}`); await page.getByRole('option', { name: `Other ${mark}` }).click()
+    await page.getByText('3 people', { exact: true }).waitFor(); good++
+    await page.getByRole('button', { name: `Remove Some0 ${mark}` }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
     await reads(page, 'a list of people')
     // From a view, and by hand again, with those who were picked still there.
     await does('change', { changes: [{ kind: 'view', id: view, make: true, set: { name: `View ${mark}`, looks: 'table', ask: { kind: 'person', where: { field: 'family', is: mark } } } }] })
-    await page.reload(); await page.getByText('2 people are on the list').waitFor()
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people are on the list').waitFor()
-    is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /off the list$/ }).count()))
-    await page.getByRole('button', { name: `Those whom View ${mark} shows` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    await page.reload(); await page.getByText('2 people', { exact: true }).waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
+    is('nobody is taken off by hand from a list that follows a view', !(await page.getByRole('button', { name: /^Remove Some/ }).count()))
+    await page.getByRole('button', { name: `From View ${mark}` }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
     // Somebody throws the view away that it goes by, and it is given other people here.
-    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people are on the list').waitFor()
+    await page.getByRole('button', { name: 'Picked by hand' }).click(); await page.getByRole('option', { name: `View ${mark}` }).click(); await page.getByText('3 people', { exact: true }).waitFor()
     await does('change', { changes: [{ kind: 'view', id: view, trash: true }] }); await page.reload()
-    await page.getByRole('button', { name: 'A view that you cannot see' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people are on the list').waitFor(); good++
+    await page.getByRole('button', { name: 'A view closed to you' }).click(); await page.getByRole('option', { name: 'Picked by hand' }).click(); await page.getByText('2 people', { exact: true }).waitFor(); good++
   })
   await tells(page, 'what somebody has said', async () => {
     await page.goto(`${at}/people/${person.id}?full=yes`); const said = page.getByRole('region', { name: 'Mailings to them' }); await said.waitFor()
@@ -257,7 +257,7 @@ const mailings = async () => {
     await reads(page, 'the list of mailings')
     await page.getByRole('link', { name, exact: true }).click(); await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a mail says how many each kind of mailing reaches', (await page.getByRole('radio').count()) === 2 && (await page.getByRole('radio', { checked: true }).innerText()).includes('Newsletter'))
-    await page.getByRole('button', { name: /Has not said yes/ }).click()
+    await page.getByRole('button', { name: /No consent/ }).click()
     is('and names those who are left out', (await page.locator('aside a[href^="/people/"]').count()) === 1)
     await page.setViewportSize({ width: 320, height: 256 })
     const recipient = page.getByRole('button', { name: audience, exact: true })
@@ -269,10 +269,10 @@ const mailings = async () => {
     await page.setViewportSize({ width: 950, height: 900 })
     await reads(page, 'a mail to many')
     // Its subject where it stands, and all else of it where letters are written, and back.
-    await page.getByRole('button', { name: 'Change the subject' }).click(); await page.getByRole('textbox', { name: 'Change the subject' }).fill(`Subject ${mark}`); await page.keyboard.press('Enter'); await page.getByText('The subject is saved.').waitFor()
+    await page.getByRole('button', { name: 'Edit subject' }).click(); await page.getByRole('textbox', { name: 'Edit subject' }).fill(`Subject ${mark}`); await page.keyboard.press('Enter'); await page.getByText('The subject is saved.').waitFor()
     const { content } = (await does('find', { kind: 'draft', fields: ['content'], where: { field: 'id', is: draft } })).rows[0]
     is('a subject is changed where it stands, and nothing else of the letter', content.subject === `Subject ${mark}` && content.sections.length === 0 && content.preheader === '')
-    await page.getByRole('link', { name: 'Write in the letter' }).click(); await page.waitForURL(/designer\/./); await page.getByRole('button', { name: 'The mailing' }).click(); await page.waitForURL(/mailings\/./); await page.getByRole('radio', { name: /Newsletter/ }).waitFor(); good++
+    await page.getByRole('link', { name: 'Edit letter' }).click(); await page.waitForURL(/designer\/./); await page.getByRole('button', { name: 'The mailing' }).click(); await page.waitForURL(/mailings\/./); await page.getByRole('radio', { name: /Newsletter/ }).waitFor(); good++
     await page.getByRole('button', { name: 'More', exact: true }).click(); await page.getByRole('menuitem', { name: 'Make a copy' }).click(); await page.getByRole('button', { name: `Name: Copy of ${name}` }).waitFor(); made.push(open())
     await page.getByRole('radio', { name: /Newsletter/ }).waitFor()
     is('a copy goes to the same list', (await does('find', { kind: 'draft', fields: ['list', 'ground'], where: { field: 'id', is: made[0] } })).rows[0]?.list?.id === list)
@@ -2552,17 +2552,17 @@ const letter = async () => {
   await tells(page, 'a picture', async () => {
     await page.getByRole('button', { name: 'Letter', exact: true }).click(); await page.getByRole('button', { name: 'Picture', exact: true }).click()
     const file = await page.evaluate(async () => { const it = Object.assign(document.createElement('canvas'), { width: 1600, height: 800 }), paper = it.getContext('2d')!; paper.fillStyle = '#4549e8'; paper.fillRect(0, 0, 1600, 800); const blob = await new Promise<Blob>((go) => it.toBlob((one) => go(one!), 'image/jpeg')); return [...new Uint8Array(await blob.arrayBuffer())] })
-    const choosing = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'A picture from this device' }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
+    const choosing = page.waitForEvent('filechooser'); await page.getByRole('button', { name: 'Upload a picture' }).click(); await (await choosing).setFiles({ name: 'blue.jpg', mimeType: 'image/jpeg', buffer: Buffer.from(file) })
     const size = () => paper().evaluate(() => { const it = document.querySelector('img')!; return `${it.naturalWidth} ${it.naturalHeight}` })
     is('one from this device is made as wide as letters need', await until(async () => (await size()) === '1440 720'))
-    await page.getByRole('button', { name: 'Cut the picture' }).click(); await page.getByRole('radio', { name: '1:1' }).click(); is('and is cut', await until(async () => { const [wide, high] = (await size()).split(' ').map(Number); return wide && Math.abs(wide - high!) < 3 }))
+    await page.getByRole('button', { name: 'Crop' }).click(); await page.getByRole('radio', { name: '1:1' }).click(); is('and is cut', await until(async () => { const [wide, high] = (await size()).split(' ').map(Number); return wide && Math.abs(wide - high!) < 3 }))
   })
   await tells(page, 'how it is shown', async () => {
     await page.getByRole('button', { name: 'On a phone' }).click(); is('a phone puts columns under each other', await until(async () => paper().evaluate(() => { const [a, b] = ['left', 'right'].map((id) => document.querySelector(`[data-id=${id}]`)!.getBoundingClientRect()); return innerWidth === 375 && b!.top > a!.top })))
     await page.getByRole('button', { name: 'On a computer' }).click()
-    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'In plain words, without pictures' }).click()
+    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'Plain text' }).click()
     is('the letter is read as text alone', await until(async () => (await page.locator('pre').innerText()).includes('Within two hours.')))
-    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'Write in it' }).click(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
+    await page.getByRole('button', { name: 'See it as somebody gets it' }).click(); await page.getByRole('menuitemradio', { name: 'Edit' }).click(); await page.getByRole('button', { name: 'Heading: On site' }).waitFor()
   })
   await reads(page, 'a letter')
   const has = async () => (await asks({ do: 'find', with: { kind: 'draft', fields: ['content'], where: { field: 'id', is: own } } }))[0].rows[0].content.sections
@@ -2571,7 +2571,7 @@ const letter = async () => {
     await page.goto(`${at}/designs`); const card = page.getByRole('article').filter({ hasText: 'Played' }).first(); await card.waitFor()
     await reads(page, 'the designs')
     await card.getByRole('button', { name: 'Write a letter' }).click(); is('a letter in a design opens to be written', await until(async () => /\/designer\/[-0-9a-f]{36}$/.test(page.url().split('?')[0]!) && (await page.getByRole('textbox', { name: 'Name' }).inputValue()) === 'New letter'))
-    await page.goto(`${at}/designs?show=brand`); const why = page.getByRole('textbox', { name: 'Why somebody gets it' }), before = await why.inputValue(); await why.press('End'); await why.pressSequentially('!', { delay: 20 })
+    await page.goto(`${at}/designs?show=brand`); const why = page.getByRole('textbox', { name: 'Reason for sending' }), before = await why.inputValue(); await why.press('End'); await why.pressSequentially('!', { delay: 20 })
     is('the foot of a letter says what the brand says', await until(async () => (await paper().locator('body').innerText()).includes(`${before}!`))); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
     await reads(page, 'the brand')
     await page.getByRole('button', { name: 'Undo', exact: true }).first().click(); await page.waitForTimeout(500); await page.getByRole('status').filter({ hasText: /^Saved$/ }).first().waitFor()
@@ -2580,7 +2580,7 @@ const letter = async () => {
   })
   await tells(page, 'a list and a name', async () => {
     await page.getByRole('button', { name: 'Text: Within two hours.' }).click(); const text = page.getByRole('textbox', { name: 'Text', exact: true }); await text.click(); await page.keyboard.press('End'); await page.keyboard.press('Enter')
-    await page.getByRole('button', { name: 'Bulleted list' }).click(); await page.keyboard.type('Ask for '); await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Who of us they know' }).click(); await page.keyboard.type(' first')
+    await page.getByRole('button', { name: 'Bulleted list' }).click(); await page.keyboard.type('Ask for '); await page.getByRole('button', { name: 'Insert' }).click(); await page.getByRole('menuitem', { name: 'Account owner' }).click(); await page.keyboard.type(' first')
     is('a point with somebody in it stands in the letter', await until(async () => /^Ask for \S.* first$/.test((await paper().locator('[data-id=body] li').innerText()).trim())))
     const kept = async () => JSON.stringify((await has())[0].cols[0].parts.find((one: { id: string }) => one.id === 'body')!.text)
     is('and is kept as the letter has it', await until(async () => (await kept()).includes('"list":true') && (await kept()).includes('"field":"ownerName"')))
