@@ -231,26 +231,28 @@ pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<
 }
 
 /// Each field owns its list and the position in it, also when several share a window.
-fn options(mut v: web.View, id: str, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, first: bool) {
+fn options(mut v: web.View, id: str, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, first: bool, beside: bool = false) {
     // While the answer to what is typed is on its way, what stands there answers something else.
     let is_old = waits_ && !typed.now.trim().is_empty()
     let n = found.len()
     let at = v.own("at", 0u64)
     let now = if at.now < n { at.now } else { 0 }
-    let active = id == "found" || v.has == id
+    let active = !beside || v.has == id
     v.el("label", FIELD, []) { v =>
         sign(mut v, .Find)
         v.leaf("input", INNER, [
-            .Name(id.clone()), .Role("combobox"), .Label(label.clone()), .Hint(t"Search"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", id.clone()), if n > 0 { .Aria("activedescendant", "$id-$now") } else { .None },
+            if beside { .Name(id.clone()) } else { .None }, .Role("combobox"), .Label(label.clone()), .Hint(t"Search"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", id.clone()), if n > 0 { .Aria("activedescendant", "$id-$now") } else { .None },
             if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 && !is_old { .Keys("Enter", found[now].act.clone()) } else { .None },
             // By finger the keyboard would cover what can be picked, so it waits until it is asked for.
             if !first { .None } else if !v.open_text.is_empty() { .Last } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
         ])
         if waits_ { waits(mut v) }
     }
-    v.el("div", FOUND, [.Attr("id", id.clone()), .Role("listbox"), .Label(label.clone())]) { v => for i in 0..n {
+    // The field already takes the arrows. A scrollable list would take a second Tab in Chromium.
+    v.el("div", FOUND, [.Attr("id", id.clone()), .Role("listbox"), .Label(label.clone()), if beside { .Attr("tabindex", "-1") } else { .None }, if beside && found.any({ one => one.marks == .Any }) { .Aria("multiselectable", "true") } else { .None }]) { v => for i in 0..n {
         if found[i].apart { v.el("div", APART, [.Key("before $i"), .Aria("hidden", "true")]) { v => v.leaf("div", APART_LINE, []) } }
-        v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "$id-$i"), .Aria("selected", "${i == now}"), .IsIf("on", active && i == now), .Press(found[i].act.clone())]) { v => inside(mut v, found[i]) }
+        let selected = if beside { found[i].on } else { i == now }
+        v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "$id-$i"), .Aria("selected", "$selected"), .IsIf("on", active && i == now), .Press(found[i].act.clone())]) { v => inside(mut v, found[i]) }
     } }
     if n == 0 && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing here is called that.") } }
 }
@@ -265,7 +267,7 @@ pub fn side_by_side(mut v: web.View, choices: Vec<Item>) {
             v.el("span", STRONG, []) { v => v.say(one.words) }
             let typed = v.own("finds", "")
             let words = sorts_as(typed.now.trim())
-            options(mut v, "choices-$i", one.words, typed, [Item { act: web.shuts().and(it.act.clone()), ..it.clone() } for it in one.lines if sorts_as(v.tongue.says(it.words)).contains(words)], false, i == 0)
+            options(mut v, "choices-$i", one.words, typed, [Item { act: web.shuts().and(it.act.clone()), ..it.clone() } for it in one.lines if sorts_as(v.tongue.says(it.words)).contains(words)], false, i == 0, true)
         }
     } }
 }
