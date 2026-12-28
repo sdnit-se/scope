@@ -119,6 +119,8 @@ jobs:
       matrix:
         browser: ${{ fromJSON(inputs.browsers || '["webkit@1.60.0", "firefox", "chromium"]') }}
         of: ${{ fromJSON(inputs.parts && '["1/1"]' || '["1/4", "2/4", "3/4", "4/4"]') }}
+        # What takes more room than it should, on every page. The newest browser is enough for that. By hand: parts "wraps" and browsers ["chromium"].
+        include: ${{ fromJSON(inputs.parts && '[]' || '[{"browser":"chromium","of":"wraps"}]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -146,14 +148,16 @@ jobs:
         with:
           name: screens
           path: screens/dist
-      - run: CHROMIUM=$(command -v google-chrome) screens/play --built --each ${PARTS:-$OF} 2>&1 | tee "$RUNNER_TEMP/said.txt"
+      - run: |
+          CHROMIUM=$(command -v google-chrome); export CHROMIUM
+          if [ "${PARTS:-$OF}" = wraps ]; then screens/play --built --wraps; else screens/play --built --each ${PARTS:-$OF}; fi 2>&1 | tee "$RUNNER_TEMP/said.txt"
         env:
           BROWSER: ${{ matrix.browser }}
           OF: ${{ matrix.of }}
           PARTS: ${{ inputs.parts }}
       - if: always()
         run: |
-          mkdir -p .look; cp "$RUNNER_TEMP/said.txt" .look/; { echo '```'; grep -E -A12 '^(== |webkit|firefox|chromium)' "$RUNNER_TEMP/said.txt" | tail -c 60000; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          mkdir -p .look; cp "$RUNNER_TEMP/said.txt" .look/; { echo '```'; grep -E -A40 '^(== |webkit|firefox|chromium|[0-9]+ findings)' "$RUNNER_TEMP/said.txt" | tail -c 60000; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           echo "NAME=$(echo "$BROWSER-$OF" | tr '/@' '--')" >> "$GITHUB_ENV"
         env:
           BROWSER: ${{ matrix.browser }}
