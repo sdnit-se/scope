@@ -18,7 +18,7 @@ priv struct Message { role: str, content: str }
 priv struct Request { model: str, messages: Vec<Message>, max_tokens: u64 = 700 }
 
 @derive(std.Json)
-priv struct Outgoing { target: Target, revision: str, at: str, key: scope.Secret, body: str }
+priv struct Outgoing { provider: Provider, target: Target, revision: str, at: str, key: scope.Secret, body: str }
 
 /// This part commits before the HTTP request. A failed request still consumes its reservation.
 priv fn take(target: Target) -> Option<Outgoing> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -35,11 +35,10 @@ priv fn take(target: Target) -> Option<Outgoing> needs { scope.Records, scope.Va
     for source in mut evidence.sources {
         if !source.at.is_empty() { source.age_days = .Some(std.i64.div_floor(now - scope.seconds_of(source.at), 86_400)) }
     }
-    let body = std.json.encode(Request { model: choice.model.clone(), messages: [
-        Message { role: "system", content: SUMMARY },
-        Message { role: "user", content: std.json.encode(evidence) },
-    ] })
-    .Some(Outgoing { target: target.clone(), revision: one.revision.clone(), at: scope.model_at(choice.account, "v1/chat/completions")?,
+    if evidence.facts is .Some(facts) { evidence.facts = .Some(Facts { lists: .None, ..facts.clone() }) }
+    let system = match target.kind { "thread" => REPLY, "day" => DAY, _ => SUMMARY }
+    let (at, body) = request(choice, system, std.json.encode(evidence))?
+    .Some(Outgoing { provider: choice.provider, target: target.clone(), revision: one.revision.clone(), at,
         key: scope.secret_of("prepared")?, body })
 }
 
@@ -53,10 +52,7 @@ priv struct Response { choices: Vec<Choice> }
 priv fn send(outgoing: Option<Outgoing>) -> str needs { scope.Outside, scope.Vault } {
     let .Some(one) = outgoing else { return "" }
     let .Ok(got) = try scope.ask_model(one.at, one.key, one.body) else { return "" }
-    if !got.good() || got.body.len() > 64_000 { return "" }
-    let .Ok(response) = try std.json.decode_bytes<Response>(got.body) else { return "" }
-    if response.choices.is_empty() { return "" }
-    response.choices[0].message.content.clone()
+    wording(one.provider, got)
 }
 
 @derive(std.Json)
@@ -80,6 +76,8 @@ priv fn citations(evidence: Evidence, quotes: Vec<Quoted>) -> Vec<Citation> {
 }
 
 priv fn checked(evidence: Evidence, words: str) -> Proposal {
+    if evidence.facts is .Some(facts) { return overview(facts, words) }
+    if evidence.kind == "thread" { return reply(words) }
     let lines: Vec<Line> = []
     let summary = std.json.decode<Summary>(words) ?? Summary { lines: [] }
     for value in summary.lines {
@@ -97,8 +95,10 @@ priv fn keep(outgoing: Option<Outgoing>, words: str) -> scope.Nothing needs { sc
     notify_reader()?
     if outgoing is .Some(sent) && setup() is .Some(choice) {
         let one = plan(sent.target, choice)?
-        if sent.revision == one.revision && !one.evidence.sources.is_empty() {
+        if sent.revision == one.revision && (one.evidence.facts.is_some() || !one.evidence.sources.is_empty()) {
             store(one, checked(one.evidence, words))?
+            if sent.target.kind == "day" { scope.Records.table_changed("proposals:${sent.target.record}")? }
+            if sent.target.kind == "thread" && scope.Records.by().member.is_none() { scope.Records.table_changed("thread")? }
         }
     }
     scope.Nothing {}
