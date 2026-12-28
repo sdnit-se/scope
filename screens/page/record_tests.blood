@@ -1227,6 +1227,56 @@ test "what is to be done and when are said in one line, and whichever way the da
     assert planned_for(p, "call Eve", "2026-12-29") && !p.sent.any({ one => one.contains("Adma") })
 }
 
+test "what somebody has begun in a small form is there again until it is saved" {
+    let p = planning("call Eve on Tuesday")
+    p.shuts()
+    assert !p.has_attr("aria-label", "What, and when")
+    p.press("New task")
+    assert p.holds("What, and when") == "call Eve on Tuesday"
+    p.keys("What, and when", "Enter")
+    assert planned_for(p, "call Eve", "2026-12-29")
+    p.settles()
+    p.press("New task")
+    assert p.holds("What, and when") == ""
+    // The day that was picked as well, and words with a day in them stay whole.
+    p.press("Tomorrow")
+    p.types("What is to be done", "Prepare for the meeting on Tuesday")
+    p.shuts()
+    p.press("New task")
+    assert p.holds("What is to be done") == "Prepare for the meeting on Tuesday"
+    // Emptied and written anew it is the same form.
+    p.types("What is to be done", "")
+    assert p.has_attr("aria-label", "What is to be done")
+    p.types("What is to be done", "Prepare for the meeting on Tuesday")
+    // When that day has passed another one is asked for, and the words are what they are.
+    p.shuts()
+    p.waits(3 * 86_400_000)
+    p.press("New task")
+    assert p.holds("What, and when") == "Prepare for the meeting on Tuesday"
+    p.press("Tomorrow")
+    assert planned_for(p, "Prepare for the meeting on Tuesday", "2026-12-31")
+    // A day without words is nothing that somebody has begun.
+    let alone = planning("")
+    alone.press("Tomorrow")
+    assert alone.holds("What is to be done") == "Follow up"
+    alone.shuts()
+    alone.press("New task")
+    assert alone.holds("What, and when") == ""
+    let new = much("?full=yes&view=all")
+    new.press("Add to people")
+    new.types("Add to people", "Ebba Lind 070-123")
+    new.press("Cancel")
+    new.press("Add to people")
+    assert new.holds("Add to people") == "Ebba Lind 070-123"
+    new.types("Add to people", "Ebba Lind")
+    new.waits(250)
+    new.settles()
+    new.press("New: Ebba Lind")
+    new.settles()
+    new.press("Add to people")
+    assert new.holds("Add to people") == ""
+}
+
 test "after a day alone it is asked what is to be done, and half a day is nothing to do" {
     let next = planning("next Tuesday")
     next.keys("What, and when", "Enter")

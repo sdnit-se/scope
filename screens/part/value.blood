@@ -107,7 +107,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact), .IsIf("unowned", unowned && !open),
+        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact && !(f.holds is .Web)), if f.holds is .Web && !text.is_empty() { .Attr("title", text.clone()) } else { .None }, .IsIf("unowned", unowned && !open),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: ${if f.holds is .Money && c.wrong.is_none() { seen_sum(v.tongue, f, now) } else { text.clone() }}${if late { ", ${v.tongue.says(t"late")}" } else { "" }}" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
@@ -293,7 +293,7 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
         // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
         let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
         let by_sign = !text.is_empty() && !(f.holds is .Web) && is_first_of_its_sort(v, kind, f)
-        let is_long = !by_sign && !(f.holds is .Prose) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
+        let is_long = !by_sign && !(f.holds is .Prose | .Web) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
         // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             if by_sign { v.el("div", ITS_SIGN, [.Key("name")]) { v => reached_by(mut v, kind, name, f, r, text, writes) } } else { v.el("span", FACT_KEY, [.Key("name")]) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) } }
@@ -690,7 +690,10 @@ pub fn one_called(k: scope.Kind) -> str { if k.single is .Some(it) { it.clone() 
 struct Rows_ { rows: Vec<web.Record> = [] }
 /// The records that a link can lead to. Colleagues are few and are all there, and of all others those that were changed last until somebody looks for one.
 fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
-    let typed = v.own("finds ${c.what}", v.open_text.clone())
+    // Somebody new is written there, and what is written is there again. What one only looks for is not.
+    let writes = c.makes.is_some() && c.now == "null" && v.open_text.is_empty()
+    let typed = if writes { let place = v.path.split("?")[0].clone(); v.kept("form finds ${c.what} $place", "") } else { v.own("finds ${c.what}", v.open_text.clone()) }
+    let done = if writes { typed.set("") } else { web.nothing() }
     let (words, now) = (typed.now.trim().clone(), (try std.json.decode<web.Link>(c.now)).ok())
     let (found, waits_): (Vec<(web.Link, str)>, bool) = ([], false)
     if f.links is .Some(kind) {
@@ -719,14 +722,14 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let items: Vec<Item> = []
     for one in found {
         let name = web.or_empty(one.0.name)
-        items.push(Item { words: t"$name", to: .Some(one.0.clone()), more: one.1.clone(), on: now is .Some(it) && it.id == one.0.id, marks: .One, act: c.puts(std.json.encode(one.0.id), std.json.encode(one.0)) })
+        items.push(Item { words: t"$name", to: .Some(one.0.clone()), more: one.1.clone(), on: now is .Some(it) && it.id == one.0.id, marks: .One, act: c.puts(std.json.encode(one.0.id), std.json.encode(one.0)).and(done.clone()) })
     }
     if words.is_empty() && !waits_ && !f.needed && c.now != "null" { items.push(Item { words: if f.links == .Some("member") { t"Nobody" } else { t"None" }, act: c.puts("null", "null"), sign: .Close, level: true }) }
     // Whoever is there already is looked for first, or Enter would make another of the same name.
     let is_person = f.links == .Some("person")
     if !words.is_empty() && !waits_ && c.makes is .Some(act) {
         let (called, (_, phone, email)) = (web.called_in(web.or_empty(f.links), words), if is_person { web.somebody(words) } else { ("", "", "") })
-        items.push(Item { words: t"New: $called", more: if phone.is_empty() || email.is_empty() { "$phone$email" } else { "$phone · $email" }, act: act.with(words).and(c.done.clone()), sign: .New, level: true })
+        items.push(Item { words: t"New: $called", more: if phone.is_empty() || email.is_empty() { "$phone$email" } else { "$phone · $email" }, act: (if writes { web.sends_along(typed, "", act.with(words)) } else { act.with(words) }).and(c.done.clone()), sign: .New, level: true })
     }
     items.append_move(c.begins())
     finds(mut v, label, typed, items, waits_, web.shuts(), c.sorry, c.many, if c.makes.is_none() || c.now != "null" { .None } else if is_person { .Some(t"Name, phone, email") } else { .Some(t"Search") })
