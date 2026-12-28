@@ -448,6 +448,37 @@ test "who guesses is stopped for the day, and shuts nobody out who has come in b
     }
 }
 
+test "somebody whose code is guessed at hears of it once a day for as long as it goes on, however it is spread" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, begun) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let _ = with_phone(sven, begun)?
+            let letters = sql"SELECT count(*) FROM letter WHERE subject LIKE '%gissar%'"
+            // One guess at a time, each as an earlier one is a day old.
+            let moment = begun
+            for n in 0u64..40 {
+                assert gives(on_the_way_as_sven()?, "000000")?.status == 400
+                assert Db.ask(letters)? == "${if n < 9 { 0 } else { 1 + (n - 9) / 10 }}"
+                moment += 8_641
+                Turned.it_is(moment_text(moment * 1_000_000))
+            }
+            // And all that one may, day after day.
+            let before = std.num.parse_u64(Db.ask(letters)?)?
+            for day in 1u64..=3 {
+                moment += 90_000
+                for _ in 0..2 {
+                    moment += 960
+                    Turned.it_is(moment_text(moment * 1_000_000))
+                    let theirs = on_the_way_as_sven()?
+                    for _ in 0..10 { assert gives(theirs, "000000")?.status == 400 }
+                }
+                assert Db.ask(letters)? == "${before + day}"
+            }
+        }
+    }
+}
+
 test "a colleague with a second factor lets one in who has lost their phone, once" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

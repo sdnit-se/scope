@@ -4,7 +4,7 @@ namespace scope.signin
 /// The codes that somebody gave. One that has counted counts no more. The wrong ones are counted for each browser that has come in before (`known`), and apart from
 /// those of strangers (`wrong`), so nobody who guesses can shut a colleague out.
 @derive(std.Json)
-priv struct Codes { last: i64 = 0, wrong: Vec<i64> = [], known: Vec<Slip> = [] }
+priv struct Codes { last: i64 = 0, wrong: Vec<i64> = [], known: Vec<Slip> = [], told: i64 = 0 }
 
 @derive(std.Json)
 priv struct Slip { at: i64, by: str }
@@ -105,9 +105,11 @@ priv fn passes(member: scope.Id, given: str, browser: str) -> Option<scope.Refus
     let step = step_of(secret, bare(given), now())
     let good = step is .Some(at) && at > codes.last
     if step is .Some(at) && good { codes.last = at } else if browser.is_empty() { codes.wrong.push(now()) } else { codes.known.push(Slip { at: now(), by: browser.clone() }) }
+    let tells = !good && browser.is_empty() && wrong.len() + 1 >= WRONG_CODES && codes.told <= now() - 24 * 60 * MINUTES
+    if tells { codes.told = now() }
     let _ = scope.Records.put([scope.Change.to("second", phone.id, [scope.to("codes", codes)])])?
     if good { return .None }
-    if browser.is_empty() && wrong.len() + 1 == WRONG_CODES { tell(address_of(member)?, "second-guessed", [])? }
+    if tells { tell(address_of(member)?, "second-guessed", [])? }
     .Some(wrong_code())
 }
 
@@ -259,8 +261,8 @@ priv fn second_drop(ask: DropSecond) -> Checked needs { scope.Records, scope.Vau
 @std.Json(deny_unknown_fields)
 pub struct RecoverSecond {
     pub member: scope.Id,
-    /// The SHA-256, in hex, of a code that you make up, longer than six letters and digits, in capitals. It lasts an
-    /// hour.
+    /// The SHA-256, in hex, of a code of 16 letters and digits that is drawn and not made up, in capitals. It lasts an
+    /// hour, and nothing holds back who guesses at it.
     pub hash: str,
     /// From your own app.
     pub code: str,
