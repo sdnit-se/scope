@@ -1043,7 +1043,30 @@ test "a change that Gmail has no time for is tried later and later, and in the e
             Posted.answers("/modify", 200, r#"{"id":"it"}"#)
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
-            assert stands()?.starts_with("1000 undone") && Db.ask(sql"SELECT failures FROM connection")? == "0"
+            assert stands()?.starts_with("1000 undone") && Db.ask(sql"SELECT waited FROM connection")? == "0"
+        }
+    }
+}
+
+test "a change that waits keeps its own time, and new mail is read and written down meanwhile" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            let _ = tried(box.sven, "sort.on", Nothing {})?
+            let _ = worked_off()?
+            Posted.answers("/modify", 429, "")
+            for n in 1..5 {
+                in_gmail("a$n")
+                arrived(["a$n"], "${100 + n}")
+                let _ = Db.ask(sql"UPDATE job SET due = :now WHERE does = 'sort.read' AND every IS NULL")?
+                let _ = worked_off()?
+                assert mailbox()? == "on ${100 + n} 0" && Db.ask(sql"SELECT count(*) FROM sorted WHERE state = 'meant'")? == "$n"
+                assert asked_out("/modify") == 1 && Db.ask(sql"SELECT waited FROM connection")? == "1"
+                assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'sort.apply'")? == "1"
+            }
+            Posted.answers("/modify", 200, r#"{"id":"it"}"#)
+            next_look()?
+            assert Db.ask(sql"SELECT count(*) FROM sorted WHERE state = 'done'")? == "4" && Db.ask(sql"SELECT waited FROM connection")? == "0"
         }
     }
 }
