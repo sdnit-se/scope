@@ -1,0 +1,34 @@
+namespace scope
+
+priv fn regional(location: str, model: str) -> Changes needs { Vault } fails { Refusal } {
+    let choice = decoded<std.json.Value>("{\"on\":true,\"provider\":\"bedrock\",\"region\":\"$location\",\"model\":\"$model\",\"calls\":4,\"price\":5000,\"budget\":20000}")?
+    Changes { changes: [Change.to("setting", id_of("setting:prepared"), [to("value", choice), to("secret", "pretend")])] }
+}
+
+test "regional conversation requests use only the two allowed endpoints and keep the same checks and budget" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, company, note) = (olga()?, new_id(), new_id())
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Example")]),
+                Change.make("note", note, [to("body", "A promise")]), about_it(note, company)?,
+            ])?
+            let _ = Posted.told("POST /bedrock", r#"{"token":"pretend"}"#)?
+            let model = "eu.sample-trial:0"
+            assert refusal(owner, "change", regional("us-east-1", model)?) != "done"
+            assert refusal(owner, "change", regional("eu-north-1", "global.example")?) != "done"
+            assert refusal(owner, "change", regional("eu-north-1", "trial/query")?) != "done"
+            let target = proposal_for("company", company)
+            for location in ["eu-north-1", "eu-central-1"] {
+                let _ = tried(owner, "change", regional(location, model)?)?
+                let _ = tried(owner, "prepare", target)?
+                let _ = worked_off()?
+                let answer = tried(owner, "prepared", target)?
+                std.test.assert_msg(at(answer, "lines.0.sources.0.id") == "$note", std.json.encode(answer))
+                assert asked_out("bedrock-runtime.$location.amazonaws.com/model/$model/converse") == 1
+            }
+            assert at(tried(owner, "prepared.status", Nothing {})?, "used.calls") == "2"
+            assert asked_out("/ai/v1/chat/completions") == 0
+        }
+    }
+}
