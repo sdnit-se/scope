@@ -537,6 +537,8 @@ for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) =
 })
 // The first press may have replaced what was under the pointer. Browsers
 // start counting clicks at one again on a new element, as do two taps.
+let began: Element | null = null
+root.addEventListener('pointerdown', (event) => { began = (event.target as Element).closest('[contenteditable=true]') }, true)
 let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
 root.addEventListener('click', (event) => {
   const target = event.target as Element
@@ -556,6 +558,8 @@ root.addEventListener('click', (event) => {
   // So is one on a line of a text, where that lies on something that a press chooses.
   const text = target.closest('[contenteditable=true]')
   if (text && press && !link && !text.contains(press)) return
+  // And one that began in a text and was let go beside it, by which somebody marks words. The browser gives it to what holds both.
+  if (began?.isConnected && press?.contains(began) && !began.contains(target)) return
   const chooses = near(event.target, 'choose')
   if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.

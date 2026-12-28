@@ -2751,6 +2751,9 @@ const letter = async () => {
     for (let n = 0; n < 4 && await page.getByRole('button', { name: 'Close', exact: true }).count(); n++) await page.getByRole('button', { name: 'Close', exact: true }).click()
     const wide = await box(/^Text: Within/); await page.mouse.click(wide.x + 40, wide.y + wide.height / 2); await page.waitForFunction(() => document.activeElement?.matches('[data-writes] [role=textbox]')); await page.waitForTimeout(150)
     const stood = await page.evaluate(() => getSelection()!.anchorOffset); is(`the caret is where one pressed (${stood})`, stood > 1 && stood < 9)
+    // Words are marked by dragging also when that is let go below them, and what is under the pointer there is not chosen.
+    const words = (await page.locator('[data-writes] [data-line]').first().boundingBox())!; await page.mouse.move(words.x + 2, words.y + words.height / 2); await page.mouse.down(); await page.mouse.move(words.x + 40, words.y + words.height / 2, { steps: 4 }); await page.mouse.move(words.x + 60, words.y + words.height + 14, { steps: 4 }); await page.mouse.up(); await painted(page)
+    is('words are marked by a drag that ends beside them', await page.evaluate(() => !!document.querySelector('[data-writes]') && !getSelection()!.isCollapsed && getSelection()!.toString().length > 2))
     await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'Close', exact: true }).click()
     const a = await box(/^Heading: On site/), b = await box(/^Text: Within/)
     await page.mouse.move(a.x + 60, a.y + 12); await page.mouse.down(); await page.mouse.move(a.x + 66, a.y + 30, { steps: 3 }); await page.mouse.move(b.x + 70, b.y + b.height - 3, { steps: 5 }); await painted(page); await page.mouse.up()
