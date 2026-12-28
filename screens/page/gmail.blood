@@ -226,10 +226,11 @@ fn set_sorted(mut v: web.View, m: Mine) {
         if h.more { if m.many >= 500 { v.says("p", part.QUIET_LINES, t"Latest 500 messages") } else { part.bar(mut v) { v => part.button(mut v, t"Show earlier", web.say(SettingsSaid.Earlier)) } } }
     }
 }
+const MAIL_WORDS: web.Look = web.look("mail-words", [.Stack(.S1), .Grow, .AtLeast(.Name), .Narrow([.Keep, .Wide(.Whole)])])
 /// `account` is the mailbox that it lies in, which need not be the one that a browser opens by itself. `why` it could not be undone, when somebody has tried. That can pass, as when Google has to let Scope in again, so it can be tried once more.
 fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str, account: str) {
     v.el("article", STOPPED, [.Key("${e.id}")]) { v =>
-        v.el("div", JOB_WORDS, []) { v =>
+        v.el("div", MAIL_WORDS, []) { v =>
             v.el("span", part.STRONG, []) { v => if e.subject.is_empty() { v.say(t"Without a subject") } else { v.text(e.subject) } }
             v.el("span", part.QUIET_LINES, []) { v =>
                 let who = e.sender.clone()
@@ -237,7 +238,9 @@ fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str, account: str) {
             }
             v.el("span", part.QUIET_LINES, []) { v =>
                 let names = std.text.join(e.labels, ", ")
-                match e.state { "unsure" => v.say(t"Change to $names unconfirmed. Check Gmail first."), "undone" => v.say(t"Undone"), "kept" => v.say(t"Left as it is"), "undoing" => v.say(t"Being undone"), "meant" => v.say(t"On its way to $names"), "going" => v.say(t"$names, being changed in Gmail just now"), _ => if e.left { v.say(t"$names, out of the inbox") } else { v.say(t"$names, still in the inbox") } }
+                let said = v.tongue.says(match e.state { "unsure" => t"Change to $names unconfirmed. Check Gmail first.", "undone" => t"Undone", "kept" => t"Left as it is", "undoing" => t"Being undone", "meant" => t"On its way to $names", "going" => t"$names, being changed in Gmail just now", _ => if e.left { t"$names, out of the inbox" } else { t"$names, still in the inbox" } })
+                let since = if e.state == "kept" { "" } else { chosen_since(v, e) }
+                v.text(if since.is_empty() { said } else if e.state == "unsure" { "$said $since" } else { "$said. $since" })
             }
         }
         if !e.thread.is_empty() { v.el("a", part.BUTTON, [.Is("bare"), .To("https://mail.google.com/mail/u/?authuser=${web.encoded(account)}#all/${web.encoded(e.thread)}"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in Gmail") } }
@@ -246,5 +249,27 @@ fn sorted_one(mut v: web.View, e: scope.sorting.Entry, why: str, account: str) {
             part.button(mut v, t"Leave as it is", sorts(.Keep { sorted: "${e.id}" }))
             if e.unchecked != .Some(true) { part.button(mut v, t"Undo it", web.say(SettingsSaid.Undoes("${e.id}"))) }
         } else if e.undoable { part.button(mut v, t"Undo it", sorts(.Undo { sorted: "${e.id}" })) }
+    }
+}
+/// Why it has its label, with the name before it when there are several.
+fn chosen_since(v: web.View, e: scope.sorting.Entry) -> str {
+    let .Some(why) = e.why.clone() else { return "" }
+    if why.by.is_empty() { return if e.source == "correction" { v.tongue.says(t"You chose the label") } else { "" } }
+    let out: Vec<str> = []
+    for one in why.by {
+        let said = v.tongue.says(match one.by { "rule" => t"Matches your rule", "ask" => t"Matches your description", _ => taken_for(one.key, why) })
+        let at = e.keys.find_index { key => key == one.key }
+        out.push(if why.by.len() > 1 && at is .Some(n) && n < e.labels.len() { "${e.labels[n]}: $said" } else { said })
+    }
+    std.text.join(out, ". ")
+}
+/// What gave it a label that everybody has, as `kind_for` in the server's judge.blood decides it.
+fn taken_for(key: str, why: scope.sorting.Why) -> web.Words {
+    match key {
+        "kunder" => if why.who == .Some("customer") { t"From a customer" } else { t"Asks about your services" },
+        "uppdrag" => if why.what == .Some("assignment") { t"Looks for a consultant" } else { t"From a broker" },
+        "kandidater" => if why.who == .Some("candidate") { t"From a candidate" } else { t"About an application" },
+        "ekonomi" => t"About a payment", "moten" => t"About a meeting", "nyhetsbrev" => t"Written to many", "aviseringar" => t"Sent by a service", "saljmail" => t"Wants to sell something",
+        _ => t"Fits the label",
     }
 }
