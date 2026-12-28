@@ -184,7 +184,7 @@ const tools = async () => {
     await press('Italic'); is('a button does so too, and the keyboard stays in the text', [await looks(), await has()], ['<p>a <span>word</span> here</p>', 'true'])
     is('and what is marked stays marked', await now(page), ['a |word| here'])
     is('the button says that it is on', await page.getByRole('button', { name: 'Italic', exact: true }).getAttribute('aria-pressed'), 'true')
-    await press('Link'); await page.getByRole('textbox', { name: 'Where it leads' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
+    await press('Link'); await page.getByRole('textbox', { name: 'Link address' }).waitFor(); await keys.type('boats.example'); await keys.press('Enter'); await page.waitForTimeout(80)
     is('a link gets its address, and one is back in the text', [await has(), await now(page), (await page.evaluate(() => (globalThis as any).scope.state().slots.map((s: any) => s.slot.value).join(' '))).includes('https://boats.example')], ['true', ['a |word| here'], true])
     await page.evaluate(() => document.execCommand('bold')); await page.waitForTimeout(40); is('and what a phone asks for by itself does the same', (await now(page)), ['a |word| here'])
   })
@@ -275,7 +275,7 @@ const gives = (page: Page, how: 'paste' | 'drop', name: string, type: string) =>
 
 /** Pictures and files in a text, whom one names after `@`, and what a line can be after `/`. */
 const puts = async () => {
-  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'What is found' })
+  const page = await opens(5), keys = page.keyboard, box = page.getByRole('listbox', { name: 'Results' })
   await tells('a picture in a note', async () => {
     await text(page).click(); await keys.type('Before'); await gives(page, 'paste', 'Boat.png', 'image/png')
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
