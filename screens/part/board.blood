@@ -34,7 +34,10 @@ const LANE: web.Look = web.look("lane", [
 const LANE_HEAD: web.Look = web.look("lane-head", [.Stack(.None), .Pad(.S4, .S4), .Keep, .Is("sheet", [.Pad(.None, .S2)])])
 const LANE_NAME: web.Look = web.look("lane-name", [.Row(.S2), .Weight(.Strong), .High(.Button), .Shrink, .Is("today", [.Ink(.ActInk)]), .Is("other", [.Ink(.Faint), .Weight(.Plain)])])
 const LANE_NEW: web.Look = web.look("lane-new", [.Away, .Is("sheet", [.WhenNear])])
-const LANE_SUM: web.Look = web.look("lane-sum", [.Away, .Keep])
+/// Where a card can be let go besides the lanes that show, as what is won or lost. It comes up when one is lifted.
+const ENDS: web.Look = web.look("lane-ends", [.Row(.S4), .Above, .Pad(.S4, .S4), .Round(.Large), .Back(.Near), .Float])
+const END: web.Look = web.look("lane-end", [.Row(.S3), .Along(.Middle), .AtLeast(.Name), .High(.Bar), .Round(.Corner), .Edge(.All, .Edge), .Weight(.Firm), .Is("won", [.Ink(.Good)]), .Is("lost", [.Ink(.Late)])])
+const LANE_SUM: web.Look = web.look("lane-sum", [.Away, .Shrink, .Clips])
 const LANE_WORDS: web.Look = web.look("lane-words", [.Shrink, .OneLine])
 const CARDS: web.Look = web.look("cards", [.Stack(.S4), .Grow, .Scrolls, .Pad(.S2, .S4), .PadSide(.Bottom, .S6), .Is("sheet", [.Stack(.S1), .Pad(.None, .S2)]), .Is("week", [.Pad(.None, .S2)]), .Is("agenda", [.Keep, .Pad(.None, .Line), .PadSide(.Bottom, .S4)])])
 const CARD: web.Look = web.look("card", [
@@ -88,10 +91,11 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
     sets.append_move(of.presses.hears(now, if v.has.starts_with("card ") && !does.is_empty() { does[0].1.clone() } else { [] }))
     if of.shape == .Month { sets.push(.Tracks([.Share(1) for _ in 0..7])); sets.push(.Is("sheet")); sets.push(.Attr("data-across", "7")) } else { sets.push(.Is(if of.shape == .Agenda { "agenda" } else if of.shape == .Lanes { "stages" } else { "lanes" })) }
     let sheet = is_sheet(of)
-    v.el("div", BOARD, sets) { v => for lane in of.lanes { if lane.shut { continue }
-        let called = lane_called(v, of, lane)
-        v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("stage", of.shape == .Lanes), .IsIf("sheet", sheet), .IsIf("agenda", of.shape == .Agenda), .IsIf("off", lane.is.contains("off") && of.shape != .Agenda), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
-            {
+    v.el("div", BOARD, sets) { v =>
+        for lane in of.lanes {
+            if lane.shut { continue }
+            let called = lane_called(v, of, lane)
+            v.el("section", LANE, [.Key(lane.key.clone()), .IsIf("stage", of.shape == .Lanes), .IsIf("sheet", sheet), .IsIf("agenda", of.shape == .Agenda), .IsIf("off", lane.is.contains("off") && of.shape != .Agenda), .Called(called.clone()), web.zone(of.name, lane.key)]) { v =>
                 v.el("div", LANE_HEAD, [.IsIf("sheet", sheet)]) { v =>
                     v.el("div", LANE_NAME, [.IsIf("today", lane.is.contains("today")), .IsIf("other", lane.is.contains("other"))]) { v =>
                         v.el("h2", LANE_WORDS, [if of.shape != .Lanes { .Called(called.clone()) } else { .Attr("title", called.clone()) }]) { v => if sheet || of.shape == .Week { v.text(day_short(v.tongue, lane.key, sheet)) } else if of.totals is .Some(t) && t.hidden { lane_total(mut v, of, lane, t) } else { lane_named(mut v, of, lane) } }
@@ -122,7 +126,14 @@ pub fn board(mut v: web.View, of: Board, drops: str -> web.Act, items: str -> Ve
                 }
             }
         }
-    } }
+        if of.moves && of.lanes.any({ one => one.shut }) { v.el("div", ENDS, [.Key("ends"), .Attr("data-ends", ""), .Aria("hidden", "true")]) { v => for lane in of.lanes { if lane.shut {
+            let (won, lost) = (lane.key is "\"won\"" | "\"hired\"", lane.key == "\"lost\"")
+            v.el("div", END, [.Key(lane.key.clone()), .IsIf("won", won), .IsIf("lost", lost), web.zone(of.name, lane.key)]) { v =>
+                if won { sign(mut v, .Done, same: true) } else if lost { sign(mut v, .Close, same: true) }
+                v.texts("span", LANE_WORDS, lane_called(v, of, lane))
+            }
+        } } } }
+    }
 }
 /// The number of a day where the day of the week stands over it, with its month on the first, and else with that before it.
 fn day_short(by: web.Tongue, key: str, sheet: bool) -> str {
