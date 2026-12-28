@@ -41,7 +41,7 @@ if [[ ${PROVED:-} == true ]]; then held | cmp - .look/proved; else held > .look/
 # A first visit to Customers in Swedish, including the words and the typeface. Only the files of the release count here.
 # The import page adds 58 kB until pages can load separately.
 limit=62000
-bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.woff2} | awk 'END { print $1 }')
+bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.br,*.signs.svg.br,*.sv.txt.br,*.scope.woff2} | awk 'END { print $1 }')
 program=$(wc -c < cloud/build/next/*.screens.wasm.br)
 # Only main leaves its counts in `first.bytes`. Older runs counted the first page alone.
 echo "$bytes $program" > .look/now.bytes
