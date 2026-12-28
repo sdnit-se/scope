@@ -90,24 +90,26 @@ const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5
 fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
     popup(mut v, label, "dialog", web.shuts()) { v =>
         let day = v.own("on", "")
-        let what = v.own("what", v.tongue.says(likely))
+        let what = begun(mut v, "plan $id", v.tongue.says(likely))
         let .Some(picked) = web.day(day.now) else {
             // Once somebody has said what it is, only the day is asked for, and that stays what it is.
-            let is_said = !what.now.trim().is_empty() && what.now != v.tongue.says(likely)
-            if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.now}: on which day?") } }
+            let is_said = !what.text.trim().is_empty() && what.text != v.tongue.says(likely)
+            if is_said { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"${what.text}: on which day?") } }
+            sorry(mut v, what.sorry)
             calendar(mut v, .None, day.set(web.TYPED), .None, true, if is_said { .None } else { .Some(what) })
             return
         }
-        let words = what.now.trim().clone()
-        let done = web.shuts().and(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) }))
+        let words = what.text.trim().clone()
+        let done = web.shuts().and(what.goes(web.does(Do.Plan { id: id.clone(), name: words.clone(), day: iso(picked) })))
         v.el("div", FINDER, []) { v =>
             v.el("label", FIELD, []) { v =>
                 sign(mut v, .Tasks)
-                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.now.clone()), .Type(what.set(web.TYPED)), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
+                v.leaf("input", INNER, [.Label(t"What is to be done"), .Value(what.text.clone()), .Type(what.types()), if words.is_empty() { .None } else { .Keys("Enter", done.clone()) }, .First, .Attr("autocomplete", "off")])
             }
             bar(mut v) { v =>
                 button(mut v, t"$picked", day.set(""), kind: .Bare, sign: .Date)
                 button(mut v, t"Save", done, kind: .Main, off: words.is_empty())
+                begins_again(mut v, what.was_there, what.clears())
             }
         }
     }
