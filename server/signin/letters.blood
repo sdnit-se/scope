@@ -283,9 +283,11 @@ priv fn domain_ask(ask: AskDomain) -> scope.Nothing needs { scope.Records, scope
     let (name, email) = (spellings_of(ask.name)[0].clone(), address_in(ask.email)?)
     if EVERYBODYS.contains(name) { fail scope.Refusal.on("name", "Anybody can have an address at $name.") }
     if !email.ends_with("@$name") { fail scope.Refusal.on("email", "The address has to be at $name.") }
+    // An older database can have a record for each spelling. The one that is proven goes first, and what is thrown away last.
     let found: Option<ADomain> = scope.known_one(sql"""
         SELECT id, proven_at IS NOT NULL AS proven, trashed <> 0 AS trashed FROM domain_all
         WHERE lower(name) IN ${scope.listed(spellings_of(name))}
+        ORDER BY trashed <> 0, proven_at IS NULL, id LIMIT 1
         """)?
     if found is .Some(one) && one.proven && !one.trashed {
         fail scope.Refusal { code: .Taken, ..scope.Refusal.on("name", "$name is the company's already.") }
@@ -307,7 +309,9 @@ priv fn domain_ask(ask: AskDomain) -> scope.Nothing needs { scope.Records, scope
 
 priv fn domain_prove(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let one = match proven(visit, "domain") { .Ok(one) => one.clone(), .Err(page) => return page.clone() }
-    let found: Option<scope.One> = scope.known_one(sql"SELECT id FROM domain WHERE lower(name) IN ${scope.listed(spellings_of(one.domain))}")?
+    let found: Option<scope.One> = scope.known_one(sql"""
+        SELECT id FROM domain WHERE lower(name) IN ${scope.listed(spellings_of(one.domain))} ORDER BY proven_at IS NULL, id LIMIT 1
+        """)?
     if found is .Some(domain) {
         scope.Records.acting("domain")?
         let _ = scope.Records.put([scope.Change.to("domain", domain.id, [scope.to("proven_at", scope.moment())])])?
