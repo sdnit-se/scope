@@ -3,6 +3,8 @@ namespace page
 
 @derive(std.Json)
 pub enum ListSaid {
+    /// All that the list shows are put on a mailing list, or on a new one of this name.
+    EnlistAll { list: str, name: str },
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool },
     Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
@@ -113,6 +115,10 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             // The words of Swedish are lent while a page hears of something, and there are none in English.
             let by = web.Tongue { other: d.now_here.other.clone(), language: if d.now_here.other.is_empty() { .English } else { .Swedish }, ..clock_of(d) }
             d.copies(s.as_text(by, k, lay, columns, ids), if n == 1 { .None } else { .Some(t"$n rows copied.") })
+        },
+        .EnlistAll { list, name } => {
+            let ids = [s.row(i).id.clone() for i in 0..s.order.len()]
+            if !ids.is_empty() { part.enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()) }
         },
         .Put { field, value, shown } => {
             if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
@@ -499,7 +505,9 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let people = s.owners.clone()
         if across && v.me.member is .Some(me) && !people.any({ one => one.id == me }) { let _ = try people.insert(0, web.Link { id: me }) }
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !people.is_empty() && v.me.member == .Some(people[0].id))
-        let room = room_of(wide, v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on, one.count) for one in all], std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
+        // Everybody that the list shows can be put on a mailing list at once. One with more people than a list can show here is one that no mailing goes to. A calendar shows only some days of them.
+        let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && s.count <= MOST && as_calendar(at, tab, .Some(k.clone())).is_none()
+        let room = room_of(wide - (if enlists { 36 } else { 0 }), v.narrow, !at.open.is_empty(), [(v.tongue.says(one.words).len() + (if one.items.is_empty() { 0 } else { 3 }), one.on, one.count) for one in all], std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, looks_of(at, tab, k).len())
         // As many as there is room for, the one that is open among them, and the rest behind a press.
         let (first, more): (Vec<part.Tab>, Vec<part.Item>) = ([], [])
         let next: str = ""
@@ -550,6 +558,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             if saves { part.button(mut v, t"Save", saved(.Keep { columns: kept.clone() })) }
             part.actions(mut v, "keep", [kept_anew(tab, order)], true)
         }
+        if enlists { let n = s.order.len(); part.actions(mut v, "all", [part.Item { words: t"Add all $n to a mailing list", act: web.nothing(), sign: .Mailings, body: .Value { field: scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }, now: "null", writes: web.say(ListSaid.EnlistAll { list: web.TYPED, name: "" }), makes: part.new_list(v, web.say(ListSaid.EnlistAll { list: "", name: web.TYPED })) } }], true) }
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
         if makes is .Some(it) { part.actions(mut v, "new", [it.clone()], !room.has_words, true) } else if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !room.has_words, off: true) } }
     }
@@ -861,7 +870,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
         let tab = s.tab(at, lay)
         if at.trashed.is_empty() { items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked")) }
         if n >= 2 && part.can_one("merge", k, all) is .Some(it) { items.push(it) }
-        for name in ["favorite", "turn_down", "erase", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
+        for name in ["favorite", "turn_down", "erase", "enlist", "trash", "restore", "erase_trashed"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
         items.push(part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: names.clone() }), sign: .Files })
         // On a phone they would take a fifth of the screen from the rows, so they stand behind one press.
         if v.narrow { part.menu(mut v, "picked", t"What to do with them", items) } else { part.actions(mut v, "picked", items) }
