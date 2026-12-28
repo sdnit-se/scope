@@ -15,14 +15,19 @@ const drawn = (address: string, wide: number) => {
   it.screens_said(app, out, size)
   return JSON.parse(new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size))) as Drawing
 }
+const question = (drawing: Drawing) => {
+  const body = drawing.then.find((one) => one.do === 'Fetch')?.body
+  const steps = body?.slice(body.indexOf(',"steps":'))
+  return steps?.startsWith(',"steps":[{"do":"me",') ? steps : undefined
+}
 const first: Record<string, string> = {}, frames: Record<string, string> = {}
 const firstSigns = new Set('find filter columns list words new down note call date assign more mail files tasks'.split(' '))
 const home = '/' + entries[0]![1]
 for (const [, name] of entries) {
   if (name === '*' || name === 'parts') continue
   const address = '/' + name, broad = drawn(address, 1440), narrow = drawn(address, 390)
-  const body = broad.then.find((one) => one.do === 'Fetch')?.body
-  if (body) first[address] = body.slice(body.indexOf(',"steps":'))
+  const steps = question(broad)
+  if (steps && steps === question(narrow)) first[address] = steps
   if (release) frames[address] = frame(broad, false) + frame(narrow, true)
   if (address === home) for (const { page } of [broad, drawn(address, 950), narrow]) {
     for (const [i, key] of page.entries()) {
@@ -38,7 +43,7 @@ for (const name of ['signs.svg', 'more.svg']) {
   const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol: string, id: string) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
   await Bun.write(`dist/${name}`, part)
 }
-await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --define ${'FIRST=' + JSON.stringify(first)} --outfile dist/host.js`.quiet()
+await Bun.$`bun build host/begin.ts --minify --target browser --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --outfile dist/host.js`.quiet()
 
 // Each page names its own release's files, including those that this tab may first need tomorrow.
 const files: Record<string, string> = {}
@@ -55,13 +60,15 @@ if (release) {
     renameSync(`dist/${name}`, `dist/${files[name]}`)
   }
   page = page.replace('<html', `<html data-files='${JSON.stringify(files)}'`)
-  page = page.replace('<style>', `<link rel="preload" href="${files['screens.wasm']}" as="fetch" type="application/wasm">\n<style>`)
+  page = page.replace('<script>', `<link rel="preload" href="${files['screens.wasm']}" as="fetch" type="application/wasm">\n<script>`)
 }
 page = page.replace('</script>', () => open + '</script>')
 if (release) {
   frames['/'] = frames[home]!
   for (const [name, html] of Object.entries(frames)) {
-    await Bun.write(`dist/${name.slice(1) || 'index'}.first`, page.replace('<!-- frame -->', () => waiting + html))
+    const steps = first[name]
+    const head = steps ? page.replace('<html', () => `<html data-page="${name}" data-steps='${Bun.escapeHTML(steps)}'`) : page
+    await Bun.write(`dist/${name.slice(1) || 'index'}.first`, head.replace('<!-- frame -->', () => waiting + html))
   }
 }
 await Bun.write('dist/index.html', page)
