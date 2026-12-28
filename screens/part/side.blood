@@ -34,7 +34,7 @@ fn placed(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)>, ow
         let (said, what) = (v.tongue.says(one.1), "page ${one.0}")
         place(mut v, a, one.0, one.1, one.2, [.Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten, shown.any({ it => it.0 == "list" }))
         if v.open == what {
-            let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Close }]
+            let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Unseen }]
             if now.len() > shown.len() { items.push(Item { words: t"Show all places", act: keeps(.ShowPlaces { now: now.clone() }), sign: .List }) }
             items.push(Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip, apart: true })
             menu_of(mut v, what, t"More for $said", items, .None)
@@ -301,8 +301,8 @@ fn side_part(mut v: web.View, s: Side, own: bool, does: bool, here: str, shuts: 
                 v.el("button", SIDE_ONE, [.Attr("type", "button"), .Aria("expanded", "${!shut.now}"), .Press(shut.set(!shut.now)), .Menu(web.opens("kept ${f.key}"))]) { v => { v.el("span", LEVEL, []) { v => sign(mut v, if shut.now { .Right } else { .Down }) }; named(mut v, f.name) } }
                 let items: Vec<Item> = []
                 if may { items.push(Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(f.name), writes: keeps(.Call { id: f.key.clone(), name: web.TYPED }) } }) }
-                if !own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: f.key.clone() }), sign: .Close }) }
-                if may { items.push(Item { words: t"Take the folder away", act: keeps(.Away { id: f.key.clone() }), sign: .Trash, bad: true, apart: true }) }
+                if !own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: f.key.clone() }), sign: .Unseen }) }
+                if may { items.push(Item { words: t"Remove the folder", act: keeps(.Away { id: f.key.clone() }), sign: .Trash, bad: true, apart: true }) }
                 side_dots(mut v, f.key, f.name, items)
             }
             if !shut.now { for one in all { side_one(mut v, one, here, shuts, may, does, true) } }
@@ -327,8 +327,8 @@ fn Leading.items(one: Leading, may: bool, does: bool) -> Vec<Item> {
     let items: Vec<Item> = []
     if may { items.push(Item { words: t"Call it something else", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(one.name), writes: keeps(.Call { id: one.id.clone(), name: web.TYPED }) } }) }
     if one.own && does { items.push(Item { words: t"Put it there for everybody", act: keeps(.Everybody { id: one.id.clone() }), sign: .People }) }
-    if !one.own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: one.id.clone() }), sign: .Close }) }
-    if may { items.push(Item { words: if one.own { t"Take it away from the side" } else { t"Take it away for everybody" }, act: keeps(.Away { id: one.id.clone() }), sign: if one.own { .Close } else { .Trash }, bad: !one.own, apart: true }) }
+    if !one.own { items.push(Item { words: t"Hide it for me", act: keeps(.HideShared { id: one.id.clone() }), sign: .Unseen }) }
+    if may { items.push(Item { words: if one.own { t"Remove it from the side" } else { t"Remove it for everybody" }, act: keeps(.Away { id: one.id.clone() }), sign: if one.own { .Close } else { .Trash }, bad: !one.own, apart: true }) }
     items
 }
 /// The last five that somebody has had open, but for those that they keep, and the one that is open.
@@ -357,7 +357,7 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
         v.el("div", web.PLAIN, [.Key(one.id.clone()), .Rides { list: "kept", key: one.id.clone() }]) { v =>
             v.el("a", RAIL_ONE, [.To(one.to.clone()), .Attr("title", one.name.clone()), .IsIf("here", is_here), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}")), web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next }))]) { v =>
                 tile(mut v, one)
-                v.el("span", TWO_WORDS, []) { v => v.text(one.name) }
+                v.el("span", TWO_WORDS, []) { v => v.text(web.soft(one.name)) }
             }
             if !open.now { menu_of(mut v, "kept ${one.id}", t"More for ${one.name}", one.items(true, does), .None) }
         }

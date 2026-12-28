@@ -74,7 +74,7 @@ test "whoever arranges it for all gives a favorite to everybody, and others hide
     assert last_sent(p).contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2") && in_order(p, ["For everybody", "Won lately"])
     let q = with_side("/people")
     q.menu("Tasks")
-    assert !q.shows("Take it away for everybody")
+    assert !q.shows("Remove it for everybody")
     q.press("Hide it for me")
     assert last_sent(q).contains("\"takes_away\":[\"$SHARED\"]") && last_sent(q).contains("\"member\":\"$SIDE_ME\"") && !q.shows("Tasks")
 }
@@ -239,6 +239,26 @@ test "the eye keeps the keyboard when a place is hidden, and shows it again" {
     let eye = dom_called(p, "Hide Mailings")
     p.press("Hide Mailings")
     assert eye != 0 && dom_called(p, "Show Mailings") == eye
+}
+
+test "on the rail what one had open lately is a press away, also for whoever keeps nothing" {
+    let p = with_side("/people", 950, "[]")
+    p.happens(web.Happened { what: "go", text: "/people/$A?full=yes" })
+    p.settles()
+    p.happens(web.Happened { what: "go", text: "/deal" })
+    p.settles()
+    p.press("All")
+    p.settles()
+    assert p.shows("Recent") && p.shows("Kim Lind")
+}
+
+test "the first press can pass the whole menu and the browser has the name of the page" {
+    for wide in [390u64, 950, 1_440] {
+        let p = with_side("/people", wide, "[]")
+        assert p.has_attr("data-title", "People · Scope")
+        p.press("Skip to content")
+        assert p.focus == "main" && p.address() == "/people"
+    }
 }
 
 fn first_side(names: Vec<str>, sends: bool = false, own: str = "null", role: str = "custom", wide: u64 = 950) -> web.Trial {

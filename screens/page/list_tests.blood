@@ -69,7 +69,7 @@ test "it is filtered by any field, and that stands in the address" {
     p.press("Åsa Ek")
     p.settles()
     assert p.sent.any({ one => one.contains("\"field\":\"owner\",\"is\":\"$B\"") }) && p.address().contains("only=")
-    p.press("Take away")
+    p.press("Remove")
     assert p.address() == "/customers?view=all"
     p.press("Filter by")
     p.press("City")
@@ -403,7 +403,7 @@ test "a condition without a field has a chip that removes just that condition" {
     let tests = r#"[{"any":[{"all":[{"field":"name","has":"A"},{"field":"name","has":"C"}]},{"field":"name","has":"B"}]},{"field":"stage","is":"won"}]"#
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
     assert p.shows("More conditions") && p.shows("Sales stage: Won")
-    p.press("Take away")
+    p.press("Remove")
     assert !p.address().contains("any") && p.address().contains("stage") && !p.shows("More conditions") && p.shows("Name: B")
 }
 
@@ -469,7 +469,7 @@ test "the exact time on a dashboard stays on the server and is removable beside 
     assert p.shows("Starts: before now")
     p.press("Starts: before now")
     assert p.shows("Until")
-    p.press("Take away")
+    p.press("Remove")
     assert p.address() == "/deal?view=all"
 }
 
@@ -551,7 +551,7 @@ test "both conditions on the same collection can be read, changed and removed se
         let popup = p.app.v.deeds.find_index({ one => one.on == .Shut }) ?? 0
         p.happens(web.Happened { what: "shut", node: p.app.drawn.nodes[p.app.v.deeds[popup].node].dom })
         assert p.shows("Skills: $other") && !p.shows("Skills: Nokia")
-        p.press("Take away")
+        p.press("Remove")
         assert !p.address().contains("only=")
     }
 }
@@ -680,7 +680,7 @@ test "of two rules both have to fit, or one of them is enough, and that is a pre
     p.settles()
     assert p.sent.any({ one => one.contains("{\"all\":[{\"any\":[") && one.contains("]},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && in_order(p, ["or", "Company: nothing", "and", "Name: Net"])
     // Without the first of them the other stands by itself.
-    p.press("Take away")
+    p.press("Remove")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"all\":[{\"field\":\"company\",\"empty\":true},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && !p.shows(" or ")
 }
@@ -814,4 +814,15 @@ test "of all letters only F means everybody that is picked, and every other one 
     p.hits("r")
     let said = p.sent[p.sent.len() - 1].clone()
     assert said.contains("\"runs_on\":true") && said.contains(A) && !said.contains(B)
+}
+
+test "what the browser did not copy is not said to be copied, and what it did is said once" {
+    let p = a_list("/deal?view=all")
+    p.hits("Mod+a")
+    p.copies = 403
+    p.hits("Mod+c")
+    assert p.shows("Your browser did not let Scope copy it.") && !p.shows("copied.")
+    p.copies = 200
+    p.hits("Mod+c")
+    assert p.shows("3 rows copied.") && !p.shows("Copied.")
 }
