@@ -118,13 +118,13 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                     if v.open == "lacks" { part.popup(mut v, t"Before sending", "dialog", web.shuts()) { v => v.el("div", MISSING, [.Key("lacks")]) { v => for one in short { v.el("div", LACKS, [.Key(one.key.clone())]) { v => part.sign(mut v, .Warning); v.say(one) } } } } }
                 } else { part.button(mut v, words, if s.when.is_empty() { web.opens(question) } else { send.clone() }, kind: .Main, off: !ready, waits: !s.sends.is_empty() || ready && !fresh) }
                 if v.open.starts_with("send ") && s.sends.is_empty() && !(ready && v.open == question) { part.popup(mut v, t"Something has changed", "alertdialog", web.shuts()) { v => v.el("div", SENDS, [.Key("changed")]) { v =>
-                    v.el("p", part.PROSE, []) { v => v.say(t"${mail_changed(v.open, question)}. Nothing was sent.") }
+                    v.says("p", part.PROSE, t"${mail_changed(v.open, question)}. Nothing was sent.")
                     part.bar(mut v) { v => part.button(mut v, t"Review", web.shuts(), kind: .Main) }
                 } } }
                 if v.open == question && ready { part.popup(mut v, t"Send to $gets [person|people]?", "dialog", web.shuts()) { v => v.el("div", SENDS, []) { v =>
-                    v.el("h2", web.PLAIN, []) { v => v.say(t"Send to $gets [person|people]?") }
+                    v.says("h2", web.PLAIN, t"Send to $gets [person|people]?")
                     v.el("div", web.PLAIN, []) { v =>
-                        for (sign, text) in [(part.Sign.List, web.name_of(list)), (part.Sign.Mail, address.clone())] { v.el("div", LACKS, [.Key(text.clone())]) { v => part.sign(mut v, sign); v.el("span", ONE_LINE, []) { v => v.text(text) } } }
+                        for (sign, text) in [(part.Sign.List, web.name_of(list)), (part.Sign.Mail, address.clone())] { v.el("div", LACKS, [.Key(text.clone())]) { v => part.sign(mut v, sign); v.texts("span", ONE_LINE, text) } }
                         match mail_test_went(s) {
                             .None => v.el("div", LACKS, [.Is("soft")]) { v => part.sign(mut v, .Unseen); v.say(t"No test sent") },
                             // One that went is no news. Any other is told in words, since no finger rests on a sign.
@@ -140,7 +140,7 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
         }
         if v.narrow { v.el("div", NAME_BELOW, []) { v => part.title(mut v, "draft", "name", r, true) } }
         if !s.unsent.is_empty() { v.el("div", MAIL_SHORT, [.Key("unsent")]) { v => { let (not, why) = (v.tongue.says(t"This was not sent."), v.tongue.word(s.unsent)); part.sorry(mut v, if why == not { not } else { "$not $why" }) } } }
-        if s.late { v.el("div", MAIL_SHORT, [.Key("late"), .Role("status")]) { v => part.sign(mut v, .Warning); v.el("span", part.PROSE, []) { v => v.say(t"No answer from Scope. Checking whether it was sent.") } } }
+        if s.late { v.el("div", MAIL_SHORT, [.Key("late"), .Role("status")]) { v => part.sign(mut v, .Warning); v.says("span", part.PROSE, t"No answer from Scope. Checking whether it was sent.") } }
         v.el("div", MAIL_TWO, []) { v =>
             let others = v.own("others", false)
             v.el("div", ENVELOPES, []) { v =>
@@ -159,7 +159,7 @@ fn mail_writes(mut v: web.View, s: Mailings, at: MailingsAt) {
                 } else if list.is_some() && !s.look.sorry.is_empty() { part.empty(mut v, web.Words { key: s.look.sorry.clone() }) }
                 let subject = if s.letter.now is .Some(it) { it.subject.clone() } else { "" }
                 mail_line(mut v, t"Subject") { v =>
-                    if subject.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"No subject") } } else { v.el("span", part.STRONG, []) { v => v.text(subject) } }
+                    if subject.is_empty() { v.says("span", part.QUIET, t"No subject") } else { v.texts("span", part.STRONG, subject) }
                     if may_write {
                         // It is read as somebody gets it, and changed as it is written, with its fields.
                         part.actions(mut v, "subject", [part.Item { words: t"Edit subject", act: web.nothing(), sign: .Words, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("subject", "Subject", .Text) }, now: web.Record { id: "", raw: r.field("content") }.field("subject"), writes: web.say(MailingsSaid.Subject { draft: id, text: web.TYPED }) } }], true)
@@ -189,7 +189,7 @@ const SENDS: web.Look = web.look("mailing-sends", [.Stack(.S4), .Pad(.S5, .S5), 
 @inline
 fn mail_line(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
     v.el("div", ENVELOPE, [.Key(words.key.clone())]) { v =>
-        v.el("span", ENVELOPE_KEY, []) { v => v.say(words) }
+        v.says("span", ENVELOPE_KEY, words)
         body(mut v)
     }
 }
@@ -273,7 +273,7 @@ fn mail_plans(mut v: web.View, picks: web.Act, from: Option<web.Moment>, now: Op
     let saves = if text.is_empty() || over { web.nothing() } else { picks.with(text) }
     part.calendar(mut v, on, day.set(web.TYPED), .None, false, .None, .Some(typed.clone()))
     let zone = mail_zone(v)
-    if !zone.is_empty() { v.el("p", ZONE_SAID, []) { v => v.say(t"${zone[2..]} time") } }
+    if !zone.is_empty() { v.says("p", ZONE_SAID, t"${zone[2..]} time") }
     v.el("div", part.CLOCK, [.Keys("Enter", saves.clone())]) { v =>
         part.field(mut v, t"Time, such as 14.30", clock.now, clock.set(web.TYPED), sign: .Time, wrong: minutes.is_none() || over)
         if now is .Some(act) { part.button(mut v, t"Now", act, kind: .Bare) }
@@ -305,7 +305,7 @@ fn mail_grounds(mut v: web.View, r: web.Record, look: scope.mailings.Look, now: 
         let on = ground == now
         v.el("button", MAIL_KIND, [.Key(ground.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "$on"), .IsIf("on", on), .Press(if on { web.nothing() } else { web.writes("draft", r.id, "ground", r.field("ground"), "Saved.").with(ground) })]) { v =>
             v.say(words)
-            v.el("span", part.QUIET, []) { v => v.say(t"${mail_split(look, ground).0}") }
+            v.says("span", part.QUIET, t"${mail_split(look, ground).0}")
         }
     } }
 }
@@ -324,7 +324,7 @@ fn reach_bar(mut v: web.View, gets: u64, others: Vec<u64>) {
 /// How many of the list get it, seen as a bar, and why the others do not at a press.
 fn mail_reach(mut v: web.View, look: scope.mailings.Look, ground: str, gets: u64, out: Vec<(str, Vec<u64>)>, others: web.Own<bool>) {
     if ground.is_empty() { return }
-    if look.people.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"The list is empty") }; return }
+    if look.people.is_empty() { v.says("span", part.QUIET, t"The list is empty"); return }
     let all = look.people.len()
     let (left, open) = (all - gets, others.now)
     let pieces = [one.1.len() for one in out]
@@ -343,8 +343,8 @@ fn mail_left_out(mut v: web.View, look: scope.mailings.Look, why: str, who: Vec<
     v.el("div", web.PLAIN, [.Key(why.clone())]) { v =>
         let (open, n) = (v.own("open", false), who.len())
         v.el("button", REASON, [.Attr("type", "button"), .Aria("expanded", "${open.now}"), .Press(open.set(!open.now))]) { v =>
-            v.el("span", REASON_N, []) { v => v.say(t"$n") }
-            v.el("span", REASON_OF, []) { v => v.say(mail_why_not(why)) }
+            v.says("span", REASON_N, t"$n")
+            v.says("span", REASON_OF, mail_why_not(why))
             part.sign(mut v, if open.now { .Up } else { .Down })
         }
         if !open.now { return }
