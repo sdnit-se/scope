@@ -2,7 +2,7 @@ namespace page
 
 fn form_trial(state: str = "open") -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
-    let fields: Vec<str> = [field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\"")]
+    let fields: Vec<str> = [field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("page", "Page on the website", "text"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\"")]
     let kinds: Vec<str> = []
     for name in ["submission", "member", "form", "deal"] {
         let columns = if name == "submission" { std.text.join(fields, ",") } else { field("name", "Name", "text") }
@@ -65,4 +65,18 @@ test "the archive identifies an unmapped form in its row and beside the answer" 
     assert p.shows("site:unmapped")
     p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"site:lines\",\"form\":{\"id\":\"$C\",\"name\":\"lines\"},\"sender\":\"Eva\",\"state\":\"open\",\"received\":\"2026-12-27T09:00:00Z\"}]")
     assert p.shows("site:lines")
+}
+
+test "a visitor's name is said once and only new information stands beside it" {
+    let p = form_trial()
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"state\":\"open\",\"page\":\"/contact\",\"said\":{\"lastname\":\"Berg\",\"firstname\":\"Eva\",\"name\":\"Eva Berg\",\"message\":\"See https://example.test/offer.\",\"Company\":\"Lind AB\"}}]")
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    assert in_order(p, ["See https://example.test/offer.", "Name", "Eva Berg", "Lind AB", "Page", "/contact"])
+    assert !p.shows("First name") && !p.shows("Last name") && !p.shows("Page on the website")
+    assert p.has_attr("href", "https://example.test/offer")
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"state\":\"open\",\"said\":{\"name\":\"Eva Berg\",\"firstname\":\"Eva Maria\",\"lastname\":\"Berg\"}}]")
+    p.settles()
+    assert p.shows("First name") && p.shows("Eva Maria") && !p.shows("Last name")
 }
