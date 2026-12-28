@@ -135,6 +135,9 @@ pub fn begin(field: str, mails: Vec<scope.Id>, addresses: Vec<scope.Id>)
 @derive(std.Json, scope.Row)
 priv struct Mailbox { email: str }
 
+@derive(std.Json, scope.Row)
+priv struct No { address: scope.Id, about: str }
+
 /// Whoever says no, or is marked as somebody who does not want it, is forgotten at once.
 priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let said = [one.record for one in lines if one.value("said") == "no" || one.value("not_measured") == "true"]
@@ -144,12 +147,21 @@ priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault } 
     let emails: Vec<Mailbox> = scope.known(sql"SELECT email FROM person_email WHERE person IN $ids")?
     scope.customers.recognise([one.email.clone() for one in emails])?
     let theirs: Vec<scope.One> = scope.known(sql"""
-        SELECT x.id FROM consent_all c JOIN measured_all x ON x.address = c.address WHERE c.id IN $ids AND c.said = 'no'
-          AND (c.about = 'personal' AND x.mailed IS NULL OR c.about = 'measuring' AND x.note IS NULL)
-        UNION SELECT x.id FROM person p JOIN person_email e ON e.person = p.id
+        SELECT x.id FROM person p JOIN person_email e ON e.person = p.id
           JOIN address_all a ON lower(a.key) = lower(e.hash)
           JOIN measured_all x ON x.address = a.id WHERE p.id IN $ids AND p.not_measured
         """)?
+    // A no is one for the mailbox, and what was measured can stand on the other of its two records.
+    let noes: Vec<No> = scope.known(sql"""
+        SELECT DISTINCT address, about FROM consent_all WHERE id IN $ids AND said = 'no' AND about IN ('personal', 'measuring')
+        """)?
+    for no in noes {
+        let keys = scope.listed(scope.audience.keys_of(no.address)?)
+        theirs.append_move(scope.known(sql"""
+            SELECT x.id FROM address_all a JOIN measured_all x ON x.address = a.id WHERE lower(a.key) IN $keys
+              AND (${no.about} = 'personal' AND x.mailed IS NULL OR ${no.about} = 'measuring' AND x.note IS NULL)
+            """)?)
+    }
     scope.Records.erase_all([one.id for one in theirs])?
 }
 

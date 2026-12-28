@@ -420,3 +420,28 @@ priv fn as_it_stood(address: Id, about: str, said: str, happened: str) needs { D
         to("address", address), to("about", about), to("said", said), to("source", "Asked"), to("happened", happened),
     ])])?
 }
+
+test "whoever takes a yes back in the letter that they just got has it forgotten, on whichever record the yes and the letter stand" {
+    for pressed_ in ["stop", "unsubscribe"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let by = olga()?
+                let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+                let old = new_id()
+                let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+                let _ = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+                let now = new_id()
+                let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+                // The yes stands on the old record, and the next letter goes to the new one.
+                assert pressed(by, mail_to(by, the_only("list")?, "newsletter")?).len() == 36
+                let _ = all_done()?
+                assert count(sql"SELECT 1 FROM measured WHERE address = $now")? == "1"
+                let way = scope.audience.ways_out([local.clone()])?[0].split("/marketing/newsletter/preferences/")[1].clone()
+                assert at_way_out("POST", way, "action=$pressed_")?.starts_with("200")
+                assert count(sql"SELECT 1 FROM measured WHERE address IN ($now, $old)")? == "0"
+                // Nobody else is forgotten by that.
+                assert count(sql"SELECT 1 FROM measured")? != "0"
+            }
+        }
+    }
+}
