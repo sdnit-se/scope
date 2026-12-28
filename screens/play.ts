@@ -55,8 +55,8 @@ const opens = async (address: string, how: How = {}) => {
   const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
-  // WebKit says the last of a request that was cut off because the page was loaded anew.
-  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
+  // WebKit says the last of a request that was cut off because the page was loaded anew, and that what became larger is measured in the next frame.
+  page.on('pageerror', (one) => { if (!/due to access control checks|ResizeObserver loop completed/.test(one.message)) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
@@ -114,7 +114,8 @@ const clocks = async () => {
       await due.evaluate((el, text) => {
         const data = new DataTransfer()
         data.setData('text/plain', text)
-        el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+        // Firefox gives an event that a script has made a clipboard of its own, which is empty.
+        el.dispatchEvent(Object.defineProperty(new ClipboardEvent('paste', { bubbles: true, cancelable: true }), 'clipboardData', { value: data }))
       }, pasted)
       const day = page.getByRole('textbox', { name: /^A day/ })
       await day.waitFor()
@@ -1541,9 +1542,12 @@ const rooms = async () => {
           await page.setViewportSize({ width, height: 900 })
           await painted(page)
           const now = await page.evaluate(() => {
-            const head = document.querySelector('header')!, box = head.getBoundingClientRect(), out: string[] = []; let right = box.left
+            const head = document.querySelector('header')!, box = head.getBoundingClientRect(), out: string[] = []; let right = box.left, foot = box.top
             for (const one of head.children) {
-              const { left, right: end, width } = one.getBoundingClientRect(); if (one.tagName === 'H1' || !width) continue
+              const { left, right: end, width, top, bottom } = one.getBoundingClientRect(); if (one.tagName === 'H1' || !width) continue
+              // Beside something that is open it has a second line, which begins from the left again.
+              if (top >= foot) right = box.left
+              foot = Math.max(foot, bottom)
               if (left < right - 0.5 || end > box.right + 0.5) out.push(`${one.textContent || one.className} from ${Math.round(left)} to ${Math.round(end)} of ${Math.round(box.right)}, after ${Math.round(right)}`)
               right = end
             }
@@ -1586,6 +1590,10 @@ const apple = async () => {
       is(`the page of ${device} itself has not moved`, await page.evaluate(() => scrollY === 0 && document.documentElement.scrollHeight <= innerHeight))
       await press(save); await page.locator('article', { hasText: line }).waitFor(); await page.evaluate(() => (document.activeElement as HTMLElement).blur()); await keyboard(0)
       is(`and the page of ${device} is whole when the keyboard goes`, await page.evaluate(() => Math.abs(document.querySelector('main')!.parentElement!.getBoundingClientRect().height - innerHeight) < 2))
+      // What one looks for is found and pressed with the keyboard up.
+      await page.goto(`${at}/today`); await page.locator('.today-row').first().waitFor(); await press(page.getByRole('button', { name: 'Search', exact: true }).first()); const looks = page.getByRole('combobox', { name: 'Search Scope' }); await looks.waitFor(); await keyboard(336); await looks.fill('solgården')
+      const hit = page.locator('#offers [role=option]').first(); await page.locator('#offers [role=option]', { hasText: 'Solgården' }).first().waitFor(); is(`what is found on ${device} ends above the keyboard`, await above(hit, 336) && await page.evaluate((low) => document.querySelector('#offers')!.getBoundingClientRect().bottom <= low + 1, high - 336))
+      await press(page.locator('#offers [role=option]', { hasText: 'Solgården' }).first()); await page.waitForURL(/customers/); await keyboard(0)
       if (width > 500) return
       await page.goto(`${at}/task?view=all&sort=title`); await page.waitForSelector('[role=row][tabindex]'); await press(page.getByRole('button', { name: 'How it is shown' })); await page.waitForTimeout(460); await press(page.getByRole('menuitem', { name: 'Keep this list' }))
       const name = page.getByRole('textbox', { name: 'Keep this list' }); await press(name); await keyboard(336); is('what comes from below stands on the keyboard and not under it', await above(name, 336) && await above(page.locator('[data-sheet]'), 336))
@@ -2161,7 +2169,7 @@ const interrupted = async () => {
     await picks.setFiles({ name: 'sales.csv', mimeType: 'text/csv', buffer: Buffer.from(`Name\n${Array.from({ length: 501 }, (_, n) => `Deal ${n}`).join('\n')}`) })
     await page.getByRole('button', { name: 'Import 501 deals' }).click()
     await page.getByText('Scope last confirmed 500 of 501 rows saved.', { exact: false }).waitFor()
-    is('how far it had come is said once the page is there anew', batches === 2)
+    is(`how far it had come is said once the page is there anew (${batches} asked)`, batches === 2)
   })
   await close(page.context())
 }
@@ -2493,7 +2501,8 @@ const named = Object.entries({
   saved,
   side,
 }), only = process.argv.slice(2)
-const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
+// These two hold a finger down and cut the line by Chromium's own tools.
+const all = (only.length ? only.map((name) => named.find(([one]) => one === name)!) : named).filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
   const part = current.getStore()!
   try { await one() }
