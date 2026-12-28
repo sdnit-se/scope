@@ -261,8 +261,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
                 columns[n].below = .Some(sums_offered(at, lay, sums, f))
             } } } }
-            if v.narrow { finds(mut v, at.words, web.say(ListSaid.Filter { words: web.TYPED })) }
-            tests_shown(mut v, s, at, tab, k)
+            if v.narrow { v.el("div", SEARCH_ROW, []) { v =>
+                part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words")
+                if !lay.own { part.actions(mut v, "shape", looks_offered(at, tab, lay, k), true) }
+            } }
+            tests_shown(mut v, s, at, tab, k, lay)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
             let nothing = if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." }
             let start: Vec<part.Item> = []
@@ -437,7 +440,7 @@ fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_list
     let room = wide - 40 - (if new == 0 { 0 } else if has_words { 52 + 8 * new.to_i64() } else { 36 }) - keeps
     // All that a list can be, each with its sign, or the filter and one sign for the rest, or that one alone.
     // Today has just the filter. An ordinary list has the column and grouping choices even without another shape.
-    let shapes: i64 = 144 + 36 * (looks ?? 0).to_i64()
+    let shapes: i64 = 108 + 36 * (looks ?? 0).to_i64()
     let has_shapes = looks.is_some() && !is_phone && room - shapes >= own + 76
     let has_filter = has_shapes || looks.is_some() && room - 72 - (if is_phone { 0 } else { 40 }) >= own + 36
     room -= if has_shapes { shapes } else if has_filter { 72 } else { 36 }
@@ -481,6 +484,16 @@ fn list_names(mut v: web.View, label: web.Words, all: Vec<part.Tab>, take: u64, 
         part.menu(mut v, "lists", t"More lists", more, .Down, list)
     }
 }
+fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item> {
+    let shapes: Vec<part.Item> = []
+    for (looks, words, look) in looks_of(at, tab, k) {
+        let on = its_shape(at, tab, k).0 == looks
+        shapes.push(part.Item { words: words.clone(), act: web.go(lay.to(ListAt { looks: if !on { looks.clone() } else if tab.looks == looks { "table" } else { "" }, sort: "", per: "", day: "", ..at.clone() })), sign: look, on })
+    }
+    shapes
+}
+const SEARCH_ROW: web.Look = web.look("search-row", [.Row(.S4), .Keep, .Pad(.None, .Line)])
+
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, mine: part.Tab, press: web.Act) {
     let wide = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
     let above = !v.narrow && wide < 300
@@ -553,13 +566,14 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         v.leaf("div", part.GAP, [])
         if room.owners > 0 { owners(mut v, people, at, tab, press, room.owners) }
         if !v.narrow { finds(mut v, at.words, web.say(ListSaid.Filter { words: web.TYPED }), room.has_field) }
-        // Whatever else it can look like is a press away, and so is the table from there.
-        let shapes: Vec<part.Item> = []
-        for (looks, words, look) in looks_of(at, tab, k) {
-            let on = its_shape(at, tab, k).0 == looks
-            shapes.push(part.Item { words: words.clone(), act: web.go(lay.to(ListAt { looks: if !on { looks.clone() } else if tab.looks == looks { "table" } else { "" }, sort: "", per: "", day: "", ..at.clone() })), sign: look, on })
-        }
-        shapes.append_move([part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }, part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, visible_columns(v, at, tab, lay, k)) } else { [] } }, part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } }])
+        let shapes = looks_offered(at, tab, lay, k)
+        let filter = part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }
+        let open = room.has_shapes && v.open == "display"
+        let display: Vec<part.Item> = [
+            part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if open || part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, visible_columns(v, at, tab, lay, k)) } else { [] } },
+            part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if open || part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } },
+            part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if open || part.is_open(v, "list", t"Sort by") { sorts_offered(at, lay, tab, k, columns) } else { [] } },
+        ]
         // Those among the settings are short, and want none of it.
         // It stands there from the first drawing, so that nothing moves when the rows come.
         let files: Vec<part.Item> = []
@@ -569,15 +583,24 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             files.push(list_csv(mut v, lay, tab, columns, "all"))
         }
         if lay.own { } else if room.has_shapes {
+            part.actions(mut v, "list", [filter], true)
             part.actions(mut v, "list", shapes, true)
-            if !files.is_empty() { part.menu(mut v, "files", t"Files", files, .Files) }
+            v.el("div", part.AROUND, []) { v =>
+                part.button(mut v, t"Display", if open { web.shuts() } else { web.opens("display") }, kind: .Bare, sign: .Columns, alone: true, opens: .Some(open))
+                if open { part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
+                    if !shapes.is_empty() { part.bar(mut v) { v => part.actions(mut v, "shape", shapes) } }
+                    part.side_by_side(mut v, display)
+                } }
+            }
+            if !files.is_empty() { part.menu(mut v, "files", t"Files", files) }
         } else {
-            // Where these have no room they stand behind one sign, and the filter beside it. On a phone all that a list can be is there.
+            // In the narrow space beside a record, one menu holds what there is no room for.
             v.sheet = true
-            if room.has_filter { part.actions(mut v, "list", [one.clone() for one in shapes if one.words.key == t"Filter by".key], true) }
+            if room.has_filter { part.actions(mut v, "list", [filter.clone()], true) }
             let all: Vec<part.Item> = if !v.narrow || named_in(k.fields, "owner").is_none() || v.me.member.is_none() { [] } else { let on = is_mine(v, at, tab); [part.Item { words: t"Mine", act: press.clone(), sign: .People, marks: .Any, on }] }
-            for one in shapes { if !room.has_filter || one.words.key != t"Filter by".key { all.push(if one.opens() { one.clone() } else { part.Item { marks: .Any, ..one.clone() } }) } }
-            all.push(part.Item { words: t"Sort by", act: web.nothing(), sign: if at.sort.starts_with("-") { .Down } else { .Up }, body: .Lines, lines: if part.is_open(v, "list", t"Sort by") { sorts_offered(at, lay, tab, k, columns) } else { [] } })
+            for one in shapes { all.push(part.Item { marks: .Any, ..one.clone() }) }
+            if !room.has_filter { all.push(filter.clone()) }
+            all.append_move(display)
             for one in files { all.push(one.clone()) }
             if v.narrow && other {
                 if saves { all.push(part.Item { words: t"Save", act: saved(.Keep { columns: kept.clone() }), sign: .Done, apart: true }) }
@@ -761,11 +784,20 @@ fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<
     .None
 }
 /// What it is filtered by: each says what it is, opens to be another where a press can say that, and goes with one.
-fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind) {
+fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind, lay: Lay) {
     let (rules, ids) = (rules_in(at, tab), s.chips.clone())
     if v.open.starts_with("only ") && (try v.open[5..].split_once(" ")).ok() is .Some(pair) && (try std.num.parse_u64(pair.before)).ok() is .Some(id) && !ids.contains(id) { let _ = rules.adds(mut ids, id, pair.after, s.parted) }
-    if rules.tests.is_empty() { return }
-    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by"), .IsIf("under", v.narrow)]) { v => for (from, to) in rules.runs() {
+    let grouped = named_in(k.fields, grouped_by(at, tab))
+    if rules.tests.is_empty() && grouped.is_none() { return }
+    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by"), .IsIf("under", v.narrow)]) { v =>
+    if grouped is .Some(f) {
+        let words = "${v.tongue.says(t"Group by")}: ${v.tongue.word(f.words)}"
+        v.el("div", part.CHIP, [.Key("group")]) { v =>
+            v.el("span", CHIP_SAID, []) { v => v.text(words) }
+            part.button(mut v, t"Remove $words", web.go(lay.to(ListAt { by: if tab.by.is_empty() { "" } else { "none" }, per: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
+        }
+    }
+    for (from, to) in rules.runs() {
         if from > 0 { joins(mut v, ids[from], false) }
         // Those of which one is enough stand in a frame of their own.
         v.el("div", RUN, [.Key("run ${ids[from]}"), .IsIf("several", to - from > 1)]) { v => for i in from..to {
