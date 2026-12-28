@@ -52,10 +52,15 @@ const PILLS: web.Look = web.look("pills", [.Row(.S4), .Wrap])
 fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     // They come together, or each would push down the one below it.
     if !s.has_come(w.id) || s.sides.any({ side => side.rows.state() is .Waits }) { part.empty(mut v, t"Fetching ..."); return }
-    for side in s.sides { if side.rows.len() > 0 { if side.kind == "month" { if part.field_of(v, "month", "amount").is_some() { v.el("section", SECTION, [.Key("side ${side.name}")]) { v => part.invoiced(mut v, w.id, web.go("/month?view=all&only=${web.encoded(web.TYPED)}")) } } } else { listed(mut v, w, k, side) } } }
-    if k.name == "company" { in_the_books(mut v, r) }
+    for side in s.sides { if side.rows.len() > 0 && side.kind != "month" { listed(mut v, w, k, side) } }
+    money(mut v, s, w, k, r)
     details(mut v, s, w, k, r)
     adds(mut v, s, k, r)
+}
+/// What was invoiced in each month, and what the books say. With one column it stands over the details, or nobody would see there that something is overdue.
+fn money(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
+    if part.field_of(v, "month", "amount").is_some() { for side in s.sides { if side.kind == "month" && side.rows.len() > 0 { v.el("section", SECTION, [.Key("side ${side.name}")]) { v => part.invoiced(mut v, w.id, web.go("/month?view=all&only=${web.encoded(web.TYPED)}")) } } } }
+    if k.name == "company" { in_the_books(mut v, r) }
 }
 /// What stands below the fields, with one column too: how long it is kept, and what can be put there.
 fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
@@ -74,7 +79,7 @@ fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
 fn joins_here(v: web.View, side: Side) -> Vec<part.Item> {
     let .Some(there) = v.kind(side.kind) else { return [] }
     if !there.may.contains("change") || !there.fields.any({ f => f.name == side.field && f.sets }) { return [] }
-    let makes: Option<web.Act> = if there.may.contains("make") { .Some(one(.Make { kind: side.kind.clone(), field: side.field.clone(), name: web.TYPED })) } else { .None }
+    let makes: Option<web.Act> = if part.by_name_alone(there, [side.field.clone()]) { .Some(one(.Make { kind: side.kind.clone(), field: side.field.clone(), name: web.TYPED })) } else { .None }
     if !side.other.is_empty() {
         if !there.may.contains("make") { return [] }
         let of = [f.clone() for f in there.fields if f.name == side.other]
@@ -190,6 +195,7 @@ fn details(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let fields = [f.clone() for f in k.fields if f.name != k.label && f.name != owner && !above.contains(f.name) && !(f.holds is .Data | .Id | .Links | .Secret) && !(f.name is "merged_into" | "logo" | "picture" | "logo_of" | "place" | "body" | "blocks" | "said") && as_said(f.name, k) == f.name]
         said_once(v, r, first, mut fields)
         v.el("div", SECTION_TOP, []) { v => v.el("h2", web.PLAIN, []) { v => v.say(t"Details") } }
+        if k.name == "setting" && r.field("name").starts_with("\"form.key.") { part.told(mut v, k.name, "secret", r) }
         let hidden: u64 = 0
         for name in first { for f in fields { if f.name == name && (r.field(name) != "null" || f.sets) { part.told(mut v, k.name, name, r) } } }
         for f in fields { if (!first.contains(f.name) || r.field(f.name) == "null" && !f.sets) { if all.now && (f.sets || r.field(f.name) != "null") && !first.contains(f.name) { part.told(mut v, k.name, f.name, r) } else if f.sets || r.field(f.name) != "null" { hidden += 1 } } }

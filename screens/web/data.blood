@@ -26,6 +26,8 @@ pub struct Flight {
     @std.Json(omit_empty) after: Option<Follow> = .None,
     /// The questions in it, when it only looks. `preview` is what something would do that is not done.
     pub asks: Vec<str> = [], pub preview: bool = false,
+    /// An operation whose page needs the answer. Parts of one import share a history entry.
+    pub report: bool = false, pub part_of: str = "", pub expect: str = "",
     pub says: str = "",
     /// Is out until it has come back. Before that it waits until then.
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
@@ -35,7 +37,12 @@ pub struct Flight {
     pub own: bool = false,
     /// The server takes it back for nobody, so no button says so. It is still the last thing that was done, and whoever asks for it by a key hears why not.
     pub stays: bool = false,
+    /// It makes what the form of this name asks about, and leads there once it is made. See `Making`.
+    @std.Json(omit_empty) pub form: str = "", @std.Json(omit_empty) pub leads: str = "",
 }
+/// Something new that somebody is asked about, one thing after the other: what they have answered so far, the call that makes it, and at which field the server said no, and why.
+@derive(std.Json)
+pub struct Making { pub form: str = "", pub given: Vec<Put> = [], pub call: str = "", pub field: str = "", pub sorry: str = "" }
 
 /// A change that shows before the server has said yes, and after that until a newer answer has it.
 @derive(std.Json)
@@ -56,6 +63,30 @@ pub struct Notice {
     /// The call that it speaks of, when that can be taken back.
     pub undo: str = "",
     pub return_to: str = "",
+    @std.Json(omit_empty) pub sheet: str = "",
+}
+
+/// Keep one sheet in this tab, from preview through undo. It gets a call number when saving begins.
+@derive(Eq, std.Json)
+pub struct Importing {
+    pub whole: str, pub to: str, pub busy: bool, pub saved: u64, pub total: u64,
+}
+pub fn Importing.progress(it: Importing) -> Words {
+    let (saved, total) = (it.saved, it.total)
+    t"$saved of $total rows saved"
+}
+@derive(Copy, std.Json)
+struct Counted { saved: u64, total: u64 }
+
+/// Keep only what the server confirmed, and only if this tab is closed. Opening a second tab is harmless.
+pub fn Data.sheet(mut d: Data, move next: Option<Importing>) {
+    if d.importing == next { return }
+    if d.member is .Some(me) {
+        let warn = next is .Some(sheet) && (sheet.whole.is_empty() || sheet.busy)
+        let value = if next is .Some(it) && it.busy { std.json.encode(Counted { saved: it.saved, total: it.total }) } else { "" }
+        d.now_here.local_files.push(.OnClose { name: "${UNSAVED}import $me", warn, value })
+    }
+    d.importing = move next
 }
 
 /// What became of a call that wrote something: why it was refused, or nothing.
@@ -70,6 +101,9 @@ pub struct Picturing { pub call: str, pub key: str, pub of: str, pub name: str, 
 /// The shape that stays of a picture, or its own, which of its parts, from 0 to 100, and how close, from 100.
 @derive(Copy, std.Json)
 pub struct Cut { pub wide: u64 = 0, pub high: u64 = 0, pub across: u64 = 50, pub down: u64 = 50, pub closer: u64 = 100 }
+pub struct Receipt { pub call: str, pub refusal: str, pub record: str, pub answers: Vec<str> = [], pub seen: str = "" }
+@derive(std.Json)
+struct PreviewSeen { seen: str = "" }
 /// How a call of a page's own stands: on its way, not heard from for a while, done, or refused.
 pub enum Fate { Goes, Late, Done, No { why: str, code: str } }
 
@@ -81,9 +115,24 @@ pub struct Wrong { pub id: str, pub field: str, pub shown: str, pub sentence: st
 @derive(Copy, std.Json)
 pub struct Dice { pub one: u64 = 1, pub two: u64 = 2 }
 
+/// What a page exchanges with the browser in one turn. A recovery copy has no files in transit or replies already consumed.
+pub struct Exchange {
+    pub returned: bool = false,
+    pub other: Map<str, str> = Map.new(), pub local_files: Vec<Errand> = [],
+    pub read: Option<Read> = .None, pub receipt: Option<Receipt> = .None,
+}
+impl std.Json for Exchange {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        Exchange {}
+    }
+    fn absent() -> Self fails { std.json.Bad } { Exchange {} }
+}
 @derive(std.Json)
 pub struct Data {
-    @std.Json(omit_empty) pub local_files: Vec<Errand> = [],
+    pub now_here: Exchange = Exchange {},
     pub known: Map<str, Known> = Map.new(),
     pub flights: Vec<Flight> = [],
     @std.Json(omit_empty) reviewed: Option<Review> = .None,
@@ -94,6 +143,7 @@ pub struct Data {
     pub mail_open: bool = false,
     pub signed_out: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false,
     pub notices: Vec<Notice> = [],
+    @std.Json(omit_empty) pub importing: Option<Importing> = .None,
     /// The calls that saved something, the last one last. What only concerns this browser, such as letters and the width of a column, is not among them.
     pub past: Vec<str> = [],
     /// What takes one of them back where the server's own way is closed to whoever sits here, by its call.
@@ -103,7 +153,7 @@ pub struct Data {
     @std.Json(omit_empty) pub pictures: Vec<Picturing> = [],
     /// What pages keep in this browser until the server has it, by name, and what of it has just become something else.
     @std.Json(omit_empty) pub unsaved: Vec<Pair> = [], @std.Json(omit_empty) pub keeps: Vec<Pair> = [],
-    pub wrong: Vec<Wrong> = [],
+    pub wrong: Vec<Wrong> = [], pub making: Making = Making {},
     /// All kinds of record with their fields, as whoever sits here may see them. They stand here while a page asks and in the view while it is drawn.
     @std.Json(omit_empty) pub kinds: Vec<scope.Kind> = [],
     /// Whether they have come. There may be none for somebody who has no role yet.
@@ -122,7 +172,10 @@ pub struct Data {
 }
 /// The steps that a page takes itself.
 @derive(std.Json)
-pub enum Said { Go(str), Focus(str) }
+pub enum Said { Go(str), Focus(str),
+    /// What the form of this name asked about is made.
+    Comes { form: str, to: str },
+}
 
 /// How often a question is asked again that has news all the time, in milliseconds.
 const TURN: i64 = 3_000
@@ -286,6 +339,7 @@ fn kind_of(kinds: Vec<scope.Kind>, name: str) -> Option<view scope.Kind> {
 pub fn is(field: str, id: scope.Id) -> scope.Where { scope.Where { field: .Some(field.clone()), equals: .Some(.Str { value: "$id" }) } }
 
 /// One value that is written, and how it shows until the server has it.
+@derive(std.Json)
 pub struct Put { field: str, value: std.json.Value, shown: str, from: Option<std.json.Value> = .None, sent: bool = true }
 pub fn put<T: std.Json>(field: str, value: T) -> Put {
     let shown = std.json.encode(value)
@@ -300,7 +354,7 @@ pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, .
 /// Refused when a colleague was first, so that nobody writes over what they have not seen.
 pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(was_seen(std.json.encode(was))), ..p } }
 /// What was seen, as the server holds it against what stands there. A link is known by its id, whatever it is called by now.
-fn was_seen(was: str) -> std.json.Value {
+pub fn was_seen(was: str) -> std.json.Value {
     if (try std.json.decode<Link>(was)).ok() is .Some(to) { .Str { value: "${to.id}" } } else { std.json.decode<std.json.Value>(was) ?? .Null }
 }
 
@@ -385,6 +439,14 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
 }
 @derive(std.Json)
 struct Changes_ { changes: Vec<scope.Change> }
+/// The same for what a form has asked about, which stands there until it is made.
+pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: str) {
+    d.change(writes, says)
+    let last = d.flights.len() - 1
+    d.flights[last].form = d.making.form.clone()
+    d.flights[last].leads = leads.clone()
+    d.making.call = d.flights[last].id.clone()
+}
 
 /// Sends these steps when nobody has asked for others in their place for so many milliseconds, and gives the call that they go as. `before` is the call that these take the place of, if it
 /// has not gone yet.
@@ -452,7 +514,8 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
 }
 /// What a hand has picked: the browser knows it by its `key`.
 @derive(std.Json)
-struct Picked { key: str, name: str, size: u64 }
+pub struct Picked { pub key: str, pub name: str, pub size: u64 }
+pub struct Read { pub key: str, pub status: u64, pub bytes: Vec<u8> }
 @derive(std.Json)
 struct Finish_ { id: scope.Id, on: scope.Id, size: u64, picture: bool }
 /// What the browser says of one when all of it is sent, or why it was not.
@@ -491,12 +554,19 @@ pub fn Data.does<I: std.Json>(mut d: Data, name: str, input: I, says: Words, for
     let id = "${d.fresh()}"
     d.flights.push(Flight { id, steps: "[${step(name, input)}]", says: std.json.encode(says), turn: d.turn, back: for_good })
 }
+/// A full name in a list or a spreadsheet. The first word is the given name.
+pub fn parts_of_name(name: str) -> (str, str) {
+    let words = std.text.join(name.split_whitespace(), " ")
+    if (try words.split_once(" ")).ok() is .Some(two) { return (two.before.clone(), two.after.clone()) }
+    (words, "")
+}
 /// What a new record of a kind is called. The name of a person is made of two.
 pub fn named(kind: str, label: str, name: str) -> Vec<Put> {
     let bare = name.trim().clone()
     if kind != "person" { return [put(label, bare)] }
-    let out: Vec<Put> = [shows_as("name", bare)]
-    if (try bare.split_once(" ")).ok() is .Some(two) { out.push(put("given", two.before)); out.push(put("family", two.after)) } else { out.push(put("given", bare)) }
+    let (given, family) = parts_of_name(bare)
+    let out: Vec<Put> = [shows_as("name", bare), put("given", given)]
+    if !family.is_empty() { out.push(put("family", family)) }
     out
 }
 /// A new record of the kind `to`, and a field of another that leads to it, in one call.
@@ -517,9 +587,9 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "") {
+pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
     d.versions += 1
-    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
+    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { 6_000 }) })
     if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
@@ -606,6 +676,7 @@ pub enum Errand {
     Fetch { id: str, body: str },
     /// Sends what is in the file that somebody has picked, in its parts.
     Pour { id: str, key: str },
+    Read { key: str },
     Download { name: str, @std.Json(rename: "type") mime: str, body: str },
     /// Brings a picture, as `Data.brings` has it.
     Picture { call: str, key: str, of: str, name: str, cut: Option<Cut> },
@@ -616,12 +687,15 @@ pub enum Errand {
     /// What it fell on is told again, about this.
     Again { node: u32 },
     Keep { name: str, value: str, checking: str },
+    OnClose { name: str, warn: bool, value: str },
+    /// A large page aside, in this tab's recovery copy only.
+    Aside { sheet: str },
     Language { is: str }, Copy { text: str }, Leave { to: str }, Chance,
 }
 
 /// Sends what is wanted by now. A question that nobody has open is not asked again, and nothing is while nobody looks at the page.
 pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
-    out.append_move(std.mem.take(mut d.local_files))
+    out.append_move(std.mem.take(mut d.now_here.local_files))
     d.reviewed = .None
     if d.signed_out {
         if !d.hidden && d.now >= d.again {
@@ -653,7 +727,10 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
         if f.began == 0 { d.flights[i].began = now }
-        out.push(.Fetch { id: f.id.clone(), body: if f.checked is .Some(call) { std.json.encode(call) } else { "{\"id\":\"${f.id}\",\"steps\":${f.steps}${if f.preview { ",\"preview\":true" } else { "" }}}" } })
+        let extra = ""
+        if !f.part_of.is_empty() { extra.push(",\"part_of\":\"${f.part_of}\",\"through\":\"import\"") }
+        if !f.expect.is_empty() { extra.push(",\"expect\":${std.json.encode(f.expect)}") }
+        out.push(.Fetch { id: f.id.clone(), body: if f.checked is .Some(call) { std.json.encode(call) } else { "{\"id\":\"${f.id}\",\"steps\":${f.steps}$extra${if f.preview { ",\"preview\":true" } else { "" }}}" } })
     }
     for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
@@ -725,7 +802,7 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.flights.find_index({ f => f.id == id }) else { return }
     let f = d.flights[at].clone()
     let answers: Vec<str> = []
-    let whole = status == 200 && read_answers(body, mut answers) && answers.len() >= f.asks.len()
+    let whole = status == 200 && read_answers(body, mut answers) && answers.len() >= f.asks.len() && (!f.report || !answers.is_empty())
     if whole && f.checked is .Some(call) && !call.preview {
         let reply = std.json.Cursor.new(body).field("id") ?? std.json.Cursor.new([])
         whole = (reply.as_str() ?? "") == f.id && answers.len() == call.steps.len()
@@ -743,7 +820,8 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     let checked = f.checked.is_some() && !f.looks()
     let uncertain = checked && !(status >= 400 && status < 500 && !(status is 408 | 429) && why.code != "signed-out" && !why.code.is_empty() && !why.sentence.is_empty())
     let away = status == 0 || status == 429 || status > 500 || uncertain
-    if !whole && (away || status == 200 || status == 500) && (if !f.looks() { away || f.tries < 8 } else { f.tries < 2 }) {
+    let busy = f.report && why.code == "busy" && f.tries < 5
+    if !whole && (away || status == 200 || status == 500 || busy) && (if !f.looks() { away || f.report || f.tries < 8 } else { f.tries < 2 }) {
         d.flights[at].out = false
         d.flights[at].tries += 1
         d.flights[at].wait = d.now + (if f.tries == 0 { 300 } else if f.tries == 1 { 1_500 } else { 5_000 })
@@ -757,8 +835,14 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         if call.id is .Some(uid) { d.saw("$uid", body, answers, refusal, why) }
         return
     }
+    if f.report {
+        let seen = if whole && f.preview { ((try std.json.decode_bytes<PreviewSeen>(body)).ok() ?? PreviewSeen {}).seen } else { "" }
+        d.now_here.receipt = .Some(Receipt { call: f.id.clone(), refusal: refusal.clone(), record: why.record.clone(), answers: answers.clone(), seen })
+        if f.preview { return }
+        if !f.part_of.is_empty() && !refusal.is_empty() { return }
+    }
     if f.asks.is_empty() {
-        d.written(f, refusal, why.code)
+        d.written(f, refusal, why.code, or_empty(why.field))
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -814,7 +898,7 @@ fn touches(body: [u8], answers: Vec<str>) -> str {
 }
 /// What is said to a person of a refusal, whoever refused, and what sort it is.
 @derive(std.Json)
-struct Refused { sentence: str, code: str = "", field: Option<str> = .None }
+struct Refused { sentence: str, code: str = "", record: str = "", field: Option<str> = .None }
 
 priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bool {
     try {
@@ -824,7 +908,7 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
     } catch { std.json.Bad { .. } => false }
 }
 
-fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
+fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, !refusal.is_empty())
     if f.own {
@@ -839,6 +923,11 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
     if refusal.is_empty() {
         for p in mut d.pending { if p.call == f.id { p.done = turn } }
         if !f.back { d.past.push(f.id.clone()) }
+        if !f.part_of.is_empty() {
+            let sheet = "import ${f.part_of}"
+            d.past.retain({ one => one != sheet })
+            d.past.push(sheet)
+        }
         // One that was written before this version said its sentence alone.
         let says = std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
         if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds) }
@@ -854,7 +943,18 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
         // There is nothing to take back then.
         d.other_ways.retain({ one => one.name != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
-        d.tell(refusal, true)
+        // Whoever has shut the form since, or has begun another in it, is told as of anything else.
+        if f.form.is_empty() || d.making.call != f.id { d.tell(refusal, true) }
+    }
+    // The form that waits for this one, and no other that has the same name.
+    if !f.form.is_empty() && d.making.call == f.id {
+        if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {
+            // It can be about something that nobody was asked for. Then it stands at what was asked last.
+            let last = d.making.given[d.making.given.len() - 1].field.clone()
+            d.making.call = ""
+            d.making.field = if d.making.given.any({ one => one.field == about }) { about.clone() } else { last }
+            d.making.sorry = refusal.clone()
+        }
     }
     d.ends.push(End { call: f.id.clone(), refusal: refusal.clone(), after: f.after.clone() })
     // Whoever does something sees at once what came of it.
@@ -867,7 +967,10 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str) {
 /// The call that somebody wrote last, which may still wait to be sent.
 pub fn Data.latest(d: Data) -> Option<str> {
     let last: Option<str> = if d.past.is_empty() { .None } else { .Some(d.past[d.past.len() - 1].clone()) }
-    for f in d.flights { if f.asks.is_empty() && !f.back && !f.own { last = .Some(f.id.clone()) } }
+    for f in d.flights {
+        if !f.part_of.is_empty() { last = .Some("import ${f.part_of}") }
+        else if f.asks.is_empty() && !f.back && !f.own { last = .Some(f.id.clone()) }
+    }
     last
 }
 /// One that waits is forgotten, since somebody has gone on with it elsewhere. One that is on its way is left to the server.
@@ -883,6 +986,15 @@ priv fn Data.hides(mut d: Data, call: str) {
 }
 /// Takes back what one call saved, once. One that has not been answered goes first, since the server may have done it already, and shows no more meanwhile.
 pub fn Data.takes_back(mut d: Data, call: str) {
+    if call.starts_with("import ") {
+        if d.importing is .Some(it) && call == "import ${it.whole}" {
+            d.tell(t"Take the import back on its page.".key, false, "", [], "", it.to)
+        } else {
+            d.tell(t"This cannot be taken back.".key)
+            d.past.retain({ one => one != call })
+        }
+        return
+    }
     if call.is_empty() {
         d.tell(t"This cannot be taken back.".key)
         // It is said once, and the next press goes on to what was done before.
