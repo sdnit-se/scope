@@ -519,19 +519,22 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         // Nothing is put on a record by somebody who may only see it.
         let may = k.may.contains("change")
         let closed_ = k.name == "application" && is_over(r)
-        // What is written while somebody is here comes below what they write in, which stays where it is.
-        if !s.short.late { in_short(mut v, s, w) }
-        if closed_ { case_step(mut v, s, w, k, r) } else if !w.has_task { next_step(mut v, s, w, k, r, may) }
-        if k.name == "application" && !closed_ { held(mut v, s, r) }
-        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, k, r) } else if !closed_ {
-            // Whoever may write no notes here can still say what is to be done.
-            v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) }
+        let writes = may && (if v.kind("note") is .Some(notes) { notes.may.contains("make") } else { false })
+        if closed_ {
+            in_short(mut v, s, w)
+            case_step(mut v, s, w, k, r)
+            if writes && writes_there(mut v, w) { composer(mut v, s, w, k, r) }
+        } else {
+            // First of all, so that nothing that comes later moves it from under a finger. Whoever may write no notes here can still say what is to be done.
+            if writes { composer(mut v, s, w, k, r) } else { v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) } }
+            in_short(mut v, s, w)
+            if !w.has_task { next_step(mut v, s, w, k, r, may) }
+            if k.name == "application" { held(mut v, s, r) }
         }
-        if s.short.late { in_short(mut v, s, w) }
     }
     written_there(mut v, s, r)
     confidential(mut v, s, w.id, k, note)
-    if !trashed && s.has_come(w.id) && !has_two(v, w) { begins_with(mut v, s, k) }
+    if !trashed && s.has_come(w.id) { makes_first(mut v, k, first_here(v, s, k)) }
     timeline(mut v, s, w, k)
 }
 
@@ -549,7 +552,7 @@ const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests"
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
 /// Whoever picks what it is has said so of what is written there.
 fn is_said_as(how: web.Own<How_>, what: str) -> web.Act { how.set(How_ { sort: what.clone(), ..how.now.clone() }) }
-fn sort_sign(words: str) -> part.Sign { match words { "Call" => .Call, "Meeting" => .People, "Mail" => .Mail, _ => .Note } }
+fn sort_sign(words: str) -> part.Sign { match words { "Call" => .Called, "Meeting" => .People, "Mail" => .Mail, _ => .Note } }
 /// What it can be, each by its sign.
 fn sort_signs(mut v: web.View, all: Vec<part.Tab>) {
     v.el("nav", part.TABS, [.Is("signs"), .Label(t"Activity type")]) { v => for one in all {

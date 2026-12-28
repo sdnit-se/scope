@@ -57,7 +57,8 @@ fn belongs(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
     for name in sheet.order(s.lists(k)) { at_its_place(mut v, s, w, k, r, sheet, name) }
     // One in the trash has nobody in the middle.
     if s.applicants(k) is .Some(side) && s.gone.at(w.id).is_some() && side.rows.len() > 0 { listed(mut v, w, k, r, side) }
-    adds(mut v, s, k, r)
+    // Beside the history, which offers these itself.
+    adds(mut v, s, k, r, [one.name.clone() for one in first_here(v, s, k)])
 }
 /// One of the things that stand at the side, where the company has it. What the books say of a customer goes with the fields.
 fn at_its_place(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, sheet: Sheet, name: str) {
@@ -74,11 +75,11 @@ fn told_together(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record)
     adds(mut v, s, k, r)
 }
 /// What stands below the fields, with one column too: what a candidate and a person have said yes to, and what can be put there.
-fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
+fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record, offered: Vec<str> = []) {
     if k.name == "person" && s.has_come(r.id) { in_the_pool(mut v, r); part.consents(mut v, r) }
     // What there is nothing of is no empty box, but a press that makes the first.
     let job = s.applicants(k).is_some() && s.gone.at(r.id).is_none()
-    let lacks = [side.clone() for side in s.sides if !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here &&
+    let lacks = [side.clone() for side in s.sides if !offered.contains(side.name) && !(job && side.name == "applications") && side.rows.len() == 0 && side.rows.state() is .Here &&
         (v.first.hiring || !(side.kind is "opening" | "application")) && (v.first.consulting || side.kind != "assignment") && !joins_here(v, side).is_empty()]
     if !lacks.is_empty() { v.el("section", SECTION, [.Key("add")]) { v =>
         v.el("div", SECTION_TOP, []) { v => v.says("h2", web.PLAIN, t"Add") }
@@ -87,13 +88,13 @@ fn adds(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
 }
 
 fn makes_first(mut v: web.View, k: scope.Kind, lacks: Vec<Side>) {
-    v.el("div", PILLS, []) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
+    if lacks.is_empty() { return }
+    v.el("div", PILLS, [.Key("first")]) { v => for side in lacks { part.actions(mut v, "add ${side.name}", [part.Item { words: if side.kind != k.name && side.other.is_empty() && v.kind(side.kind) is .Some(it) { web.Words { key: part.one_called(it) } } else { web.Words { key: side.words.clone() } }, sign: .New, ..it.clone() } for it in joins_here(v, side)]) } }
 }
-/// A customer that somebody has just made has nobody and nothing yet. With one column that stands behind a tab, so its history offers who is there and what they may buy.
-fn begins_with(mut v: web.View, s: Open, k: scope.Kind) {
-    if k.name != "company" || s.sides.any({ side => side.rows.len() > 0 || !(side.rows.state() is .Here) }) { return }
-    let lacks = [side.clone() for side in s.sides if side.kind is "person" | "deal" && !joins_here(v, side).is_empty()]
-    if !lacks.is_empty() { v.el("div", web.PLAIN, [.Key("begins")]) { v => makes_first(mut v, k, lacks) } }
+/// A customer that somebody has just made has nobody and nothing yet. Where its history would stand it offers who is there and what they may buy.
+fn first_here(v: web.View, s: Open, k: scope.Kind) -> Vec<Side> {
+    if k.name != "company" || s.sides.any({ side => side.rows.len() > 0 || !(side.rows.state() is .Here) }) { return [] }
+    [side.clone() for side in s.sides if side.kind is "person" | "deal" && !joins_here(v, side).is_empty()]
 }
 
 /// What puts one more there: one that is there already, or a new one that is called what is typed.
