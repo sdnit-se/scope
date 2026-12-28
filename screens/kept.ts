@@ -11,15 +11,17 @@ const LETTERS = 'The cabinet in the cellar is full so we add one on the second f
 
 /** `ruin.any` programs in a row end at whatever they hear next, `ruin.begin` at their beginning, and one that begins takes `slow` milliseconds longer, as on an old computer. */
 const breaks = (page: Page) => page.addInitScript(() => {
-  const own = ((globalThis as any).ruin = { any: 0, begin: 0, slow: 0, fell: 0, told: 0, enter: 0 }), { instantiate } = WebAssembly
+  const own = ((globalThis as any).ruin = { any: 0, begin: 0, slow: 0, fell: 0, told: 0, enter: 0, letter: 0 }), { instantiate } = WebAssembly
   WebAssembly.instantiate = (async (module: WebAssembly.Module, more: WebAssembly.Imports) => {
     if (own.slow && own.fell) await new Promise((done) => setTimeout(done, own.slow))
     const { exports } = await instantiate(module, more), all: Record<string, any> = { ...exports }
     for (const one of ['screens_begin', 'screens_happened']) all[one] = (...given: any[]) => {
       // `told` is how often it falls once more, at what the next one is told of the letters that nobody had heard.
       const told = one === 'screens_happened' && own.told > 0 && own.fell > 0 && /^(type|writes)$/.test(JSON.parse(new TextDecoder().decode(new Uint8Array((exports.memory as WebAssembly.Memory).buffer, given[1], given[2]))).what)
-      const enter = one === 'screens_happened' && own.enter > 0 && new TextDecoder().decode(new Uint8Array((exports.memory as WebAssembly.Memory).buffer, given[1], given[2])).includes('insertParagraph')
-      const what = one === 'screens_begin' ? 'begin' : enter ? 'enter' : told ? 'told' : 'any'
+      // `enter` is how often it falls on Enter, and `letter` on what a line says once it has fallen before.
+      const says = one === 'screens_happened' && (own.enter > 0 || own.letter > 0) ? new TextDecoder().decode(new Uint8Array((exports.memory as WebAssembly.Memory).buffer, given[1], given[2])) : ''
+      const enter = own.enter > 0 && says.includes('insertParagraph'), letter = own.letter > 0 && own.fell > 0 && says.includes('composes')
+      const what = one === 'screens_begin' ? 'begin' : enter ? 'enter' : letter ? 'letter' : told ? 'told' : 'any'
       if (own[what] > 0) { own[what]--; own.fell++; new Uint8Array((exports.memory as WebAssembly.Memory).buffer).fill(255) }
       return (exports as any)[one](...given)
     }
@@ -238,7 +240,7 @@ for (const [what, begins, how, does, is] of [
   ['it falls on Enter each time', 'First', { enter: 9, slow: 100 }, async (page) => { await presses(page, 'Enter'); await page.keyboard.type('Second line'); await page.waitForTimeout(2_500) }, 'First\nSecond line'],
   ['the caret goes elsewhere', 'One', { any: 1, slow: 1_200 }, async (page) => { await page.keyboard.type(' more'); await presses(page, 'Enter'); await page.keyboard.type('Two'); await presses(page, 'ArrowUp', 'End'); await page.keyboard.type('!') }, 'One more!\nTwo'],
   ['a line is cut in two', 'First Second', { any: 1, slow: 900 }, async (page) => { await page.keyboard.type('!'); await presses(page, 'Home', ...Array(6).fill('ArrowRight'), 'Enter'); await page.keyboard.type('The ') }, 'First \nThe Second!'],
-  ['it falls on what it is told of a new line', 'First', { any: 1, told: 2, slow: 300 }, async (page) => { await page.keyboard.type(' line'); await presses(page, 'Enter'); await page.keyboard.type('Second') }, 'First line\nSecond'],
+  ['it falls on what it is told of a new line', 'First', { enter: 1, letter: 2, slow: 300 }, async (page) => { await presses(page, 'Enter'); await page.keyboard.type('Second') }, 'First\nSecond'],
   ...(engine === 'chromium' ? [['a phone composes after a new line', 'First', { any: 1, slow: 900 }, async (page: Page) => {
     const cdp = await page.context().newCDPSession(page); await page.keyboard.type(' line'); await presses(page, 'Enter')
     for (let i = 1; i <= 6; i++) await cdp.send('Input.imeSetComposition', { text: 'Second'.slice(0, i), selectionStart: i, selectionEnd: i })
