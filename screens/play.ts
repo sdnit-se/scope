@@ -1663,14 +1663,14 @@ const narrow = async () => {
     await reads(page, 'Companies at 390')
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
     // All that a list can be is behind one sign, and comes from below. A task is nobody else's here.
-    await page.goto(`${at}/task?view=all`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'How it is shown' }).tap(); await page.getByRole('menuitem', { name: 'Columns' }).waitFor()
+    await page.goto(`${at}/task?view=all`); await page.waitForSelector('[role=row][tabindex]'); await page.getByRole('button', { name: 'Display' }).tap(); await page.getByRole('menuitem', { name: 'Columns' }).waitFor()
     is('what a list can be comes from below, as wide as the phone', await page.evaluate(() => { const box = document.querySelector('[data-sheet]')!.getBoundingClientRect(); return box.width > innerWidth - 20 && innerHeight - box.bottom < 20 }))
     await reads(page, 'what a list can be, on a phone')
     const tall = page.viewportSize()!.height; await page.setViewportSize({ width: 390, height: 240 })
     is('and leaves room over it to press, however low the window is', (await page.locator('[data-sheet]').boundingBox())!.y > 30); await page.setViewportSize({ width: 390, height: tall })
     // Two presses at once on one place are one, and the first field comes up right where this one was.
     await page.getByRole('menuitem', { name: 'Sort by' }).tap(); await page.waitForTimeout(460); await page.getByRole('option', { name: 'Title' }).tap(); await page.waitForURL(/sort=/); await page.keyboard.press('Escape'); await gone(page, '[data-sheet]')
-    await page.getByRole('button', { name: 'How it is shown' }).tap(); await page.getByRole('menuitem', { name: 'Keep this list' }).tap(); await page.getByRole('textbox', { name: 'Keep this list' }).fill('From a phone'); await page.keyboard.press('Enter')
+    await page.getByRole('button', { name: 'Display' }).tap(); await page.getByRole('menuitem', { name: 'Keep this list' }).tap(); await page.getByRole('textbox', { name: 'Keep this list' }).fill('From a phone'); await page.keyboard.press('Enter')
     const kept = page.getByRole('navigation', { name: 'Lists' }).getByRole('button', { name: 'From a phone' }); await kept.waitFor(); is('a list is kept on a phone', /view=[0-9a-f-]{36}/.test(page.url()))
     await kept.tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await kept.waitFor({ state: 'detached' })
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')

@@ -484,14 +484,22 @@ fn list_names(mut v: web.View, label: web.Words, all: Vec<part.Tab>, take: u64, 
         part.menu(mut v, "lists", t"More lists", more, .Down, list)
     }
 }
-fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item> {
+/// The signs in the head toggle back to the table. Display names all the choices.
+fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, with_table: bool = false) -> Vec<part.Item> {
     let shapes: Vec<part.Item> = []
-    for (looks, words, look) in looks_of(at, tab, k) {
-        let on = its_shape(at, tab, k).0 == looks
-        shapes.push(part.Item { words: words.clone(), act: web.go(lay.to(ListAt { looks: if !on { looks.clone() } else if tab.looks == looks { "table" } else { "" }, sort: "", per: "", day: "", ..at.clone() })), sign: look, on })
+    let looks = looks_of(at, tab, k)
+    if looks.is_empty() { return shapes }
+    let table = if tab.looks.is_empty() || tab.looks == "table" { "" } else { "table" }
+    let now = its_shape(at, tab, k).0
+    if with_table { let _ = try looks.insert(0, ("table", t"Table", part.Sign.Columns)) }
+    for (name, words, look) in looks {
+        let on = now == name
+        let to = if on || name == "table" { table.clone() } else { name.clone() }
+        shapes.push(part.Item { words: words.clone(), act: if on && with_table { web.shuts() } else { web.go(lay.to(ListAt { looks: to, sort: "", per: "", day: "", ..at.clone() })) }, sign: look, on })
     }
     shapes
 }
+const DISPLAY_AS: web.Look = web.look("display-as", [.Row(.S4), .Pad(.S4, .S4), .PadSide(.Bottom, .None)])
 const SEARCH_ROW: web.Look = web.look("search-row", [.Row(.S4), .Keep, .Pad(.None, .Line)])
 
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, mine: part.Tab, press: web.Act) {
@@ -566,7 +574,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         v.leaf("div", part.GAP, [])
         if room.owners > 0 { owners(mut v, people, at, tab, press, room.owners) }
         if !v.narrow { finds(mut v, at.words, web.say(ListSaid.Filter { words: web.TYPED }), room.has_field) }
-        let shapes = looks_offered(at, tab, lay, k)
+        let shapes = looks_offered(at, tab, lay, k, !room.has_shapes)
         let filter = part.Item { words: t"Filter by", act: web.nothing(), sign: .Filter, on: !tests_in(at, tab).is_empty(), body: .Lines, lines: if part.is_open(v, "list", t"Filter by") { tests_offered(s, v, at, tab, k) } else { [] } }
         let open = room.has_shapes && v.open == "display"
         let display: Vec<part.Item> = [
@@ -588,7 +596,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             v.el("div", part.AROUND, []) { v =>
                 part.button(mut v, t"Display", if open { web.shuts() } else { web.opens("display") }, kind: .Bare, sign: .Columns, alone: true, opens: .Some(open))
                 if open { part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
-                    if !shapes.is_empty() { part.bar(mut v) { v => part.actions(mut v, "shape", shapes) } }
+                    if !shapes.is_empty() { v.el("div", DISPLAY_AS, []) { v => part.actions(mut v, "shape", looks_offered(at, tab, lay, k, true), false, false, true) } }
                     part.side_by_side(mut v, display)
                 } }
             }
@@ -598,7 +606,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             v.sheet = true
             if room.has_filter { part.actions(mut v, "list", [filter.clone()], true) }
             let all: Vec<part.Item> = if !v.narrow || named_in(k.fields, "owner").is_none() || v.me.member.is_none() { [] } else { let on = is_mine(v, at, tab); [part.Item { words: t"Mine", act: press.clone(), sign: .People, marks: .Any, on }] }
-            for one in shapes { all.push(part.Item { marks: .Any, ..one.clone() }) }
+            for one in shapes { all.push(part.Item { marks: .One, ..one.clone() }) }
             if !room.has_filter { all.push(filter.clone()) }
             all.append_move(display)
             for one in files { all.push(one.clone()) }
@@ -606,7 +614,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
                 if saves { all.push(part.Item { words: t"Save", act: saved(.Keep { columns: kept.clone() }), sign: .Done, apart: true }) }
                 all.push(part.Item { apart: !saves, ..kept_anew(tab, order) })
             }
-            part.menu(mut v, "list", t"How it is shown", all, .Columns)
+            part.menu(mut v, "list", t"Display", all, .Columns)
             v.sheet = false
         }
         if keeps > 0 {
@@ -790,21 +798,22 @@ fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind, la
     let grouped = named_in(k.fields, grouped_by(at, tab))
     if rules.tests.is_empty() && grouped.is_none() { return }
     v.el("div", TESTS, [.Role("group"), .Label(t"Filter by"), .IsIf("under", v.narrow)]) { v =>
-    if grouped is .Some(f) {
-        let words = "${v.tongue.says(t"Group by")}: ${v.tongue.word(f.words)}"
-        v.el("div", part.CHIP, [.Key("group")]) { v =>
-            v.el("span", CHIP_SAID, []) { v => v.text(words) }
-            part.button(mut v, t"Remove $words", web.go(lay.to(ListAt { by: if tab.by.is_empty() { "" } else { "none" }, per: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
+        if grouped is .Some(f) {
+            let words = "${v.tongue.says(t"Group by")}: ${v.tongue.word(f.words)}"
+            v.el("div", part.CHIP, [.Key("group")]) { v =>
+                v.el("span", CHIP_SAID, []) { v => v.text(words) }
+                part.button(mut v, t"Remove $words", web.go(lay.to(ListAt { by: if tab.by.is_empty() { "" } else { "none" }, per: "", ..at.clone() })), kind: .Bare, sign: .Close, alone: true)
+            }
+        }
+        for (from, to) in rules.runs() {
+            if from > 0 { joins(mut v, ids[from], false) }
+            // Those of which one is enough stand in a frame of their own.
+            v.el("div", RUN, [.Key("run ${ids[from]}"), .IsIf("several", to - from > 1)]) { v => for i in from..to {
+                if i > from { joins(mut v, ids[i], true) }
+                one_rule(mut v, s, k, rules.tests[i], ids[i])
+            } }
         }
     }
-    for (from, to) in rules.runs() {
-        if from > 0 { joins(mut v, ids[from], false) }
-        // Those of which one is enough stand in a frame of their own.
-        v.el("div", RUN, [.Key("run ${ids[from]}"), .IsIf("several", to - from > 1)]) { v => for i in from..to {
-            if i > from { joins(mut v, ids[i], true) }
-            one_rule(mut v, s, k, rules.tests[i], ids[i])
-        } }
-    } }
 }
 const RUN: web.Look = web.look("run", [.Row(.S2), .Wrap, .Pad(.S1, .None), .Is("several", [.PadSide(.Left, .S1), .PadSide(.Right, .S1), .Round(.Corner), .Edge(.All, .Edge)])])
 const JOINS: web.Look = web.look("joins", [.High(.Button), .Pad(.None, .S2), .Round(.Small), .Ink(.Soft), .Type(.Small), .Hand, .NoMarking, .Hover([.Back(.Point), .Ink(.Ink)]), .Focus([.Ring(.ActInk)])])
