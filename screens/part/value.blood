@@ -92,9 +92,9 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
+        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose | .Text | .Email | .Web),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
-        if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: $text" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
+        if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: ${if f.holds is .Money && c.wrong.is_none() { seen_sum(v.tongue, f, now) } else { text.clone() }}" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has { .Keys("Mod+c", web.copies(text)) } else { .None },
         // One that was refused is let be by the same key.
@@ -321,9 +321,13 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false) {
             let at = (f.choices ?? []).find_index({ one => one.value == held }) ?? 0
             stage(mut v, if short { "" } else { word_for(v.tongue, f, held) }, at, stages(f), if held == "won" { .Won } else if held == "lost" { .Lost } else { .Open })
         },
+        // To the last öre in a tooltip, and so in a copy.
+        .Money => { let (seen, exact) = (seen_sum(v.tongue, f, now), said(v.tongue, f, now)); v.el("span", web.PLAIN, [if seen == exact { .None } else { .Attr("title", exact) }]) { v => v.text(seen) } },
         _ => v.text(said(v.tongue, f, now)),
     }
 }
+/// A sum as it is read: whole kronor, but for one so small that they would say something else.
+fn seen_sum(by: web.Tongue, f: scope.Field, now: str) -> str { if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) && std.f64.abs(std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0) >= 100.0 { by.whole(std.json.encode(sum.amount), sum.currency) } else { said(by, f, now) } }
 /// How many steps there are to where something is won or lost, for a choice that has these two.
 fn stages(f: scope.Field) -> u64 {
     let .Some(all) = f.choices else { return 0 }
@@ -444,11 +448,13 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
 
 /// A last day, a review and what is due are days to come, so `30 jun` said in December is the next one and not the one that is nearest.
 fn lies_ahead(f: scope.Field) -> bool { f.name is "until" | "due" | "review" | "closes" | "goes_at" }
+/// Of these there is only a day that has been, also before anybody has written it.
+fn lies_behind(f: scope.Field) -> bool { f.name is "closed_on" | "pool_consent" }
 fn days(mut v: web.View, f: scope.Field, c: Change, label: web.Words, clear: Option<web.Act> = .None) {
     let text = (try std.json.decode<str>(c.now)).ok() ?? c.from
     let empties: Option<web.Act> = if f.needed || c.now == "null" { .None } else if clear.is_some() { clear.clone() } else { .Some(c.puts("null", "null")) }
     if f.holds is .Date {
-        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f)) }
+        popup(mut v, label, "dialog", web.shuts()) { v => sorry(mut v, c.sorry); calendar(mut v, web.day(text), c.writes.clone().and(c.done.clone()), empties, lies_ahead(f), .None, .None, lies_behind(f)) }
         return
     }
     // A day and a time, which are one value.

@@ -3,7 +3,7 @@ namespace page
 
 @derive(std.Json)
 pub enum ListSaid {
-    Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 },
+    Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool },
     Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
@@ -27,58 +27,64 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         .Filter(words) => at.words = words.clone(),
         .Only { field, how, value, index } => {
             let tab = s.tab(at, lay)
-            let (tests, given) = (tests_in(at, tab), std.json.encode(value))
+            let (rules, given) = (rules_in(at, tab), std.json.encode(value))
             let f = part.path_in(d.kinds, lay.kind, field)
-            let which = if index is .Some(id) { s.chips.find_index({ chip => chip == id }) } else { tests.find_index({ one => editable_on(one, field) }) }
-            if which is .Some(i) && (i >= tests.len() || !editable_on(tests[i], field)) { return }
+            let which = if index is .Some(id) { s.chips.find_index({ chip => chip == id }) } else { rules.alone(field) }
+            if which is .Some(i) && (i >= rules.tests.len() || !editable_on(rules.tests[i], field)) { return }
             // Nobody is an answer too. Any other that is empty asks for nothing.
             let nobody = given == "null" && f is .Some(it) && it.holds is .Link
             if !nobody && given is "null" | "[]" | "\"\"" {
-                if which is .Some(i) { let _ = s.chips.try_remove(i); let _ = tests.try_remove(i) }
-                asks_by(mut at, tab, tests)
+                if which is .Some(i) { if index is .Some(id) { s.parted = .Some(rules.parts(i, id)) }; let _ = s.chips.try_remove(i); rules.drops(i) }
+                asks_by(mut at, tab, rules.all())
                 return
             }
             // Of a moment the server takes no last day, but the one that it is before.
             let moment = f is .Some(it) && it.holds is .Time
             let id = index ?? s.next_chip
-            let i = which ?? add_chip(mut s.chips, mut tests, id, field)
+            let i = which ?? rules.adds(mut s.chips, id, field, s.parted)
             if id >= s.next_chip { s.next_chip = id + 1 }
             // One that is empty is no other thing at the same time.
-            if nobody { tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
+            if nobody { rules.tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
                 // Where one end is a day that somebody has picked, the other is one as well, and does not go on by itself.
-                let was: scope.Where = if how is "from" | "to" { date_filter(tests[i], web.Tongue { now: d.now, ahead: d.ahead }.today()) ?? tests[i].clone() } else { tests[i].clone() }
+                let was: scope.Where = if how is "from" | "to" { date_filter(rules.tests[i], web.Tongue { now: d.now, ahead: d.ahead }.today()) ?? rules.tests[i].clone() } else { rules.tests[i].clone() }
                 // Until now is no day, and goes on.
-                if how == "from" && tests[i].before is .Some(end) && end.as_str() == .Some("now") { was.before = .Some(end.clone()) }
+                if how == "from" && rules.tests[i].before is .Some(end) && end.as_str() == .Some("now") { was.before = .Some(end.clone()) }
                 let one = scope.Where { empty: .None, ..was }
                 if how == "is" { one.has = .None }
                 match how { "is" => one.equals = .Some(value.clone()), "has" => one.has = (try std.json.decode<str>(std.json.encode(value))).ok(), "from" => one.from = .Some(value.clone()), _ if moment => { one.to = .None; one.before = .Some(.Str { value: day_after(value, 1) }) }, _ => { one.before = .None; one.to = .Some(value.clone()) } }
-                tests[i] = one
+                rules.tests[i] = one
             }
-            asks_by(mut at, tab, tests)
+            asks_by(mut at, tab, rules.all())
         },
         .DropTest(id) => {
             let tab = s.tab(at, lay)
-            let tests = tests_in(at, tab)
+            let rules = rules_in(at, tab)
             if s.chips.find_index({ chip => chip == id }) is .Some(i) {
                 let _ = s.chips.try_remove(i)
-                let _ = tests.try_remove(i)
-                asks_by(mut at, tab, tests)
+                rules.drops(i)
+                asks_by(mut at, tab, rules.all())
             }
+        },
+        // This one and the one before it: either of them is enough, or both have to fit.
+        .Tie(id) => {
+            let tab = s.tab(at, lay)
+            let rules = rules_in(at, tab)
+            if s.chips.find_index({ chip => chip == id }) is .Some(i) && i > 0 && i < rules.tests.len() { rules.ties[i] = !rules.ties[i]; asks_by(mut at, tab, rules.all()) }
         },
         .Unonly(field) => {
             let tab = s.tab(at, lay)
-            let tests = tests_in(at, tab)
-            s.chips = [s.chips[i] for i in 0..tests.len() if !editable_on(tests[i], field)]
-            asks_by(mut at, tab, [one.clone() for one in tests if !editable_on(one, field)])
+            let rules = rules_in(at, tab)
+            while rules.alone(field) is .Some(i) { rules.drops(i); let _ = s.chips.try_remove(i) }
+            asks_by(mut at, tab, rules.all())
         },
         .Span { field, from, before, index } => {
             // It is kept as it is said, so that the last 30 days in a saved list are those before whoever opens it.
             let tab = s.tab(at, lay)
-            let (tests, one) = (tests_in(at, tab), scope.Where { field: .Some(field.clone()), from: .Some(.Str { value: from.clone() }), before: .Some(.Str { value: before.clone() }) })
-            let i = s.chips.find_index({ chip => chip == index }) ?? add_chip(mut s.chips, mut tests, index, field)
+            let (rules, one) = (rules_in(at, tab), scope.Where { field: .Some(field.clone()), from: .Some(.Str { value: from.clone() }), before: .Some(.Str { value: before.clone() }) })
+            let i = s.chips.find_index({ chip => chip == index }) ?? rules.adds(mut s.chips, index, field, s.parted)
             if index >= s.next_chip { s.next_chip = index + 1 }
-            tests[i] = one
-            asks_by(mut at, tab, tests)
+            rules.tests[i] = one
+            asks_by(mut at, tab, rules.all())
         },
         .Saved(said) => s.on_saved(mut at, lay, said, mut d),
         .Pick(id) => {
@@ -202,6 +208,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
             tests_shown(mut v, s, at, tab, k)
+            if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
             let list = part.Table {
                 name: "${lay.kind}-${tab.key}", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing: if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"There is nothing in this list." } else { t"Nothing here fits." },
                 chosen: s.place_of(at.open), sort: if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
@@ -215,6 +222,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
                 let r = s.row(i)
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
             } }
+            outside(mut v, s, at, lay)
             chosen(mut v, s, at, lay, k)
         }
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
@@ -228,6 +236,17 @@ fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
 fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
     let .Some(i) = s.place_of(at.open) else { return ("", "") }
     (if i > 0 { to_another(lay, at, s.row(i - 1).id, at.full) } else { "" }, if i + 1 < s.order.len() { to_another(lay, at, s.row(i + 1).id, at.full) } else { "" })
+}
+const OUTSIDE: web.Look = web.look("outside", [.Row(.S5), .Keep, .High(.Field), .Pad(.None, .S6), .Edge(.Top, .Line), .Ink(.Soft), .Type(.Small)])
+const BESIDE_IT: web.Look = web.look("beside-it", [.Row(.None), .High(.Button), .Ink(.ActInk), .Weight(.Firm), .Hand, .OnOneLine, .Hover([.Underlined])])
+/// Below the list: how many that somebody has filtered it to stand in the lists beside it, each a press away with the same filter.
+fn outside(mut v: web.View, s: List, at: ListAt, lay: Lay) {
+    if s.outside.is_empty() { return }
+    let tabs = s.tabs(lay)
+    v.el("div", OUTSIDE, [.Role("status")]) { v => for one in s.outside { for tab in tabs { if tab.key == one.name {
+        let (n, words) = (one.value.clone(), v.tongue.says(tab.words))
+        v.el("a", BESIDE_IT, [.Key(one.name.clone()), .To(lay.to(ListAt { kind: at.kind.clone(), view: tab.key.clone(), only: at.only.clone() }))]) { v => v.say(t"$n more under $words") }
+    } } } }
 }
 /// The record that is open, with the ones before and after it in this list.
 fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
@@ -257,7 +276,7 @@ fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt
 fn summed(v: web.View, s: List, key: str) -> str {
     let out: Vec<str> = []
     // A sum of what has been fetched so far would look like the sum of all.
-    if s.order.len() > 1 && s.count <= MOST { for one in s.sums { if one.name == key { let two = one.value.split(" "); out.push(v.tongue.sum(two[0], two[1])) } } }
+    if s.order.len() > 1 && s.count <= MOST { for one in s.sums { if one.name == key { let two = one.value.split(" "); out.push(v.tongue.whole(two[0], two[1])) } } }
     std.text.join(out, " + ")
 }
 /// What there is to draw with before the server has said what a kind has.
@@ -497,32 +516,17 @@ fn groups_offered(s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec
 }
 /// What a list can be filtered by. Each opens what it can be.
 fn tests_offered(s: List, at: ListAt, tab: Tab, k: scope.Kind) -> Vec<part.Item> {
-    let tests = tests_in(at, tab)
+    let rules = rules_in(at, tab)
     let out: Vec<part.Item> = []
     for f in k.fields { if !(f.holds is .Data | .Id | .Secret | .Links | .Any) {
-        let which = tests.find_index({ one => editable_on(one, f.name) })
+        let which = rules.alone(f.name)
         let id = if which is .Some(i) { s.chips[i] } else { s.next_chip }
-        out.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.opens("only $id ${f.name}"), marks: .None, on: which.is_some() })
+        out.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.opens("only $id ${f.name}"), marks: .None, on: rules.tests.any({ one => speaks_of(one, f.name) }) })
     } }
     out
 }
 
-/// An emptied condition stays in the popup but out of the query. If it is filled again it goes back where it stood.
-fn add_chip(mut ids: Vec<u64>, mut tests: Vec<scope.Where>, id: u64, field: str) -> u64 {
-    let i = ids.len()
-    ids.push(id)
-    tests.push(scope.Where {})
-    while i > 0 && ids[i - 1] > id {
-        ids[i] = ids[i - 1]
-        tests[i] = tests[i - 1].clone()
-        i -= 1
-    }
-    ids[i] = id
-    tests[i] = scope.Where { field: .Some(field.clone()) }
-    i
-}
-
-const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line), .PadSide(.Bottom, .S3), .Keep])
+const TESTS: web.Look = web.look("tests", [.Row(.S3), .Wrap, .Pad(.None, .Line), .PadSide(.Bottom, .S2), .Keep, .Is("under", [.PadSide(.Top, .S2)])])
 /// Keep the words in the address and the saved view. Only the calendar needs dates.
 fn date_filter(one: scope.Where, today: std.time.Date) -> Option<scope.Where> {
     let next = one.clone()
@@ -556,26 +560,37 @@ fn calendar_label(v: web.View, f: scope.Field, original: scope.Where) -> Option<
 }
 /// What it is filtered by: each says what it is, opens to be another where a press can say that, and goes with one.
 fn tests_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind) {
-    let tests = tests_in(at, tab)
-    let ids = s.chips.clone()
-    if v.open.starts_with("only ") && (try v.open[5..].split_once(" ")).ok() is .Some(pair) && (try std.num.parse_u64(pair.before)).ok() is .Some(id) && !ids.contains(id) {
-        let _ = add_chip(mut ids, mut tests, id, pair.after)
-    }
-    if tests.is_empty() { return }
-    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by")]) { v => for i in 0..tests.len() {
-        let (id, asked, name) = (ids[i], tests[i].clone(), web.or_empty(tests[i].field))
-        let (what, field) = ("only $id $name", part.path(v, k.name, name))
-        // Days that are counted from today are days, where they are changed.
-        let now: Option<scope.Where> = if field is .Some(f) && f.holds is .Date | .Time { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
-        v.el("div", part.CHIP, [.Key(what.clone())]) { v =>
-            let (words, open) = (said_whole(mut v, s, k, asked, now), v.open == what)
-            if field is .Some(f) && editable_on(asked, name) {
-                part.button(mut v, words, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
-                if open { tested(mut v, f, now ?? asked, id, name, asked) }
-            } else { v.el("span", CHIP_SAID, []) { v => v.say(words) } }
-            part.button(mut v, t"Take away", web.say(ListSaid.DropTest { index: id }).and(web.shuts()), kind: .Bare, sign: .Close, alone: true)
-        }
+    let (rules, ids) = (rules_in(at, tab), s.chips.clone())
+    if v.open.starts_with("only ") && (try v.open[5..].split_once(" ")).ok() is .Some(pair) && (try std.num.parse_u64(pair.before)).ok() is .Some(id) && !ids.contains(id) { let _ = rules.adds(mut ids, id, pair.after, s.parted) }
+    if rules.tests.is_empty() { return }
+    v.el("div", TESTS, [.Role("group"), .Label(t"Filter by"), .IsIf("under", v.narrow)]) { v => for (from, to) in rules.runs() {
+        if from > 0 { joins(mut v, ids[from], false) }
+        // Those of which one is enough stand in a frame of their own.
+        v.el("div", RUN, [.Key("run ${ids[from]}"), .IsIf("several", to - from > 1)]) { v => for i in from..to {
+            if i > from { joins(mut v, ids[i], true) }
+            one_rule(mut v, s, k, rules.tests[i], ids[i])
+        } }
     } }
+}
+const RUN: web.Look = web.look("run", [.Row(.S2), .Wrap, .Pad(.S1, .None), .Is("several", [.PadSide(.Left, .S1), .PadSide(.Right, .S1), .Round(.Corner), .Edge(.All, .Edge)])])
+const JOINS: web.Look = web.look("joins", [.High(.Button), .Pad(.None, .S2), .Round(.Small), .Ink(.Soft), .Type(.Small), .Hand, .NoMarking, .Hover([.Back(.Point), .Ink(.Ink)]), .Focus([.Ring(.ActInk)])])
+/// Between two rules stands whether both have to fit, and a press makes it the other.
+fn joins(mut v: web.View, id: u64, either: bool) {
+    v.el("button", JOINS, [.Key("joins $id"), .Name("joins $id"), .Attr("type", "button"), .Attr("title", v.tongue.says(if either { t"One of them is enough. Press to ask for both." } else { t"Both have to fit. Press to have one of them be enough." })), .Press(web.say(ListSaid.Tie { index: id }).and(web.shuts()).and(web.focus("joins $id")))]) { v => v.say(if either { t"or" } else { t"and" }) }
+}
+fn one_rule(mut v: web.View, s: List, k: scope.Kind, asked: scope.Where, id: u64) {
+    let name = web.or_empty(asked.field)
+    let (what, field) = ("only $id $name", part.path(v, k.name, name))
+    // Days that are counted from today are days, where they are changed.
+    let now: Option<scope.Where> = if field is .Some(f) && f.holds is .Date | .Time { date_filter(asked, v.tongue.today()) } else { .Some(asked.clone()) }
+    v.el("div", part.CHIP, [.Key(what.clone())]) { v =>
+        let (words, open) = (said_whole(mut v, s, k, asked, now), v.open == what)
+        if field is .Some(f) && editable_on(asked, name) {
+            part.button(mut v, words, if open { web.nothing() } else { web.opens(what) }, kind: .Bare, opens: .Some(open))
+            if open { tested(mut v, f, now ?? asked, id, name, asked) }
+        } else { v.el("span", CHIP_SAID, []) { v => v.say(words) } }
+        part.button(mut v, t"Take away", web.say(ListSaid.DropTest { index: id }).and(web.shuts()), kind: .Bare, sign: .Close, alone: true)
+    }
 }
 const CHIP_SAID: web.Look = web.look("chip-said", [.PadSide(.Left, .S4), .Weight(.Firm), .Type(.Text), .OneLine])
 /// Any test in words, also one that is not made here, such as that something is not so. `now` has the days that it comes to today.
