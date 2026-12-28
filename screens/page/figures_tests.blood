@@ -494,6 +494,32 @@ test "moving a tab keeps its blocks and selection" {
     assert p.shows("Move tab right") && !p.shows("Move tab left")
 }
 
+fn with_chances(address: str, first: str = "") -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")] }
+    let chance = scope.Field { shown: (try std.json.decode<std.json.Value>(r#"{"as":"percent"}"#)).ok(), ..scope.Field.plain("chance", "Chance", .Number) }
+    let kinds: Vec<scope.Kind> = [
+        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
+        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("stage", "Stage", .Choice), chance] },
+    ]
+    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"chart","title":"Likely","looks":"number","ask":{"kind":"deal","figures":[{"works":"average","field":"chance"}]}},{"type":"chart","title":"By stage","looks":"bars","ask":{"kind":"deal","by":"stage","figures":[{"works":"average","field":"chance"}]}}]}]}}]"#
+    web.trial(site, address, [("dashboard", page), ("deal", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Roof","stage":"Won","chance":0.35}]"#)], kinds: std.json.encode(kinds), says: [("total", "{\"groups\":[$first{\"key\":\"Won\",\"count\":2,\"average_chance\":0.355}],\"rests\":[\"deal\"]}")])
+}
+test "a share is read as so many per cent in a figure, a list and what a list is asked to be" {
+    let p = with_chances("/figures")
+    assert p.shows("35.5%") && !p.shows("0.36") && !p.shows("0.355")
+    // What is behind a bar is asked for by its field, and by no currency.
+    p.press("Won 35.5%")
+    assert p.address().contains("Won") && !p.address().contains("%25")
+    let q = with_chances("/deal?only=${web.encoded(r#"[{"field":"chance","from":0.5}]"#)}")
+    assert q.shows("Chance: from 50%")
+    let to = with_chances("/deal?only=${web.encoded(r#"[{"field":"chance","from":0.2,"to":0.8}]"#)}")
+    assert to.shows("Chance: 20% to 80%")
+}
+test "a group where no share is filled in stands among the others, and has none" {
+    let p = with_chances("/figures", r#"{"key":"Lost","count":1,"average_chance":null},"#)
+    assert p.has_attr("aria-label", "Won 35.5%") && p.has_attr("aria-label", "Lost –") && !p.has_attr("aria-label", "Series")
+}
+
 test "a press in the block menu moves and resizes it without dragging" {
     let p = dashboard(["see", "change"])
     p.press("Settings for Pipeline")
