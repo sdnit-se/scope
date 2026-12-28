@@ -35,8 +35,8 @@ impl web.Page<ListAt, ListSaid> for Shapes {
             d.find(mut s.one, scope.Find { kind: "kind", limit: .Some(1), fits: .Some(web.is("id", id)) })
             if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { kind: "kind", limit: .Some(1), trashed: true, fits: .Some(web.is("id", id)) }) }
         }
-        // How many records have something in it. One field is asked for its choices too.
-        if s.field_at(at.open) is .Some((f, _)) { if !f.is_scopes() { d.asks(mut s.uses, "uses", scope.shape.Uses { kind: web.or_empty(f.kind), field: f.name.clone() }) } } else if s.one.at(at.open) is .Some(k) { let name = text_in(k, "name"); d.asks(mut s.uses, "uses", scope.shape.Uses { kind: name }) }
+        // How many records have something in it. One field is asked for its choices too. The server counts nothing in one that is off, which nobody sees.
+        if s.field_at(at.open) is .Some((f, is_off)) { if !f.is_scopes() && !is_off { d.asks(mut s.uses, "uses", scope.shape.Uses { kind: web.or_empty(f.kind), field: f.name.clone() }) } } else if s.one.at(at.open) is .Some(k) { let name = text_in(k, "name"); d.asks(mut s.uses, "uses", scope.shape.Uses { kind: name }) }
     }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = kinds_lay(s, at); s.list.on(mut at, lay, what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
@@ -85,7 +85,7 @@ fn shaped(mut v: web.View, s: Shapes, at: ListAt, lay: Lay) {
     let (kind, words) = (text_in(r, "name"), v.tongue.word(text_in(r, "words")))
     part.panel(mut v, at.open, words, shuts) { v =>
         shape_top(mut v, words, shuts, .None)
-        if r.raw == "{}" { part.empty(mut v, if s.fields.state() is .Here && s.one.state() is .Here && s.gone.state() is .Here { t"This is not there any more, or closed to you." } else { t"Fetching ..." }); return }
+        if r.raw == "{}" { if s.fields.state() is .Here && s.one.state() is .Here && s.gone.state() is .Here { part.gone(mut v, shuts) } else { part.empty(mut v, t"Fetching ...") }; return }
         v.el("div", web.PLAIN, [.Key("facts")]) { v => for name in ["words", "single", "description"] { part.told(mut v, "kind", name, r) }; heading_field(mut v, s, r, kind) }
         let (all, records): (Vec<Shaped>, u64) = (s.of(kind), if s.uses.now is .Some(it) { it.records } else { 0 })
         section_of(mut v, t"Fields") { v =>

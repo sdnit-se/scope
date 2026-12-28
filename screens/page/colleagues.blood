@@ -164,12 +164,16 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
     let (name, shuts) = (called(r, .Some(k)), lay.to(ListAt { open: "", ..at.clone() }))
     part.panel(mut v, r.id, name, shuts) { v =>
         part.bar(mut v) { v =>
-            if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.colleague(mut v, web.Link { id, name: .Some(name.clone()) }, named: false, large: true) }
+            if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) {
+                let (to, mark) = (web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field("picture"))).ok())
+                let may = r.raw != "{}" && (v.me.member == .Some(id) || part.may(v, "member change")) && part.may(v, "file make")
+                if may { part.picture(mut v, id, mark.is_some()) { v => part.face(mut v, "member", to, mark, true) } } else { part.face(mut v, "member", to, mark, true) }
+            }
             v.el("h1", part.STRONG, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
         }
-        if s.one.at(at.open).is_none() && s.one.state() is .Here { part.empty(mut v, t"This is not there any more, or closed to you."); return }
+        if s.one.at(at.open).is_none() && s.one.state() is .Here { part.gone(mut v, shuts); return }
         match lay.kind { "member" => colleague_open(mut v, s, r, name), "role" => role_open(mut v, s, r, k), _ => invitation_open(mut v, s, r) }
     }
 }

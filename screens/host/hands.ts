@@ -87,7 +87,9 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (!node || node.contains(target.closest('input,textarea,[popover]'))) return
     down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse' }
     stirred = false
-    if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
+    // A grip is held at the touch. After even the shortest wait a finger that moves at once would scroll the page.
+    if (down.touch && target.closest('[data-grip]')) lifts(node, down.x, down.y)
+    else if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
   })
   addEventListener('pointermove', (event) => {
     if (widens) {
@@ -138,17 +140,19 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     if (event.key === 'Escape' && (held || widens)) { ends(false); event.stopImmediatePropagation(); return }
     const way = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0, target = event.target as HTMLElement
     if (!way) return
+    // A grip is there for nothing else, so the arrows alone move what it is on.
+    const grip = target.closest('[data-grip]'), drag = grip ? grip.closest<HTMLElement>('[data-drag]') : target.dataset.drag !== undefined ? target : undefined
     if (target.dataset.widen !== undefined) {
       const grid = gridWidth(target, named(target, 'widen').name)
       tell({ what: 'widened', node: number(target), text: within(target, grid ? grid.from + way : wide(target) + way * (event.shiftKey ? 64 : 16)) })
-    } else if (event.altKey && target.dataset.drag !== undefined) {
-      const { name, key, list } = named(target, 'drag'), destinations = places(target, list, name)
+    } else if (drag && (grip || event.altKey)) {
+      const { name, key, list } = named(drag, 'drag'), destinations = places(drag, list, name)
       if (destinations) {
         const text = destinations.move(way, event.key === 'ArrowLeft' || event.key === 'ArrowRight')
-        if (text !== undefined) tell({ what: 'drop', node: number(target), text })
+        if (text !== undefined) tell({ what: 'drop', node: number(drag), text })
       } else {
         const { all } = placed(list, name), at = all.findIndex((one) => one.key === key), to = at + way
-        if (to >= 0 && to < all.length) tell({ what: 'drop', node: number(target), text: way < 0 ? all[to]!.key : (all[to + 1]?.key ?? '') })
+        if (to >= 0 && to < all.length) tell({ what: 'drop', node: number(drag), text: way < 0 ? all[to]!.key : (all[to + 1]?.key ?? '') })
       }
     } else return
     event.preventDefault(); event.stopImmediatePropagation()
