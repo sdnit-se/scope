@@ -45,3 +45,35 @@ test "the server is asked for the same when there is more than comes at once" {
     let ask = asks_sums(scope.Total { kind: "deal" }, [("amount", "sum"), ("closes", "empty"), ("ok", "no"), ("name", "count")])
     assert std.json.encode(ask) == "{\"kind\":\"deal\",\"sum\":[\"amount\"],\"figures\":[{\"works\":\"filled\",\"field\":\"closes\"},{\"works\":\"yes\",\"field\":\"ok\"},{\"works\":\"filled\",\"field\":\"ok\"}],\"trashed\":false}"
 }
+
+test "only what adds up is added up, and what has nothing in it is empty, as the server has it" {
+    let shared = scope.Field.plain("invoiced", "Invoiced", .Money)
+    shared.shown = .Some(std.json.decode("{\"measure\":\"shared\"}") ?? .Null)
+    let all = Tab { key: "all", words: t"All" }
+    assert sums_of(ListAt {}, all, [scope.Field.plain("amount", "Amount", .Money), shared.clone()]) == [("amount", "sum")]
+    assert !sums_for(shared).any({ one => one.0 == "sum" }) && sums_for(scope.Field.plain("chance", "Chance", .Number)).any({ one => one.0 == "sum" })
+    let people = scope.Field.plain("people", "People", .Links)
+    assert is_hollow(people, "{\"count\":0,\"first\":[]}") && !is_hollow(people, "{\"count\":1,\"first\":[]}")
+    // The day that the headings of customers go by is filled in by the page.
+    let p = a_list("/customers?sums=${web.encoded("name=count")}")
+    assert p.has_attr("aria-label", "Below Name: How many 3") && p.has_attr("aria-label", "Below Account owner") && !p.has_attr("aria-label", "Below Last in touch")
+}
+
+test "a list that is saved without anything below its columns stays so" {
+    let p = a_list("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"owner\":{\"id\":\"$A\"},\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"sum\"}],\"groups\":null}]")
+    assert p.shows("304,000\u{a0}kr")
+    p.press("Columns")
+    p.press("Sums below")
+    p.press("Save")
+    p.settles()
+    assert last_sent(p).contains("\"set\":{\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\"}]}") && p.address() == "/deal?view=$K" && !p.shows("304,000")
+    p.press("Columns")
+    p.press("Sums below")
+    assert p.shows("304,000\u{a0}kr")
+    // One that is new has the sum that stands there.
+    let new = a_list("/deal?view=all&sort=-amount")
+    new.press("Keep this list")
+    new.types("Keep this list", "Large")
+    new.press("Save")
+    assert new.sent.any({ one => one.contains("{\"field\":\"amount\",\"total\":\"sum\"}") })
+}

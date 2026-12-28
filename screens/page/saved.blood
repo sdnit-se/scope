@@ -56,7 +56,7 @@ fn List.saved_one(s: List, key: str) -> Option<view Saved> { s.views.at(key) }
 fn List.filled(s: List, tab: Tab) -> Tab {
     let .Some(one) = s.saved_one(tab.key) else { return tab.clone() }
     let (ask, columns, groups) = (kept_in<Asks>(one.ask) ?? Asks {}, kept_in<Vec<OneColumn>>(one.columns) ?? [], kept_in<By>(one.groups) ?? By {})
-    Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], sums: std.text.join(["${c.field}=${it.as_str() ?? ""}" for c in columns if c.total is .Some(it) && it.as_str().is_some()], ","), by: groups.said(), per: groups.per.clone(), looks: web.or_empty(one.looks), ..tab.clone() }
+    Tab { fits: ask.fits.clone(), order: if ask.order is .Some(all) && !all.is_empty() { all[0].clone() } else { "" }, columns: [c.field.clone() for c in columns], sums: sums_kept([(c.field.clone(), it.as_str() ?? "") for c in columns if c.total is .Some(it) && it.as_str().is_some()]), by: groups.said(), per: groups.per.clone(), looks: web.or_empty(one.looks), ..tab.clone() }
 }
 /// What it is filtered by, one by one. Of a list that a page is made with that is what somebody has added to it, and of a saved one all of it, so that each can be changed where it stands.
 fn tests_in(at: ListAt, tab: Tab) -> Vec<scope.Where> { if tab.saved && at.only.is_empty() { if tab.fits is .Some(fits) { part.each_of([fits.clone()]) } else { [] } } else { tests_of(at) } }
@@ -138,7 +138,8 @@ fn List.its_columns(s: List, names: Vec<str>, at: ListAt, tab: Tab, k: scope.Kin
     let out: Vec<OneColumn> = []
     // Only what is a field can be asked for by whoever opens it elsewhere, such as in a chart.
     for name in names { if named_in(k.fields, name).is_some() { out.push(if was.find_index({ one => one.field == name }) is .Some(i) { was[i].clone() } else { OneColumn { field: name.clone() } }) } }
-    if !at.sums.is_empty() { let sums = sums_of(at, tab, k.fields); for one in mut out { let how = total_in(sums, one.field); one.total = if how.is_empty() { .None } else { .Some(.Str { value: how }) } } }
+    // A new list keeps what stands below its columns now, whether somebody has chosen that or not.
+    if !at.sums.is_empty() || !tab.saved { let sums = sums_of(at, tab, k.fields); for one in mut out { let how = total_in(sums, one.field); one.total = if how.is_empty() { .None } else { .Some(.Str { value: how }) } } }
     // One that is closed to whoever saves it is there for others, and stays where it stood.
     for i in 0..was.len() { if named_in(k.fields, was[i].field).is_none() { out.insert(std.num.min(i, out.len()), was[i].clone()) catch { std.NotFound { .. } => out.push(was[i].clone()) } } }
     out

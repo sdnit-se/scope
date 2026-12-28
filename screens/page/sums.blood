@@ -5,10 +5,14 @@ namespace page
 /// What can stand below a column that holds this, by the names that a saved view has for them.
 fn sums_for(f: scope.Field) -> Vec<(str, web.Words)> {
     let out: Vec<(str, web.Words)> = [("count", t"How many")]
-    if f.holds is .Number | .Money { out.push(("sum", t"Sum")); out.push(("average", t"Average")); out.push(("least", t"Least")); out.push(("most", t"Most")) }
+    // A share or a number of days adds up to nothing, nor does money that several records have in common.
+    if summable(f) || f.holds is .Number && !(f.shown is .Some(shown) && shown.get_view("measure").is_some()) { out.push(("sum", t"Sum")) }
+    if f.holds is .Number | .Money { out.push(("average", t"Average")); out.push(("least", t"Least")); out.push(("most", t"Most")) }
     if is_day(f) { out.push(("least", t"First")); out.push(("most", t"Last")) }
     if f.holds is .Flag { out.push(("yes", t"How many say yes")); out.push(("no", t"How many say no")) }
-    if !(f.holds is .Secret) { out.append_move([("filled", t"How many have one"), ("empty", t"How many have none"), ("filled_share", t"Share that has one"), ("empty_share", t"Share that has none"), ("different", t"How many different")]) }
+    if !(f.holds is .Secret) { out.append_move([("filled", t"How many have one"), ("empty", t"How many have none"), ("filled_share", t"Share that has one"), ("empty_share", t"Share that has none")]) }
+    // Of many links only the first few come with a row, so nobody knows here which are the same.
+    if !(f.holds is .Secret | .Links) { out.push(("different", t"How many different")) }
     out
 }
 /// What a figure is, in a word before it. A sum needs none.
@@ -18,12 +22,12 @@ fn figure_is(f: scope.Field, how: str) -> Option<web.Words> {
         "least" => .Some(if is_day(f) { t"First" } else { t"Least" }), "most" => .Some(if is_day(f) { t"Last" } else { t"Most" }), _ => .None,
     }
 }
-/// Which stands below which, as the address has it, the saved view, or else a sum below each column with money.
+/// Which stands below which, as the address has it, or the saved list, which has none where it says nothing. Any other has a sum below each column with money.
 fn sums_of(at: ListAt, tab: Tab, known: Vec<scope.Field>) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
     let said: str = if at.sums.is_empty() { tab.sums.clone() } else { at.sums.clone() }
     for one in said.split(",") { if (try one.split_once("=")).ok() is .Some(two) && known.any({ f => f.name == two.before }) { out.push((two.before.clone(), two.after.clone())) } }
-    if said.is_empty() { for f in known { if f.holds is .Money { out.push((f.name.clone(), "sum")) } } }
+    if said.is_empty() { for f in known { if f.holds is .Money && summable(f) { out.push((f.name.clone(), "sum")) } } }
     out
 }
 fn total_in(all: Vec<(str, str)>, name: str) -> str { if all.find_index({ one => one.0 == name }) is .Some(i) { all[i].1.clone() } else { "" } }
@@ -40,6 +44,8 @@ fn asks_sums(ask: scope.Total, all: Vec<(str, str)>) -> scope.Total {
     scope.Total { sum: if sum.is_empty() { .None } else { .Some(sum) }, figures: if figures.is_empty() { .None } else { .Some(figures) }, ..ask.clone() }
 }
 
+/// Nothing in it, by the same rule as the server has.
+fn is_hollow(f: scope.Field, raw: str) -> bool { raw is "null" | "\"\"" | "[]" || f.holds is .Links && prose.held_number(raw, "count") == 0 }
 struct Heap { currency: str, sum: f64 = 0.0, n: f64 = 0.0, least: f64 = 0.0, most: f64 = 0.0 }
 /// The same answer from the rows that are here.
 fn List.sums_here(s: List, all: Vec<(str, str)>, known: Vec<scope.Field>) -> str {
@@ -50,7 +56,7 @@ fn List.sums_here(s: List, all: Vec<(str, str)>, known: Vec<scope.Field>) -> str
         let (first, last): (str, str) = ("", "")
         for i in s.shown.rows {
             let raw = s.rows.row(i).field(f.name)
-            if raw is "null" | "\"\"" | "[]" { continue }
+            if is_hollow(f, raw) { continue }
             filled += 1
             if raw == "true" { yes += 1 }
             if one.1 == "different" { seen.insert(bare(raw), true) }
