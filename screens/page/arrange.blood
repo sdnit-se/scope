@@ -41,11 +41,17 @@ fn usual_fields(k: scope.Kind) -> Vec<str> { let all = tellable(k); [name.clone(
 fn Open.arranges_on(mut s: Open, kind: str, mut d: web.Data) {
     let kept = d.kept("arrange $kind")
     s.arranging = if kept.is_empty() { Arranging {} } else { (try std.json.decode<Arranging>(kept)).ok() ?? Arranging {} }
-    let .Some(id) = s.arranging.given else { return }
-    if !s.laid.answers() || d.pending.any({ one => one.id == "$id" }) { return }
-    // One that was refused stays as it is arranged, and can be given again.
-    let now = s.arranging.steps[s.arranging.steps.len() - 1].encode()
-    if s.everybodys().encode() == now || s.laid.len() == 0 && !(s.arranging.saw is .Null) { s.arranging = Arranging {} } else { s.arranging.given = .None }
+    if s.arranging.steps.is_empty() || !s.laid.answers() { return }
+    let there = s.everybodys()
+    if s.arranging.given is .Some(id) {
+        // It is on its way while it is among what waits, taken once it is done there, and refused when it is there no more. One that was refused stays as it is arranged, and can be given again.
+        let its = [p.done for p in d.pending if p.id == "$id"]
+        if its.contains(0) { return }
+        if its.is_empty() { s.arranging.given = .None } else { s.arranging = Arranging {} }
+    } else if there.encode() == s.arranging.steps[s.arranging.steps.len() - 1].encode() && there.encode() != s.arranging.saw.encode() {
+        // It was taken while this window was away.
+        s.arranging = Arranging {}
+    } else { return }
     s.keeps_arranging(kind, mut d)
 }
 fn Open.keeps_arranging(s: Open, kind: str, mut d: web.Data) { d.keep("arrange $kind", if s.arranging.steps.is_empty() { "" } else { std.json.encode(s.arranging) }) }
@@ -68,7 +74,11 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
         .Everybody => s.arranging = Arranging {},
         .Undo => { if s.arranging.steps.len() > 1 { let _ = s.arranging.steps.try_remove(s.arranging.steps.len() - 1) }; s.arranging.gone = .None },
         .Give => {
-            let (now, was, usual) = (s.layout(), s.everybodys(), usual_page(k, kinds))
+            // What nobody has written anything in is no block for everybody.
+            let filled = s.sheet()
+            for tab in mut filled.tabs { tab.retain({ p => !p.is_blank() }) }
+            let (now, was, usual) = (filled.layout(), s.everybodys(), usual_page(k, kinds))
+            if now.encode() != s.layout().encode() { s.arranging.steps.push(now.clone()) }
             let says = t"Everybody sees it like this now."
             if s.laid.len() > 0 {
                 let id = s.laid.row(0).id
@@ -123,6 +133,7 @@ fn Open.arrange(mut s: Open, kind: str, what: Arranges, mut d: web.Data) {
 
 // ── What stands at the side ──
 
+fn Piece.is_blank(p: Piece) -> bool { match p.text("type") { "text" => { let was = p.document(); !was.strange && prose.words(was.lines).trim().is_empty() }, "web" => p.text("address").trim() is "" | "https://", _ => false } }
 const GROUP_HEAD: web.Look = web.look("group-head", [.Weight(.Firm), .Ink(.Soft), .Type(.Small), .PadSide(.Top, .S4)])
 /// A block of its own, with G's parts as they are in Figures.
 fn own_block(mut v: web.View, p: Piece) {
@@ -139,12 +150,16 @@ const ARRANGED_HERE: web.Look = web.look("arranged-here", [.Stack(.S5), .Keep, .
 const STANDS: web.Look = web.look("stands", [.Stack(.None), .Keep, .Pad(.S2, .S3), .Round(.Large), .Edge(.All, .Edge), .Back(.Near)])
 const STANDS_LINE: web.Look = web.look("stands-line", [.Row(.S2), .Keep, .LowAtLeast(.Field)])
 const STANDS_SAYS: web.Look = web.look("stands-says", [.Ink(.Soft), .Type(.Small), .OneLine, .Pad(.None, .S7), .PadSide(.Bottom, .S4)])
+const STANDS_OWN: web.Look = web.look("stands-own", [.Stack(.None), .Pad(.S2, .S3)])
 /// The grip and the cross are as quiet as each other, and full only where the pointer or the keyboard is.
 const QUIET_SIGN: web.Look = web.look("quiet-sign", [.Row(.None), .Centered, .Square(.Button), .Hand, .NoMarking, .Keep, .Round(.Corner), .Catch, .Ink(.Faint), .Hover([.Back(.Point), .Ink(.Ink)]), .Focus([.Ink(.Ink)]), .Is("grips", [.StillUnderFinger])])
 const GROUP_TITLE: web.Look = web.look("group-title", [.Grow, .High(.Button), .Weight(.Firm), .Back(.None), .Round(.Corner), .Pad(.None, .S2), .Edge(.Bottom, .Line), .Focus([.Ring(.ActInk)])])
-const FIELD_NAME: web.Look = web.look("field-name", [.Wide(.Name), .Keep, .Ink(.Soft), .OneLine])
+const FIELD_NAME: web.Look = web.look("field-name", [.Wide(.Column), .Keep, .Ink(.Soft), .OneLine])
 const FIELD_SAYS: web.Look = web.look("field-says", [.Grow, .OneLine])
-const GONE_LINE: web.Look = web.look("gone-line", [.Row(.S4), .Wrap, .Keep, .Ink(.Soft), .Type(.Small)])
+const GONE_LINE: web.Look = web.look("gone-line", [.Row(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
+const GONE_SAYS: web.Look = web.look("gone-says", [.Grow, .Shrink])
+/// The bar lies over the foot of the page, and what stands there can be scrolled out from under it.
+const UNDER_BAR: web.Look = web.look("under-bar", [.High(.Chart), .Keep])
 fn grips(mut v: web.View, words: web.Words, drag: web.Set) { v.el("button", QUIET_SIGN, [.Is("grips"), .Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), drag.clone()]) { v => part.sign(mut v, .Grip, same: true) } }
 fn takes_off(mut v: web.View, words: web.Words, act: web.Act) { v.el("button", QUIET_SIGN, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .Press(act.clone())]) { v => part.sign(mut v, .Close, same: true) } }
 
@@ -171,6 +186,7 @@ fn arranging(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
         }
         was_there(mut v, s, "")
         v.el("div", web.PLAIN, [.Key("add")]) { v => part.actions(mut v, "arrange", [part.Item { words: t"Add block", act: web.nothing(), sign: .New, body: .Lines, lines: if part.is_open(v, "arrange", t"Add block") { blocks_to_add(mut v, s, order) } else { [] } }]) }
+        v.leaf("div", UNDER_BAR, [.Key("under bar")])
     }
 }
 fn Piece.called(p: Piece, by: web.Tongue) -> str { if !p.title.trim().is_empty() { p.title.clone() } else { by.says(match p.text("type") { "text" => t"Text", "table" => t"List", "web" => t"Web page", _ => t"Chart" }) } }
@@ -180,7 +196,7 @@ fn was_there(mut v: web.View, s: Open, before: str) {
     if it.before != before { return }
     let words = it.words.clone()
     v.el("div", GONE_LINE, [.Key("gone"), .Role("status")]) { v =>
-        v.el("span", web.PLAIN, []) { v => if it.kept { v.say(t"$words is off the page. Nothing is lost: it is still on the record, and can be added again.") } else { v.say(t"$words is off the page.") } }
+        v.el("span", GONE_SAYS, []) { v => if it.kept { v.say(t"$words is off the page. Nothing is lost: it is still on the record, and can be added again.") } else { v.say(t"$words is off the page.") } }
         part.button(mut v, t"Undo", arranges(.Undo), kind: .Bare, sign: .Undo)
     }
 }
@@ -196,13 +212,13 @@ fn own_said(mut v: web.View, name: str, p: Piece) {
     let what = p.text("type")
     if what is "chart" | "table" { v.el("div", STANDS_SAYS, []) { v => v.say(if what == "chart" { t"A chart, as it stands in Figures" } else { t"A list that is kept" }) }; return }
     let was = if what == "text" { prose.words(p.document().lines) } else { p.text("address") }
-    if what == "text" && !is_plain(p) { part.block_text(mut v, p.value("body")); return }
+    if what == "text" && !is_plain(p) { v.el("div", STANDS_OWN, []) { v => part.block_text(mut v, p.value("body")) }; return }
     // What was taken back stands there again, and not what had been typed.
     let typed = v.own("typed $was", was.clone())
     let saves = if typed.now == was { web.nothing() } else { arranges(.Says { name: name.clone(), key: if what == "text" { "body" } else { "address" }, value: typed.now.clone() }) }
-    if what == "text" { v.leaf("textarea", part.WRITER, [.Label(t"Text"), .Hint(t"Text"), .Attr("rows", "3"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), .Leave(saves.clone()), .Keys("Mod+Enter", saves)]) } else {
+    v.el("div", STANDS_OWN, []) { v => if what == "text" { v.leaf("textarea", part.WRITER, [.Label(t"Text"), .Hint(t"Text"), .Attr("rows", "3"), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), .Leave(saves.clone()), .Keys("Mod+Enter", saves)]) } else {
         v.el("div", web.PLAIN, [.Leave(saves.clone()), .Keys("Enter", saves)]) { v => part.field(mut v, t"HTTPS address", typed.now, typed.set(web.TYPED), wrong: !typed.now.is_empty() && !typed.now.starts_with("https://")) }
-    }
+    } }
 }
 /// Whether it is nothing but words, which is what can be written here without losing how it looks.
 fn is_plain(p: Piece) -> bool { let was = p.document(); !was.strange && (prose.words(was.lines).is_empty() || prose.document(was.lines) == prose.document(prose.lines_of(prose.words(was.lines)))) }
