@@ -263,8 +263,8 @@ const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .A
 /// Twelve months that a finger can hit need all of this.
 const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
 const HEAD_OF: web.Look = web.look("head-of", [.Row(.S4), .Keep, .Pad(.S4, .S6), .Is("beside", [.Pad(.None, .None)])])
-const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), .Weight(.Strong), .OneLine, .Is("less", [.Type(.Read)])])
-/// Beside a list a name goes on below rather than push the cross out of the window.
+const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
+/// A long name goes on below, since it is the one thing that is never cut.
 const NAMES: web.Look = web.look("names", [.Grow, .Shrink])
 /// It has its height from the first drawing on, and so has the name over it.
 const UNDER: web.Look = web.look("under", [.Row(.S5), .Keep, .Ink(.Soft), .OneLine, .LowAtLeast(.Who), .Is("page", [.Pad(.None, .S6)])])
@@ -272,6 +272,8 @@ const UNDER: web.Look = web.look("under", [.Row(.S5), .Keep, .Ink(.Soft), .OneLi
 const UNKNOWN: web.Look = web.look("unknown", [.Row(.S5), .Wrap, .LowAtLeast(.Who), .AtMost(.Whole)])
 const CALLED: web.Look = web.look("called", [.Shrink])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
+/// A name gives way before a stage or a sum does.
+const GIVES_WAY: web.Look = web.look("gives-way", [.Shrink, .OneLine])
 const HEAD_DOES: web.Look = web.look("head-does", [.Row(.S2), .Keep, .Away])
 const PLACED: web.Look = web.look("placed", [.Ink(.Soft), .Type(.Small), .OneLine])
 const TRASHED: web.Look = web.look("trashed", [.Row(.S4), .Keep, .Back(.Point), .Round(.Large), .Pad(.S4, .S5)])
@@ -383,7 +385,7 @@ fn in_turn(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name:
     let parts: Vec<part.Tab> = if history && !two { parts_told(s, w, lines_told(s, w.id), k.name == "person" && s.whole.at(w.id) is .Some(it) && can_read_mail(v, it)) } else { [] }
     let narrowed: Option<web.Words> = .None
     if !w.told.is_empty() { for one in parts { if one.on { narrowed = .Some(one.words.clone()) } } }
-    tabs.push(part.Tab { words: narrowed ?? t"History", to: w.leads.replace(slot, if first { "history" } else { "" }), on: history,
+    tabs.push(part.Tab { words: narrowed ?? t"History", to: w.leads.replace(slot, if first { "history" } else { "" }), on: history, menu: "history",
         items: [part.Item { words: one.words.clone(), act: web.go(one.to), more: if one.count is .Some(n) { "$n" } else { "" }, on: one.on, marks: .One } for one in parts] })
     if !two {
         tabs.push(part.Tab { words: t"Details", to: w.leads.replace(slot, "details"), on: w.side == "details" })
@@ -422,7 +424,8 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
         }
         v.el("div", HEAD_DOES, []) { v =>
             // Beside a list the name has the room, and what does not fit is behind the dots or among the details.
-            if has_two(v, w) && owner_of(k) is .Some(f) && is_theirs(v, r, f) { v.el("div", web.PLAIN, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } }
+            // Whose it is stands there as a face, and is changed among the details, since one field has one place where it opens.
+            if has_two(v, w) && owner_of(k) is .Some(f) && theirs(v, r, f) is .Some(who) { part.colleague(mut v, who, named: false) }
             if w.alone && w.count > 1 && !v.narrow {
                 v.el("span", PLACED, []) { v => v.say(t"${w.place + 1} of ${w.count}") }
                 part.button(mut v, t"Previous", goes_to(w.before), kind: .Bare, sign: .Up, alone: true, off: w.before.is_empty())
@@ -443,7 +446,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
     under(mut v, w, k, r)
 }
 /// Somebody else has it. That it is your own is known.
-fn is_theirs(v: web.View, r: web.Record, f: scope.Field) -> bool { (try std.json.decode<web.Link>(r.field(f.name))).ok() is .Some(who) && v.me.member != .Some(who.id) }
+fn theirs(v: web.View, r: web.Record, f: scope.Field) -> Option<web.Link> { let who = (try std.json.decode<web.Link>(r.field(f.name))).ok()?; if v.me.member == .Some(who.id) { .None } else { .Some(who) } }
 /// Keeps it at the side with a press, or no more.
 fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
     if r.raw != "{}" && does.any({ it => it.key == "F" }) { part.button(mut v, t"Favorite", part.keeps_it(k.name, w.id, name), kind: .Bare, sign: .Favorite, alone: true, on: part.is_kept(mut v, w.id)) }
@@ -453,7 +456,7 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
     if k.name == "company" || r.raw == "{}" { return }
     v.el("div", UNDER, [.IsIf("page", w.alone)]) { v =>
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
-                for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", AS_WIDE, [.Key(name.clone())]) { v =>
+                for name in under_name(k) { if part.field_of(v, k.name, name) is .Some(f) && r.field(name) != "null" { v.el("div", if f.holds is .Link | .Text { GIVES_WAY } else { AS_WIDE }, [.Key(name.clone())]) { v =>
                 // What it leads to is opened from here, and changed among the details.
                 if leads_on(f) && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(to) { v.el("a", web.PLAIN, [.To(part.address_of(web.or_empty(f.links), "${to.id}"))]) { v => part.shows(mut v, f, r.field(name)) } } else { part.value(mut v, k.name, f, r, place: .Among) }
             } } }
@@ -497,7 +500,10 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
         let closed_ = k.name == "application" && is_over(r)
         in_short(mut v, s, w)
         if closed_ { case_step(mut v, s, w, k, r) } else { next_step(mut v, s, w, k, r, may) }
-        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, k, r) }
+        if closed_ && may && !writes_there(mut v, w) { () } else if may && v.kind("note") is .Some(notes) && notes.may.contains("make") { composer(mut v, s, w, k, r) } else if !closed_ {
+            // Whoever may write no notes here can still say what is to be done.
+            v.el("div", TASK_ALONE, []) { v => new_task(mut v, s, w, k, r) }
+        }
     }
     written_there(mut v, s)
     confidential(mut v, s, w.id, k)
@@ -511,6 +517,8 @@ struct How_ { time: str = "", sort: str = "" }
 /// What it can be, in this order. Mail is another thing to write, and stands last.
 const SORTS: [(str, str); 4] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting"), ("mail", "Mail")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
+const TASK_ALONE: web.Look = web.look("task-alone", [.Row(.None), .Keep, .Along(.End)])
+const WHAT_IT_IS: web.Look = web.look("what-it-is", [.Row(.S3), .Along(.Between), .Wrap, .Keep])
 /// At rest the place to write is one line, with the others that it can be beside it.
 const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests", [.Row(.S4)])])
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
@@ -545,7 +553,7 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let writes = if v.touch { web.nothing() } else { web.focus("write") }
         let sorts = [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }).and(if open { web.nothing() } else { writes.clone() }) }, on: open && one.0 == sort } for one in SORTS if (one.0 != "mail" || can_mail) && (open || one.0 != "note")]
         let (today, day) = (v.tongue.today(), web.day(picked.now) ?? v.tongue.today())
-        if open && sort == "mail" { sort_signs(mut v, sorts) }
+        if open && sort == "mail" { v.el("div", WHAT_IT_IS, [.Key("what it is")]) { v => sort_signs(mut v, sorts); new_task(mut v, s, w, k, r) } }
         if sort == "mail" && can_mail && w.id_() is .Some(key) {
             let log = w.writes.replace(slot, "log")
             if w.writing == "log" {
