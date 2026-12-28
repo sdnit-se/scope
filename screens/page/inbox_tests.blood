@@ -1,77 +1,119 @@
 namespace page
 
-const HALDEN: str = "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":null,\"asks\":\"All about Halden\"}]"
-fn looked(id: str, subject: str, verdict: str, inbox: bool = true) -> str {
-    "{\"evidence\":{\"mail\":{\"id\":\"$id\",\"thread\":\"t1\",\"from\":{\"address\":\"pay@halden.example\",\"name\":\"Halden\"},\"to_me\":\"direct\",\"recipients\":[],\"at\":\"2026-12-27T08:00:00.000000Z\",\"date\":\"\",\"subject\":\"$subject\",\"begins\":\"\",\"reply\":false,\"inbox\":$inbox,\"starred\":false,\"says\":{\"list\":false,\"automated\":false,\"no_reply\":false,\"calendar\":false,\"from_own_domain\":false}},\"sender\":\"unknown\",\"seen\":{\"who\":\"x\",\"sure_who\":0.5,\"what\":\"y\",\"sure_what\":0.5,\"needs_me\":0.1,\"now\":0.1,\"money\":0.9,\"recruiting\":0.1,\"many\":0.1},\"scores\":[]},\"verdict\":{$verdict,\"why\":{\"by\":[]}},\"unasked\":[]}"
+const HALDEN: str = "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":[{\"field\":\"subject\",\"contains\":\"invoice\"}],\"asks\":\"\"}]"
+/// A mail as the server has found it. What it goes by is decided here, with the server's own code.
+fn looked(id: str, subject: str, money: str = "0.1", inbox: bool = true, sender: str = "unknown", list: bool = false) -> str {
+    "{\"evidence\":{\"mail\":{\"id\":\"$id\",\"thread\":\"t1\",\"from\":{\"address\":\"pay@halden.example\",\"name\":\"Halden\"},\"to_me\":\"direct\",\"recipients\":[],\"at\":\"2026-12-27T08:00:00.000000Z\",\"date\":\"\",\"subject\":\"$subject\",\"begins\":\"\",\"reply\":false,\"inbox\":$inbox,\"starred\":false,\"says\":{\"list\":$list,\"automated\":false,\"no_reply\":false,\"calendar\":false,\"from_own_domain\":false}},\"sender\":\"$sender\",\"seen\":{\"who\":\"x\",\"sure_who\":0.5,\"what\":\"y\",\"sure_what\":0.4,\"needs_me\":0.1,\"now\":0.1,\"money\":$money,\"recruiting\":0.1,\"many\":0.1},\"scores\":[]},\"verdict\":{\"labels\":[],\"outcome\":\"undecided\",\"leaves\":false,\"why\":{\"by\":[]}},\"unasked\":[]}"
 }
-fn inbox_at(ids: str, mails: str) -> web.Trial needs { std.test.Asserts } {
-    let p = mail_at("/settings/mail", sorting_way("\"sorts\":false"), HALDEN)
+fn inbox_at(ids: str, mails: str, labels: str = HALDEN) -> web.Trial needs { std.test.Asserts } {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":false"), labels)
     p.has_now("sorted", "[]")
     p.answers.insert("sort.list", "{\"ids\":[$ids],\"own\":[\"sara@aspvik.example\"],\"done\":[]}")
-    p.answers.insert("sort.preview", "{\"mails\":[$mails],\"unread\":1}")
+    p.answers.insert("sort.preview", "{\"mails\":[$mails],\"unread\":0}")
     p.press("Show my inbox")
     p.settles()
     p
 }
 fn asked_for(p: web.Trial, name: str) -> u64 { p.sent.filter({ one => one.contains("\"do\":\"$name\"") }).len() }
-const MONEY: str = "\"labels\":[\"own\"],\"outcome\":\"labelled\",\"leaves\":false,\"held\":\"money\""
-const UNDECIDED: str = "\"labels\":[],\"outcome\":\"undecided\",\"leaves\":false"
+/// What is written down of the first mail by now.
+fn is_now(mut p: web.Trial, state: str, more: str = "", id: str = SORTED) { p.becomes("sorted", "[{\"id\":\"$id\",\"message\":\"a1\",\"names\":[\"Halden\"],\"state\":\"$state\"$more}]") }
 
-test "mail that is there already is shown with where it would go, and is sorted only by a press" {
-    let p = inbox_at("\"a1\",\"a2\",\"a3\"", "${looked("a1", "Invoice 7", MONEY)},${looked("a2", "Hello", UNDECIDED)},${looked("a3", "Long gone", MONEY, false)}")
-    assert p.address() == "/settings/inbox" && p.shows("Invoice 7") && p.shows("Halden, still in the inbox. It is about money.") && p.shows("Nobody can tell where it belongs.") && p.shows("1 could not be read.")
-    // The server sorts nothing that has left the inbox, so it is not offered.
-    assert !p.shows("Long gone") && asked_for(p, "sort.mail") == 0
+test "mail that is there already is shown with where it would go, and is sorted only by a press, as it was shown" {
+    let p = inbox_at("\"a1\",\"a2\",\"a3\"", "${looked("a1", "Invoice 7", "0.3")},${looked("a2", "Hello")},${looked("a3", "Invoice gone", "0.1", false)}")
+    assert p.address() == "/settings/inbox" && p.shows("Halden, pay@halden.example") && p.shows("Halden, still in the inbox. It is about money.") && p.shows("Nobody can tell where it belongs.")
+    // Only the inbox is asked for, and what has left it since is not offered.
+    assert p.sent.any({ one => one.contains("sort.list") && one.contains("\"inbox\":true") && one.contains(WAY) }) && !p.shows("Invoice gone") && asked_for(p, "sort.mail") == 0
     p.press("Sort these 1")
-    assert last_of(p).contains("\"do\":\"sort.mail\"") && last_of(p).contains("\"message\":\"a1\",\"seen\":{") && !last_of(p).contains("Invoice")
-    assert p.shows("On its way") && !p.shows("Sort these 1")
+    let said = last_of(p)
+    assert said.contains("\"shown\":{\"labels\":[\"own\"],\"leaves\":false}") && said.contains("\"by\":[{\"key\":\"own\"") && said.contains("\"connection\":\"$WAY\"") && !said.contains("Invoice 7")
+    // It has a time by which it is done or never is.
+    assert said.contains("\"until\":") && p.shows("On its way") && !p.shows("Sort these 1")
     p.settles()
-    p.becomes("sorted", "[{\"id\":\"$SORTED\",\"message\":\"a1\",\"names\":[\"Halden\"],\"state\":\"done\"}]")
-    p.settles()
-    assert p.shows("Is in Halden") && !p.shows("On its way")
-    // Nothing that is saved meanwhile has Gmail or a model asked once more.
-    assert asked_for(p, "sort.list") == 1 && asked_for(p, "sort.preview") == 1
+    is_now(mut p, "done")
+    assert p.shows("Is in Halden") && !p.shows("On its way") && asked_for(p, "sort.list") == 1 && asked_for(p, "sort.preview") == 1
 }
 
-test "a refusal says why and gives the mail back, and what nobody tells the end of is offered again" {
-    let p = inbox_at("\"a1\"", looked("a1", "Invoice 7", MONEY))
-    p.refuses("Save your labels first.")
+test "each state of a mail is said as it is, and what was taken back can be sorted at once" {
+    let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
     p.press("Sort it")
     p.settles()
-    assert p.shows("Save your labels first.") && p.shows("Sort these 1")
+    for (state, says) in [("going", "On its way to Halden"), ("unsure", "Nobody knows whether the change of Halden came through."), ("undoing", "Being undone")] {
+        is_now(mut p, state)
+        assert p.shows(says) && !p.shows("Is in Halden") && !p.shows("Another label")
+    }
+    is_now(mut p, "undone")
+    assert p.shows("Halden, out of the inbox") && p.shows("Sort these 1") && !p.shows("On its way")
+    // The server had it otherwise by then, and did nothing.
+    p.press("Sort it")
+    p.settles()
+    is_now(mut p, "kept", ",\"held\":\"changed\"", A_LABEL)
+    assert p.shows("Something had changed since it was shown, so nothing was done with it.") && p.shows("Sort these 1")
+}
+
+test "a refusal says why and gives the mail back, and what nobody tells the end of is offered again and said so" {
+    let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
+    p.press("Sort it")
+    p.answers_no("sort.mail", "Your labels have changed since. See where it would go now.")
+    assert p.shows("Your labels have changed since.") && p.shows("Sort these 1")
     p.press("Another label")
     p.press("Halden")
-    assert last_of(p).contains("\"message\":\"a1\",\"labels\":[\"own\"]") && !p.shows("Save your labels first.")
+    assert last_of(p).contains("\"message\":\"a1\",\"labels\":[\"own\"]") && !p.shows("Your labels have changed since.")
     p.settles()
     assert p.shows("On its way")
     p.waits(61_000)
     p.settles()
-    assert p.shows("Sort these 1")
+    assert p.shows("Nothing was done with it. It may have left the inbox.") && p.shows("Sort these 1")
 }
 
-test "another rule decides once more over what was read, and the inbox is read anew only when somebody asks" {
-    let p = inbox_at("\"a1\"", looked("a1", "Hello", UNDECIDED))
-    p.answers.insert("sort.decide", "{\"mails\":[${looked("a1", "Hello", "\"labels\":[\"own\"],\"outcome\":\"labelled\",\"leaves\":true")}],\"unread\":0}")
+test "a rule for a sender says whom it is for and what comes of it, and is written once" {
+    let labels = "[{\"id\":\"$A_LABEL\",\"key\":\"nyhetsbrev\",\"name\":\"Letters\",\"on\":true,\"leaves\":true,\"rules\":null,\"asks\":\"\"},{\"id\":\"$SORTED\",\"key\":\"kunder\",\"name\":\"Clients\",\"on\":true,\"leaves\":false,\"rules\":[{\"field\":\"from\",\"contains\":\"halden.example\"}],\"asks\":\"\"}]"
+    let p = inbox_at("\"a1\"", looked("a1", "Hello", "0.1", true, "customer", true), labels)
     p.press("Always from them")
-    p.press("Halden")
-    assert std.text.join(p.sent, "").contains("\"rules\":[{\"field\":\"from\",\"contains\":\"pay@halden.example\"}]")
-    p.settles()
-    assert p.shows("Halden, out of the inbox") && asked_for(p, "sort.preview") == 1 && asked_for(p, "sort.decide") == 1 && p.shows("1 could not be read.")
+    assert p.shows("All mail from pay@halden.example gets the label") && p.shows("This is a mailing list") && p.shows("You know who this is")
+    // A rule that would change nothing is not offered.
+    assert p.shows("Not Letters: a rule for Clients goes first.")
+    let q = inbox_at("\"a1\"", looked("a1", "Hello", "0.1", true, "customer"), labels.replace("halden.example", "other.example"))
+    q.press("Always from them")
+    q.press("Letters")
+    assert std.text.join(q.sent, "").contains("\"rules\":[{\"field\":\"from\",\"contains\":\"pay@halden.example\",\"careful\":true}]")
+    // It is decided here at once, without Gmail or a model.
+    q.settles()
+    assert q.shows("Letters, still in the inbox. You know who wrote it.") && asked_for(q, "sort.preview") == 1 && asked_for(q, "sort.decide") == 0
+    q.press("Always from them")
+    assert q.shows("Letters has that rule already.")
+}
+
+test "with another Gmail nothing stands that lies in the one before, and a refusal is asked about again" {
+    let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
+    assert p.shows("Invoice 7")
+    p.answers.insert("sort.list", "{\"ids\":[],\"own\":[],\"done\":[]}")
+    p.becomes("connection", sorting_way("\"sorts\":false").replace(WAY, SORTED))
+    assert !p.shows("Invoice 7") && p.shows("There is no mail in your inbox.") && last_of(p) != ""
+    p.press("Look again")
+    p.answers_no("sort.list", "Google does not let Scope into sara@aspvik.example any more. Connect it again.")
+    assert p.shows("Google does not let Scope into")
+    let before = asked_for(p, "sort.list")
     p.press("Look again")
     p.settles()
-    assert asked_for(p, "sort.list") == 2
+    assert asked_for(p, "sort.list") == before + 1 && !p.shows("Google does not let Scope into")
 }
 
 test "a few go together and more come when they are asked for" {
     let ids: Vec<str> = ["\"b$i\"" for i in 0..14]
     let p = inbox_at(std.text.join(ids, ","), "")
-    assert asked_for(p, "sort.preview") == 3 && !p.shows("Fetching") && p.shows("There is no mail in your inbox.")
+    assert asked_for(p, "sort.preview") == 3 && !p.shows("Fetching")
     p.press("Show more")
     p.settles()
     assert asked_for(p, "sort.preview") == 4
 }
 
-test "nobody is asked for mail before there is a mailbox to sort and labels for it" {
-    let p = mail_at("/settings/inbox", sorting_way("\"sorts\":false"))
-    assert p.shows("Connect Gmail and make the labels first.") && asked_for(p, "sort.list") == 0
+test "why nothing can be sorted is said as it is" {
+    let none = mail_at("/settings/inbox", sorting_way("\"sorts\":false"))
+    assert none.shows("Make the labels first.") && asked_for(none, "sort.list") == 0
+    for (more, says) in [("\"ended_at\":null|\"ended_at\":\"2026-12-27T10:00:00.000000Z\"", "Google does not let Scope into sara@aspvik.example any more."), ("\"changes\":true|\"changes\":false", "Google has only let Scope read your mail."), ("\"sorts\":false|\"sorts\":false,\"stopped\":\"disconnect\"", "Gmail is disconnecting.")] {
+        let two = more.split("|")
+        let p = mail_at("/settings/inbox", sorting_way("\"sorts\":false").replace(two[0], two[1]), HALDEN)
+        assert p.shows(says) && asked_for(p, "sort.list") == 0
+    }
+    assert mail_at("/settings/inbox", "[]").shows("Connect Gmail and make the labels first.")
 }
