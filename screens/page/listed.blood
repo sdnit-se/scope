@@ -4,7 +4,7 @@ namespace page
 @derive(std.Json)
 pub enum ListSaid {
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 },
-    Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str },
+    Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, swedish: bool },
     Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
@@ -91,6 +91,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         },
         .LetGo => s.picked = [],
         .Put { field, value, shown } => {
+            if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
             let writes: Vec<web.Write> = []
             for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(lay.kind, id, [web.put_shown(field, value, shown)])) } }
             let n = writes.len()
@@ -99,7 +100,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
         .Land { id, drop } => s.lands(at, lay, id, drop, mut d),
         .OnDay { id, day } => s.lands(at, lay, id, std.json.encode(web.Dropped { zone: std.json.encode(day), before: "" }), mut d),
         .More => s.cards += 40,
-        .Export { which, columns, amount, currency } => s.export_csv(lay, at, which, columns, amount, currency, mut d),
+        .Export { which, columns, amount, currency, swedish } => s.export_csv(lay, at, which, columns, amount, currency, swedish, mut d),
         .One(said) => s.one.on(lay.kind, at.open, said, mut d),
     }
 }
@@ -174,7 +175,6 @@ fn on(s: List, at: ListAt, lay: Lay, r: web.Record, letters: Vec<str>) -> part.O
 }
 
 /// All of it: the lists beside each other, what it is filtered by, the rows, and what is open. `cell` draws the columns that the page has added.
-@inline
 pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
     let at = asked.clone()
     s.opens_up(mut at, mut lay)
@@ -267,7 +267,7 @@ fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads
     // Whose it is says the face alone.
     if !leads { part.value(mut v, kind, f, r, place: .Cell, short: f.name == "owner"); return }
     let name = part.said(v.tongue, f, r.field(f.name))
-    if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field("logo"))).ok()) }
+    if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, (try std.json.decode<web.Link>(r.field(if kind == "company" { "logo" } else { "picture" }))).ok()) }
     // Who works at a customer is one of ours.
     if kind == "assignment" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }) }
     if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) }

@@ -297,6 +297,8 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
             a.v.tongue.language = if w.key == "sv" { .Swedish } else { .English }
         },
         "away" => a.d.tell(AWAY),
+        // Only the browser knows whether it did.
+        "copied" => match w.status { 200 => a.d.tell(t"Copied.".key), 409 => a.d.tell(t"Your browser did not let Scope copy it. It is marked now: press Ctrl C.".key, true), _ => a.d.tell(t"Your browser did not let Scope copy it.".key, true) },
         "packed" => {
             let name = w.text.clone()
             let says = if name.is_empty() { t"The file is saved." } else { t"$name could not be read, so nothing was saved." }
@@ -534,11 +536,12 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
 
 /// What everything rests on: which kinds and fields there are, and who sits here.
 priv fn App.knows(mut a: App) {
-    let (kinds, me, sends) = (step("kinds", scope.WhichKinds { merge: true }), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}))
+    let (kinds, me, sends, house) = (step("kinds", scope.WhichKinds { merge: true }), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}), step("house", scope.Nothing {}))
     uses(mut a.d.known, kinds, a.d.turn)
     uses(mut a.d.known, me, a.d.turn)
     uses(mut a.d.known, sends, a.d.turn)
-    let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends)
+    uses(mut a.d.known, house, a.d.turn)
+    let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends) + answered(a.d.known, house)
     a.d.knows = answered(a.d.known, kinds) > 0
     a.v.knows = a.d.knows
     if now == a.kinds_of { return }
@@ -550,6 +553,10 @@ priv fn App.knows(mut a: App) {
     a.v.letters = a.d.letters.clone()
     a.d.mail_open = mail is .Some(it) && it.sends
     a.v.mail_open = a.d.mail_open
+    if looked<scope.files.House>(mut a.d.known, house, a.d.turn).1 is .Some(it) {
+        a.v.house = House { name: or_empty(it.name), logo: if it.logo is .Some(file) { "$file" } else { "" } }
+        for one in it.faces { a.v.house.faces.insert("${one.of}", one.file) }
+    }
 }
 /// What is known stands with the data, and with the view while that is drawn.
 priv fn App.lends(mut a: App) {

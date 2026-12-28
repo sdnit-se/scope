@@ -155,6 +155,7 @@ fn List.lands(mut s: List, at: ListAt, lay: Lay, id: str, drop: str, mut d: web.
     // A day need not be one of those that show, and neither a lane.
     let lane = if s.lanes.find_index({ one => one.key == put.zone }) is .Some(n) { s.lanes[n].clone() } else if days.is_some() || s.hidden_lanes(f).contains(put.zone) { Laned { key: put.zone.clone(), shut: true } } else { return }
     let ids: Vec<str> = if s.picked.contains(id) { [s.row(i).id.clone() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)] } else { [id.clone()] }
+    if lane.key == "null" && s.needs_type(lay.kind, f.name, ids) { d.tell(part.type_needed().key, true); return }
     let there = [s.row(i).id.clone() for i in lane.at..lane.at + lane.came]
     let rest = [one.clone() for one in there if !ids.contains(one)]
     // Last is after those that are seen, and before those that a press would still bring.
@@ -294,12 +295,15 @@ fn List.can_with(s: List, at: ListAt, lay: Lay, k: scope.Kind, by: scope.Field, 
         return out
     }
     let lines: Vec<part.Item> = []
+    let required = if s.picked.contains(r.id) { s.needs_type(k.name, by.name, s.picked) } else { part.needs_type(k.name, by.name, r) }
     for n in 0..s.lanes.len() { let one = s.lanes[n].clone(); if bare(one.key) != bare(r.field(by.name)) {
+        if required && one.key == "null" { continue }
         let name = names[n].clone()
         let before: str = if one.shut || one.came == 0 { "" } else { s.rows.key(s.order[one.at]) }
         lines.push(part.Item { words: if name.is_empty() { t"None" } else { t"$name" }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: one.key.clone(), before }) })).and(web.focus("card ${r.id}")) })
     } }
     for key in s.hidden_lanes(by) { if key != r.field(by.name) {
+        if required && key == "null" { continue }
         let name = part.said(web.Tongue {}, by, key)
         lines.push(part.Item { words: web.Words { key: name }, act: web.shuts().and(web.say(ListSaid.Land { id: r.id.clone(), drop: std.json.encode(web.Dropped { zone: key.clone(), before: "" }) })) })
     } }
