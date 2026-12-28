@@ -61,12 +61,12 @@ fn World.picks(w: World, mut d: Dice_, step: u64) -> Step {
     let turn = d.of(100)
     if turn < 30 {
         // What the world does meanwhile.
-        return match d.of(26) {
+        return match d.of(27) {
             0 | 1 | 2 | 3 | 4 | 5 => Step { what: "answer", n: d.of(4) }, 6 | 7 | 8 | 9 => Step { what: "settle" },
             10 => Step { what: "answer", n: d.of(4), key: ["lost", "never", "broken", "invalid", "moved", "unknown", "late"][d.of(7)].clone() }, 11 => if d.of(3) == 0 { Step { what: "answer", n: d.of(4), key: "out" } } else { Step { what: "answer" } },
             12 | 13 => Step { what: "wait", n: [100u64, 500, 1_100, 3_000, 12_000, 70_000, 700_000][d.of(7)] }, 14 | 15 => Step { what: "colleague", n: d.next() % 100_000 },
             16 => Step { what: "wide", n: [390u64, 700, 950, 1_250, 1_600][d.of(5)] }, 17 => Step { what: if d.of(2) == 0 { "hidden" } else { "seen" } }, 18 => Step { what: "line" },
-            19 | 20 | 21 => Step { what: "back" }, 22 => Step { what: "forward" }, 23 => Step { what: "load" }, 24 => Step { what: "fall" }, _ => Step { what: "signin" },
+            19 | 20 | 21 => Step { what: "back" }, 22 => Step { what: "forward" }, 23 => Step { what: "load" }, 24 => Step { what: "fall" }, 25 => Step { what: "release" }, _ => Step { what: "signin" },
         }
     }
     let top = w.top()
@@ -157,6 +157,23 @@ fn World.does_step(mut w: World, s: Step, step: u64) {
             // Known: a cell of a sheet that is half written just as the program falls has lost the keyboard, and so is not heard when one goes on.
             w.typed.retain({ one => !one.name.starts_with("Row ") })
             if !had.is_empty() { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) && w.called(i.to_u32()) == had { w.focus = w.app.drawn.nodes[i].dom; break } } }
+            return
+        },
+        // The server is another one: the line is cut and comes back, and the tab hears that there is something newer. Then the program is exchanged under the page, as where the screens are written, and
+        // whoever is at something goes on in it: the page is as it was, and the answers that are on their way come to the new one.
+        "release" => {
+            w.up = false
+            w.tells(web.Happened { what: "down" })
+            w.tells(web.Happened { what: "newer" })
+            let was = std.json.decode<web.Saved>(w.app.save(w.site)) catch { bad => { w.says("what goes to the next program cannot be read: ${bad.format()}"); return } }
+            let (waits, focus, holds, stood) = (w.waits.clone(), w.focus, w.holds.clone(), w.shape())
+            w.begins(.Some(was), 0)
+            w.waits.append_move(waits)
+            w.focus = focus
+            w.holds = holds
+            if w.shape() != stood { w.says("another program under the same page draws it otherwise") }
+            w.up = true
+            w.tells(web.Happened { what: "up" })
             return
         },
         "colleague" => { w.colleague(s.n); return },
@@ -267,6 +284,8 @@ fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) 
 /// The record that an address is about.
 fn record_in(address: str) -> str { for one in address.split("?")[0].split("/") { if one.len() == 36 { return one.clone() } }; "" }
 fn head(one: str) -> str { one.split(": ")[0].clone() }
+/// What stands on the page and by which numbers a browser knows it.
+fn World.shape(w: World) -> str { std.text.join(["${n.dom} ${n.tag} ${n.text}" for n in w.app.drawn.nodes], "\n") }
 fn World.looks(mut w: World, s: Step) {
     let ids: Map<u64, u64> = Map.new()
     for i in 0..w.app.drawn.nodes.len() {

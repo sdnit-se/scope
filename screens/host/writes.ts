@@ -2,7 +2,7 @@
 // phone, and what the line says afterwards is told. Before the browser would do anything else, such as a new line or taking away across two, it is stopped, and Blood does it.
 type Letters = [text: string, looks: string, to: string, thing: string]
 type Place = { line: number; at: number }
-type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
+export type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
 type Tell = (what: { what: string; node?: number; text?: string }) => void
 
 const THING = '\ufffc'
@@ -67,8 +67,21 @@ const made = ([text, looks, to, thing]: Letters) => {
   return node
 }
 
-/** `way` is where an address of ours leads from here. */
-export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string | undefined) => {
+const LETTERS = /^insert(Text|ReplacementText|CompositionText|FromComposition)$/
+/** What a browser would take away of a line from here on, when it is asked for a letter, a word or the rest of it. */
+const taken = (whole: string, at: number, how: string): [number, number] => {
+  const back = how.endsWith('Backward'), rest = back ? whole.slice(0, at) : whole.slice(at)
+  if (/Line/.test(how)) return back ? [0, at] : [at, whole.length]
+  if (how.includes('Word')) { const n = (back ? /[^\s]*\s*$/ : /^\s*[^\s]*/).exec(rest)![0].length; return back ? [at - n, at] : [at, at + n] }
+  const all = [...new Intl.Segmenter(undefined, { granularity: 'grapheme' }).segment(rest)].map((one) => one.segment), n = (back ? all.at(-1) : all[0])?.length ?? 0
+  return back ? [at - n, at] : [at, at + n]
+}
+
+/** `way` is where an address of ours leads from here, and `gone` whether there is no program now that hears of what is written. */
+export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string | undefined, gone: () => boolean) => {
+  /** What a browser has asked in a text while nobody could say what becomes of it. Letters after that wait as well, or they would come before it. */
+  const waits_for = new WeakMap<HTMLElement, Asked[]>()
+  const waits_too = (here: HTMLElement, what: Asked) => { waits_for.set(here, [...(waits_for.get(here) ?? []), what]) }
   const wanted = new WeakMap<HTMLElement, Letters[]>(), marks = new WeakMap<HTMLElement, string>(), copies = new WeakMap<HTMLElement, string[]>()
   /** The line in which a word is being composed, which nobody touches until it is there. */
   let composing: HTMLElement | undefined, asked: Asked | undefined, told = '', before = false
@@ -131,7 +144,23 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const it = ends(), id = Number(line.dataset.line), text = says(line)
     tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { text, was, to: { line: id, at: it?.[1].line === id ? it[1].at : text.length }, composes: !!composing, when: Date.now() } } }) })
   }
-  const asks = (here: HTMLElement, what: Asked) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: what } }) })
+  const asks = (here: HTMLElement, what: Asked) => { if (gone()) waits_too(here, what); else tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: what } }) }) }
+  const lines_of = (here: HTMLElement) => [...here.querySelectorAll<HTMLElement>('[data-line]')]
+  /** What a line is to say now, as if the browser had put it there. */
+  const says_so = (here: HTMLElement, line: HTMLElement, text: string, at: number) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { text, was: marked(), to: { line: Number(line.dataset.line), at }, composes: false, when: Date.now() } } }) })
+  /** One of those that have waited is done where the caret is now. */
+  const does = (here: HTMLElement, what: Asked) => {
+    if (what.how === 'historyUndo' || what.how === 'historyRedo') { tell({ what: 'writes', node: number(here), text: what.how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
+    const it = ends(), all = lines_of(here), place_in = (one: Place) => all.findIndex((line) => line.dataset.line === String(one.line))
+    if (!it) return
+    const [from, to] = place_in(it[0]) < place_in(it[1]) || it[0].line === it[1].line && it[0].at <= it[1].at ? it : [it[1], it[0]], line = all[place_in(from)]
+    if (line && from.line === to.line) {
+      const whole = says(line), caret = from.at === to.at, letters = LETTERS.test(what.how) && !what.text.includes('\n'), takes = what.how.startsWith('delete') && what.how !== 'deleteByCut' && what.how !== 'deleteByDrag'
+      const [a, b] = takes && caret ? taken(whole, from.at, what.how) : [from.at, to.at]
+      if ((letters || takes && a < b) && !whole.slice(a, b).includes(THING)) { const text = letters ? what.text : ''; says_so(here, line, whole.slice(0, a) + text + whole.slice(b), a + text.length); return }
+    }
+    asks(here, { ...what, was: marked(), from, to })
+  }
 
   /** What a browser did without asking first is asked for where one stood. */
   const unasked = (how: string): Asked => { const [line = 0, at = 0] = told.split(' ').map(Number); return { how, text: '', own: '', was: told, from: { line, at }, to: { line, at }, when: Date.now() } }
@@ -173,13 +202,15 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     before = true; setTimeout(() => { before = false })
     const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
+    if (gone() && (how === 'historyUndo' || how === 'historyRedo')) { event.preventDefault(); waits_too(here, { ...unasked(''), how }); return }
     if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
     if (!from || !to || !it) return
     const text = event.data ?? event.dataTransfer?.getData('text/plain') ?? '', own = /data-scope="([^"]*)"/.exec(event.dataTransfer?.getData('text/html') ?? '')?.[1], mine: Asked = { how, text, own: own ? decodeURIComponent(own) : '', was: marked(), from, to, when: Date.now() }
     asked = mine
     const line = here.querySelector<HTMLElement>(`[data-line="${from.line}"]`), whole = line ? says(line) : '', takes = how.startsWith('delete')
     const caret = it[0].line === it[1].line && it[0].at === it[1].at, edge = takes && caret && (how.endsWith('Forward') ? it[0].at >= whole.length : it[0].at === 0)
-    const letters = /^insert(Text|ReplacementText|CompositionText|FromComposition)$/.test(how) || takes && how !== 'deleteByCut' && how !== 'deleteByDrag'
+    if (gone() && waits_for.get(here)?.length && event.cancelable && !event.isComposing) { event.preventDefault(); asked = undefined; waits_too(here, mine); return }
+    const letters = LETTERS.test(how) || takes && how !== 'deleteByCut' && how !== 'deleteByDrag'
     if (letters && from.line === to.line && !edge && !text.includes('\n') && !whole.slice(Math.min(from.at, to.at), Math.max(from.at, to.at)).includes(THING)) return
     // Nobody can stop what comes from an IME. What becomes of it is heard afterwards.
     if (!event.cancelable || letters && !takes && event.isComposing) return
@@ -208,7 +239,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     const all = watching.takeRecords()
     if (all.some((one) => !line_of(one.target))) { heard(all); return }
     // The last letters may not have been told of yet, so the line says what it is before it is made to look as it is to.
-    if (line?.isConnected) { says_now(line, here); if (line.isConnected) { draws(line); settles() } }
+    // While nobody hears of it the word stays as it is: what the program said last is without it.
+    if (line?.isConnected && !gone()) { says_now(line, here); if (line.isConnected && !gone()) { draws(line); settles() } }
   })
   // What is copied is what Blood says of it: the words for other programs, and all of it for a text of ours.
   for (const what of ['copy', 'cut'] as const) root.addEventListener(what, (event) => {
@@ -233,7 +265,51 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   })
 
   return {
-    marked, settles, all_rest,
+    marked, settles, all_rest, is_composed: () => !!composing,
+    /** What Blood has drawn itself is no news, also where it is drawn out of sight. */
+    drawn: () => { watching.takeRecords() },
+    /** What a text says that the program has not heard, or nothing when it has heard all of it. */
+    owes: (here: HTMLElement) => {
+      const all = lines_of(here), asked = waits_for.get(here)
+      if (!asked?.length && all.every((line) => says(line) === (wanted.get(line) ?? []).map(([text, , , thing]) => (thing ? THING : text)).join(''))) return undefined
+      const it = page() === here ? ends() : undefined, nth = (one: Place) => Math.max(0, all.findIndex((line) => line.dataset.line === String(one.line)))
+      return { lines: all.map(says), marks: it && ([nth(it[0]), it[0].at, nth(it[1]), it[1].at] as [number, number, number, number]), asked }
+    },
+    /** The same is said to the next program, line by line and then in the order in which it was asked, for as long as there is one. */
+    pays: (here: HTMLElement, { lines = [], marks: at, asked: all = [] }: { lines?: string[]; marks?: [number, number, number, number]; asked?: Asked[] }, on: () => boolean) => {
+      // What is left of it stays with the text, in case that it is not heard this time either.
+      const left = [...all]
+      waits_for.set(here, left)
+      for (const [i, text] of lines.entries()) {
+        const line = lines_of(here)[i]
+        if (!on() || !line || says(line) === text) continue
+        says_so(here, line, text, at?.[2] === i ? at[3] : text.length)
+      }
+      const [first, last] = at ? [lines_of(here)[at[0]], lines_of(here)[at[2]]] : []
+      if (at && first && last && page() === here) getSelection()!.setBaseAndExtent(...spot(first, at[1]), ...spot(last, at[3]))
+      if (!left.length || !on()) return
+      const was = document.activeElement
+      if (was !== here) here.focus({ preventScroll: true })
+      while (on() && left.length) does(here, left.shift()!)
+      if (on() && was !== here) (was as HTMLElement | null)?.focus?.({ preventScroll: true })
+    },
+    /** It is not told of them again, and they stay on the page as they are. */
+    leaves: (here: HTMLElement, lines: string[] = []) => {
+      waits_for.delete(here)
+      for (const [i, line] of lines_of(here).entries()) if (lines[i] !== undefined && says(line) !== lines[i]) line.textContent = lines[i]!
+      watching.takeRecords()
+    },
+    /** What the program fell on is asked of the next one, before all else that has waited. The letters of a line stand on the page, and are read there. */
+    fell: (here: HTMLElement, text: string) => {
+      const it = JSON.parse(text) as string | { Said?: { it: Asked } }, what = it === 'Undo' ? { ...unasked(''), how: 'historyUndo' } : it === 'Redo' ? { ...unasked(''), how: 'historyRedo' } : typeof it === 'object' && it.Said?.it.how ? it.Said.it : undefined
+      if (what) waits_for.set(here, [what, ...(waits_for.get(here) ?? [])])
+    },
+    /** Nobody will hear of it on this page any more. What has waited is shown at least, and comes back when the page is loaded anew. */
+    ends: (here: HTMLElement) => {
+      const all = waits_for.get(here) ?? [], line = lines_of(here).at(-1)
+      if (all.length) line?.append(all.map(({ how, text }) => (how === 'insertParagraph' || how === 'insertLineBreak' ? '\n' : how.startsWith('insert') ? text : '')).join(''))
+      here.contentEditable = 'false'
+    },
     /** What is dropped in a text comes to stand where it was let go. */
     points: ({ target, clientX: x, clientY: y }: DragEvent) => {
       const here = text_of(target as Node), at = here && (document.caretPositionFromPoint?.(x, y) ?? document.caretRangeFromPoint?.(x, y))

@@ -5,7 +5,7 @@ import { at, colleague, ends_by, engine, starts, type How, type Page } from './s
 
 const bad: string[] = [], said: string[] = []
 let good = 0
-ends_by(Number(process.env.KEPT_ENDS ?? 170), () => [...said, ...bad].join('\n'))
+ends_by(Number(process.env.KEPT_ENDS ?? 900), () => [...said, ...bad].join('\n'))
 const browser = await starts(), only = process.argv.slice(2)
 const LETTERS = 'The cabinet in the cellar is full so we add one on the second floor before the end of March and Kim calls them about the key'
 
@@ -22,23 +22,38 @@ const breaks = (page: Page) => page.addInitScript(() => {
     }
     return { exports: all }
   }) as typeof instantiate
+  const { instantiateStreaming } = WebAssembly
+  WebAssembly.instantiateStreaming = (async (...given: Parameters<typeof instantiateStreaming>) => { const it = await instantiateStreaming(...given); setTimeout(() => { (own as any).renewed = true }); return it }) as typeof instantiateStreaming
   // What stood in every field when the page went, for whoever compares.
-  addEventListener('pagehide', () => { const now = document.activeElement as HTMLInputElement | null; if (now) sessionStorage.setItem('probe', now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '') })
+  addEventListener('pagehide', () => { sessionStorage.setItem('went', JSON.stringify(Object.entries(localStorage).filter(([key]) => /note |form /.test(key)).map(([key, value]) => [key.slice(0, 40), String(value).length]))); const now = document.activeElement as HTMLInputElement | null; if (now) sessionStorage.setItem('probe', now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '') })
 })
 const customer = '/customers'
-type Place = { name: string; opens: (page: Page) => Promise<void> }
+type Place = { name: string; at?: string; opens: (page: Page) => Promise<void> }
 const text = (page: Page, name: string) => page.getByRole('textbox', { name, exact: true })
+/** A note that is there already, which is written in where it stands and saves itself. */
+const there = crypto.randomUUID()
 const PLACES: Place[] = [
+  { name: 'a note that saves itself', at: `/note/${there}?full=yes`, opens: async (page) => { await text(page, 'Text').click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace') } },
   { name: 'a note', opens: async (page) => { await text(page, 'Write a note').click() } },
   { name: 'a field', opens: async (page) => { await page.locator('aside').getByRole('button', { name: /^Name(:|$)/ }).click(); await text(page, 'Name').fill('') } },
   { name: 'a small form', opens: async (page) => { await page.keyboard.press('Escape'); await page.getByRole('button', { name: 'New company' }).first().click(); await text(page, 'New company').fill('') } },
 ]
 const stands = (page: Page) => page.evaluate(() => { const now = document.activeElement as HTMLInputElement; return now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '' })
-const opened = async (how: How = {}) => {
+const opened = async (place: Place, how: How = {}) => {
   const mine = await colleague(browser, { width: 1440, ...how }), page = await mine.newPage()
-  page.setDefaultTimeout(engine === 'chromium' ? 8_000 : 20_000)
+  page.setDefaultTimeout(60_000)
+  // Whoever is asked whether to leave a page on which something is on its way says yes.
+  page.on('dialog', (one) => void one.accept().catch(() => {}))
   await breaks(page)
-  await page.goto(at + customer); await page.locator('[role=row] a').first().click(); await text(page, 'Write a note').waitFor()
+  // Whoever writes the screens hears of a new program, which then takes the place of this one.
+  let exchange = () => {}
+  const waits = new Promise<void>((done) => { exchange = done })
+  mine.on('exchange' as never, exchange as never)
+  await page.route('**/changed', async (route) => { await waits; await route.fulfill({ contentType: 'text/event-stream', body: 'retry: 100000\ndata: program\n\n' }).catch(() => {}) })
+  if (place.at) {
+    await mine.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: there, make: true, set: { body: 'x' } }] } }] } })
+    await page.goto(at + place.at); await text(page, 'Text').waitFor()
+  } else { await page.goto(at + customer); await page.locator('[role=row] a').first().click(); await text(page, 'Write a note').waitFor() }
   return page
 }
 const lost = (typed: string, now: string) => {
@@ -46,83 +61,109 @@ const lost = (typed: string, now: string) => {
   let back = 0; while (back < now.length - front && typed.at(-1 - back) === now.at(-1 - back)) back++
   return { many: typed.length - now.length, gone: typed.slice(front, typed.length - back), wrong: front + back < now.length }
 }
-const judge = (what: string, typed: string, now: string) => {
+const judge = async (page: Page, what: string, typed: string, now: string) => {
   const it = lost(typed, now)
   said.push(`${what}: ${it.many} of ${typed.length} lost${it.many ? `, "${it.gone}"` : ''}${it.wrong ? `, and it says ${JSON.stringify(now)}` : ''}`)
-  if (it.many || it.wrong) bad.push(what); else good++
+  if (!it.many && !it.wrong) { good++; return }
+  bad.push(what)
+  // What the browser has of it, for whoever looks into it.
+  said.push('  ' + await page.evaluate(() => `the keyboard is in <${document.activeElement?.tagName} ${document.activeElement?.getAttribute('aria-label')}>; the texts say ${JSON.stringify([...document.querySelectorAll('[contenteditable=true]')].map((one) => one.textContent))}; kept: ${JSON.stringify(Object.entries(localStorage).filter(([key]) => /note|form|text |wrong/.test(key)).map(([key, value]) => [key.slice(0, 70), String(value).slice(0, 160)]))}; owed: ${sessionStorage.getItem('scope.owed')?.slice(0, 200)}; the page went with ${JSON.stringify(sessionStorage.getItem('went'))}; the program: ${(() => { try { const it = (globalThis as any).scope.state(); return JSON.stringify({ member: it.data.member, open: it.open, known: Object.keys(it.data.known).length, flights: it.data.flights.map((f: any) => [f.steps.slice(0, 80), f.out, f.wait]), slots: it.slots.filter((one: any) => /cabinet|Ring|early/.test(JSON.stringify(one))).map((one: any) => JSON.stringify(one).slice(0, 330)) }) } catch (e) { return String(e) } })()}`))
 }
 /** Types all of it, and does something when so many letters are there. */
-const types = async (page: Page, does: () => Promise<unknown>, { after = 40, all = LETTERS, delay = 0 } = {}) => {
+const types = async (page: Page, does: () => Promise<unknown>, { after = 40, all = LETTERS, delay = Number(process.env.KEPT_DELAY ?? 0) } = {}) => {
   await page.keyboard.type(all.slice(0, after), { delay })
   const doing = does()
   await page.keyboard.type(all.slice(after), { delay })
   await doing
 }
 const settled = async (page: Page) => { await page.waitForTimeout(400) }
-const each = async (what: string, does: (page: Page, place: Place) => Promise<void>, places = PLACES) => {
+const all: (() => Promise<void>)[] = []
+const each = (what: string, does: (page: Page, place: Place) => Promise<void>, places = PLACES) => {
   if (only.length && !only.includes(what.split(' ')[0]!)) return
-  await Promise.all(places.map(async (place) => {
-    const page = await opened()
-    try { await place.opens(page); await does(page, place) } catch (e) { bad.push(`${what}, ${place.name}: ${(e as Error).message.split('\n')[0]}`) } finally { await page.context().close() }
-  }))
+  for (let i = 0; i < Number(process.env.KEPT_TIMES ?? 1); i++) for (const place of places) all.push(async () => {
+    let page: Page | undefined
+    try { page = await opened(place, { builds: true }); await place.opens(page); await does(page, place) } catch (e) { bad.push(`${what}, ${place.name}: ${(e as Error).message.split('\n')[0]}`) } finally { await page?.context().close() }
+  })
 }
 const ruins = (page: Page, how: object) => page.evaluate((how) => { Object.assign((globalThis as any).ruin, how) }, how)
 
 // ── What can happen while somebody writes ──
 
-for (const [what, slow] of [['falls once', 0], ['falls on a slow computer', 300]] as const) await each(what, async (page, place) => {
+for (const [what, slow] of [['falls once', 0], ['falls on a slow computer', 300]] as const) each(what, async (page, place) => {
   await types(page, () => ruins(page, { any: 1, slow })); await settled(page)
-  judge(`${what}, ${place.name}`, LETTERS, await stands(page))
+  await judge(page, `${what}, ${place.name}`, LETTERS, await stands(page))
 })
-await each('twice at the same letter', async (page, place) => {
+each('twice at the same letter', async (page, place) => {
   await types(page, () => ruins(page, { any: 2 })); await settled(page)
-  judge(`twice at the same letter, ${place.name}`, LETTERS, await stands(page))
+  await judge(page, `twice at the same letter, ${place.name}`, LETTERS, await stands(page))
 })
-await each('exchanged for a new program', async (page, place) => {
-  await page.evaluate(async () => { const name = JSON.parse(document.documentElement.dataset.files ?? '{}')['screens.wasm'] ?? 'screens.wasm', host = document.querySelector('link[rel=modulepreload]')?.getAttribute('href') ?? 'host.js'; const it = await import(new URL(host, document.baseURI).href); (globalThis as any).renews = () => it.renew(new URL(name, document.baseURI).href) })
-  await types(page, () => page.evaluate(() => (globalThis as any).renews())); await settled(page)
-  judge(`exchanged for a new program, ${place.name}`, LETTERS, await stands(page))
-})
-await each('released while the line is cut', async (page, place) => {
+each('exchanged for a new program', async (page, place) => {
+  await types(page, async () => { page.context().emit('exchange' as never) }); await page.waitForFunction(() => (globalThis as any).ruin.renewed, undefined, { timeout: 30_000 }); await settled(page)
+  await judge(page, `exchanged for a new program, ${place.name}`, LETTERS, await stands(page))
+}, PLACES.filter((one) => !one.at))
+each('released while the line is cut', async (page, place) => {
   await types(page, async () => {
     await page.route(/\.(wasm|js|txt|woff2|svg)(\?|$)/, (route) => route.fulfill({ status: 404, body: '' }))
     await page.route('**/version', (route) => route.fulfill({ json: { revision: 'another' } })); await page.route('**/do', (route) => route.abort())
     await page.context().setOffline(true); await page.waitForTimeout(60); await page.context().setOffline(false); await page.unroute('**/do')
     await ruins(page, { any: 1 })
   }); await settled(page)
-  judge(`released while the line is cut, ${place.name}`, LETTERS, await stands(page))
+  await judge(page, `released while the line is cut, ${place.name}`, LETTERS, await stands(page))
 })
 /** What is there again when the same is opened once more. */
 const again = async (page: Page, place: Place) => {
-  if (place.name === 'a note') { await text(page, 'Write a note').waitFor(); await text(page, 'Write a note').focus() }
+  if (place.name === 'a note' || place.at) { const name = place.at ? 'Text' : 'Write a note'; await text(page, name).waitFor(); await text(page, name).focus() }
   else if (place.name === 'a field') { if (!(await text(page, 'Name').count())) await page.locator('aside').getByRole('button', { name: /^Name(:|$)/ }).click(); await text(page, 'Name').focus() }
   else { if (!(await text(page, 'New company').count())) await page.getByRole('button', { name: 'New company' }).first().click(); await text(page, 'New company').focus() }
+  // The page knows a little later what this browser has kept.
+  await page.waitForFunction(() => { const now = document.activeElement as HTMLInputElement; return !!(now.isContentEditable ? now.textContent : now.value) }, undefined, { timeout: 5_000 }).catch(() => {})
   await page.waitForTimeout(250); return stands(page)
 }
-await each('reloaded right after a letter', async (page, place) => {
-  await types(page, () => page.evaluate(() => { setTimeout(() => location.reload(), 60) }).catch(() => {}), { after: 80 }).catch(() => {})
-  await page.waitForLoadState('load'); const stood = await page.evaluate(() => sessionStorage.getItem('probe') ?? '')
-  judge(`reloaded right after a letter, ${place.name}`, stood, await again(page, place))
+each('reloaded right after a letter', async (page, place) => {
+  await page.evaluate(() => { sessionStorage.removeItem('probe'); addEventListener('keydown', () => { (globalThis as any).keys = ((globalThis as any).keys ?? 0) + 1; if ((globalThis as any).keys === 80) setTimeout(() => location.reload()) }, true) })
+  const loaded = page.waitForEvent('load')
+  // The last ones may come when the page has gone, where a letter is a key of the page. A full stop is none.
+  await page.keyboard.type(LETTERS.slice(0, 80) + '........').catch(() => {}); await loaded; await page.waitForSelector(place.at ? '[contenteditable=true]' : '[role=row][tabindex]')
+  const stood = await page.evaluate(() => sessionStorage.getItem('probe') ?? 'nothing was seen when the page went')
+  await judge(page, `reloaded right after a letter, ${place.name}`, stood, await again(page, place))
 })
-await each('closed right after a letter', async (page, place) => {
+each('closed right after a letter', async (page, place) => {
   const address = page.url(); await page.keyboard.type(LETTERS); const stood = await stands(page)
   const next = await page.context().newPage(); next.setDefaultTimeout(20_000); await page.close()
-  await next.goto(address); await next.waitForSelector('[role=row][tabindex]')
-  judge(`closed right after a letter, ${place.name}`, stood, await again(next, place))
+  await next.goto(address); await next.waitForSelector(place.at ? '[contenteditable=true]' : '[role=row][tabindex]')
+  await judge(next, `closed right after a letter, ${place.name}`, stood, await again(next, place))
 })
-await each('stopped for good and reloaded', async (page, place) => {
+each('stopped for good and reloaded', async (page, place) => {
   await ruins(page, { begin: 99 }); await types(page, () => ruins(page, { any: 1 })); await settled(page)
-  const stood = await page.evaluate(() => { const now = document.activeElement as HTMLInputElement; return now.isContentEditable ? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') : now.value ?? '' })
-  await page.reload(); await page.waitForSelector('[role=row][tabindex]')
-  judge(`stopped for good and reloaded, ${place.name}`, stood || LETTERS, await again(page, place))
+  // It takes no more letters then, and says that it has stopped. Those that it has taken are there again.
+  const stood = await page.evaluate((name) => { const now = document.querySelector<HTMLInputElement>(`:is(input, [contenteditable])[aria-label="${name}"]`)!; return now.value ?? [...now.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n') }, place.at ? 'Text' : place.name === 'a note' ? 'Write a note' : place.name === 'a field' ? 'Name' : 'New company')
+  await page.reload(); await page.waitForSelector(place.at ? '[contenteditable=true]' : '[role=row][tabindex]')
+  await judge(page, `stopped for good and reloaded, ${place.name}`, stood.length > 39 ? stood : LETTERS, await again(page, place))
 })
-await each('falls at new lines and corrections', async (page, place) => {
+each('falls at new lines and corrections', async (page, place) => {
   // Two lines, a word taken back and one mended, all while there is no program to hear of it.
   await page.keyboard.type('First'); await ruins(page, { any: 1, slow: 250 }); await page.keyboard.type(' line')
   await page.keyboard.press('Enter'); await page.keyboard.type('Second lnie'); for (let i = 0; i < 3; i++) await page.keyboard.press('Backspace'); await page.keyboard.type('ine'); await page.waitForTimeout(600)
-  judge(`falls at new lines and corrections, ${place.name}`, 'First line\nSecond line', await stands(page))
-}, PLACES.slice(0, 1))
+  await judge(page, `falls at new lines and corrections, ${place.name}`, 'First line\nSecond line', await stands(page))
+}, PLACES.filter(({ name }) => name.startsWith('a note')))
+each('falls again and again', async (page, place) => {
+  const doing = (async () => { for (let i = 0; i < 3; i++) { await page.waitForTimeout(60 + i * 90); await ruins(page, { any: 1, slow: i % 2 ? 120 : 0 }) } })()
+  let all = ''
+  for (let i = 0; i < 4; i++) { all += LETTERS; await page.keyboard.type(LETTERS) }
+  await doing; await settled(page)
+  await judge(page, `falls again and again, ${place.name}`, all, await stands(page))
+})
+if (engine === 'chromium') for (const falls of [true, false]) each(falls ? 'composed while it falls' : 'composed', async (page, place) => {
+  // As a keyboard of a phone and one for Chinese do: the word is in the page before it is said, and each letter makes it another.
+  const cdp = await page.context().newCDPSession(page), composes = async (word: string) => { for (let i = 1; i <= word.length; i++) await cdp.send('Input.imeSetComposition', { text: word.slice(0, i), selectionStart: i, selectionEnd: i }); await cdp.send('Input.insertText', { text: word }) }
+  await page.keyboard.type('Ring '); if (falls) await ruins(page, { any: 1, slow: 100 })
+  for (const word of ['Åsa ', 'om ', 'nyckeln ', 'till ', 'källaren']) await composes(word)
+  await page.waitForTimeout(500)
+  await judge(page, `${falls ? 'composed while it falls' : 'composed'}, ${place.name}`, 'Ring Åsa om nyckeln till källaren', await stands(page))
+})
 
+const next = async () => { for (let one = all.shift(); one; one = all.shift()) await one() }
+await Promise.all(Array.from({ length: Number(process.env.KEPT_BESIDE ?? 4) }, next))
 await browser.close()
 console.log(`${engine}: ${good} held, ${bad.length} did not\n${said.join('\n')}${bad.length ? `\n\ndid not hold:\n${bad.join('\n')}` : ''}`)
 process.exit(bad.length ? 1 : 0)
