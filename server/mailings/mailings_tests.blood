@@ -1012,3 +1012,23 @@ test "a block on a parent after a mailing was approved counts before the batch l
         }
     }
 }
+
+test "a company stop between attempts is recorded alike on the letter and its copy" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            sending("on")?
+            let by = olga()?
+            let (list, people) = listed_people(by, ["reed@oak.test"])?
+            let company = new_id()
+            wrote(by, [Change.make("company", company, [to("name", "Bay")]), Change.to("person", people[0], [to("company", company)])])?
+            let mailing = pressed(by, mail_to(by, list, "business")?)
+            Posted.answers("outbound-bulk", 200, r#"{"BulkEmailEntryResults":[{"Status":"ACCOUNT_THROTTLED","Error":"Too fast"}]}"#)
+            assert all_done()? == 1 && copies(mailing)? == "reed:waits"
+            wrote(by, [Change.to("company", company, [to("blocked_at", Db.now())])])?
+            due_now()?
+            let _ = all_done()?
+            assert copies(mailing)? == "reed:blocked"
+            assert Db.ask(sql"SELECT l.held FROM letter l JOIN mailed c ON c.letter = l.id")? == "blocked"
+        }
+    }
+}

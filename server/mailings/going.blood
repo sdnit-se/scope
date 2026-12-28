@@ -144,7 +144,8 @@ priv fn asked_again(ask: SendMailing, m: Due, mode: str) -> Vec<Asked>
         let moved = !scope.address_keys(one.email).contains(one.gets.key)
         let only = (m.ours || mode == "test") && !tests.contains(scope.mail_spellings(one.email)[0])
         let why = if moved { "moved" } else if only { "only_tests" } else if !on_it { "off_list" } else { "" }
-        all[i].held = if why.is_empty() { may[i].clone() } else { .Some(why) }
+        // The copy and a letter left for another try can be read long after company rights have changed.
+        all[i].held = if !why.is_empty() { .Some(why) } else if may[i] == .Some("company") { .Some("blocked") } else { may[i].clone() }
     }
     all
 }
@@ -252,12 +253,10 @@ priv fn written(mailing: scope.Id, m: Due, all: Vec<Asked>, uncertain: bool) -> 
 /// One who does not get it has no letter.
 priv fn as_a_record(mailing: scope.Id, id: scope.Id, address: scope.Id, letter: scope.Id, one: Asked) -> scope.Change {
     let theirs: Option<scope.Id> = if one.held.is_none() { .Some(letter) } else { .None }
-    // The copy can be read long after company rights have changed.
-    let held: Option<str> = if one.held == .Some("company") { .Some("blocked") } else { one.held.clone() }
     scope.Change.make("mailed", id, [
         scope.to("mailing", mailing), scope.to("person", one.gets.person), scope.to("address", address),
         scope.to("values", scope.designer.Values { month: .None, ..one.values.clone() }), scope.to("letter", theirs),
-        scope.to("held", held),
+        scope.to("held", one.held),
     ])
 }
 

@@ -63,15 +63,22 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.view("blocked_company", BLOCKED_COMPANY, "Each company that gets no mailings, and which company stopped them.")
     b.view("blocked_address", BLOCKED_ADDRESS, "Each spelling of a living contact’s address at a company that gets no mailings.")
     b.field("blocked_at_company", "Mailings blocked at", .Link, to: "company", formula:
-        "(SELECT stopped FROM blocked_company WHERE id = t.parent)",
+        "CASE WHEN t.parent IN (SELECT id FROM blocked_company) THEN (SELECT stopped FROM blocked_company WHERE id = t.parent) END",
         reads: "parent blocked_at trashed_at")
     b.rule("mailings-blocked-since", ["person", "company"], ["blocked_at"], { lines =>
+        let now = scope.Records.now()
+        let changes: Vec<scope.Change> = []
         for line in lines {
-            if line.value("blocked_at") > scope.Records.now() {
+            let when = line.value("blocked_at")
+            if when <= now { continue }
+            // The browser puts its own time on a stop. Its clock can be a little ahead.
+            if when > scope.moment_after(now, "+2 minutes") {
                 fail scope.Refusal.on("blocked_at", "A mailing block starts at once. Choose a time that has passed.")
             }
+            changes.push(scope.Change.to(line.kind, line.record, [scope.to("blocked_at", now)]))
         }
-    }, checks: true)?
+        if !changes.is_empty() { let _ = scope.Records.put(changes)? }
+    })?
     b.rule("who-stopped-mailings", ["company"], ["blocked_at"], company_block)?
 
     b.more("person")
@@ -79,7 +86,7 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
         "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT stopped FROM blocked_company WHERE id = t.company) END",
         reads: "company company.parent company.blocked_at company.trashed_at")
     b.field("blocked_for_address", "Same address on another record with mailings blocked at", .Link, to: "company", formula:
-        "CASE WHEN t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company) THEN (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id) END",
+        "CASE WHEN EXISTS (SELECT 1 FROM blocked_company) AND (t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company)) THEN (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id) END",
         reads: "company email more_emails trashed_at company.parent company.blocked_at company.trashed_at")
     b.field("not_measured", "Declined email tracking", .Flag)
     b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
