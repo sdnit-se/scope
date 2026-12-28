@@ -223,9 +223,14 @@ test "another address and another project end by themselves, and leave the other
 test "a key that the version before has left is erased at night, and nothing waits for Google to be told" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
-            let sven = hired("Sven", ["seller"])?
-            for purpose in ["read", "send", "sort"] { let _ = connected_to_gmail(sven, purpose, "sven@example.test")? }
-            let _ = Db.ask(sql"UPDATE connection_all SET over_at = :now WHERE purpose = 'read'")?
+            let eva = hired("Eva", ["owner"])?
+            for purpose in ["read", "send", "sort"] { let _ = connected_to_gmail(eva, purpose, "eva@example.test")? }
+            let read = uuid(Db.ask(sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id WHERE c.purpose = 'read'")?)?
+            ends(eva, "read")?
+            let ended = last_call(read)?
+            // As it stood with that version: over, with its key, and no word in history that the key went.
+            let _ = Db.ask(sql"UPDATE connection_all SET key = (SELECT key FROM connection_all WHERE purpose = 'send') WHERE purpose = 'read'")?
+            let _ = Db.ask(sql"UPDATE change SET was = json_remove(was, '$$.key') WHERE json_extract(was, '$$.key') IS NOT NULL")?
             let _ = Db.ask(sql"UPDATE connection_all SET trashed = 1 WHERE purpose = 'sort'")?
             let _ = Db.ask(sql"INSERT INTO job (uid, does, input, due) VALUES (${"${new_id()}"}, 'gmail.end', '{}', :now)")?
             let _ = Db.ask(sql"DELETE FROM once WHERE name = 'Google is told of nothing'")?
@@ -237,6 +242,8 @@ test "a key that the version before has left is erased at night, and nothing wai
             assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'gmail.end'")? == "0" && those_that_are_over()? == "read WITH ITS KEY"
             let _ = tried_inside("sort.night")?
             assert those_that_are_over()? == "read, sort" && Db.ask(sql"SELECT purpose FROM connection_all WHERE key IS NOT NULL")? == "send"
+            // Nobody gets back a connection that has no key.
+            assert undone(eva, ended)?.contains("not connected for reading") && those_that_are_over()? == "read, sort"
         }
     }
 }

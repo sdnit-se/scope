@@ -548,8 +548,15 @@ priv fn left(members: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
 }
 
 priv fn over(connections: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    without_key(sql"id IN ${scope.these([one.record for one in connections])}")?
+    let these = sql"id IN ${scope.these([one.record for one in connections])}"
+    without_key(these)?
+    // An undo gives back that it was connected, and not the key.
+    let bare: Vec<Purpose> = scope.known(sql"SELECT purpose FROM connection WHERE $these AND over_at IS NULL AND key IS NULL")?
+    if bare.get_view(0) is .Some(one) { fail disconnected(one.purpose, match one.purpose { "send" => "sending", "sort" => "sorting", _ => "reading" }) }
 }
+
+@derive(std.Json, scope.Row)
+priv struct Purpose { purpose: str }
 
 /// The key goes in the same moment, and what stays is that there was one. Google is not told: it would end all that this
 /// person has given the same Google project, also for other tools of the company. One in the trash is over as well.
