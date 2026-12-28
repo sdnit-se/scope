@@ -1,6 +1,7 @@
 // What a browser gives to nobody but a script, and no more than that: the page is touched as Blood says, and Blood hears what a hand, the server and the clock do.
+import { context, failed, pressed, recovered, visited } from './wrong.ts'
 import { hands } from './hands.ts'
-import { draws, lays, letter, programs } from './letter.ts'
+import { carets, draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { names } from './names.ts'
 import { packs, type Part } from './pack.ts'
@@ -31,6 +32,7 @@ interface Program {
 
 const mount = location.pathname.startsWith('/next/') ? '/next' : ''
 const here = () => location.pathname.slice(mount.length) + location.search
+visited(here())
 const root = document.getElementById('page')!, sheet = document.head.appendChild(document.createElement('style'))
 const nodes = new Map<number, Node>([[0, root]]), numbers = new WeakMap<Node, number>([[root, 0]]), hears = new WeakMap<Node, Map<string, string[]>>()
 const encoder = new TextEncoder(), decoder = new TextDecoder(), kept = 'scope.', svg = 'http://www.w3.org/2000/svg'
@@ -66,8 +68,9 @@ export const tell = (what: Happened, body = none) => {
   if (what.what === 'go' || what.what === 'back' || what.key === 'Escape' || what.key === 'Mod+z' && (document.activeElement as HTMLElement | null)?.contentEditable !== 'true') written.all_rest()
   let about = 0n
   try {
+    if (what.what === 'back') visited(here())
     if (what.node) about = where(program, what.node)
-    const head = lent(program, encoder.encode(JSON.stringify({ ...what, focus: numbers.get(document.activeElement ?? root) ?? 0, marked: written.marked(), now: Date.now() }))), rest = lent(program, body)
+    const head = lent(program, encoder.encode(JSON.stringify({ ...what, report: here().startsWith('/settings/wrong') ? context(file('screens.wasm')) : undefined, focus: numbers.get(document.activeElement ?? root) ?? 0, marked: written.marked(), now: Date.now() }))), rest = lent(program, body)
     const size = program.screens_happened(app, ...head, ...rest)
     back(program, head); back(program, rest)
     does(said(program, app, size))
@@ -121,6 +124,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to))
+carets((target, clientX, clientY) => written.points({ target, clientX, clientY }))
 const bars = over_words(root, () => settles())
 let changing = false
 const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { written.settles(); bars(); changing = false } }
@@ -410,6 +414,7 @@ const errand = (one: Errand) => {
     // A file that was opened from the page closes back onto it, or each one would leave one more step to go back.
     if (!one.push && location.pathname.startsWith(mount + '/files/') && history.state?.from === one.to) history.back()
     else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
+    visited(here())
   }
   else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus(); if (one.back && node) goes_on(node, one.node) }
   else if (one.do === 'Insert') {
@@ -536,6 +541,8 @@ for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) =
 })
 // The first press may have replaced what was under the pointer. Browsers
 // start counting clicks at one again on a new element, as do two taps.
+let began: Element | null = null
+root.addEventListener('pointerdown', (event) => { began = (event.target as Element).closest('[contenteditable=true]') }, true)
 let lastPress: { on: Element; x: number; y: number; at: number; touch: boolean } | undefined
 root.addEventListener('click', (event) => {
   const target = event.target as Element
@@ -552,6 +559,12 @@ root.addEventListener('click', (event) => {
   }
   // A press in a field is the field's: it moves the caret, or marks a word.
   if (in_field(event)) return
+  // So is one on a line of a text, where that lies on something that a press chooses.
+  const text = target.closest('[contenteditable=true]')
+  if (text && press && !link && !text.contains(press)) return
+  // And one that began in a text and was let go beside it, by which somebody marks words. The browser gives it to what holds both.
+  if (began?.isConnected && press?.contains(began) && !began.contains(target)) return
+  pressed(target)
   const chooses = near(event.target, 'choose')
   if (chooses) { const field = Object.assign(document.createElement('input'), { type: 'file', multiple: true }); field.onchange = () => taken(near(chooses, 'files'), field.files!); field.click(); return }
   // On a row it picks that one too, or all as far as there. A name in it is a link, and opens in a tab of its own as links do.
@@ -861,6 +874,7 @@ const BY_ITSELF = ['came', 'pictured', 'has', 'up', 'down', 'said', 'tick', 'scr
 /** The program has ended where it stood, by a mistake of ours or of the browser. It is begun anew from the last state that held, and hears once more what somebody did when it fell. When it
  * falls on that again it goes on without, so only what comes by itself can make it fall over and over. */
 const falls = async (why: unknown, what?: Happened, about = 0n) => {
+  failed(file('screens.wasm'), why)
   reportError(why)
   const now = Date.now(), done = !!what && !BY_ITSELF.includes(what.what)
   falling = falling.filter((at) => now - at < 10_000)
@@ -868,10 +882,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
   program = undefined; clearTimeout(clock)
   if (line) { line.onclose = null; line.close(); line = undefined }
   if (falling.length > 3) {
-    const sorry = document.createElement('p')
-    sorry.role = 'alert'; sorry.style.padding = '12px 20px'
-    sorry.textContent = document.documentElement.lang === 'sv' ? 'Den här sidan har stannat. Ladda om den.' : 'This page has stopped. Reload it.'
-    root.before(sorry); return
+    recovered(true); return
   }
   // Letters stand in the field, and are heard from there.
   again = done && !what.again && what.what !== 'type' ? what : undefined
@@ -883,6 +894,7 @@ const falls = async (why: unknown, what?: Happened, about = 0n) => {
     // Only on recovery do the two need to go together. JSON.parse would round the ids in the copy.
     const saved = aside && spare ? `${spare.slice(0, -1)},"sheet":${JSON.stringify(aside)}}` : spare
     begins(next, text, here(), saved, { fell: Math.max(1, falling.length), about: again ? about : 0n })
+    recovered(false)
     if (again && !about) { const it = again; again = undefined; tell({ ...it, again: true }) }
   } catch (e) { void falls(e) }
 }

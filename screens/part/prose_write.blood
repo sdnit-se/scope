@@ -54,6 +54,8 @@ pub enum Did {
     Link { to: str },
     /// A point that is to be done is done, or not yet. A part that folds is opened, or folded.
     Tick { point: u64 }, Fold { part: u64 },
+    /// The marked letters have this colour, or lie on it, or have none. And the marked lines stand in the middle (`center`), on the right, or as usual.
+    Colour { behind: bool, hue: str }, Side { side: str },
     /// Further in, and out again.
     Deeper, Out,
     /// A line across the text, where the caret is.
@@ -174,6 +176,8 @@ pub fn Writing.marked_whole(w: Writing) -> u64 {
     let (a, _, b, _) = w.span()
     if a == b && !has_letters(w.lines[a].is) { w.lines[a].id } else { 0 }
 }
+/// Where the first marked line stands in its width.
+pub fn Writing.side(w: Writing) -> str { let (a, _, _, _) = w.span(); let side = held_text(w.lines[a].set, "textAlign"); if side is "center" | "right" { side } else { "left" } }
 /// What is set on the picture that is marked.
 pub fn Writing.picture(w: Writing) -> Option<str> { let (a, _, b, _) = w.span(); if a == b && w.lines[a].is == "image" { .Some(w.lines[a].set.clone()) } else { .None } }
 pub fn Writing.places(w: Writing) -> str { "${w.marked.from.line} ${w.marked.from.at} ${w.marked.to.line} ${w.marked.to.at}" }
@@ -263,6 +267,8 @@ fn Writing.is_done(mut w: Writing, what: Did) {
         .Said(it) => w.input(it.how, it.text, it.own, it.from, it.to),
         .Mark(name) => { if w.may(name) { w.mark(name) } },
         .Turn(into) => { if w.may(into.split(" ")[0]) { w.turn(into) } },
+        .Colour { behind, hue } => w.colours(behind, hue),
+        .Side(side) => { let (a, _, b, _) = w.span(); for i in a..=b { if w.lines[i].is is "paragraph" | "heading" { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "textAlign", if side is "center" | "right" { std.json.encode(side) } else { "null" }) } } },
         .Deeper => w.deeper(),
         .Block(how) => w.does_block(how),
         .Table(how) => if how == "new" { if w.may("table") { w.puts_table() } } else { w.does_table(how) },
@@ -805,6 +811,7 @@ fn Writing.puts_table(mut w: Writing) {
     w.stands(first, 0)
 }
 fn Writing.is_name(w: Writing, i: u64) -> bool { let deep = w.lines[i].within.len(); deep > 0 && w.is_title(i) }
+fn Writing.has_joined(w: Writing, t: Tabled, how: str) -> bool { [k for k in t.from..t.to].any({ k => held_number(w.lines[k].within[t.deep + 2].set, how) > 1 }) }
 fn Writing.does_table(mut w: Writing, how: str) {
     let (i, _, _, _) = w.span()
     let .Some(t) = w.table_at(i) else { return }
@@ -813,9 +820,9 @@ fn Writing.does_table(mut w: Writing, how: str) {
     let cells = w.cells(t.rows[row], t.deep)
     let column = 0u64
     for c in 0..cells.len() { if cells[c] <= i { column = c } }
-    // One in which cells are joined keeps its columns, since nobody can say which they are, and so do its rows.
-    let is_plain = [k for k in t.from..t.to].all({ k => !(w.lines[k].within[t.deep + 2].set.contains("span\":") && (held_number(w.lines[k].within[t.deep + 2].set, "colspan") > 1 || held_number(w.lines[k].within[t.deep + 2].set, "rowspan") > 1)) })
-    if !is_plain && !(how is "row" | "less table") { return }
+    // One in which cells are joined keeps its columns, since nobody can say which they are, and its rows where one cell stands in several.
+    let (joined, tall) = (w.has_joined(t, "colspan"), w.has_joined(t, "rowspan"))
+    if tall && how != "less table" || joined && !(how is "row" | "less row" | "less table") { return }
     match how {
         "row" => {
             let (after, id): (u64, u64) = (block_end(w.lines, t.rows[row], t.deep + 1), w.fresh())
@@ -1199,14 +1206,29 @@ fn Writing.mark(mut w: Writing, name: str) {
 }
 /// Something of a page's own that stands for words, such as a name that is not known yet, and so looks as the words around it do.
 pub fn is_field(thing: str) -> bool { held_text(thing, "type") == "field" }
+/// The colour that all marked letters have, or lie on, or nothing.
+pub fn Writing.colour(w: Writing, behind: bool) -> str { colour_of(w.marks(), behind) }
+fn colour_of(marks: Vec<str>, behind: bool) -> str { for one in marks { if mark_is(one, "textStyle") { return held_text(held(one, "attrs"), if behind { "backgroundColor" } else { "textColor" }) } }; "" }
+/// The same marks with another colour, where the one behind the letters and that of the letters are one mark.
+fn coloured(marks: Vec<str>, behind: bool, hue: str) -> Vec<str> {
+    let (ink, ground) = (if behind { colour_of(marks, false) } else { hue.clone() }, if behind { hue.clone() } else { colour_of(marks, true) })
+    marked_with(marks, "textStyle", "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":${said_or_null(ink)},\"backgroundColor\":${said_or_null(ground)}}}", !ink.is_empty() || !ground.is_empty())
+}
+fn said_or_null(one: str) -> str { if one.is_empty() { "null" } else { std.json.encode(one) } }
+fn Writing.colours(mut w: Writing, behind: bool, hue: str) {
+    let (a, _, b, _) = w.span()
+    if w.marked.from == w.marked.to { w.pen = .Some(coloured(w.marks(), behind, hue)); return }
+    w.each_marked(a, b, { marks => coloured(marks, behind, hue) })
+}
 /// A mark on the marked letters of these lines, or off.
-fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: bool) {
+fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: bool) { w.each_marked(a, b, { marks => marked_with(marks, name, mark, on) }) }
+fn Writing.each_marked(mut w: Writing, a: u64, b: u64, becomes: (Vec<str>) -> Vec<str>) {
     let (_, from, _, to) = w.span()
     for i in a..=b {
         if w.lines[i].is == "codeBlock" { continue }
         let (front, rest) = parted(w.lines[i].runs, if i == a { from } else { 0 })
         let (middle, end) = parted(rest, if i == b { to - (if i == a { from } else { 0 }) } else { std.u64.MAX })
-        for r in mut middle { if r.thing.is_empty() || is_field(r.thing) { r.marks = marked_with(r.marks, name, mark, on) } }
+        for r in mut middle { if r.thing.is_empty() || is_field(r.thing) { let now = becomes(r.marks); r.marks = now } }
         w.lines[i].runs = joined(joined(front, middle), end)
     }
 }

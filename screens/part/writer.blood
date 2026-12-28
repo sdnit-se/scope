@@ -21,12 +21,13 @@ pub fn draft(mut v: web.View, name: str) -> Draft {
 pub fn Draft.words(d: Draft) -> str { prose.words(d.own.now.lines) }
 pub fn Draft.is_empty(d: Draft) -> bool { prose.words(d.own.now.lines).trim().is_empty() }
 
-const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge)]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand])])
-const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink, .Is("rests", [.Grow, .LowAtLeast(.Sign), .Pad(.S2, .None)]), .Touch([.Is("rests", [.Pad(.S4, .None)])])])
+const WRITES: web.Look = web.look("writer-box", [.Holds, .Stack(.S4), .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Within([.Ring(.ActInk)]), .Is("bare", [.Edge(.All, .Edge)]), .Is("rests", [.Row(.None), .Grow, .Shrink, .Pad(.None, .S5), .LowAtLeast(.Field), .Hand]), .Is("over", [.Pad(.None, .None), .Back(.None), .Flat])])
+const TEXT: web.Look = web.look("writer-text", [.Spaced(.S4), .LowAtLeast(.Bar), .Ring(.None), .Shrink, .Is("rests", [.Grow, .LowAtLeast(.Sign), .Pad(.S2, .None)]), .Is("over", [.Flow]), .Touch([.Is("rests", [.Pad(.S4, .None)])])])
 const ASKS: web.Look = web.look("writer-asks", [.Over(.Top), .Pad(.S5, .S5), .Ink(.Faint), .Through, .NoMarking, .Is("rests", [.Over(.All), .Cell, .Pad(.None, .S5)])])
 /// What stands with a text that somebody sends. At rest it is one line, and this is done when the keyboard comes or somebody presses there. Open it is sent from the end of its tools.
 /// One that is mostly read, such as the text of a task, has its foot once somebody has come to write in it.
-pub enum Foot { None, Rests(web.Act), Sends(Sends_), Reads(web.Act) }
+/// `Over` lies on a drawn page and looks as the words there do, with nothing around it.
+pub enum Foot { None, Rests(web.Act), Sends(Sends_), Reads(web.Act), Over }
 /// What sends it, and beside that the day that it was, by its sign alone while that is today, and what else it can be. The keyboard finds the last by what it is `called`.
 pub struct Sends_ { pub act: web.Act, pub day: Option<std.time.Date> = .None, pub picks: web.Act = web.Act {}, pub today: bool = true, pub kinds: Vec<Item> = [], pub kind: Sign = .Note, pub called: str = "" }
 /// Something to write in. `sends` is done with Ctrl and Enter.
@@ -102,7 +103,7 @@ fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: 
 /// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`. `steps` is of a page
 /// that takes back what is written here together with all else on it, so that there is one order in which things were done.
 pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None, steps: Option<Steps> = .None) {
-    let rests = foot is .Rests(_)
+    let (rests, over) = (foot is .Rests(_), foot is .Over)
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
     let has_tab = in_list && !w.lets_go && w.may("points in points")
@@ -110,14 +111,14 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
     let in_cell = !in_list && w.is_in_table()
     // A press on a button in here leaves the keyboard in the text.
     let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
-    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("rests", rests), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id).and(web.shuts()).and(web.focus(name))) } else { .None }]) { v =>
+    v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("rests", rests), .IsIf("over", over), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id).and(web.shuts()).and(web.focus(name))) } else { .None }]) { v =>
         let lines = lines_for(h, web.focus(name), w)
         let (found, waits__) = sought(mut v, h, w, lines, web.focus(name))
         let at = v.own("found", 0u64)
         let (n, now) = (found.len(), if at.now < found.len() { at.now } else { 0 })
         let picks = if n > 0 { at.set(0).and(found[now].act.clone()) } else { web.nothing() }
         v.el("div", TEXT, [
-            .IsIf("rests", rests), if foot is .Rests(opens) | .Reads(opens) { .Enter(opens.clone()) } else { .None }, if foot is .Rests(opens) | .Reads(opens) { .Press(opens.clone()) } else { .None },
+            .IsIf("rests", rests), .IsIf("over", over), if foot is .Rests(opens) | .Reads(opens) { .Enter(opens.clone()) } else { .None }, if foot is .Rests(opens) | .Reads(opens) { .Press(opens.clone()) } else { .None },
             .Name(name.clone()), .Role("textbox"), .Aria("multiline", "true"), .Label(label.clone()), .Attr("spellcheck", "true"), .Writes(h.hears()), if says.is_some() { .Rest(h.tell(prose.Did.Rests)) } else { .None }, if unsaved > 0 { .Attr("data-unsaved", "$unsaved") } else { .None }, .Marked(w.places()), if w.copied() is .Some(it) { .Copies { text: it.0, own: it.1 } } else { .None }, if more.first { .Last } else { .None },
             .Keys("Mod+Enter", sends.clone()), .Keys("Mod+z", if steps is .Some(it) { it.back.clone() } else { h.tell(prose.Did.Undo) }), .Keys("Mod+Shift+z Mod+y", if steps is .Some(it) { it.on.clone() } else { h.tell(prose.Did.Redo) }),
             .Keys("Mod+b", marks(h, "bold")), .Keys("Mod+i", marks(h, "italic")), .Keys("Mod+u", marks(h, "underline")), .Keys("Mod+e", marks(h, "code")), .Keys("Mod+Shift+x", marks(h, "strike")),
@@ -134,10 +135,11 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             if (has_tab || in_cell && !w.lets_go) && n == 0 { .Keys("Escape", h.tell(prose.Did.LetsGo)) } else { .None }, if in_cell || in_list && w.may("points in points") { .Aria("description", v.tongue.says(t"Escape, then Tab, leaves the text.")) } else { .None },
             if whole { .Keys("Backspace Delete", h.tell(prose.Did.Remove)) } else { .None }, if whole { .Keys("ArrowUp ArrowLeft", h.tell(prose.Did.Before)) } else { .None }, if whole { .Keys("ArrowDown ArrowRight", h.tell(prose.Did.After)) } else { .None }, if whole { .Keys("Enter", h.tell(prose.Did.Below)) } else { .None },
         ]) { v => blocks(mut v, w.lines, 0, w.lines.len(), 0, Hand { own: .Some(web.Own { now: true, slot: h.slot }), marked: w.marked_whole(), open: w.open.clone() }) }
-        if prose.is_empty(w.lines) { v.el("div", ASKS, [.Aria("hidden", "true"), .IsIf("rests", rests)]) { v => v.say(label) } }
+        if prose.is_empty(w.lines) && !over { v.el("div", ASKS, [.Aria("hidden", "true"), .IsIf("rests", rests)]) { v => v.say(label) } }
         if n > 0 || waits__ { finds_here(mut v, found, now, waits__, h.tell(prose.Did.NotNow)) }
         if rests || foot is .Reads(_) { return }
         over_words(mut v, h, w, name, lines, if on is .Some(id) { "$id" } else { v.path.split("?")[0].clone() })
+        if over { return }
         v.el("div", UNDER_TEXT, []) { v =>
             puts_in(mut v, h, w, name, puts, takes)
             if says is .Some(words) { v.el("span", SAYS, [.Role("status")]) { v => v.say(words) } }
@@ -162,6 +164,8 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
     let (now, sort, back) = (w.marks(), w.sort(), web.focus(name))
     let more: Vec<Item> = [one.1.clone() for one in [
         ("underline", letter_item(h, back, now, "underline", t"Underline", "Ctrl U")), ("strike", letter_item(h, back, now, "strike", t"Strikethrough", "")), ("code", letter_item(h, back, now, "code", t"Code", "Ctrl E")),
+        ("colours", Item { words: t"Text colour", act: web.nothing(), level: true, body: .Lines, lines: hues(h, back, w, false), apart: true }), ("colours", Item { words: t"Background", act: web.nothing(), level: true, body: .Lines, lines: hues(h, back, w, true) }),
+        ("colours", Item { words: t"Placement", act: web.nothing(), level: true, body: .Lines, lines: [Item { words: one.0.clone(), act: web.shuts().and(h.tell(prose.Did.Side(one.1.clone()))).and(back.clone()), on: w.side() == one.1, marks: .One } for one in [(t"On the left", "left"), (t"Centre", "center"), (t"On the right", "right")]] }),
         // Each group has signs or has none.
         ("orderedList", Item { apart: true, ..line_item(h, back, sort, "orderedList", t"Numbered list", .Numbers, "1.") }), ("taskList", line_item(h, back, sort, "taskList", t"To-do list", .Tasks, "[]")),
         ("indent", Item { words: t"Indent", act: h.tell(prose.Did.Deeper).and(back.clone()), sign: .Right, level: true, key: "Tab", apart: true }), ("indent", Item { words: t"Indent less", act: h.tell(prose.Did.Out).and(back.clone()), sign: .Left, level: true }),
@@ -186,6 +190,13 @@ fn over_words(mut v: web.View, h: web.Own<bool>, w: prose.Writing, name: str, li
         more.append_cloned(if w.may("blocks") { block } else { [] })
         if !more.is_empty() { menu(mut v, "letters $name", t"More formatting", more) }
     } }
+}
+/// The colours that letters can have, or lie on.
+fn hues(h: web.Own<bool>, back: web.Act, w: prose.Writing, behind: bool) -> Vec<Item> {
+    let now = w.colour(behind)
+    let all = [Item { words: one.1.clone(), hue: one.0.clone(), act: web.shuts().and(h.tell(prose.Did.Colour { behind, hue: one.0.clone() })).and(back.clone()), on: now == one.0, marks: .One } for one in CHOICE_HUES]
+    all.push(Item { words: t"No colour", act: web.shuts().and(h.tell(prose.Did.Colour { behind, hue: "" })).and(back.clone()), on: now.is_empty(), marks: .One })
+    all
 }
 fn does_block(h: web.Own<bool>, how: str) -> web.Act { h.tell(prose.Did.Block(how.clone())) }
 /// How wide a picture is, and where in the width of the text it stands.
