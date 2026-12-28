@@ -9,6 +9,8 @@ pub struct Apply { pub connection: scope.Id }
 @derive(std.Json, scope.Row)
 priv struct Step {
     id: scope.Id, message: str, keys: Vec<str>, leaves: bool, back: bool, added: Vec<str>, left: bool,
+    /// What the labels were called when it was written down.
+    names: Vec<str>,
     /// Nobody knew how it had ended when somebody asked to have it undone.
     doubt: bool,
     /// It came by itself, and nobody has pressed anything.
@@ -49,7 +51,7 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let .Some(way) = way_to_change(box)? else { return none }
     let step: Option<Step> = scope.known_one(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
-          coalesce(added, '[]') AS added, coalesce("left", false) AS "left",
+          coalesce(added, '[]') AS added, coalesce("left", false) AS "left", coalesce(names, '[]') AS names,
           pending IS NOT NULL AS doubt, source IS 'incoming' AS incoming
         FROM sorted WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state <> 'going'
           AND (state = 'undoing' OR source IS NOT 'incoming' OR ${box.sorts})
@@ -125,11 +127,17 @@ priv fn inspect_mail(work: Work) -> Plan needs { scope.Outside, scope.Vault } {
             let own: Vec<GmailLabel> = if work.labels.is_empty() { [] } else {
                 gmail.get<GmailLabels>("labels")?.labels.filter({ one => one.kind == "user" })
             }
-            // Somebody has made something else of one in Gmail, and whoever presses here reads our name. It is let go of,
-            // and one with our name is found or made the next time. New mail goes on into what they call it now.
-            plan.labels = [Given { key: label.key.clone(), gmail: "", called: "" } for label in work.labels
-                if !step.incoming && own.any({ one => one.id == label.gmail && !is_ours(label, one.name) })]
-            if !plan.labels.is_empty() { plan.how = "renamed" } else {
+            // Whoever pressed read our name. Where somebody calls it something else in Gmail nothing is done, and from then
+            // on it is called that here too, so that the next press says where it goes. New mail goes on into it.
+            if !step.incoming {
+                for label in work.labels {
+                    if own.find_index({ one => one.id == label.gmail && !is_ours(label, one.name) }) is .Some(at) {
+                        plan.how = "renamed"
+                        plan.labels.push(Given { key: label.key.clone(), gmail: label.gmail.clone(), called: own[at].name.clone() })
+                    } else if !step.names.is_empty() && !step.names.contains(label.name) && plan.how.is_empty() { plan.how = "changed" }
+                }
+            }
+            if plan.how.is_empty() {
                 let ids = in_gmail(gmail, own, work.labels, mut plan.labels)?
                 plan.added = scope.once_each([one.gmail.clone() for one in ids if !has.contains(one.gmail)])
                 plan.starred = step.leaves && has.contains("STARRED")
@@ -200,20 +208,20 @@ priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> ne
         return end
     }
     let changes: Vec<scope.Change> = []
-    for label in work.labels {
+    if plan.how == "renamed" { changes = called_as_there(box.member, plan.labels)? } else { for label in work.labels {
         for given in plan.labels {
             if label.key != given.key || label.gmail == given.gmail && !label.called.is_empty() { continue }
             changes.push(is_called(label, given))
         }
-    }
+    } }
     if plan.how == "shut" || plan.how == "wait" || plan.how == "gone" {
         let _ = scope.Records.put(changes)?
         finish(box, step, plan.how, false)?
         return end
     }
-    let renamed = plan.how == "renamed"
-    let set: Vec<(str, std.json.Value)> = [scope.to("state", if renamed { "kept" } else { plan.how.clone() })]
-    if renamed { set.push(scope.to("held", "renamed")) }
+    let left_alone = plan.how is "renamed" | "changed"
+    let set: Vec<(str, std.json.Value)> = [scope.to("state", if left_alone { "kept" } else { plan.how.clone() })]
+    if left_alone { set.push(scope.to("held", plan.how)) }
     if !step.back {
         set.append_move([scope.to("added", plan.added), scope.to("left", plan.left)])
         if plan.starred { set.push(scope.to("held", "starred")) }
@@ -284,6 +292,19 @@ priv fn next_change(box: Box) needs { scope.Records } fails { scope.Refusal } {
     if waits_there(box.member)? { apply_later(box.id)? }
     let old = sql"SELECT id FROM label WHERE member = ${box.member} AND gmail <> '' AND called IS NOT trim(name) LIMIT 1"
     if scope.known_one<One>(old)?.is_some() { rename_soon(box.id)? }
+}
+
+/// Labels get the names that they have in Gmail by now, without what they lie under there. One that cannot be a name here,
+/// or that another label has, is left as it is.
+priv fn called_as_there(member: scope.Id, given: Vec<Given>) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
+    let (all, out): (Vec<Kept>, Vec<scope.Change>) = (labels_of(member)?, [])
+    for one in given {
+        let parts = one.called.split("/")
+        let name = parts[parts.len() - 1].trim().clone()
+        if name.is_empty() || name.char_count() > 32 || all.any({ label => label.name.trim().lower() == name.lower() }) { continue }
+        for label in all { if label.key == one.key { out.push(scope.Change.to("label", label.id, [scope.to("name", name), scope.to("called", name)])) } }
+    }
+    out
 }
 
 priv fn is_called(label: Kept, given: Given) -> scope.Change {

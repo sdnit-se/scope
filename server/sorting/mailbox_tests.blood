@@ -450,28 +450,29 @@ test "whatever stops a mail that somebody sorts is written down at once, with wh
     }
 }
 
-test "a label that is called something else in Gmail by now gets no mail, and one with our name is found the next time" {
+test "a press meets the name that a label has in Gmail by now, and the next one goes there under that name" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let label = label_called(box.sven, "kunder")?
             let _ = as_scope([Change.to("label", label, [to("gmail", "Label_77"), to("called", "kunder")])])?
-            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Boss-Urgent","type":"user"},{"id":"Label_1","name":"Kunder","type":"user"}]}"#)
-            in_gmail("a1")
-            let ask = scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a1", labels: .Some(["kunder"]) }] }
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Boss-Urgent","type":"user"}]}"#)
+            for id in ["a1", "a2", "a3", "a4"] { in_gmail(id) }
+            // Two at once. Nothing is done with either, since both were pressed under the old name.
+            let ask = scope.sorting.SortMail { mails: [scope.sorting.Pick { message: id.clone(), labels: .Some(["kunder"]) } for id in ["a1", "a2"]] }
             let _ = tried(box.sven, "sort.mail", ask)?
             let _ = worked_off()?
-            assert stands()? == "a1 kept" && held_as("a1")? == "renamed" && asked_out("/modify") == 0
-            let _ = tried(box.sven, "sort.mail", ask)?
+            assert stands()? == "a1 kept, a2 kept" && held_as("a1")? == "renamed" && held_as("a2")? == "changed" && asked_out("/modify") == 0
+            // It is called that here too, and nobody calls it anything else in Gmail.
+            assert Db.ask(sql"SELECT name || ' ' || called || ' ' || gmail FROM label WHERE key = 'kunder'")? == "Boss-Urgent Boss-Urgent Label_77"
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a3", labels: .Some(["kunder"]) }] })?
             let _ = worked_off()?
-            assert stands()? == "a1 kept, a1 done Label_1" && asked_out("Label_77") == 0
-            // One that lies under another in Gmail is still ours.
-            let _ = as_scope([Change.to("label", label, [to("gmail", "Label_77"), to("called", "kunder")])])?
-            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Kunder","type":"user"}]}"#)
-            in_gmail("a2")
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a2", labels: .Some(["kunder"]) }] })?
+            assert stands()? == "a1 kept, a2 kept, a3 done Label_77" && asked_out("PATCH") == 0
+            // A name that another label has here is not taken, and nothing is done.
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Letters","type":"user"}]}"#)
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a4", labels: .Some(["kunder"]) }] })?
             let _ = worked_off()?
-            assert stands()?.ends_with("a2 done Label_77")
+            assert held_as("a4")? == "renamed" && Db.ask(sql"SELECT name FROM label WHERE key = 'kunder'")? == "Boss-Urgent"
         }
     }
 }
@@ -488,6 +489,14 @@ test "new mail goes on into a label that somebody has called something else in G
             arrived(["a1"], "110")
             next_look()?
             assert stands()? == "a1 done Label_77 left"
+            // A press in between changes nothing for what comes by itself after it.
+            in_gmail("a2")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a2", labels: .Some(["nyhetsbrev"]) }] })?
+            let _ = worked_off()?
+            in_gmail("a3")
+            arrived(["a3"], "111")
+            next_look()?
+            assert stands()? == "a1 done Label_77 left, a2 kept, a3 done Label_77 left"
         }
     }
 }
