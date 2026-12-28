@@ -158,6 +158,8 @@ const finding = async (page: Page, selector: string, name: string) => {
   const list = await page.waitForSelector(selector), find = page.getByRole('textbox', { name, exact: true })
   const before = await list.evaluate((node) => { node.scrollTop = 320; return node.scrollTop })
   await painted(page)
+  // Where there is little room it is a sign that opens when somebody comes to it.
+  await find.focus()
   await find.fill('a'); await page.waitForURL(/words=a/); await painted(page)
   is(`${name} begins with the first hit in the same list`, await list.evaluate((node) => node.isConnected && node.scrollTop === 0 && node.scrollHeight > node.clientHeight))
   await find.fill('no such task'); await page.waitForURL(/words=no/)
