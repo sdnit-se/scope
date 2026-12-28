@@ -15,6 +15,8 @@ pub struct Column {
     pub whole: bool = false,
     /// It has faces alone, which take next to nothing and say whose it is. `stays` never goes away to make room for words: these, one that somebody has chosen, and one that nobody could bring back.
     pub faces: bool = false, pub stays: bool = false,
+    /// Somebody has chosen it, so it stays whatever else holds here.
+    pub chosen: bool = false,
     /// What one opens the list for. It goes before anything else but the name.
     pub firm: bool = false,
     /// It holds a sentence, of which one reads nothing in less than some twenty letters. Then it is not shown at all, and before that all the others go but the name and what one opens the list for.
@@ -64,7 +66,7 @@ pub fn arranged(columns: Vec<Column>, own: Columns, scale: i64 = 100) -> Vec<Col
     let out: Vec<Column> = []
     for name in own.order { for one in columns { if one.key == name { out.push(one.clone()) } } }
     for one in columns { if !own.order.contains(one.key) { out.push(one.clone()) } }
-    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0; one.widest = 0; one.whole = false; one.signs = 0 } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100; one.fair = one.fair * scale.to_u64() / 100; one.widest = one.widest * scale.to_u64() / 100; one.signs = one.signs * scale.to_u64() / 100 } }
+    for one in mut out { if own.wide.lookup(one.key) is .Some(px) { one.px = px; one.grows = false; one.gains = false; one.needs = 0; one.widest = 0; one.whole = false; one.signs = 0; one.sentence = false } else { one.px = one.px * scale.to_u64() / 100; one.needs = one.needs * scale.to_u64() / 100; one.fair = one.fair * scale.to_u64() / 100; one.widest = one.widest * scale.to_u64() / 100; one.signs = one.signs * scale.to_u64() / 100 } }
     out
 }
 
@@ -455,10 +457,11 @@ pub fn away(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across:
         if cut < least { least = cut; best = gone.clone() }
         if cut == 0 || shown.len() < 3 { break }
         let last: str = ""
-        for one in shown { if one.less || !one.leads && !one.faces && !one.firm && !one.stays && one.key != by && own.wide.lookup(one.key).is_none() { last = one.key.clone() } }
+        let may = [one.clone() for one in shown if !one.chosen && !one.leads && one.key != by && own.wide.lookup(one.key).is_none()]
+        for one in may { if one.less || !one.faces && !one.firm && !one.stays { last = one.key.clone() } }
         // For a sentence the faces go too, and it goes itself when that is not enough.
-        if last.is_empty() { for one in shown { if one.faces && shown.any({ it => it.sentence }) { last = one.key.clone() } } }
-        if last.is_empty() { for one in shown { if one.sentence { last = one.key.clone() } } }
+        if last.is_empty() { for one in may { if one.faces && shown.any({ it => it.sentence }) { last = one.key.clone() } } }
+        if last.is_empty() { for one in may { if one.sentence { last = one.key.clone() } } }
         if last.is_empty() { break }
         // What had no room behind it does not come in its place.
         for one in all { if one.key == last || !shown.any({ it => it.key == one.key }) { gone.push(one.key.clone()) } }
