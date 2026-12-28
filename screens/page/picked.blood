@@ -49,6 +49,37 @@ fn List.presses(s: List, at: ListAt, lay: Lay, k: scope.Kind, full: str) -> part
 fn List.together(s: List, at: ListAt, lay: Lay) -> part.On {
     part.On { r: web.Record { id: s.picked[0].clone(), raw: "{}" }, ids: s.picked.clone(), rows: [s.row(i).to_owned() for i in 0..s.order.len() if s.picked.contains(s.row(i).id)], opens: "", leaves: if s.picked.contains(at.open) { closed(lay, at) } else { "" }, trashed: !at.trashed.is_empty() }
 }
+fn picked_fields(k: scope.Kind) -> Vec<scope.Field> {
+    let fields: Vec<scope.Field> = []
+    for f in k.fields { if f.sets && !f.one && (f.name == "owner" || f.holds is .Choice | .Date) {
+        fields.push(f.clone())
+        if fields.len() == 3 { break }
+    } }
+    fields
+}
+
+fn change_picked(mut v: web.View, s: List, k: scope.Kind, f: scope.Field) -> part.Item {
+    let words = web.Words { key: f.words.clone() }
+    let sign: part.Sign = if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }
+    let (many, writes): (Option<part.Many>, web.Act) = (.None, web.nothing())
+    if part.is_open(v, "picked", words) {
+        let before: Vec<web.Pair> = []
+        for id in s.picked { if s.rows.at(id) is .Some(r) { before.push(web.Pair { name: id.clone(), value: r.field(f.name) }) } }
+        let was = v.own("before ${v.path} ${f.name}", before).now
+        let n = was.len()
+        let single = v.tongue.word(part.one_called(k)).lower()
+        let what = if n == 1 { single.clone() } else { v.tongue.word(k.words).lower() }
+        let name = v.tongue.word(f.words)
+        let mixed = f.holds is .Money && n > 1 && was.any({ one => part.currency_of(one.value) != part.currency_of(was[0].value) })
+        many = .Some(part.Many {
+            heading: t"$name on $n $what", change: t"Change $n $what",
+            currency: if mixed { .Some(t"in each $single's own currency") } else { .None },
+        })
+        writes = web.say(ListSaid.Put { field: f.name.clone(), was, value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } })
+    }
+    part.Item { words, act: web.nothing(), sign, body: .Value { field: f.clone(), now: "null", writes, many } }
+}
+
 /// What is done with all that somebody has picked, over the foot of the list.
 fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: Vec<str>) {
     let n = s.picked.len()
@@ -61,9 +92,13 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, names: 
         v.path = "$path ${std.crypto.siphash13(1, 2, std.bytes.of_str(std.text.join(s.picked, " ")))}"
         let items: Vec<part.Item> = []
         // A sum only where it is seen what each of them has.
-        if at.trashed.is_empty() && k.may.contains("change") { for sums in [false, true] { for f in k.fields { if f.sets && !f.one && (if sums { f.holds is .Money && s.picked.all({ one => s.rows.at(one) is .Some(r) && r.has(f.name) }) } else { (f.name == "owner" || f.holds is .Choice | .Date) && items.len() < 3 }) {
-            items.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.nothing(), sign: if f.name == "owner" { .Assign } else if f.holds is .Date { .Date } else { .None }, body: .Value { field: if sums { part.for_each(f) } else { f.clone() }, now: "null", writes: web.say(ListSaid.Put { field: f.name.clone(), value: .Str { value: web.TYPED }, shown: .Str { value: web.SHOWN } }) } })
-        } } } }
+        if at.trashed.is_empty() && k.may.contains("change") {
+            let fields = picked_fields(k)
+            for f in k.fields { if f.sets && !f.one && f.holds is .Money && s.picked.all({ one => s.rows.at(one) is .Some(r) && r.has(f.name) }) { fields.push(part.for_each(f)) } }
+            for f in fields {
+                if s.rows.answers() || s.picked.all({ one => s.rows.at(one) is .Some(r) && r.has(f.name) }) { items.push(change_picked(mut v, s, k, f)) }
+            }
+        }
         // All that are picked go, and what is open with them when it is one of those.
         let all = s.together(at, lay)
         let tab = s.tab(at, lay)

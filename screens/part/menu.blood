@@ -38,7 +38,7 @@ pub struct Item {
 @derive(Copy, Eq)
 pub enum Marks { None, One, Any }
 /// A day to pick, which stands where the act has `TYPED`; that and what is to be done then; the value of a field; whom one can call at a company; or `lines`, which are worked out only while they are open: `is_open(v, "list", t"Columns")`.
-pub enum Body { None, Days(web.Act), Plan { id: str, likely: web.Words }, Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None }, Calls { company: str, writes: str }, Lines,
+pub enum Body { None, Days(web.Act), Plan { id: str, likely: web.Words }, Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None, many: Option<Many> = .None }, Calls { company: str, writes: str }, Lines,
     /// What cannot be taken back is asked about, and pressed once more.
     Sure { asks: web.Words, stays: Option<web.Words>, act: web.Act },
     /// Whether mailings to these companies are to be stopped, with how many below them go along. See `consent.blood`.
@@ -65,7 +65,7 @@ pub fn bodied(mut v: web.View, what: str, one: Item) {
         .None | .Lines => (),
         .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, one.day, web.shuts().and(act.clone()), .None, true) },
         .Plan { id, likely } => plans(mut v, id, likely, one.words),
-        .Value { field, now, writes, makes } => changes(mut v, field, now, writes, one.words, makes),
+        .Value { field, now, writes, makes, many } => changes(mut v, field, now, writes, one.words, makes, many),
         .Calls { company, writes } => calls(mut v, company, writes, one.words),
         .New(new) => asks_newly(mut v, one.words, new),
         .Stops { ids, name } => stops(mut v, ids, name, one.words),
@@ -228,16 +228,19 @@ const MORE: web.Look = web.look("more", [.Away, .Type(.Small), .Ink(.Faint), .On
 const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.S2, .S2)])
 const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Waits)])
 /// What can be picked under a field that one looks for it with. The keyboard stays in the field, and the arrows go through what is there.
-pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act, why: str = "") {
-    popup(mut v, label, "dialog", shuts) { v => v.el("div", FINDER, [.Key("finds ${label.key}")]) { v =>
-        sorry(mut v, why)
-        let now = find_among(mut v, label, typed, found, waits_)
-        v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v =>
-            for i in 0..found.len() { option_at(mut v, found[i], i, i == now, i == now) }
+pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act, why: str = "", many: Option<Many> = .None) {
+    popup(mut v, label, "dialog", shuts) { v =>
+        how_many(mut v, many)
+        v.el("div", FINDER, [.Key("finds ${label.key}")]) { v =>
+            sorry(mut v, why)
+            let now = find_among(mut v, label, typed, found, waits_)
+            v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v =>
+                for i in 0..found.len() { option_at(mut v, found[i], i, i == now, i == now) }
+            }
+            if found.is_empty() && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
+            button(mut v, t"Cancel", shuts, kind: .Bare)
         }
-        if found.is_empty() && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
-        button(mut v, t"Cancel", shuts, kind: .Bare)
-    } }
+    }
 }
 
 fn find_among(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, together: bool = false) -> u64 {
