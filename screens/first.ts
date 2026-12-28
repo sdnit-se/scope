@@ -21,7 +21,13 @@ const question = (drawing: Drawing) => {
   return steps?.startsWith(',"steps":[{"do":"me",') ? steps : undefined
 }
 const first: Record<string, string> = {}, frames: Record<string, string> = {}
-const firstSigns = new Set('find filter columns list words new down note call date assign more mail files tasks time note-20 files-20 tasks-20 list-20'.split(' '))
+const signs = await Bun.file('part/signs.svg').text()
+const firstSigns = new Set('find filter columns words new down up call date more time'.split(' '))
+for (const [file, begins] of [['deed', 'pub fn sign_of('], ['deed', 'pub fn signs_named('], ['side', 'fn side_of(']] as const) {
+  const text = await Bun.file(`part/${file}.blood`).text(), from = text.indexOf(begins)
+  if (from < 0) throw Error(`The signs of the menu are read from "${begins}" in part/${file}.blood, which is gone.`)
+  for (const [, sign] of text.slice(from, text.indexOf('\n}', from)).matchAll(/(?<!\w)\.([A-Z]\w*)/g)) for (const id of [sign!.toLowerCase(), `${sign!.toLowerCase()}-20`]) if (signs.includes(`id="${id}"`)) firstSigns.add(id)
+}
 const home = '/' + entries[0]![1]
 for (const [, name] of entries) {
   if (name === '*' || name === 'parts') continue
@@ -38,7 +44,6 @@ for (const [, name] of entries) {
 }
 first['/'] = first[home]!
 // Keep each drawing in one file. The frame and the first list need only a few of them.
-const signs = await Bun.file('part/signs.svg').text()
 for (const name of ['signs.svg', 'more.svg']) {
   const part = signs.replace(/<symbol id="([^"]+)"[^>]*>[\s\S]*?<\/symbol>/g, (symbol: string, id: string) => firstSigns.has(id) === (name === 'signs.svg') ? symbol : '')
   await Bun.write(`dist/${name}`, part)
