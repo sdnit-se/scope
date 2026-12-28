@@ -420,6 +420,7 @@ const TODAY_CONTACT: web.Look = web.look("today-contact", [.Row(.S4), .Under, .N
 const WAITING: web.Look = web.look("today-waiting", [.Grow, .Holds, .Scrolls, .Beyond(.S4)])
 const NEXT: web.Look = web.look("today-next", [.Row(.S4), .Keep, .Apart(.Top, .S5), .Edge(.Top, .Line), .PadSide(.Top, .S5)])
 const NEXT_NAME: web.Look = web.look("today-next-name", [.Weight(.Strong), .OneLine, .AtMost(.Name), .Narrow([.Shrink])])
+const ABOUT_TEXT: web.Look = web.look("today-context", [.Lines, .Weight(.Strong), .Shrink])
 const TODAY_ABOUT: web.Look = web.look("today-about", [.Grow, .Row(.S4)])
 const UPCOMING: web.Look = web.look("today-upcoming", [.Grow, .Row(.S4), .Narrow([.Stack(.S2), .Across(.Stretch)])])
 
@@ -494,17 +495,21 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
             if !team_tray(at) && i.kind == "reply" { v.says("span", part.STRONG, t"Your unsent reply") }
         }
         else {
+            let state_first = i.kind is "job" | "submission"
             part.bar(mut v) { v =>
                 if i.kind == "deal" {
                     v.el("h2", part.TODAY_HEAD, [.Is("deal"), .Name("today heading"), .Attr("tabindex", "-1"), .Attr("title", title.clone())]) { v => v.text(title) }
                 } else { v.el("div", TODAY_ABOUT, []) { v =>
-                    if !about.is_empty() {
+                    if state_first {
+                        part.sign(mut v, part.today_kind(i.kind).1)
+                        if i.state.is_empty() { v.say(label) } else { v.texts("span", part.PROSE, v.tongue.word(i.state)) }
+                    } else if !about.is_empty() {
                         if i.kind == "task" && i.person.is_none() { part.logo(mut v, i.about, part.face_of(i)) }
                         else { part.sign(mut v, part.today_kind(i.kind).1) }
                         if i.kind == "reply" { v.texts("span", NOT_SENT, v.tongue.word(i.about)) }
                         else if s.customer(at) is .Some((kind, id)) && v.kind(kind).is_some() {
                             v.el("a", CUSTOMER_NAME, [.To(part.address_of(kind, "$id")), .Attr("title", about.clone())]) { v => v.text(about) }
-                        } else { part.named(mut v, about) }
+                        } else { v.texts("span", ABOUT_TEXT, about) }
                     } else { v.say(label) }
                 } }
                 today_actions(mut v, s, at, i, next)
@@ -520,7 +525,8 @@ fn read_waiting(mut v: web.View, s: Today, at: TodayAt, rows: Vec<scope.inbox.It
                 v.texts("span", part.STRONG, subject.clone())
             }
             if i.kind == "reply" && i.text is .Some(text) { v.texts("p", part.PROSE, text.clone()) }
-            if i.kind is "job" | "connection" | "click" | "submission" && !i.state.is_empty() {
+            if state_first && !about.is_empty() { v.texts("span", ABOUT_TEXT, about) }
+            if i.kind is "connection" | "click" && !i.state.is_empty() {
                 v.texts("span", part.PROSE, v.tongue.word(i.state))
             }
             let kind = if i.kind == "click" { "note" } else { i.kind.clone() }
@@ -658,7 +664,7 @@ fn detail_of(mut v: web.View, kind: str, r: web.Record, heading: str = "") {
                 from_website(mut v, r)
             } else if kind == "submission" && name == "page" {
                 part.fact(mut v, t"Page", std.json.decode<str>(raw) ?? "", true)
-            } else { part.told(mut v, kind, name, r, false, "", "", true) }
+            } else { part.told(mut v, kind, name, r, false, "", "", true, kind is "task" | "deal") }
         }
     }
 }
