@@ -327,3 +327,35 @@ test "a refusal under the old spelling is respected in personal mail and clears 
         }
     }
 }
+
+test "a no that a colleague writes down withdraws what was agreed to under either spelling, and clears what was measured there" {
+    for about in ["measuring", "personal"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let (by, desk) = (olga()?, at_a_desk()?)
+                let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+                let (old, now) = (new_id(), new_id())
+                let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+                let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+                assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "1"
+                // The other record of the same mailbox, which is the one that is written to from here on.
+                let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+                assert told_by_sven(desk.sven, people[0], local, about, true, "2026-04-01T10:00:00Z") == "done"
+                assert told_by_sven(desk.sven, people[0], local, about, false, "2026-04-02T10:00:00Z") == "done"
+                let left = count(sql"SELECT 1 FROM measured WHERE address = $old")?
+                let no = count(sql"SELECT 1 FROM consent WHERE address = $old AND about = $about AND said = 'no'")?
+                // What nobody ever agreed to there is not said no to either.
+                if about == "measuring" { assert left == "0" && no == "1" } else { assert left == "1" && no == "0" }
+                // A no to one thing is none to the other, and somebody else is left as they are.
+                assert count(sql"SELECT 1 FROM measured")? == (if about == "measuring" { "1" } else { "2" })
+            }
+        }
+    }
+}
+priv fn told_by_sven(by: Actor, person: Id, email: str, about: str, yes: bool, happened: str) -> str
+    needs { Db, Vault, Outside, std.Log }
+{
+    refusal(by, "consent.record", scope.audience.RecordConsent {
+        person, email: email.clone(), about: about.clone(), yes, source: "On the phone", happened: happened.clone(),
+    })
+}
