@@ -162,7 +162,7 @@ fn staffed(mut v: web.View, s: Staff, at: ListAt, lay: Lay) {
     let r = if s.one.at(at.open) is .Some(it) { it.to_owned() } else if s.list.rows.at(at.open) is .Some(it) { it.to_owned() } else { web.Record { id: at.open.clone(), raw: "{}" } }
     let k = if v.kind(lay.kind) is .Some(it) { it.to_owned() } else { nothing_yet(lay) }
     let (name, shuts) = (called(r, .Some(k)), lay.to(ListAt { open: "", ..at.clone() }))
-    part.panel(mut v, r.id, name, shuts, "") { v =>
+    part.panel(mut v, r.id, name, shuts) { v =>
         part.bar(mut v) { v =>
             if lay.kind == "member" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.colleague(mut v, web.Link { id, name: .Some(name.clone()) }, named: false, large: true) }
             v.el("h1", part.STRONG, []) { v => v.text(if lay.kind == "role" { role_said(v.tongue, name) } else { name }) }
@@ -264,7 +264,7 @@ fn invitation_open(mut v: web.View, s: Staff, r: web.Record) {
 
 /// One letter goes to each address, and whoever comes has the role at once.
 fn invites(mut v: web.View, s: Staff, shuts: str) {
-    part.panel(mut v, "new", v.tongue.says(t"Invite colleagues"), shuts, "") { v =>
+    part.panel(mut v, "new", v.tongue.says(t"Invite colleagues"), shuts) { v =>
         part.bar(mut v) { v =>
             v.el("h1", part.STRONG, []) { v => v.say(t"Invite colleagues") }
             part.button(mut v, t"Close", web.go(shuts), kind: .Bare, sign: .Close, alone: true)
@@ -277,13 +277,7 @@ fn invites(mut v: web.View, s: Staff, shuts: str) {
         let sends = if n == 0 { web.nothing() } else { web.sends(draft, "", web.sends_along(role, "seller", access(.Invite { emails: draft.now.clone(), role: role.now.clone() }).and(web.go("/colleagues/new?view=invited")))) }
         part.text(mut v, t"Their e-mail addresses, one or many", draft, sends, name: "emails", first: true)
         section_of(mut v, t"Come in as") { v =>
-            for one in s.roles_all() { if !(one.name is "confidential" | "newcomer") {
-                v.el("button", ROLE_LINE, [.Key(one.name.clone()), .Attr("type", "button"), .Role("radio"), .Aria("checked", "${role.now == one.name}"), .IsIf("on", role.now == one.name), .Press(role.set(one.name.clone()))]) { v =>
-                    v.el("span", part.STRONG, []) { v => v.text(role_said(v.tongue, one.words)) }
-                    let can = std.text.join([v.tongue.says(it.0) for it in part.comes_to(one) if it.1], ". ")
-                    v.el("span", part.QUIET_LINES, []) { v => if can.is_empty() { v.say(t"Sees nothing yet") } else { v.text(can) } }
-                }
-            } }
+            roles_offered(mut v, s.roles_all(), role.now, role.set(web.TYPED))
         }
         part.bar(mut v) { v =>
             v.el("span", part.QUIET, []) { v => v.say(t"The letter leads in for 30 days") }

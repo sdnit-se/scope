@@ -1,7 +1,8 @@
 namespace page
 
+const MAY_ALL: str = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
 /// Customers, people and deals as the line holds them, and what the server finds besides.
-fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], company_name: str = "Öberg Data", more: str = "", may: str = "\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"]") -> web.Trial {
+fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str, str)> = [], company_name: str = "Öberg Data", more: str = "", may: str = MAY_ALL, wide: u64 = 1_440) -> web.Trial {
     let site = web.Site { around: part.site, aliases: [("companies", "customers")], does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
     let company: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("last_said", "Last in touch", "time", ",\"sets\":false")]
     let person: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone")]
@@ -9,7 +10,7 @@ fn a_line(address: str = "/customers?view=all", hits: str = "[]", kept: Vec<(str
     let people = "[{\"id\":\"00000000-0000-4000-8000-0000000000a1\",\"name\":\"Sten Lager\",\"company\":{\"id\":\"$A\",\"name\":\"Öberg Data\"},\"phone\":\"+46701234567\"},{\"id\":\"00000000-0000-4000-8000-0000000000a2\",\"name\":\"Nora Nykund\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"phone\":null}]"
     let lies: Map<str, str> = Map.new()
     for (name, value) in kept { lies.insert(name.clone(), value.clone()) }
-    web.trial(site, address, [("company", companies().replace("Öberg Data", company_name)), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies })
+    web.trial(site, address, [("company", companies().replace("Öberg Data", company_name)), ("person", people), ("note", "[]")], kinds: kinds, says: [("search", "{\"hits\":$hits}")], begins: web.Begins { kept: lies, wide })
 }
 fn looks_for(mut p: web.Trial, words: str) needs { std.test.Asserts } { p.hits("Mod+k"); p.settles(); p.types("Search Scope", words); p.settles() }
 
@@ -184,7 +185,8 @@ test "what one had open is kept by its id and for oneself, and is called what th
     let gone = "00000000-0000-4000-8000-0000000000dd"
     let mine = "[{\"kind\":\"company\",\"id\":\"$gone\"},{\"kind\":\"company\",\"id\":\"$B\"}]"
     // There were names here once, and somebody else has sat at this computer.
-    let p = a_line("/note", "[]", [(MINE, mine), ("lately", "[{\"id\":\"$gone\",\"name\":\"Erased Person\",\"kind\":\"person\"}]"), ("lately $C", "[{\"kind\":\"company\",\"id\":\"$C\"}]")])
+    let p = a_line("/note", "[]", [(MINE, mine), ("lately", "[{\"id\":\"$gone\",\"name\":\"Erased Person\",\"kind\":\"person\"}]"), ("lately $C", "[{\"kind\":\"company\",\"id\":\"$C\"}]")], "Öberg Data", "", MAY_ALL, 950)
+    // Where the side has room for names they are there already.
     p.hits("Mod+k")
     // Its line is there before its name is.
     assert p.shows("Recent Fetching ...")
