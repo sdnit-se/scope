@@ -82,7 +82,8 @@ fn set_own(mut v: web.View, r: web.Record, name: str, why: Option<web.Words>, at
 }
 
 fn set_looks(mut v: web.View, at: SettingsAt) {
-    part.settings_page(mut v, "/settings/look", t"Look and language") { v => part.settings_group(mut v, t"In this browser", .None) { v =>
+    part.settings_page(mut v, "/settings/look", t"Look and language") { v =>
+    part.settings_group(mut v, t"In this browser", .None) { v =>
         part.setting(mut v, "language", t"Language", .Some(t"What people have written stays as it is"), at.at == "language") { v =>
             let now = if v.tongue.language == .Swedish { "sv" } else { "en" }
             part.either(mut v, t"Language", [part.Item { words: web.Words { key: one.1.clone() }, act: web.Act { steps: [.Speak(one.0.clone())] }.and(also(v, "language", if one.0 == "sv" { "sv-SE" } else { "en" })), on: now == one.0 } for one in [("en", "English"), ("sv", "Svenska")]])
@@ -100,7 +101,22 @@ fn set_looks(mut v: web.View, at: SettingsAt) {
             let all: [(str, web.Words); 2] = [("beside", t"Beside the list"), ("page", t"On a page of their own")]
             part.either(mut v, t"Records open", [part.Item { words: one.1.clone(), act: opens.set(one.0.clone()).and(also(v, "opens", one.0)), on: whole == (one.0 == "page") } for one in all])
         } }
+    }
+    let likes = v.tongue.likes.clone()
+    let numbers = if !likes.numbers.is_empty() { likes.numbers.clone() } else if v.tongue.language == .Swedish { "space_comma" } else { "comma_dot" }
+    let a_year_ago = std.time.add_days(v.tongue.today(), -365)
+    part.settings_group(mut v, t"For you, wherever you sign in", .None) { v =>
+        liked(mut v, at, "size", t"Size of everything", .None, likes.size, [("smaller", t"Smaller"), ("", t"As usual"), ("large", t"Large"), ("larger", t"Larger")])
+        liked(mut v, at, "dates", t"Dates", .None, if likes.dates.is_empty() { "day_first" } else { likes.dates }, [(one.clone(), web.Words { key: web.Tongue { likes: web.Likes { dates: one.clone() }, ..v.tongue.clone() }.day_alone(a_year_ago) }) for one in ["day_first", "month_first", "year_first"]])
+        liked(mut v, at, "times", t"Times", .None, if likes.times.is_empty() { "24" } else { likes.times }, [("24", web.Words { key: "14:30" }), ("12", web.Words { key: "2:30 PM" })])
+        liked(mut v, at, "numbers", t"Numbers", .None, numbers, [("comma_dot", web.Words { key: "1,250.5" }), ("space_comma", web.Words { key: "1 250,5" }), ("dot_comma", web.Words { key: "1.250,5" }), ("apostrophe_dot", web.Words { key: "1'250.5" })])
+        liked(mut v, at, "week", t"A calendar begins on", .None, if likes.week.is_empty() { "monday" } else { likes.week }, [("monday", t"Monday"), ("saturday", t"Saturday"), ("sunday", t"Sunday")])
     } }
+}
+/// One of what a colleague likes, which is there only where the server has it.
+fn liked(mut v: web.View, at: SettingsAt, field: str, words: web.Words, why: Option<web.Words>, now: str, all: Vec<(str, web.Words)>) {
+    if part.field_of(v, "member", field).is_none() { return }
+    part.setting(mut v, field, words, why, at.at == field) { v => part.either(mut v, words, [part.Item { words: one.1.clone(), act: also(v, field, one.0), on: now == one.0 } for one in all]) }
 }
 
 /// This browser has it at once. The server is told too, since letters and the older screens go by that.
