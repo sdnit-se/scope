@@ -119,6 +119,7 @@ const changes = (text: string) => {
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   // What the arrows have come to in a list whose field keeps the keyboard.
   let points = ''
+  let reveal: HTMLElement | undefined
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -130,6 +131,7 @@ const changes = (text: string) => {
     else if (what === 2) {
       const node = nodes.get(dom) as HTMLElement, name = page[i + 2] as string
       attribute(node, name, page[i + 3] as string); i += 4
+      if (name === 'data-reveal') reveal = node
       if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
@@ -145,6 +147,8 @@ const changes = (text: string) => {
   const title = root.firstElementChild?.getAttribute('data-title') ?? 'Scope'
   if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
+  // Follow a newly chosen row without taking focus from its reader or undoing a later scroll by hand.
+  if (reveal?.isConnected) reveal.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   // A new list fills the viewport. A list that returns may have stood in a smaller window.
   for (const one of lists) {
     const range = windowOf(one)

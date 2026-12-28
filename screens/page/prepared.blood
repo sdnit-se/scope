@@ -2,7 +2,7 @@
 /// drawn, and nobody is told that there is such a thing.
 namespace page
 
-@derive(std.Json)
+/// It is never kept with the state of the page, like the answers themselves: whoever signs in again, or is given a new version, begins with what they may see now.
 pub struct Short {
     said: web.Learnt<scope.prepared.Proposal> = web.Learnt.none(),
     /// What stands there for as long as the record is open. What is written anew meanwhile changes nothing under somebody's hands.
@@ -15,6 +15,18 @@ pub struct Short {
     knows: bool = false,
     /// The call that said that it is wrong, and what stood there. For as long as that stands nothing else comes in its place, and it comes back when that was refused or is undone.
     wrong: str = "", was: Option<scope.prepared.Proposal> = .None,
+}
+impl std.Json for Short {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) {
+        let _ = x
+        std.Json.to_json(false, mut out, mut at)
+    }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
+        Short {}
+    }
+    fn absent() -> Self fails { std.json.Bad } { Short {} }
 }
 /// What is prepared, by what it is about, and what is said of it.
 @derive(std.Json)
@@ -110,7 +122,7 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
                         if line.sources.len() > 1 { let more = line.sources.len() - 1; v.say(t"+$more") }
                     } }
                 }
-                if open { part.popup(mut v, t"Where it comes from", "dialog", web.shuts()) { v => for one in line.sources { comes_from(mut v, s, w, one) } } }
+                if open { part.popup(mut v, t"Where it comes from", "dialog", web.shuts()) { v => v.el("div", SOURCES, [.Attr("tabindex", "0"), .Role("group"), .Label(t"Where it comes from")]) { v => for one in line.sources { comes_from(mut v, s, w, one) } } } }
                 if i == few - 1 && few < lines.len() { v.el("div", SHORT_MORE, []) { v => let more = lines.len() - few; part.button(mut v, t"$more more", all.set(true), kind: .Bare) } }
             }
         }
@@ -122,6 +134,8 @@ fn sign_of_source(c: scope.prepared.Citation) -> part.Sign { if c.kind == "note"
 struct Sources_ { rows: Vec<Source_> = [] }
 @derive(std.Json)
 struct Source_ { title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None, made_by: Option<web.Link> = .None, sender_name: Option<str> = .None }
+/// Several long ones are more than a window has room for.
+const SOURCES: web.Look = web.look("comes-from-all", [.Stack(.None), .Scrolls, .LowAtMost(.Offers), .Focus([.Ring(.ActInk)])])
 const SOURCE: web.Look = web.look("comes-from", [.Stack(.S3), .Pad(.S5, .S5), .Wide(.Waits), .AtMost(.Whole)])
 /// What somebody said, with the words in it that the line was made from.
 fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
@@ -144,7 +158,7 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
             v.el("mark", web.PLAIN, []) { v => v.text(quote) }
             if !waits_ { v.text(after) }
         }
-        if c.kind == "note" && w.told.is_empty() && s.notes.by(c.id).is_some() {
+        if c.kind == "note" && w.told.is_empty() && s.is_drawn(w.id, c.id) {
             v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show it in the history", web.shuts().and(web.focus("note ${c.id}")), kind: .Bare) }
         } else { v.el("a", part.STRONG, [.To(part.address_of(c.kind, "${c.id}"))]) { v => v.say(t"Open") } }
     }
