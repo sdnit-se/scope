@@ -141,6 +141,12 @@ each('stopped for good and reloaded', async (page, place) => {
   await page.reload(); await page.waitForSelector(place.at ? '[contenteditable=true]' : '[role=row][tabindex]')
   await judge(page, `stopped for good and reloaded, ${place.name}`, stood.length > 39 ? stood : LETTERS, await again(page, place))
 })
+each('stopped, and a colleague signs in in the same tab', async (page, place) => {
+  await ruins(page, { begin: 99 }); await types(page, () => ruins(page, { any: 1 })); await settled(page)
+  await page.context().request.get(`${process.env.CONTROL}/in?pass=start-recruiter&to=/`, { maxRedirects: 0 })
+  await page.reload(); await text(page, 'Write a note').waitFor(); await text(page, 'Write a note').focus(); await page.waitForTimeout(1_000)
+  await judge(page, `stopped, and a colleague signs in in the same tab, ${place.name}`, '', await stands(page))
+}, PLACES.filter(({ name }) => name === 'a note'))
 each('falls at new lines and corrections', async (page, place) => {
   // Two lines, a word taken back and one mended, all while there is no program to hear of it.
   await page.keyboard.type('First'); await ruins(page, { any: 1, slow: 250 }); await page.keyboard.type(' line')

@@ -128,7 +128,7 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to), gone)
-const owed = owes(written, (node, text) => tell({ what: 'type', node: numbers.get(node)!, text, again: true }), () => location.pathname), fresh: HTMLElement[] = []
+const owed = owes(written, (node, text) => tell({ what: 'type', node: numbers.get(node)!, text, again: true }), () => location.pathname, () => (spare ? (JSON.parse(spare) as { data: { member?: string } }).data.member ?? undefined : undefined)), fresh: HTMLElement[] = []
 let changing = false
 const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { if (behind) written.drawn(); else written.settles(); changing = false; for (const one of fresh.splice(0)) { const id = program && where(program, numbers.get(one)!); if (id) owed.whose.set(one, String(id)) } } }
 const changes = (text: string) => {
@@ -409,7 +409,7 @@ const errand = (one: Errand) => {
     if (!one.push && location.pathname.startsWith(mount + '/files/') && history.state?.from === one.to) history.back()
     else history[one.push ? 'pushState' : 'replaceState'](one.push ? { from: here() } : history.state, '', mount + one.to)
   }
-  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus(); }
+  else if (one.do === 'Focus') { const node = nodes.get(one.node) as HTMLElement | undefined; if (!(one.gently && document.activeElement?.matches(writable))) node?.focus() }
   else if (one.do === 'Insert') {
     // Let the browser own the selection and undo. Input is heard once the patch has finished.
     const field = nodes.get(one.node)
