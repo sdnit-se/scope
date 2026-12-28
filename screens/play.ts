@@ -1038,8 +1038,8 @@ const whole = async () => {
     await page.getByRole('button', { name: 'New task' }).tap(); await page.getByRole('button', { name: 'Tomorrow' }).tap()
     const what = page.getByRole('textbox', { name: 'What is to be done' }); await what.waitFor(); is('a likely word is marked, so that typing replaces it', await what.evaluate((it: HTMLInputElement) => document.activeElement === it && it.value.length > 0 && it.selectionStart === 0 && it.selectionEnd === it.value.length))
     await page.keyboard.type('Send the price'); await page.keyboard.press('Enter'); await page.locator('.next-step').getByRole('button', { name: 'Done' }).waitFor()
-    is('a day that is picked is the next step at once', !(await page.innerText('.next-step')).includes('Nothing is planned'))
-    is('the next step says what is to be done', (await page.innerText('.next-step')).includes('Send the price')); await page.getByRole('status').getByText(/^Send the price, /).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.waitForSelector('text=Nothing is planned'); good++
+    is('a day that is picked is the next step at once', (await page.locator('.next-step .tick-box').count()) === 1)
+    is('the next step says what is to be done', (await page.innerText('.next-step')).includes('Send the price')); await page.getByRole('status').getByText(/^Send the price, /).waitFor(); await page.getByRole('button', { name: 'Undo' }).last().tap(); await page.locator('.next-step .tick-box').waitFor({ state: 'detached' }); good++
   })
   await tells(page, 'somebody new', async () => {
     const name = `Trial Person${Date.now() % 100_000}`
