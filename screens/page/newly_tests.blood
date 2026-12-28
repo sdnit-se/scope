@@ -3,7 +3,7 @@ namespace page
 
 fn needs(name: str, words: str, holds: str, more: str = "") -> str { field(name, words, holds, more).replace("\"needed\":false", "\"needed\":true") }
 fn made_of(name: str, words: str, fields: Vec<str>, label: str = "name") -> str { "{\"name\":\"$name\",\"words\":\"${words}s\",\"single\":\"$words\",\"label\":\"$label\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}" }
-fn a_maker(address: str) -> web.Trial {
+fn a_maker(address: str, kept: Map<str, str> = Map.new()) -> web.Trial {
     let kinds: Vec<str> = [
         made_of("mailbox", "Shared mailbox", [field("name", "Name", "text"), needs("address", "Address that customers write to", "email"), needs("forwards_to", "Address that it forwards to", "email"), needs("member", "Whose", "link", ",\"links\":\"member\""), needs("state", "State", "choice", ",\"choices\":[{\"is\":\"on\",\"words\":\"On\",\"usual\":true}]")]),
         made_of("listed", "On a mailing list", [needs("list", "List", "link", ",\"links\":\"list\""), needs("person", "Person", "link", ",\"links\":\"person\"")], "id"),
@@ -11,7 +11,7 @@ fn a_maker(address: str) -> web.Trial {
         made_of("pause", "Planned pause", [needs("starts_at", "Begins", "time"), needs("ends_at", "Ends", "time")], "starts_at"), made_of("list", "Mailing list", [field("name", "Name", "text")]), made_of("person", "Person", [field("name", "Name", "text", ",\"sets\":false")]),
     ]
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
-    web.trial(site, address, [("mailbox", "[]"), ("pause", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"), ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")])
+    web.trial(site, address, [("mailbox", "[]"), ("pause", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"), ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")], begins: web.Begins { kept: kept.clone() })
 }
 
 test "a new one is asked for all that it needs, and is made once there is all of it" {
@@ -24,8 +24,9 @@ test "a new one is asked for all that it needs, and is made once there is all of
     p.press("Save")
     p.types("Address that it forwards to", "in@example.test")
     p.keys("Address that it forwards to", "Enter")
-    // A second press while it is on its way makes no second one. Whose it is, is whoever makes it, and what has a usual value is not asked for.
-    p.keys("Address that it forwards to", "Enter")
+    // No second one is made while it is on its way. Whose it is, is whoever makes it, and what has a usual value is not asked for.
+    p.types("Address that it forwards to", "in@example.test")
+    assert p.has_attr("aria-disabled", "true")
     let made = [one.clone() for one in p.sent if one.contains("\"make\":true")]
     assert made.len() == 1 && made[0].contains("\"set\":{\"name\":\"Support\",\"address\":\"support@example.test\",\"forwards_to\":\"in@example.test\",\"member\":\"00000000-0000-4000-8000-0000000000ff\"}") && p.address() == "/mailbox"
     p.settles()
@@ -50,6 +51,8 @@ test "what the server does not take stays in the form, with why at the field tha
     assert p.sent[p.sent.len() - 1].contains("\"set\":{\"name\":\"Support\",\"forwards_to\":\"in@example.test\",\"address\":\"support@example.test\"")
     p.settles()
     assert p.address().starts_with("/mailbox/")
+    // What was refused is not kept for the next one.
+    assert !p.kept.values().any({ one => one.contains("upport") || one.contains("in@example.test") })
     // Somebody who has shut the form meanwhile is told, and is taken nowhere.
     let gone = a_maker("/list")
     gone.press("New mailing list")
@@ -71,6 +74,42 @@ test "what the server does not take stays in the form, with why at the field tha
     assert next.address() == "/list" && next.holds("New mailing list") == "Winter" && next.shows("Autumn is there now.")
 }
 
+test "a form that was shut has what was written in it, here and when the page is loaded anew, until it is made or somebody begins again" {
+    let p = a_maker("/mailbox")
+    p.press("New shared mailbox")
+    assert !p.reads().contains("Begin again")
+    p.types("New shared mailbox", "Support")
+    p.shuts()
+    p.press("New shared mailbox")
+    assert p.holds("New shared mailbox") == "Support" && p.reads().contains("Begin again")
+    p.press("Save")
+    // What was given is something that they have begun, though nothing stands in the next field.
+    assert p.app.v.has_begun()
+    p.types("Address that customers write to", "support@")
+    p.shuts()
+    // What was given before counts as well, on whichever page they have been since and in whichever tab.
+    let q = a_maker("/mailbox", p.kept)
+    q.press("New shared mailbox")
+    assert q.holds("Address that customers write to") == "support@"
+    q.press("Begin again")
+    assert q.holds("New shared mailbox") == "" && !q.reads().contains("Begin again") && !q.kept.values().any({ one => one.contains("upport") })
+    // One where nothing was written begins like any other.
+    q.shuts()
+    q.press("New shared mailbox")
+    assert !q.reads().contains("Begin again")
+}
+
+test "whoever cancels a form begins with the first question the next time" {
+    let p = a_maker("/mailbox")
+    p.press("New shared mailbox")
+    p.types("New shared mailbox", "Support")
+    p.press("Save")
+    p.types("Address that customers write to", "support@")
+    p.press("Cancel")
+    p.press("New shared mailbox")
+    assert p.holds("New shared mailbox") == "" && !p.reads().contains("Begin again") && !p.kept.values().any({ one => one.contains("upport") })
+}
+
 test "whoever shuts a day has given none, and may begin again" {
     let p = a_maker("/pause")
     p.press("New planned pause")
@@ -82,7 +121,9 @@ test "whoever shuts a day has given none, and may begin again" {
     p.press("Wed 30 Dec")
     p.shuts()
     assert !p.sent.any({ one => one.contains("\"make\":true") }) && !p.has_attr("popover", "auto")
+    // The first day was given, and the second was not.
     p.press("New planned pause")
+    p.press("Begin again")
     p.press("Tue 29 Dec")
     p.press("Save")
     p.press("Wed 30 Dec")
