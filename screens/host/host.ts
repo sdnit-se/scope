@@ -168,9 +168,19 @@ const grows = new ResizeObserver((all) => { for (const { target } of all) {
   if (right > innerWidth - 4) { it.style.left = 'auto'; it.style.right = '4px' }
   if (bottom > innerHeight - 4) it.style.top = `${Math.max(4, innerHeight - height - 4)}px`
 } })
+// Compare the values before and after editing. A calendar can be
+// changed by pressing Tomorrow, and a field may already have a value when
+// it opens. The highlighted search result alone is not an edit.
+const openedWith = new WeakMap<HTMLElement, string>()
+const answersIn = (box: HTMLElement) => JSON.stringify([...box.querySelectorAll('input,textarea,select,[contenteditable=true],[role=gridcell][aria-selected=true],[aria-checked=true],[aria-pressed=true]')].map((el) => {
+  if (el instanceof HTMLInputElement && (el.type === 'checkbox' || el.type === 'radio')) return el.checked
+  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) return el.value
+  return el.getAttribute('contenteditable') === 'true' ? el.textContent : el.getAttribute('aria-label') ?? el.textContent
+}))
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
   const by = it.dataset.beside === undefined && pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  if (it.popover === 'auto') openedWith.set(it, answersIn(it))
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
@@ -525,10 +535,10 @@ document.addEventListener('paste', (event) => {
   // A program such as Excel puts a picture of the words beside them. The words are what is meant, also on a value that they begin.
   if (event.clipboardData?.files.length && !event.clipboardData.getData('text/plain') && near(event.target, 'files')) { event.preventDefault(); taken(near(event.target, 'files'), event.clipboardData.files); return }
   const text = event.clipboardData?.getData('text/plain') ?? ''; if (text && !in_field(event) && hears_it(event, 'writing', { text }, 'Letter')) event.preventDefault() })
-const closeBox = (box: HTMLElement) => {
+const closeBox = (box: HTMLElement, key = '') => {
   box.hidePopover()
   // The next key may arrive before toggle. Close the picker in the page too.
-  if (box.isConnected && !box.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(box)! })
+  if (box.isConnected && !box.matches(':popover-open')) tell({ what: 'shut', node: numbers.get(box)!, key })
 }
 /** G and then P is one key of two letters. The first of them is a letter that nothing hears and that stands in no word. */
 let first: { letter: string; at: number } | undefined, lastLetter = -Infinity, jumps: ReturnType<typeof setTimeout> | undefined
@@ -561,18 +571,8 @@ document.addEventListener('keydown', (event) => {
   // inside a filter can give focus back to its filter without closing it.
   if (event.key === 'Tab') {
     const box = root.querySelector<HTMLElement>('[popover=auto]:popover-open')
-    // A name being written for a new record has no blur save. Leave it
-    // through Save, Cancel or Escape so Tab cannot discard the name.
-    const name = box?.querySelector<HTMLInputElement>('input[data-is~=unsaved]')
-    const cancel = name?.closest('[role=dialog]')?.querySelector<HTMLButtonElement>('button:last-child')
-    if (name && cancel && event.target === (event.shiftKey ? name : cancel)) {
-      event.preventDefault()
-      const next = event.shiftKey ? cancel : name
-      next.focus()
-      return
-    }
     if (box) setTimeout(() => {
-      if (!event.defaultPrevented && box.matches(':popover-open') && !box.contains(document.activeElement)) closeBox(box)
+      if (!event.defaultPrevented && box.matches(':popover-open') && !box.contains(document.activeElement) && openedWith.get(box) === answersIn(box)) closeBox(box, 'Tab')
     }, 0)
   }
   // Escape closes what lies on top first. A browser does that by itself, but WebKit does not while somebody writes in it.
