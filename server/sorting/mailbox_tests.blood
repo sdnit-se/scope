@@ -305,6 +305,19 @@ test "undoing takes back what sorting did, and leaves what its owner has changed
     }
 }
 
+test "somebody one has written to is known in a preview, also where only a rule yet to be made would take the mail out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let box = a_sorted_mailbox()?
+            judges("conversation", 0.9)
+            Posted.answers("messages/a1?", 200, r#"{"id":"a1","threadId":"t1","labelIds":["INBOX"],"historyId":"5","snippet":"Lunch?","payload":{"headers":[{"name":"From","value":"Kim <kim@boats.test>"},{"name":"To","value":"sven@example.test"},{"name":"Subject","value":"Lunch"},{"name":"Date","value":"Mon, 21 Dec 2026 09:00:00 +0100"}]}}"#)
+            Posted.answers("q=in%3Asent", 200, r#"{"messages":[{"id":"b7"}]}"#)
+            let ask = scope.sorting.Preview { ids: ["a1"], own: ["sven@example.test"], labels: [] }
+            assert at(tried(box.sven, "sort.preview", ask)?, "mails.0.evidence.sender") == "correspondent"
+        }
+    }
+}
+
 test "a preview changes nothing, and what would leave the inbox is looked at once more when it is sorted" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -472,6 +485,14 @@ test "a press meets the name that a label has in Gmail by now, and the next one 
             let _ = tried(box.sven, "sort.mail", put_under("a4", "kunder", "Boss-Urgent"))?
             let _ = worked_off()?
             assert held_as("a4")? == "renamed" && Db.ask(sql"SELECT name FROM label WHERE key = 'kunder'")? == "Boss-Urgent"
+            // Nor do two of one mail get the same.
+            let _ = as_scope([Change.to("label", label_called(box.sven, "moten")?, [to("gmail", "Label_78"), to("called", "moten")])])?
+            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Updates","type":"user"},{"id":"Label_78","name":"Home/Updates","type":"user"}]}"#)
+            in_gmail("a5")
+            let shown = scope.sorting.Shown { labels: ["kunder", "moten"], leaves: false, names: ["Boss-Urgent", "moten"] }
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a5", labels: .Some(["kunder", "moten"]), shown: .Some(shown) }] })?
+            let _ = worked_off()?
+            assert held_as("a5")? == "renamed" && stands()?.ends_with("a5 kept") && Db.ask(sql"SELECT count(*) FROM label WHERE name = 'Updates'")? == "1"
         }
     }
 }

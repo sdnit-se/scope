@@ -230,10 +230,11 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let tab = s.tab(at, lay)
     // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
     let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
-    let columns = columns_drawn([one.clone() for one in visible_columns(v, s, at, tab, lay, k) if one != by], lay, k, v.tongue)
+    let whole = visible_columns(v, s, at, tab, lay, k)
+    let columns = columns_drawn([one.clone() for one in whole if one != by], lay, k, v.tongue)
     for one in mut columns { if s.needs.lookup(one.key) is .Some(px) { one.needs = px } }
-    // In the order that somebody has dragged them into, as they stand here.
-    let names = [one.key.clone() for one in part.arranged(columns, v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
+    // What is copied, in the order that somebody has dragged the columns into. No heading comes along, so what the rows stand under is among them.
+    let names = [one.key.clone() for one in part.arranged(columns_drawn(whole, lay, k, v.tongue), v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
     let fields = k.fields.clone()
     let letters = v.letters.clone()
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
@@ -274,7 +275,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             let compact = as_list(at, tab)
             if compact && !columns.any({ one => one.leads || one.spot == .Name }) && named_in(k.fields, k.label) is .Some(f) { columns.push(column(f, true)) }
-            let sort = if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }
+            let sort = if s.goes_instead(at, tab, lay, k) { tab.instead.clone() } else if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() }
             if v.narrow && k.name == "deal" && at.trashed.is_empty() {
                 let show = if ordered_by(at.sort) == "closes" { "closes" } else { "amount" }
                 if columns.any({ one => one.key == show }) {
@@ -405,5 +406,6 @@ fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) ->
             out.push(part.Group { at: g.at, sums: sums.clone(), words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count, late: g.late, key: g.key.clone() })
         } } }
     }
+    if by.is_empty() && out.len() == 1 && lay.heads.any({ h => h.quiet && s.groups.any({ g => g.key == h.key }) }) { return [] }
     out
 }

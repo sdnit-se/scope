@@ -6,9 +6,9 @@ fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: b
     let stages = ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"interview\",\"words\":\"Interview 1\"},{\"is\":\"hired\",\"words\":\"Hired\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"
     let keeping = ",\"sets\":false,\"choices\":[{\"is\":\"kept\",\"words\":\"Kept as evidence\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
     let why = ",\"choices\":[{\"is\":\"not_a_fit\",\"words\":\"Not a fit\"},{\"is\":\"declined\",\"words\":\"Declined\"}]"
-    let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("opening", "Job", "link", ",\"links\":\"opening\""), field("stage", "Stage", "choice", stages), field("review", "Next review", "time"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("why_not", "Why not?", "choice", why), field("keeping", "Retention", "choice", keeping), field("kept_until", "Evidence kept until", "date", ",\"sets\":false"), field("closed_at", "Case closed", "time", ",\"sets\":false"), field("made_at", "Made", "time", ",\"sets\":false")]
+    let application: Vec<str> = [field("name", "Name", "text"), field("person", "Person", "link", ",\"links\":\"person\""), field("opening", "Job", "link", ",\"links\":\"opening\""), field("stage", "Stage", "choice", stages), field("review", "Next review", "time"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("why_not", "Why not?", "choice", why), field("keeping", "Retention", "choice", keeping), field("kept_until", "Evidence kept until", "date", ",\"sets\":false"), field("closed_at", "Case closed", "time", ",\"sets\":false"), field("made_at", "Made", "time", ",\"sets\":false"), field("place", "Place", "number")]
     let person: Vec<str> = [field("name", "Name", "text"), field("pool", "Talent pool", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"in\",\"words\":\"In the talent pool\"},{\"is\":\"expired\",\"words\":\"The year is over: ask again or erase\"}]"), field("pool_consent", "Talent pool consent given", "date"), field("pool_until", "Talent pool consent expires", "date", ",\"sets\":false")]
-    let opening: Vec<str> = [field("name", "Name", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"open\",\"words\":\"Open now\"}]"), field("applications", "Applications", "links", ",\"sets\":false,\"links\":\"application\",\"reads\":[\"application.opening\"]")]
+    let opening: Vec<str> = [field("name", "Name", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"draft\",\"words\":\"Draft\"},{\"is\":\"open\",\"words\":\"Open now\"},{\"is\":\"on_hold\",\"words\":\"On hold\"}]"), field("applications", "Applications", "links", ",\"sets\":false,\"links\":\"application\",\"reads\":[\"application.opening\"]"), field("owner", "Owner", "link", ",\"links\":\"member\"")]
     let kinds: Vec<str> = []
     for (name, words, fields) in [("application", "Applications", application), ("person", "People", person), ("opening", "Jobs", opening)] { kinds.push("{\"name\":\"$name\",\"words\":\"$words\",\"single\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}") }
     if settings { kinds.push("{\"name\":\"setting\",\"words\":\"Settings\",\"single\":\"Setting\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]}") }
@@ -47,7 +47,7 @@ test "a stage is a key and a press, and turning somebody down says why in the sa
 
 test "what is closed stands under what somebody has to do with it" {
     let p = recruits("/application?view=closed")
-    assert in_order(p, ["How it ended", "To be erased 1 Erase", "Nora Nykund", "No reason", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"])
+    assert in_order(p, ["How it ended", "To be erased 1 Erase", "Nora Nykund", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"]) && !p.shows("No reason")
 }
 
 test "the talent pool says of whom to ask again, and jobs are a list beside" {
@@ -157,7 +157,58 @@ test "the arrows go past a job that nobody has applied for, to whose it is and b
         dom = at[0]
         went.push(p.focus.split(" ")[2].clone())
     }
-    assert went == ["name", "state", "applications", "state"]
+    assert went == ["name", "applications", "owner", "applications"]
+}
+
+test "jobs stand under their status, open ones first, also under one that a company has added, and none is taken for closed" {
+    let p = recruits("/application?view=jobs")
+    let rows = "[{\"id\":\"$A\",\"name\":\"Technician\",\"state\":null},{\"id\":\"$B\",\"name\":\"Project lead\",\"state\":\"open\"},{\"id\":\"$C\",\"name\":\"Analyst\",\"state\":\"on_hold\"},{\"id\":\"$K\",\"name\":\"Developer\",\"state\":\"draft\"}]"
+    p.becomes("opening", rows)
+    p.settles()
+    assert in_order(p, ["Open now 1", "Project lead", "Draft 1", "Developer", "On hold 1", "Analyst", "None 1", "Technician"])
+    assert !column_heads(p).contains("Status")
+    // The file has no headings, so it says it in a column.
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Id,Name,Status,") && p.downloaded.contains(",Project lead,open,") && p.downloaded.contains(",Analyst,on_hold,")
+    // Nor has what is copied.
+    p.hits("Escape")
+    p.hits("Mod+a")
+    p.hits("Mod+c")
+    assert p.copied.contains("Project lead\t") && p.copied.contains("\tOpen now") && p.copied.contains("\tOn hold")
+    // Under other headings nothing else would say it.
+    let q = recruits("/application?view=jobs&by=owner")
+    q.becomes("opening", rows)
+    q.settles()
+    assert column_heads(q).contains("Status") && q.shows("On hold")
+}
+
+test "a board keeps the order that somebody has dragged its cards to, also where nobody is looked at again" {
+    let rows = no_job(7)
+    for i in 0..6 { rows = rows.replace("\"name\":\"Applicant $i\"", "\"name\":\"Applicant $i\",\"place\":${20 - i}") }
+    rows = rows.replace("\"name\":\"The last one\"", "\"name\":\"The last one\",\"place\":1")
+    let p = recruits("/application?view=open&looks=board", 1440, true, false, rows)
+    p.settles()
+    assert in_order(p, ["The last one", "Applicant 5", "Applicant 1", "Applicant 0"])
+}
+
+test "a list goes by the day they came also where that is none of its columns" {
+    let rows = no_job(7).replace("\"name\":\"The last one\",\"opening\":null,\"stage\":\"application\",\"person\":null,\"review\":null,\"made_at\":\"2026-12-20", "\"name\":\"The last one\",\"opening\":null,\"stage\":\"application\",\"person\":null,\"review\":null,\"made_at\":\"2026-12-23")
+    let p = recruits("/application?view=open&columns=name,review", 1440, true, false, rows)
+    p.settles()
+    assert !column_heads(p).contains("Came") && in_order(p, ["The last one", "Applicant 0", "Applicant 5"])
+    let q = recruits("/application?view=open&columns=name,owner", 1440, true, false, rows)
+    q.settles()
+    assert in_order(q, ["The last one", "Applicant 0", "Applicant 5"])
+}
+
+test "a list goes by the next review again as soon as somebody has one, while it is open" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    assert in_order(p, ["Applicant 0", "Applicant 5", "The last one"]) && !column_heads(p).contains("Next review")
+    let i = no_job(7).split("\"name\":\"The last one\"")
+    p.becomes("application", "${i[0]}\"name\":\"The last one\"${i[1].replace("\"review\":null", "\"review\":\"2027-01-08T08:00:00Z\"")}")
+    p.settles()
+    assert in_order(p, ["The last one", "Applicant 0", "Applicant 5"]) && column_heads(p).contains("Next review")
 }
 
 test "applicants stand by the name that one reads, and the server is asked for that when they are many" {
@@ -239,8 +290,39 @@ test "which columns are empty is found in the rows of the list itself, not in th
     // The answer has not come, and the rows of the other list stand there still.
     p.has_now("application", no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"closed_at\":\"2026-12-21T09:00:00Z\""))
     p.settles()
-    // That there is no reason is said too.
-    assert column_heads(p).contains("Closed on") && column_heads(p).contains("How it ended") && !column_heads(p).contains("Job")
+    assert column_heads(p).contains("Closed on") && !column_heads(p).contains("Job")
+}
+
+test "other rows by what the list is grouped by are asked anew which columns are empty" {
+    let p = recruits("/application?view=all&by=stage:application", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Job")
+    p.happens(web.Happened { what: "go", text: "/application?view=all&by=stage:interview" })
+    p.has_now("application", no_job(7, "{\"id\":\"$B\",\"name\":\"Network engineer\"}").replace("\"stage\":\"application\"", "\"stage\":\"interview\""))
+    p.settles()
+    assert column_heads(p).contains("Job")
+}
+
+test "how it ended is there when it says something, and that no day is known is a heading only beside others" {
+    let lost = no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"why_not\":null,\"keeping\":\"check\"")
+    let p = recruits("/application?view=closed", 1440, true, false, lost)
+    assert !column_heads(p).contains("How it ended") && !p.shows("No reason") && !p.shows("No closing date") && p.shows("Applicant 0")
+    // Nothing says until when they are kept, so they go by who they are.
+    assert !column_heads(p).contains("Kept until") && [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-sort") == .Some("ascending")].any({ one => one.contains("Applicant") })
+    // Of one who was hired it says so, though there is no reason why not.
+    let one = lost.replace("\"name\":\"The last one\"", "\"name\":\"Kim Ek\"")
+    let hired = "${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[0]}{\"id\":\"00000000-0000-4000-8000-000000000199\"${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[1].replace("\"stage\":\"lost\"", "\"stage\":\"hired\"").replace("\"keeping\":\"check\"", "\"keeping\":\"over\"")}"
+    let q = recruits("/application?view=closed", 1440, true, false, hired)
+    assert column_heads(q).contains("How it ended") && q.shows("Hired") && q.shows("To be erased") && q.shows("No closing date")
+}
+
+test "applications that nobody looks at again go by the day they came, and by the next review as soon as there is one" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Next review")
+    let sorted = [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-sort") == .Some("descending")]
+    std.test.assert_msg(sorted.len() == 1 && sorted[0].contains("Came"), "it goes by ${std.text.join(sorted, ", ")}")
+    assert column_heads(recruits("/application?view=open", 1440, true, false, no_job(7).replace("\"name\":\"The last one\"", "\"name\":\"The last one\",\"review\":\"2027-01-08T08:00:00Z\"").replace(",\"review\":null,\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null}]", ",\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null}]"))).contains("Next review")
+    // Whoever sorts by it themselves has it there.
+    assert column_heads(recruits("/application?view=open&sort=review", 1440, true, false, no_job(7))).contains("Next review")
 }
 
 test "a list that is kept has the columns too that nothing stands in just now" {

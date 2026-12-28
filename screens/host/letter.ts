@@ -27,11 +27,16 @@ let program: ReturnType<typeof opened> | undefined, fetches: (() => Promise<Resp
 /** Where the program is fetched from, and who is told when it is there. */
 export const draws = (from: () => Promise<Response>, then: () => void) => { fetches = from; has = then }
 export const programs = () => (program ? ['letter'] : [])
+/** Blood hears of it when nobody writes beside the letter, since the words are written in it from then on and the field there goes. */
+const says_so = () => {
+  if (!document.activeElement?.closest('aside [data-text]')) return has()
+  document.addEventListener('focusout', () => setTimeout(says_so), { once: true })
+}
 const wants = () => {
   // One that did not come is asked for again when something changes, though not at each letter.
   if (program || !fetches || performance.now() - tried < 10_000) return
   tried = performance.now()
-  WebAssembly.compileStreaming(fetches()).then((it) => WebAssembly.instantiate(it, {})).then((it) => { program = opened(it); for (const frame of letters.keys()) shows(frame); has() }).catch(() => {})
+  WebAssembly.compileStreaming(fetches()).then((it) => WebAssembly.instantiate(it, {})).then((it) => { program = opened(it); for (const frame of letters.keys()) shows(frame); says_so() }).catch(() => {})
 }
 
 const shows = (frame: HTMLIFrameElement) => {
