@@ -128,7 +128,7 @@ fn Mailings.place_of(s: Mailings, id: str) -> Option<u64> { s.lines.all.find_ind
 fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
     v.el("section", part.PANE, [.Label(t"Mailings")]) { v =>
         v.el("header", part.TOP, []) { v =>
-            v.el("h1", HIDDEN, []) { v => v.say(t"Mailings") }
+            v.el("h1", part.ONLY_SAID, []) { v => v.say(t"Mailings") }
             mail_tabs(mut v, "mailings", if s.drafts.state() is .Waits || s.went.state() is .Waits { .None } else { .Some(s.lines.all.len()) })
             v.leaf("div", part.GAP, [])
             if !v.narrow { finds_mail(mut v, at) }
@@ -181,18 +181,17 @@ fn stands_in_it(mut v: web.View, s: Mailings, i: u64, key: str) {
         "name" => { let name = read_in(r, "name"); if name.is_empty() { v.el("span", part.QUIET, []) { v => v.say(t"Without a name") } } else { part.named(mut v, name) } },
         "list" => { if draft && part.field_of(v, "draft", "list") is .Some(f) { part.value(mut v, "draft", f, r, place: .Cell) } else { v.text(list_called(r)) } },
         // Of a mail that is written it says who wrote in it last, and of one that waits the time, which is what matters.
-        "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.clock(when); v.el("span", QUIET_IN, []) { v =>
+        "when" => { if web.moment(read_in(r, if draft { "changed_at" } else { "goes_at" })) is .Some(when) { let (day, clock) = v.tongue.clock(when); v.el("span", part.LOW, []) { v =>
             let who = web.name_of(link_in(r, "changed_by")).split(" ")[0].clone()
             if state == "scheduled" { v.text("${without_weekday(v.tongue.day(day))} $clock") } else if draft && !who.is_empty() { v.say(t"$who, $when") } else if state == "stopped" { v.say(t"Stopped, $when") } else { v.say(t"$when") }
         } } },
-        _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.el("span", QUIET_IN, []) { v => v.say(t"${number_in(r, "people")}") } } },
+        _ if draft || state is "scheduled" | "never" => { if key == "gone" && state == "scheduled" { v.el("span", part.LOW, []) { v => v.say(t"${number_in(r, "people")}") } } },
         "clicked" => { let of = number_in(r, "measured"); if of > 0 { v.say(t"${number_in(r, "clicked")} of $of") } },
         _ => v.say(t"${number_in(r, key)}"),
     }
 }
 /// `8 Jan` of `Fri 8 Jan`, where there is little room.
 fn without_weekday(day: str) -> str { let parts = day.split(" "); if parts.len() == 3 && std.bytes.of_str(parts[2]).any({ c => !std.text.is_ascii_digit(c) }) { "${parts[1]} ${parts[2]}" } else { day.clone() } }
-const QUIET_IN: web.Look = web.look("quiet-in", [.OneLine, .Ink(.Soft)])
 fn list_called(r: web.Record) -> str { let now = web.name_of(link_in(r, "list")); if now.is_empty() { read_in(r, "list_name") } else { now } }
 
 // ── What became of one ──
