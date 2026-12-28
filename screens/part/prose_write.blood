@@ -1242,15 +1242,14 @@ pub fn Writing.link(w: Writing) -> Option<(u64, u64, str)> {
     for k in 0..w.lines[i].runs.len() {
         let r = w.lines[i].runs[k]
         let much = units(r.text)
-        if at >= n && at < n + much || at == n + much && k + 1 == w.lines[i].runs.len() || at == n + much && !w.lines[i].runs[k + 1].is("link") { for mark in r.marks { if mark_is(mark, "link") { let to = held_text(held(mark, "attrs"), "href"); return .Some((w.link_from(i, k, n, to), w.link_to_end(i, k, n + much, to), to)) } } }
+        if at >= n && at < n + much || at == n + much && k + 1 == w.lines[i].runs.len() || at == n + much && !w.lines[i].runs[k + 1].is("link") { for mark in r.marks { if mark_is(mark, "link") { let to = held_text(held(mark, "attrs"), "href"); return .Some((w.link_from(i, k, n, mark), w.link_to_end(i, k, n + much, mark), to)) } } }
         n += much
     }
     .None
 }
 /// A link goes on through letters of another sort, as when half of it is bold.
-fn leads_to(r: Run, to: str) -> bool { r.marks.any({ mark => mark_is(mark, "link") && held_text(held(mark, "attrs"), "href") == to }) }
-fn Writing.link_from(w: Writing, i: u64, k: u64, at: u64, to: str) -> u64 { let (k, at) = (k, at); while k > 0 && leads_to(w.lines[i].runs[k - 1], to) { k -= 1; at -= units(w.lines[i].runs[k].text) }; at }
-fn Writing.link_to_end(w: Writing, i: u64, k: u64, end: u64, to: str) -> u64 { let (k, end) = (k + 1, end); while k < w.lines[i].runs.len() && leads_to(w.lines[i].runs[k], to) { end += units(w.lines[i].runs[k].text); k += 1 }; end }
+fn Writing.link_from(w: Writing, i: u64, k: u64, at: u64, link: str) -> u64 { let (k, at) = (k, at); while k > 0 && w.lines[i].runs[k - 1].marks.contains(link) { k -= 1; at -= units(w.lines[i].runs[k].text) }; at }
+fn Writing.link_to_end(w: Writing, i: u64, k: u64, end: u64, link: str) -> u64 { let (k, end) = (k + 1, end); while k < w.lines[i].runs.len() && w.lines[i].runs[k].marks.contains(link) { end += units(w.lines[i].runs[k].text); k += 1 }; end }
 /// What somebody types for where a link leads, as an address: `boats.example` is on the web, and `kim@boats.example` gets mail.
 pub fn led_to(typed: str) -> str {
     let to = typed.trim()
@@ -1349,7 +1348,7 @@ pub fn drafted(draft: str) -> Vec<Line> {
     for one in draft.split("\n") { if !one.is_empty() { lines.push((try std.json.decode<Line>(one)).ok() ?? Line { id: 1_000_000 + lines.len(), runs: [Run { text: one.clone() }] }) } }
     // Of two with the same number the later one keeps it, since that is the one that somebody writes in now. All before it get others, as often as it takes: three drafts can lie under each other.
     while first_twice(lines) is .Some(until) {
-        let most = last_id(lines)
+        let most = last_id(lines) + 1
         for i in 0..until {
             lines[i].id += most
             for a in mut lines[i].within { a.id += most }

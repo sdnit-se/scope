@@ -580,6 +580,8 @@ test "however many drafts lie under each other, each line has a number of its ow
     let lines = drafted("$one\n$one\n$one\n$one")
     holds("four drafts", lines)
     assert lines.len() == 4 && lines[3].id == 1
+    let bare = drafted("{}\n{}\n{}")
+    assert bare.len() == 3 && bare[0].id != bare[1].id && bare[1].id != bare[2].id && bare[0].id != bare[2].id
 }
 test "a link of which half is bold is one link" {
     for (to, wants) in [("new.example", "[one **two** more](https://new.example) end"), ("", "one **two** more end")] {
@@ -591,6 +593,12 @@ test "a link of which half is bold is one link" {
             std.test.assert_eq_str("$to from $at", document(w.lines), document(read(Kept { body: wants.clone() }).lines))
         }
     }
+    // Two that stand close are two, also when they lead to the same place.
+    let w = writing(read(Kept { body: "[one](https://old.example \"first\")[two](https://old.example \"second\")" }).lines)
+    let p = Place { line: w.lines[0].id, at: 1 }
+    w.marked = Marked { from: p, to: p }
+    w.does(.Link(""))
+    std.test.assert_eq_str("the other", document(w.lines), document(read(Kept { body: "one[two](https://old.example \"second\")" }).lines))
 }
 test "a point that is done stays done when it moves out" {
     let w = text("- [ ] a\n  - [x] b|\n- [ ] c")
