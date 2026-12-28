@@ -104,6 +104,25 @@ test "one that is taken back while it is open is a record like any other, and is
     assert p.shows("Move to trash") && !p.shows("Erase for good")
 }
 
-test "mail to many that was thrown away is reached too" {
-    assert lies_in("draft") == "/draft?view=all" && lies_in("mailing") == "/mailing?view=all" && lies_in("person") == "/people?view=all"
+test "each kind in the trash leads to its own rows and a way to restore them" {
+    provide { std.sys.Host } {
+        let all = web.served()?
+        let names = scope.once_each([one.kind.clone() for one in all if !one.kind.is_empty() && one.label != "id"])
+        assert names.contains("dashboard") && names.contains("mailing") && names.contains("draft")
+        for kind in names {
+            let .Some(one) = all.find({ f => f.kind == kind }) else { continue }
+            let label = one.label.clone()
+            let k = scope.Kind { name: kind.clone(), words: kind.clone(), label: label.clone(), may: ["see", "trash"], fields: [scope.Field.plain(label, "Title", .Text), scope.Field.plain("trashed_at", "Thrown away", .Time)] }
+            let site = all_lists()
+            site.pages.push(web.page<Trash, TrashAt, str>("trash"))
+            let gone = "[{\"id\":\"$B\",\"$label\":\"Old $kind\",\"trashed_at\":\"2026-11-02T09:00:00.000000Z\"}]"
+            let p = web.trial(site, "/trash", [("$kind trashed", gone)], kinds: "[${std.json.encode(k)}]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[]}")])
+            p.press("$kind 1")
+            p.settles()
+            assert p.shows("Old $kind")
+            p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+            press_last(mut p, "Restore")
+            assert p.sent[p.sent.len() - 1].contains("{\"kind\":\"$kind\",\"id\":\"$B\",\"make\":false,\"trash\":false}")
+        }
+    }
 }
