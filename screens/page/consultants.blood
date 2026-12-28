@@ -46,8 +46,9 @@ fn Consultants.dated(s: Consultants, at: ListAt, v: view web.View) -> Lay {
     if v.narrow || !s.is_asking(at) || !may_answer(v) { return lay }
     let days: Vec<str> = [RUNS]
     lay.extra.push(part.Column { key: RUNS.clone(), words: t"Runs on", px: 56, sorts: false, still: true })
+    // They are known by their place and not by their day, or an order that somebody has dragged them into would be another one next month.
     for day in ends_ahead(v.tongue.today(), 6) {
-        let (key, short) = ("$DAY${std.time.format_date(day)}", v.tongue.date(day))
+        let (key, short) = ("$DAY${days.len()}", v.tongue.date(day))
         lay.extra.push(part.Column { key: key.clone(), words: t"$short", px: 46, grows: days.len() == 6, sorts: false, still: true }); days.push(key)
     }
     for tab in mut lay.tabs { if tab.key == UNTIL_WHEN { tab.columns = ["name", "until"]; tab.columns.append_cloned(days) } }
@@ -91,9 +92,11 @@ fn of_work(mut v: web.View, r: web.Record, key: str) {
 
 fn may_answer(v: web.View) -> bool { if v.kind("assignment") is .Some(k) && k.may.contains("change") && part.field_of(v, "assignment", "runs_on") is .Some(f) { f.sets } else { false } }
 /// One of those, under the day that stands over it. A second press takes it away again.
-fn answer(mut v: web.View, r: web.Record, which: str) {
+fn answer(mut v: web.View, r: web.Record, place: str) {
     let who = (try std.json.decode<str>(r.field("name"))).ok() ?? ""
-    let runs = which == "runs_on"
+    let (runs, which): (bool, str) = (place == "runs_on", "")
+    let ahead = ends_ahead(v.tongue.today(), 6)
+    for i in 0..ahead.len() { if place == "${i + 1}" { which = std.time.format_date(ahead[i]) } }
     let on = if runs { r.field("runs_on") == "true" } else { (try std.json.decode<str>(r.field("until"))).ok() == .Some(which.clone()) }
     let said = if runs { v.tongue.says(t"Runs on") } else if web.day(which) is .Some(day) { v.tongue.date(day) } else { "" }
     part.answer_mark(mut v, t"$who: $said", on, web.does(part.Do.Ends { ids: [r.id.clone()], day: if on || runs { "" } else { which.clone() }, runs_on: runs && !on, quiet: true }))
