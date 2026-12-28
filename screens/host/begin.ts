@@ -1,4 +1,4 @@
-import { renew, start, tell } from './host.ts'
+import { ahead, renew, start, tell } from './host.ts'
 
 export const begin = async () => {
   await start()
@@ -13,6 +13,7 @@ export const begin = async () => {
       first ??= revision
       if (!revision || revision === first) return
       tell({ what: 'newer' })
+      ahead(revision)
       for (const what of ['line', 'visibilitychange']) document.removeEventListener(what, check)
     }
     for (const what of ['line', 'visibilitychange']) document.addEventListener(what, check)
