@@ -430,6 +430,8 @@ pub struct Entry {
     @std.Json(omit_empty) pub why: Option<Why>,
     pub known: str,
     pub undoable: bool,
+    /// It is `unsure`, and nothing was written down of which labels were there before. So it can only be left as it is.
+    @std.Json(omit_empty) pub unchecked: Option<bool>,
 }
 
 @derive(Copy, std.Json, scope.Row)
@@ -442,7 +444,8 @@ priv fn history(ask: AskHistory) -> History needs { scope.Records, scope.Vault }
         SELECT s.id, a.at, coalesce(s.sender, '') AS sender, coalesce(s.subject, '') AS subject,
           coalesce(s.thread, '') AS thread, coalesce(s.names, '[]') AS labels, coalesce(s.keys, '[]') AS keys,
           coalesce(s."left", false) AS "left", coalesce(s.source, '') AS source, s.state, s.held, s.why,
-          coalesce(s.known, '') AS known, ${sql.frag(UNDOABLE)} AS undoable
+          coalesce(s.known, '') AS known, ${sql.frag(UNDOABLE)} AS undoable,
+          s.state = 'unsure' AND s.pending IS NULL AS unchecked
         FROM sorted s CROSS JOIN record r CROSS JOIN act a WHERE s.$mine AND r.id = s.id AND a.id = r.made
           AND (s.state <> 'done' OR ${sql.frag(UNDOABLE)}) ORDER BY s.state = 'unsure' DESC, s.id DESC LIMIT ${limit + 1}
         """)?

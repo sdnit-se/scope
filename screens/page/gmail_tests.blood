@@ -38,11 +38,20 @@ test "Google leads back to the screens and the setting that somebody left, and s
     assert ended.shows("Connect again") && !ended.shows("Let it change labels")
 }
 
-test "whoever may make no labels is not led to Google for a sorting that they cannot turn on" {
+test "whoever may not have mail sorted is not led to Google for it, though they may make labels" {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Settings, SettingsAt, SettingsSaid>("settings")] }
-    let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email", ",\"sets\":false")])}]"
-    let p = web.trial(site, "/settings/mail", [("connection", "[]")], kinds: kinds, says: [("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}")])
-    assert p.shows("Find mail to keep") && !p.shows("Sort new mail") && !std.text.join(p.sent, "").contains("\"purpose\":\"sort\"")
+    let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email", ",\"sets\":false")])},${staff_kind("label", "Labels in Gmail", "name", [field("name", "Name", "text")])}]"
+    let p = web.trial(site, "/settings/mail", [("connection", "[]")], kinds: kinds, says: [("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}"), ("screens.sends", "{\"sends\":true,\"letters\":[],\"may\":[],\"rests\":[\"role\"]}")])
+    let sent = std.text.join(p.sent, "")
+    assert p.shows("Find mail to keep") && !p.shows("Sort new mail") && !sent.contains("\"purpose\":\"sort\"") && !sent.contains("\"kind\":\"label\"")
+    assert !part.may(p.app.v, "sort.on do") && part.may(p.app.v, "connection see")
+}
+
+test "while a connection is being ended it says so, and nothing can be pressed that leads nowhere" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":false,\"stopped\":\"disconnect\""))
+    assert p.shows("Gmail is disconnecting. One change is still finishing.") && !p.shows("something went wrong") && !p.shows("Turn it on") && !p.shows("Make the labels")
+    let other = mail_at("/settings/mail", sorting_way("\"sorts\":false,\"stopped\":\"unsure\""))
+    assert other.shows("It stopped after something went wrong.") && !other.shows("Gmail is disconnecting")
 }
 
 test "what is being changed in Gmail says so, whether it is sorted or undone" {
@@ -94,14 +103,22 @@ test "a label that is refused is there to be mended, with what belongs in it" {
     assert p.holds("What it is called") == "Kunder/Halden" && p.holds("What belongs there, in your own words") == "All about Halden"
 }
 
-test "why something cannot be undone stands on its row, and then it can only be left as it is" {
+test "an undo that is refused for now can be tried once more, and what can never be undone says so at once" {
     let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
     // The one that nobody knows the end of comes first.
-    p.refuses("Scope cannot tell which labels were already there.")
+    p.refuses("Google has only let Scope read your mail. Let it change labels too.")
     p.press("Undo it")
     p.settles()
     assert std.text.join(p.sent, "").contains("\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":true}")
-    assert p.shows("Scope cannot tell which labels were already there.") && p.app.d.notices.is_empty()
+    assert p.shows("Google has only let Scope read your mail.") && p.app.d.notices.is_empty()
+    p.press("Undo it")
+    p.settles()
+    assert p.sent.filter({ one => one.contains("sort.settle") }).len() == 2
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"state\":\"unsure\"", "\"state\":\"unsure\",\"unchecked\":true").replace("\"undoable\":true", "\"undoable\":false"))
+    p.waits(10_000)
+    p.happens(web.Happened { what: "said", text: "sorted" })
+    p.settles()
+    assert p.shows("Scope cannot tell which labels were already there.") && !p.shows("Undo it")
     p.press("Leave as it is")
     assert last_of(p).contains("\"undo\":false")
 }
