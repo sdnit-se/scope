@@ -190,23 +190,23 @@ fn Writes.design_of(s: Writes, mut v: web.View) {
 // ── One thing to change ──
 
 /// `says` is how the page that it stands on hears it.
-fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, presses(.Back)) }
-fn group_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, back: web.Act) {
+fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, .Some(part.Steps { back: presses(.Back), on: presses(.Redo) })) }
+fn group_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
     let written = g.all.find_index({ one => one.how is .Line { .. } | .Prose { .. } }) ?? 0
-    if g.folded { part.dials_folded(mut v, g.words) { v => for i in 0..g.all.len() { change(mut v, i == written, g.all[i], whose, id, bag, paints, says, back) } } }
+    if g.folded { part.dials_folded(mut v, g.words) { v => for i in 0..g.all.len() { change(mut v, i == written, g.all[i], whose, id, bag, paints, says, steps) } } }
     else { part.dials(mut v, g.words) { v =>
-        for i in 0..g.all.len() { change(mut v, i == written, g.all[i], whose, id, bag, paints, says, back) }
+        for i in 0..g.all.len() { change(mut v, i == written, g.all[i], whose, id, bag, paints, says, steps) }
         if g.says is .Some(why) { v.el("p", part.QUIET, []) { v => v.say(why) } }
     } }
 }
 fn sets(says: fn(LetterSaid) -> web.Act, id: str, name: str, as_: As) -> web.Act { says(.Set { id: id.clone(), name: name.clone(), as_, text: web.TYPED }) }
-/// `first` is whether Enter on what is chosen leads here, and `back` takes the last step back, where the field has none of its own.
-fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, back: web.Act) {
+/// `first` is whether Enter on what is chosen leads here, and `steps` go back and on in what the page has done.
+fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
     let (now, name) = (bag.deep(d.name), d.name.clone())
     let text = (try std.json.decode<str>(now)).ok() ?? ""
     match d.how {
-        .Line { hint } => part.lined(mut v, d.words, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }, back),
-        .Prose { lines } => prose_of(mut v, d.words, id, now, lines, says, back),
+        .Line { hint } => part.lined(mut v, d.words, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }, steps),
+        .Prose { lines } => prose_of(mut v, d.words, id, now, lines, says, steps),
         .Link { books } => link_of(mut v, d.words, whose, name, text, sets(says, id, d.name, .Link), books),
         .Number { least, most, usual, step } => part.number(mut v, d.words, std.num.parse_u64(now) ?? usual, least, most, sets(says, id, d.name, .Number { least, most }), step),
         .Turn(usual) => part.turn(mut v, d.words, if now == "null" { usual } else { now == "true" }, sets(says, id, d.name, .Json)),
@@ -225,15 +225,14 @@ fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag
 @derive(std.Json)
 struct Agreed { text: str, edits: u64 = 0, astray: bool = false }
 /// Words with what is bold, links and fields in them, in the writer that notes have. What is written there is the letter's at once, and what the letter becomes otherwise, as when a step is taken back, is the writer's.
-fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, says: fn(LetterSaid) -> web.Act, undo: web.Act) {
+fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, says: fn(LetterSaid) -> web.Act, steps: Option<part.Steps>) {
     v.el("div", part.LINED, [.Key("prose")]) { v =>
         let called: Vec<(str, str)> = [(one.0.clone(), v.tongue.says(one.2)) for one in fields()]
         let own = v.part<prose.Writing, prose.Did>("writing", false, letter.written(now, lines, called))
         let agreed = v.own("agreed", Agreed { text: now.clone() })
         let w = own.now.clone()
         if now != agreed.now.text {
-            let here = letter.text_of(w.lines, lines)
-            if now != here && !(letter.is_unwritten(now) && letter.is_unwritten(here)) { w = beside(w, letter.written(now, lines, called)); v.becomes(own, w) }
+            if now != letter.text_of(w.lines, lines) { w = beside(w, letter.written(now, lines, called)); v.becomes(own, w) }
             v.becomes(agreed, Agreed { text: now.clone(), edits: w.edits })
         } else if w.edits != agreed.now.edits {
             let (text, astray) = (letter.text_of(w.lines, lines), letter.leads_astray(w.lines))
@@ -251,15 +250,30 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
         let items = [part.Item { words: one.2.clone(), act: own.tell(prose.Did.Puts { thing: letter.field(one.0, one.1, called) }).and(back.clone()), sign: .Mention } for one in fields()]
         // Only words that are there lead somewhere.
         if w.copied().is_some() || w.link().is_some() { items.push(part.Item { words: t"Leads to where one books a time", act: own.tell(prose.Did.Link { to: letter.BOOKING }).and(back.clone()), sign: .Date, apart: true }) }
-        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items, .None, undo)
+        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items, .None, steps)
         if agreed.now.astray { part.sorry(mut v, "A letter leads to a page on the web or to a mail address, and nowhere else.") }
         for (name, fallback) in letter.fields_in(now) { if called.find({ one => one.0 == name }) is .Some(it) { part.lined(mut v, t"${it.1}, for whoever has none", fallback, sets(says, id, "fallback $name", .Text)) } }
     }
 }
-/// The caret stands where the words have become others, as somebody who goes on there expects.
+/// The caret stands behind what has become another, as somebody who goes on there expects.
 fn beside(was: prose.Writing, now: prose.Writing) -> prose.Writing {
-    let at = now.lines.find_index({ one => !was.lines.any({ it => it.id == one.id && it.runs == one.runs }) }) ?? return now.clone()
-    let here = prose.Place { line: now.lines[at].id, at: prose.size(now.lines[at].runs) }
+    if now.lines.is_empty() { return now.clone() }
+    let i: u64 = 0
+    while i + 1 < now.lines.len() && i < was.lines.len() && was.lines[i].runs == now.lines[i].runs { i += 1 }
+    let (runs, at) = (now.lines[i].runs.clone(), prose.size(now.lines[i].runs))
+    // Where a field stands in the line it is the end of that, so that nothing is ever written into the field.
+    if i < was.lines.len() && !runs.any({ r => !r.thing.is_empty() }) && !was.lines[i].runs.any({ r => !r.thing.is_empty() }) {
+        let (text, old) = (prose.text_of(runs), prose.text_of(was.lines[i].runs))
+        let (a, b) = ([c for c in text.chars()], [c for c in old.chars()])
+        // From the front first: whoever writes a word writes the space after it.
+        let (front, same, least): (u64, u64, u64) = (0, 0, std.num.min(a.len(), b.len()))
+        while text != old && front < least && a[front] == b[front] { front += 1 }
+        while text != old && same < least - front && a[a.len() - 1 - same] == b[b.len() - 1 - same] { same += 1 }
+        let before: str = ""
+        for c in a[..a.len() - same] { before.push_scalar(c) }
+        at = prose.size([prose.Run { text: before }])
+    }
+    let here = prose.Place { line: now.lines[i].id, at }
     prose.Writing { marked: prose.Marked { from: here, to: here }, ..now.clone() }
 }
 /// What is known of whoever gets the letter: its name, what stands there for whoever has none, and what it is called.
