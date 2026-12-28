@@ -140,3 +140,65 @@ test "two tabs of which one is behind do not write over each other for ever" {
     p.happens(web.Happened { what: "kept", key: key.clone(), text: others.clone() })
     assert p.kept.lookup(key) == .Some(others) && in_order(p, ["Deals", "Today"])
 }
+
+test "the menu is put in order where it stands, by a grip and an eye on each line, until one is done" {
+    let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"", "[\"deal\",\"-mailings\"]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    // What is hidden is there too, where it stood, and nothing leads away meanwhile.
+    assert in_order(p, ["Done", "Deals", "Mailings", "Today", "Companies", "Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks", "Settings"]) && !p.has_attr("href", "/deal")
+    p.press("Show Mailings")
+    assert last_sent(p).contains("\"places\":[\"deal\",\"mailings\",\"today\"")
+    p.settles()
+    p.press("Hide Companies")
+    assert last_sent(p).contains("\"-customers\"") && p.shows("Companies")
+    p.settles()
+    p.drops("Companies", "{\"zone\":\"all\",\"before\":\"deal\"}")
+    assert last_sent(p).contains("\"places\":[\"-customers\",\"deal\"")
+    p.settles()
+    // What is everybody's is hidden for oneself, and comes back by itself.
+    p.press("Hide Tasks")
+    assert last_sent(p).contains("\"takes_away\":[\"$SHARED\"]") && p.shows("Tasks")
+    p.settles()
+    p.press("Show Tasks")
+    assert last_sent(p).contains("\"trash\":true") && p.shows("Tasks")
+    p.settles()
+    // One's own is a favorite or it is none.
+    p.press("Stenvik Energi is no favorite")
+    assert last_sent(p).contains("\"id\":\"$FAV\"") && !p.shows("Stenvik Energi")
+    p.settles()
+    p.press("Done")
+    assert !p.shows("Done") && !p.shows("Companies") && p.has_attr("href", "/deal") && p.has_attr("href", "/mailings")
+}
+
+test "a folder goes before another by its grip" {
+    let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
+    let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Later\",\"sort\":\"folder\",$mine}]")
+    p.press("The menu")
+    p.press("Arrange the menu")
+    p.drops("Later", "{\"zone\":\"mine\",\"before\":\"$FAV\"}")
+    assert in_order(p, ["Later", "This spring"]) && last_sent(p).contains("\"id\":\"$A_FOLDER\",\"make\":false,\"set\":{\"place\":0}")
+}
+
+test "on the rail it is the last line under All, on a phone the last behind More, and with nothing kept a place has it" {
+    let rail = with_side("/people", 950)
+    rail.press("All")
+    assert in_order(rail, ["Favorites", "For everybody", "Arrange the menu"])
+    rail.press("Arrange the menu")
+    assert rail.shows("Done") && in_order(rail, ["Arrange the menu", "Today", "Companies", "Favorites", "Stenvik Energi"])
+    rail.press("Done")
+    assert !rail.shows("Done") && rail.shows("Arrange the menu")
+    let phone = with_side("/people", 390)
+    phone.press("More")
+    phone.press("Arrange the menu")
+    // The first three beside Search are arranged there as well.
+    phone.press("Hide Today")
+    assert last_sent(phone).contains("\"-today\"")
+    let bare = with_side("/people", 950, "[]")
+    assert !bare.shows("All")
+    bare.menu("Deals")
+    bare.press("Arrange the menu")
+    assert bare.shows("Done")
+    bare.press("Done")
+    assert !bare.shows("Done") && !bare.shows("All")
+}

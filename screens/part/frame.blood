@@ -106,31 +106,36 @@ pub fn site(a: web.Around, mut v: web.View) {
     for one in jumps(v) { keys.push(.Keys("g>${one.letter.lower()}", web.go(one.to))) }
     v.el("div", SITE, keys) { v =>
         v.el("nav", SIDE, [.IsIf("report", a.page == "figures"), .Label(t"Pages")]) { v =>
+            let all = places(v)
+            if v.builds { all.push(("parts", t"Parts", .Board)) }
+            let own_ = v.own("arranges", false)
+            let (arranging, arranges, done) = (own_.now, web.shuts().and(own_.set(true)).and(web.focus("arranged")), own_.set(false))
             v.el("div", BRAND, []) { v =>
                 v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) }
                 v.el("span", ONLY_BROAD, []) { v => v.text("Scope") }
+                // Where there is room for names what is done with the menu stands above it, and what ends that stands where it began.
+                if v.wide >= 1_200 { v.leaf("div", GAP, []); if arranging { arranged_done(mut v, done) } else { menu(mut v, "the menu", t"The menu", [Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip }, new_folder(false)]) } }
             }
-            let places = places(v)
-            if v.builds { places.push(("parts", t"Parts", .Board)) }
             // Each has them in an order of their own, and leaves out what they never use.
-            let (own, s) = (own_places(mut v), side_of(mut v, places))
-            places = in_own_order(places, own)
+            let (own, s) = (own_places(mut v), side_of(mut v, all))
+            let places = in_own_order(all, own)
             let here = s.here(a.address)
             if !v.narrow { finder(mut v) }
             if v.narrow {
                 // A phone has room for three beside Search, and the rest is behind the fifth.
                 for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2) }
                 finder(mut v)
-                behind_more(mut v, a, [places[i].clone() for i in 3..std.num.max(3, places.len())], s, here)
+                behind_more(mut v, a, places, s, here, all, own, arranging, own_.set(true), done)
             } else if v.wide >= 1_200 {
                 v.el("div", SIDE_IN, []) { v => {
-                    placed(mut v, a, places, own, !here.is_empty())
+                    if arranging { arranged_lines(mut v, places, all, own); return }
+                    placed(mut v, a, places, own, !here.is_empty(), arranges)
                     side_lists(mut v, s, a.address, here, web.nothing())
                 } }
                 place(mut v, a, "settings", t"Settings", .Settings)
             } else {
-                placed(mut v, a, places, own, !here.is_empty())
-                on_the_rail(mut v, s, a.address, here, places.len())
+                placed(mut v, a, places, own, !here.is_empty(), arranges)
+                on_the_rail(mut v, s, a.address, here, places, all, own, arranging, own_.set(true), done)
                 v.leaf("div", SIDE_GAP, [])
                 place(mut v, a, "settings", t"Settings", .Settings)
             }

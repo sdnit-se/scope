@@ -47,6 +47,8 @@ export const places = (node: HTMLElement, list: HTMLElement, name: string) => {
     copy.dataset.lifted = ''
     Object.assign(copy.style, { position: 'fixed', pointerEvents: 'none', left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px`, overflow: 'hidden', boxShadow: 'var(--float)' })
     document.body.append(copy)
+    // Out of something that lies over the page it goes above that.
+    if (node.closest('[popover]')) { Object.assign(copy.style, { margin: 0, border: 0, right: 'auto', bottom: 'auto', padding: getComputedStyle(card).padding }); copy.popover = 'manual'; copy.showPopover() }
     card.dataset.origin = ''
     let frame = 0, target: HTMLElement | undefined, drop: string | undefined
     const follow = (left: number, top: number) => {
