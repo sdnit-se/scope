@@ -252,11 +252,12 @@ test "a note is saved once, whatever becomes of a file in it that stands somewhe
 }
 
 /// Somebody saves this with a photo that is still on its way. The id of the note, which the server has now.
-fn saves_with_photo(mut p: web.Trial, words: str) -> str needs { std.test.Asserts } {
+fn saves_with_photo(mut p: web.Trial, words: str, away: bool = false) -> str needs { std.test.Asserts } {
     if !words.is_empty() { p.writes("Write a note", words) }
     p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.settles()
     p.press("Save")
+    if away { p.happens(web.Happened { what: "hidden" }) }
     let made = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
     assert made.len() == 1 && !made[0].contains("/file/") && !made[0].contains("file.done")
     let id = made[0].split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
@@ -270,20 +271,36 @@ fn saves_of(p: web.Trial, note: str) -> Vec<str> { p.sent.filter({ one => one.co
 fn keeps_of(p: web.Trial, note: str) -> str { p.kept.lookup("text note $note 00000000-0000-4000-8000-0000000000ff") ?? "" }
 
 test "the words of a note wait for no picture, which is put on it when it has come" {
-    for words in ["Look", ""] {
+    // Also of a tab that nobody looks at any more.
+    for (words, away) in [("Look", false), ("", false), ("Look", true)] {
         let p = much()
-        let note = saves_with_photo(mut p, words)
+        let note = saves_with_photo(mut p, words, away)
         assert p.holds("Write a note") == "" && p.shows("Sending Boat.png") && saves_of(p, note).is_empty()
         let was = if words.is_empty() { "Boat.png" } else { words.clone() }
-        // However long it takes.
-        for _i in 0..4 { p.waits(3_000); p.settles() }
+        // However long it takes, and another window hears all the while that this one has it.
+        for _i in 0..4 { let before = keeps_of(p, note); p.waits(3_000); assert keeps_of(p, note) != before && !before.is_empty(); p.settles() }
         assert saves_of(p, note).is_empty()
+        let last = p.app.d.latest()
         p.poured()
         p.settles()
         let saved = saves_of(p, note)
         assert saved.len() == 1 && saved[0].contains("![Boat.png](/file/") && saved[0].contains("\"from\":{\"body\":\"$was\"") && saved[0].contains("\"do\":\"file.done\"") && saved[0].contains("\"on\":\"$note\"")
         assert keeps_of(p, note) is "" | "\"\"" && !p.shows("Sending Boat.png")
+        // Whoever takes back the last thing they did takes back the note, and not the picture alone.
+        assert last.is_some() && p.app.d.latest() == last
     }
+}
+
+test "a note that is not taken comes back with its picture, and nothing else is left of it" {
+    let p = much()
+    p.writes("Write a note", "Look")
+    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.refuses("Write less.")
+    p.press("Save")
+    p.settles()
+    assert p.shows("Write less.") && p.holds("Write a note").starts_with("Look") && p.app.drawn.attrs.any({ one => one.value.contains("/file/") })
+    for name in p.kept.keys() { assert !name.starts_with("text note ") }
 }
 
 test "a picture that does not come after its note was saved is said, and the note stays as it is" {

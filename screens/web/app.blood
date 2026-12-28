@@ -421,7 +421,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 }
             },
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
-            .Saves { kind, id, set, from, slot, call, gone, back, files } => a.d.saves(kind, id, set, from, slot, call, gone, back, files),
+            .Saves { kind, id, set, from, slot, call, gone, back, files, by_itself } => a.d.saves(kind, id, set, from, slot, call, gone, back, files, by_itself),
             .Encloses { slot, picked, on } => {
                 let all = a.d.encloses(picked, on)
                 if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Files\":{\"all\":${std.json.encode(all)}}}"); a.v.slots.insert(slot, s) }
@@ -510,18 +510,19 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
 }
 /// Whatever was sent with a call that has ended is forgotten now, or stands where it was written again.
 priv fn App.hears_ends(mut a: App, site: Site) {
-    let (lost, leaves) = (std.mem.take(mut a.d.lost), std.mem.take(mut a.d.left_here))
+    let lost = std.mem.take(mut a.d.lost)
     for id in lost {
         let its: Vec<u64> = []
         a.v.slots.for_each({ slot, s => if s.kept.is_empty() && s.value.contains("/file/$id") { its.push(slot) } })
         for slot in its { if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Lost\":{\"id\":\"$id\"}}"); a.v.slots.insert(slot, s) } }
     }
-    for one in leaves { if a.d.member is .Some(me) {
-        let (name, value) = ("${one.name} $me", std.json.encode(one.value))
-        a.kept_elsewhere(name, value)
-        a.out.push(.Keep { name, value, checking: "" })
-    } }
     for end in std.mem.take(mut a.d.ends) {
+        for one in a.d.left_here { if one.call == end.call && end.refusal.is_empty() && a.d.member is .Some(me) {
+            let (name, value) = ("${one.name} $me", std.json.encode(one.value))
+            a.kept_elsewhere(name, value)
+            a.out.push(.Keep { name, value, checking: "" })
+        } }
+        a.d.left_here.retain({ one => one.call != end.call })
         if end.slot != 0 && a.v.slots.lookup(end.slot) is .Some(s) {
             // One that was done long ago is refused by that name.
             s.heard.push("{\"Saved\":{\"call\":\"${end.call}\",\"sorry\":${std.json.encode(if end.code == "done" { "" } else { end.refusal })},\"moved\":${end.code == "moved"}}}")
