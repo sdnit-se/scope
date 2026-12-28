@@ -225,6 +225,10 @@ pub struct Me { pub member: Option<Id>, pub via: Option<str>, pub roles: Vec<str
 @derive(std.Json, Ts)
 pub struct Shapes { pub kinds: Vec<Kind>, pub rests: Vec<str> }
 
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct WhichKinds { pub merge: bool = false }
+
 priv fn find(ask: Find) -> Found needs { Records } fails { Refusal } { Records.find(ask)? }
 priv fn beside(ask: Beside) -> Neighbours needs { Records } fails { Refusal } { Records.beside(ask)? }
 priv fn total(ask: Total) -> Totals needs { Records } fails { Refusal } { Records.total(ask)? }
@@ -238,11 +242,14 @@ priv fn undo(ask: Undo) -> Undone needs { Records } fails { Refusal } {
 }
 
 /// The SQL that the server goes by is nobody else's business.
-priv fn kinds(_ask: Nothing) -> Shapes needs { Records } fails { Refusal } {
+priv fn kinds(ask: WhichKinds) -> Shapes needs { Records } fails { Refusal } {
     let shown: Vec<Kind> = []
+    let merges = ask.merge && Records.may("merge")
     for kind in Records.kinds()? {
         let fields = [Field { called: "", open: "", formula: .None, ..field.clone() } for field in kind.fields]
-        shown.push(Kind { guarded: "", fields, ..kind.clone() })
+        let may = kind.may.clone()
+        if merges && may.contains("change") && may.contains("trash") && fields.any({ f => f.name == "merged_into" }) { may.push("merge") }
+        shown.push(Kind { guarded: "", fields, may, ..kind.clone() })
     }
     // What a way in may do ends with it.
     Shapes { kinds: shown, rests: ["kind", "field", "role", "rights", "holds", "pass", "setting"] }
