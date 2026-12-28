@@ -402,10 +402,10 @@ test "mail goes where somebody saw that it would, or nowhere, and that is said" 
     }
 }
 
-/// Somebody chooses a label for it, by the name that they see.
-priv fn put_under(id: str) -> scope.sorting.SortMail {
-    let shown = scope.sorting.Shown { labels: ["kunder"], leaves: false, names: ["kunder"] }
-    scope.sorting.SortMail { mails: [scope.sorting.Pick { message: id.clone(), labels: .Some(["kunder"]), shown: .Some(shown) }] }
+/// Somebody chooses a label for them, by the name that they see.
+priv fn put_under(id: str, key: str = "kunder", name: str = "kunder") -> scope.sorting.SortMail {
+    let shown = scope.sorting.Shown { labels: [key.clone()], leaves: false, names: [name.clone()] }
+    scope.sorting.SortMail { mails: [scope.sorting.Pick { message: one.clone(), labels: .Some([key.clone()]), shown: .Some(shown.clone()) } for one in id.split(" ")] }
 }
 
 /// Why the last that is written down of a mail is as it is.
@@ -459,25 +459,24 @@ test "a press meets the name that a label has in Gmail by now, and the next one 
             Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Boss-Urgent","type":"user"}]}"#)
             for id in ["a1", "a2", "a3", "a4"] { in_gmail(id) }
             // Two at once. Nothing is done with either, since both were pressed under the old name.
-            let ask = scope.sorting.SortMail { mails: [scope.sorting.Pick { message: id.clone(), labels: .Some(["kunder"]) } for id in ["a1", "a2"]] }
-            let _ = tried(box.sven, "sort.mail", ask)?
+            let _ = tried(box.sven, "sort.mail", put_under("a1 a2"))?
             let _ = worked_off()?
             assert stands()? == "a1 kept, a2 kept" && held_as("a1")? == "renamed" && held_as("a2")? == "changed" && asked_out("/modify") == 0
             // It is called that here too, and nobody calls it anything else in Gmail.
             assert Db.ask(sql"SELECT name || ' ' || called || ' ' || gmail FROM label WHERE key = 'kunder'")? == "Boss-Urgent Boss-Urgent Label_77"
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a3", labels: .Some(["kunder"]) }] })?
+            let _ = tried(box.sven, "sort.mail", put_under("a3", "kunder", "Boss-Urgent"))?
             let _ = worked_off()?
             assert stands()? == "a1 kept, a2 kept, a3 done Label_77" && asked_out("PATCH") == 0
             // A name that another label has here is not taken, and nothing is done.
             Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Letters","type":"user"}]}"#)
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a4", labels: .Some(["kunder"]) }] })?
+            let _ = tried(box.sven, "sort.mail", put_under("a4", "kunder", "Boss-Urgent"))?
             let _ = worked_off()?
             assert held_as("a4")? == "renamed" && Db.ask(sql"SELECT name FROM label WHERE key = 'kunder'")? == "Boss-Urgent"
         }
     }
 }
 
-test "new mail goes on into a label that somebody has called something else in Gmail" {
+test "new mail goes on into a label with another name in Gmail, and so does what is asked for without a name" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
@@ -489,14 +488,19 @@ test "new mail goes on into a label that somebody has called something else in G
             arrived(["a1"], "110")
             next_look()?
             assert stands()? == "a1 done Label_77 left"
+            // An older screen does not say what stood there.
+            in_gmail("a0")
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a0", labels: .Some(["nyhetsbrev"]) }] })?
+            let _ = worked_off()?
+            assert stands()? == "a0 done Label_77, a1 done Label_77 left"
             // A press in between changes nothing for what comes by itself after it.
             in_gmail("a2")
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a2", labels: .Some(["nyhetsbrev"]) }] })?
+            let _ = tried(box.sven, "sort.mail", put_under("a2", "nyhetsbrev", "Letters"))?
             let _ = worked_off()?
             in_gmail("a3")
             arrived(["a3"], "111")
             next_look()?
-            assert stands()? == "a1 done Label_77 left, a2 kept, a3 done Label_77 left"
+            assert stands()? == "a0 done Label_77, a1 done Label_77 left, a2 kept, a3 done Label_77 left"
         }
     }
 }

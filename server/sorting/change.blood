@@ -13,8 +13,8 @@ priv struct Step {
     names: Vec<str>,
     /// Nobody knew how it had ended when somebody asked to have it undone.
     doubt: bool,
-    /// It came by itself, and nobody has pressed anything.
-    incoming: bool,
+    /// Whoever asked saw by which names it would go. New mail, and what an older screen sends, goes by the label alone.
+    shown: bool,
 }
 
 @derive(std.Json)
@@ -52,7 +52,7 @@ priv fn take(ask: Apply) -> Work needs { scope.Records } fails { scope.Refusal }
     let step: Option<Step> = scope.known_one(sql"""
         SELECT id, message, coalesce(keys, '[]') AS keys, coalesce(leaves, false) AS leaves, state = 'undoing' AS back,
           coalesce(added, '[]') AS added, coalesce("left", false) AS "left", coalesce(names, '[]') AS names,
-          pending IS NOT NULL AS doubt, source IS 'incoming' AS incoming
+          pending IS NOT NULL AS doubt, coalesce(shown, false) AS shown
         FROM sorted WHERE +member = ${box.member} AND ${sql.frag(UNDER_WAY)} AND state <> 'going'
           AND (state = 'undoing' OR source IS NOT 'incoming' OR ${box.sorts})
         ORDER BY state = 'undoing' DESC, id LIMIT 1
@@ -127,14 +127,14 @@ priv fn inspect_mail(work: Work) -> Plan needs { scope.Outside, scope.Vault } {
             let own: Vec<GmailLabel> = if work.labels.is_empty() { [] } else {
                 gmail.get<GmailLabels>("labels")?.labels.filter({ one => one.kind == "user" })
             }
-            // Whoever pressed read our name. Where somebody calls it something else in Gmail nothing is done, and from then
+            // Whoever pressed a name goes by that. Where somebody calls it something else in Gmail nothing is done, and from then
             // on it is called that here too, so that the next press says where it goes. New mail goes on into it.
-            if !step.incoming {
+            if step.shown {
                 for label in work.labels {
                     if own.find_index({ one => one.id == label.gmail && !is_ours(label, one.name) }) is .Some(at) {
                         plan.how = "renamed"
                         plan.labels.push(Given { key: label.key.clone(), gmail: label.gmail.clone(), called: own[at].name.clone() })
-                    } else if !step.names.is_empty() && !step.names.contains(label.name) && plan.how.is_empty() { plan.how = "changed" }
+                    } else if !step.names.contains(label.name) && plan.how.is_empty() { plan.how = "changed" }
                 }
             }
             if plan.how.is_empty() {
