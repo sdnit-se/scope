@@ -417,6 +417,21 @@ fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
 }
 /// What a number or a sum is at least, as a list is filtered by it.
 pub fn at_least(f: scope.Field) -> scope.Field { scope.Field { shown: if f.holds is .Money { std.json.decode<Option<std.json.Value>>("{\"as\":\"sum\"}") ?? .None } else { f.shown.clone() }, ..scope.Field.plain(f.name, f.words, .Number) } }
+/// Two numbers or sums with what is between them, of which one is enough. Each is taken by Enter and by leaving it, as the days of `between` are, and one that is emptied asks for nothing.
+pub fn ends(mut v: web.View, label: web.Words, f: scope.Field, from: str, to: str, sets_from: web.Act, sets_to: web.Act) {
+    let of = at_least(f)
+    popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
+        for (words, now, sets) in [(t"At least", from.clone(), sets_from.clone()), (t"At most", to.clone(), sets_to.clone())] {
+            let typed = v.own("typed ${words.key}", written(v.tongue, of, now))
+            let (puts, why): (Option<str>, str) = match read(v.tongue, of, typed.now, now) { .Is(put) => (if put == now { .None } else { .Some(put) }, ""), .Not(why) => (.None, v.tongue.says(why)) }
+            v.el("label", FIELD, [.Key(words.key.clone()), .IsIf("wrong", !why.is_empty())]) { v =>
+                v.el("span", FAINT, []) { v => v.say(words) }
+                v.leaf("input", INNER, [.Label(words.clone()), .Value(typed.now.clone()), .Type(typed.set(web.TYPED)), .Keys("Enter", (if puts is .Some(put) { sets.with_value(put, put) } else { web.nothing() }).and(if why.is_empty() { web.shuts() } else { web.nothing() })), if puts is .Some(put) { .Leave(sets.with_value(put, put)) } else { .None }, if words.key == t"At least".key { .First } else { .None }, .Attr("inputmode", "decimal"), .Attr("autocomplete", "off")])
+            }
+            sorry(mut v, why)
+        }
+    } }
+}
 /// The value that a text stands for, as JSON, or why it is none. What only the server can tell it tells.
 enum Read { Is(str), Not(web.Words) }
 fn read(by: web.Tongue, f: scope.Field, text: str, before: str) -> Read {
