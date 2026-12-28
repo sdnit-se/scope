@@ -1103,7 +1103,8 @@ const finger = async () => {
 
 /** A list that somebody saves, changes where it stands, puts in order and throws away, with a finger and at half a screen. */
 const saved = async () => {
-  const page = await opens('/task?view=all', { width: 950, touch: true, as: 'recruiter' }), cdp = await page.context().newCDPSession(page)
+  // As wide as it takes for what is saved to stand beside To do, Done and All.
+  const page = await opens('/task?view=all', { width: 1190, touch: true, as: 'recruiter' }), cdp = await page.context().newCDPSession(page)
   const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
   const lists = page.getByRole('navigation', { name: 'Lists' }), names = async () => (await lists.locator('[data-rides]').allInnerTexts()).map((one) => one.split('\n')[0]).join()
   await tells(page, 'a saved list', async () => {
