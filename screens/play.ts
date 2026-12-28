@@ -2613,6 +2613,7 @@ const settings = async () => {
     await reads(admin, 'a shared mailbox')
     await admin.goto(`${at}/settings/health`); await admin.getByRole('button', { name: 'Storage' }).click(); await admin.getByText('Data size').waitFor()
     await reads(admin, 'how Scope stands')
+    await seller.setViewportSize({ width: 950, height: 900 })
     await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send report' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
     const reports = admin.getByRole('button', { name: 'Problem reports' })
     await reports.click()
