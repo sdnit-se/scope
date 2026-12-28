@@ -238,3 +238,35 @@ test "the eye keeps the keyboard when a place is hidden, and shows it again" {
     p.press("Hide Mailings")
     assert eye != 0 && dom_called(p, "Show Mailings") == eye
 }
+
+fn first_side(names: Vec<str>, sends: bool = false, own: str = "null", role: str = "custom", wide: u64 = 950) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    let kinds = ["{\"name\":\"$one\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}" for (one, name) in [("person", "People"), ("company", "Companies"), ("application", "Applications"), ("opening", "Jobs"), ("list", "Mailing lists"), ("mailing", "Mailings"), ("note", "Notes"), ("deal", "Deals")] if names.contains(one) || one == "person"]
+    kinds.push("{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("places", "Places", "choices")}]}")
+    let letters: Vec<str> = if sends { ["mailing.write"] } else { [] }
+    web.trial(site, "/people", [("person", "[]"), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$own}]")], kinds: "[${std.text.join(kinds, ",")}]", me: "{\"member\":\"$SIDE_ME\",\"via\":null,\"roles\":[\"$role\"],\"zone\":\"Europe/Stockholm\"}", says: [("screens.sends", "{\"sends\":true,\"letters\":${std.json.encode(letters)},\"rests\":[]}")], begins: web.Begins { wide })
+}
+
+test "first places follow the work and rights, and the links open the usual list" {
+    let recruiter = first_side(["application", "opening", "mailing", "list"])
+    assert in_order(recruiter, ["Today", "Recruitment", "Jobs", "People"]) && !recruiter.shows("Mailing lists")
+    recruiter.press("Jobs")
+    assert recruiter.address() == "/opening"
+    let sends = first_side(["mailing", "list", "application"], true)
+    assert in_order(sends, ["Today", "Mailings", "Mailing lists", "People"])
+    sends.press("Mailing lists")
+    assert sends.address() == "/list"
+    let seller = first_side(["company", "deal", "note", "mailing", "list"], true)
+    assert in_order(seller, ["Today", "Companies", "People", "Deals", "Notes"]) && !seller.shows("Mailing lists")
+    assert !first_side(["application"]).shows("Jobs") && !first_side(["mailing"], true).shows("Mailing lists")
+    assert !first_side(["list", "mailing"], true, "null", "owner").shows("Mailing lists")
+}
+
+test "own choices survive a changed job and a list whose rights have gone stays out" {
+    for wide in [950u64, 1_440] {
+        let own = first_side(["application", "opening", "mailing", "list"], true, "[\"opening\",\"people\",\"-mailings\"]", "custom", wide)
+        assert in_order(own, ["Jobs", "People", "Today"]) && !own.shows("Mailing lists") && !own.shows("Mailings")
+        let shut = first_side(["application", "list"], false, "[\"opening\",\"people\"]", "custom", wide)
+        assert !shut.shows("Jobs") && in_order(shut, ["People", "Today"])
+    }
+}
