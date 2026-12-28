@@ -1445,11 +1445,11 @@ const side = async () => {
     await press(all.getByRole('button', { name: 'Arrange the menu' })); const second = all.locator('[data-rides^="kept "]').nth(1), name = (await second.textContent())!.trim(); await all.getByRole('button', { name: 'Done' }).waitFor()
     if (cdp) {
       // By its grip a finger drags at once, and what is dragged is seen above the panel.
-      const [from, to] = [(await second.getByRole('button', { name: 'Move' }).boundingBox())!, (await all.locator('[data-rides^="kept "]').nth(0).boundingBox())!]
+      const [from, to] = [(await second.getByRole('button', { name: /^Move/ }).boundingBox())!, (await all.locator('[data-rides^="kept "]').nth(0).boundingBox())!]
       await touch('touchStart', from.x + 14, from.y + 14); for (const y of [from.y, (from.y + to.y) / 2, to.y + 4]) await touch('touchMove', from.x + 14, y)
       is('what is dragged by its grip is seen above what it lies in', await rail.evaluate(() => !!document.querySelector('body > [data-lifted]:popover-open')));
       await touch('touchEnd')
-    } else { await second.getByRole('button', { name: 'Move' }).focus(); await rail.keyboard.press('ArrowUp') }
+    } else { await second.getByRole('button', { name: /^Move/ }).focus(); await rail.keyboard.press('ArrowUp') }
     await rail.waitForFunction((name) => document.querySelector('[popover] [data-rides^="kept "]')!.textContent!.trim() === name, name)
     await reads(rail, 'the menu put in order beside the rail'); await press(all.getByRole('button', { name: 'Done' }))
     await press(all.locator('[data-rides^="kept "]').first().getByRole('link')); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
