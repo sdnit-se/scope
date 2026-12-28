@@ -8,7 +8,7 @@ git diff --exit-code -- screens/page/every.blood || { echo "There is another par
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 ./try screens & tests=$!
 screens/make quick & build=$!
-bun test screens/link.test.ts screens/picture.test.ts
+bun test screens/link.test.ts screens/picture.test.ts screens/pack.test.ts
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 front/node_modules/.bin/tsc -p screens/tsconfig.json
 wait "$build"
