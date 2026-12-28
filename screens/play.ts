@@ -1190,6 +1190,50 @@ const forgotten = async () => {
   await page.context().close()
 }
 
+const motion = async () => {
+  const page = await opens('/customers?view=all')
+  const rows = page.locator('[role=row][tabindex]'), word = `Lind${Date.now()}`
+  const changes = ['A', 'B', 'C'].map(letter => ({ kind: 'company', id: crypto.randomUUID(), make: true, set: { name: word + ' ' + letter } }))
+  const made = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+  if (!made.ok()) throw Error(await made.text())
+  await page.goto(`${at}/customers?view=all&words=${word}`)
+  await rows.nth(2).waitFor()
+  const moves = (one: Locator) => one.evaluate(el => {
+    const look = getComputedStyle(el)
+    return look.animationName !== 'none' && look.animationDuration === '0.12s'
+  })
+  for (const less of [false, true]) await tells(page, less ? 'less motion' : 'motion', async () => {
+    await page.emulateMedia({ reducedMotion: less ? 'reduce' : 'no-preference' })
+    const row = rows.first()
+    await row.focus()
+    await page.keyboard.press('x')
+    is('a tick is drawn unless less motion is wanted', await moves(row.locator('use[href="#done"]').first()) === !less)
+    await page.keyboard.press('Escape')
+    await row.click({ button: 'right', position: { x: 120, y: 16 } })
+    const menu = page.locator('[popover=auto]:popover-open').first()
+    is('a menu comes from the press unless less motion is wanted', await moves(menu) === !less)
+    const seen = await row.evaluateHandle(one => {
+      const list = one.parentElement!, below = one.nextElementSibling!, result = { closes: false, rises: false }
+      const watch = new MutationObserver(() => {
+        if (one.isConnected) return
+        watch.disconnect()
+        const moves = (el: Element | null) => !!el?.getAnimations().some(a => a.effect?.getTiming().duration === 120)
+        result.closes = moves(list.querySelector('[inert][aria-hidden=true]'))
+        result.rises = moves(below)
+      })
+      watch.observe(list, { childList: true })
+      return result
+    })
+    await menu.getByRole('menuitem', { name: 'Move to trash' }).click()
+    is('the menu is gone at once', !await menu.count())
+    await rows.nth(less ? 1 : 2).waitFor({ state: 'detached' })
+    const { closes, rises } = await seen.jsonValue()
+    is('a removed row closes and the next moves up unless less motion is wanted', closes === !less && rises === !less)
+    await gone(page, '[data-rows] > [inert]')
+  })
+  await close(page.context())
+}
+
 const names = async () => {
   const page = await opens('/people', { width: 950, touch: false })
   const nav = page.locator('nav').first(), search = nav.getByRole('button', { name: 'Search', exact: true })
@@ -2702,6 +2746,7 @@ const named = Object.entries({
   line,
   trash,
   forgotten,
+  motion,
   names,
   keys,
   liked,
