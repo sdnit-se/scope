@@ -537,11 +537,12 @@ const TO_WRITE: web.Look = web.look("to-write", [.Stack(.S4), .Keep, .Is("rests"
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
 /// Whoever picks what it is has said so of what is written there.
 fn is_said_as(how: web.Own<How_>, what: str) -> web.Act { how.set(How_ { sort: what.clone(), ..how.now.clone() }) }
+fn sort_sign(words: str) -> part.Sign { match words { "Call" => .Call, "Meeting" => .People, "Mail" => .Mail, _ => .Note } }
 /// What it can be, each by its sign.
 fn sort_signs(mut v: web.View, all: Vec<part.Tab>) {
     v.el("nav", part.TABS, [.Is("signs"), .Label(t"Activity type")]) { v => for one in all {
         v.el("button", part.TAB, [.Key(one.words.key.clone()), .Is("sign"), .IsIf("on", one.on), .Attr("type", "button"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), if one.on { .Aria("current", "page") } else { .None }, .Press(one.does.clone().and(web.go(one.to)))]) { v =>
-            part.sign(mut v, match one.words.key { "Call" => .Call, "Meeting" => .People, "Mail" => .Mail, _ => .Note }, same: true)
+            part.sign(mut v, sort_sign(one.words.key), same: true)
         }
     } }
 }
@@ -565,12 +566,7 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
         let writes = if v.touch { web.nothing() } else { web.focus("write") }
         let sorts = [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }).and(if open { web.nothing() } else { writes.clone() }) }, on: open && one.0 == sort } for one in SORTS if (one.0 != "mail" || can_mail) && (open || one.0 != "note")]
         let (today, day) = (v.tongue.today(), web.day(picked.now) ?? v.tongue.today())
-        if open { v.el("div", WHAT_IT_IS, [.Key("what it is")]) { v =>
-            sort_signs(mut v, sorts)
-            v.leaf("span", part.GAP, [])
-            if sort == "note" { part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED), day == today) }
-            new_task(mut v, s, w, k, r)
-        } }
+        if open && sort == "mail" { v.el("div", WHAT_IT_IS, [.Key("what it is")]) { v => sort_signs(mut v, sorts); new_task(mut v, s, w, k, r) } }
         if sort == "mail" && can_mail && w.id_() is .Some(key) {
             let log = w.writes.replace(slot, "log")
             if w.writing == "log" {
@@ -599,8 +595,11 @@ fn composer(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
                 v.leaf("input", TIME_OF, [.Attr("type", "time"), .Label(t"What time"), .Value(time.clone()), .Type(how.set(How_ { time: web.TYPED, ..how.now.clone() }))])
                 asks_whom(mut v, w, how, sort, slot, whoms)
             } }
+            // A task is within reach also while somebody writes.
+            let kinds: Vec<part.Item> = [part.Item { words: one.words.clone(), act: if one.to.is_empty() { one.does.clone() } else { web.go(one.to).and(one.does.clone()) }, sign: sort_sign(one.words.key), on: one.on, marks: .One } for one in sorts]
+            if task_item(v, s, w, k, r) is .Some(it) { kinds.push(part.Item { apart: true, ..it.clone() }) }
             v.el("div", TO_WRITE, [.Key("to write"), .IsIf("rests", !open)]) { v =>
-                part.writer(mut v, t"Write a note", draft, goes_on_, w.id_(), if open { .Sends(saves) } else { .Rests(opens.set(true)) }, name: "write")
+                part.writer(mut v, t"Write a note", draft, goes_on_, w.id_(), if open { .Sends(part.Sends_ { act: saves, day: if sort == "note" { .Some(day) } else { .None }, picks: picked.set(web.TYPED), today: day == today, kinds, called: "next does New task", kind: match sort { "call" => .Call, "meeting" => .People, _ => .Note } }) } else { .Rests(opens.set(true)) }, name: "write")
                 if !open { sort_signs(mut v, sorts); new_task(mut v, s, w, k, r) }
             }
         }
@@ -724,9 +723,9 @@ fn likely_next(v: web.View, s: Open, k: scope.Kind, r: web.Record) -> web.Words 
     if quiet { t"$asks" } else { part.likely_for(k, r) }
 }
 /// It stands beside the place to write, whatever is to be done already.
-fn new_task(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) {
-    if !k.may.contains("change") || !part.may(v, "task make") { return }
-    part.actions(mut v, "next", [part.Item { words: t"New task", act: web.nothing(), sign: .Date, body: .Plan { id: w.id.clone(), likely: likely_next(v, s, k, r) } }], true)
+fn new_task(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) { if task_item(v, s, w, k, r) is .Some(it) { part.actions(mut v, "next", [it.clone()], true) } }
+fn task_item(v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record) -> Option<part.Item> {
+    if k.may.contains("change") && part.may(v, "task make") { .Some(part.Item { words: t"New task", act: web.nothing(), sign: .Date, body: .Plan { id: w.id.clone(), likely: likely_next(v, s, k, r) } }) } else { .None }
 }
 /// Those of ours who work there now, by their first names.
 fn who_works_there(s: Open) -> str {
