@@ -4,7 +4,7 @@ namespace page
 @derive(std.Json)
 pub struct FiguresAt { pub open: str = "", pub tab: str = "", pub period: str = "" }
 @derive(std.Json)
-pub struct Figures { pages: web.Asked<Dashboard> = web.Asked.none(), mine: web.Asked<Favourite> = web.Asked.none() }
+pub struct Figures { first: Option<scope.Id> = .None, pages: web.Asked<Dashboard> = web.Asked.none(), mine: web.Asked<Favourite> = web.Asked.none() }
 @derive(std.Json, web.Row)
 struct Favourite { id: scope.Id, target: Option<web.Link> = .None }
 fn Figures.favourite(s: Figures, id: str) -> Option<scope.Id> {
@@ -50,6 +50,14 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
         if d.member is .Some(me) && d.kind("entry").is_some() {
             d.find(mut s.mine, scope.Find { kind: "entry", fits: .Some(web.is("member", me)), limit: .Some(2000) })
         }
+        let reserved = d.kept("first figures")
+        if s.pages.len() == 0 && s.pages.state() is .Here && at.open.is_empty() && d.kind("dashboard") is .Some(k) && k.may.contains("make") {
+            let id = (try scope.Id.parse(reserved)).ok() ?? d.fresh()
+            s.first = .Some(id)
+            d.keep("first figures", "$id")
+        } else if !reserved.is_empty() && s.pages.at(reserved).is_some() && !d.pending.any({ one => one.id == reserved && one.done == 0 }) {
+            d.keep("first figures", "")
+        }
         if s.pages.len() == 0 || !at.open.is_empty() && !at.tab.is_empty() { return }
         let next = at.clone()
         if next.open.is_empty() { next.open = s.pages.key(0) }
@@ -79,7 +87,7 @@ impl web.Page<FiguresAt, FiguresSaid> for Figures {
                 name = title.trim()
             } else if !l.apply(mut at, what, mut d) { return }
             if name.is_empty() { return }
-            let id = d.fresh()
+            let .Some(id) = s.first else { return }
             d.change([web.make("dashboard", id, [web.put("name", name), web.put("layout", l.layout())])], t"Dashboard created.")
             at.open = "$id"
             return

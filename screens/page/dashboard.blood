@@ -23,8 +23,10 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
     let first = s.starter(at, v.kinds, v.tongue)
     let changes = may.contains(if first.is_some() { "make" } else { "change" })
     if !at.open.is_empty() && s.pages.state() is .Here && s.which(at).is_none() { v.el("section", part.PANE, [.Label(t"Dashboards")]) { v => part.gone(mut v, "/figures") }; return }
+    let draft = at.clone()
+    if first is .Some(l) && s.first is .Some(id) { draft.open = "$id"; draft.tab = l.tabs[0].id.clone() }
     v.el("section", DASH, [.Label(t"Dashboards")]) { v =>
-        let menu = v.own("form ${at.open}", "")
+        let menu = v.own("form ${draft.open}", "")
         let next: Vec<part.Item> = []
         let position: Option<u64> = .None
         for i in 0..s.pages.len() {
@@ -46,7 +48,7 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
         if first.is_some() { next.push(part.Item { words: t"My figures", act: web.go("/figures"), sign: .Figures, marks: .One, on: true }) }
         let name = if s.which(at) is .Some(item) { web.or_empty(item.name) } else if first.is_some() { v.tongue.says(t"My figures") } else { v.tongue.says(t"Dashboards") }
         let page: Option<Layout> = if first.is_some() { first.clone() } else if s.which(at) is .Some(here) { here.read() } else { .None }
-        let tab_menu = v.own("tab action ${at.open} ${at.tab}", "")
+        let tab_menu = v.own("tab action ${draft.open} ${draft.tab}", "")
         let single = page is .Some(one) && one.tabs.len() == 1 && one.tab(at.tab).is_some()
         v.el("header", part.INNER_TOP, []) { v =>
             if !next.is_empty() { v.el("div", web.PLAIN, [.Attr("data-screen", ""), .Attr("style", "margin-inline-start:calc(-1*var(--space-3))")]) { v => part.menu(mut v, "dashboards", t"Dashboards", next, .Figures) } }
@@ -84,11 +86,11 @@ fn Figures.draw(s: Figures, at: FiguresAt, mut v: web.View) {
             return
         }
         let layout = if s.which(at) is .Some(here) { here.layout.clone() } else { l.layout() }
-        v.el("div", CONTENTS, [.Key(at.open.clone())]) { v =>
-            if may.contains("make") && menu.now == "copy" { named(mut v, "copy ${at.open}", t"Duplicate dashboard", v.tongue.says(t"Copy of $name"), web.say(FiguresSaid.Copy { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
-            if changes && menu.now == "rename" { named(mut v, "rename ${at.open}", t"Rename dashboard", name, web.say(FiguresSaid.Rename { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
-            if changes && menu.now == "tab" { named(mut v, "tab ${at.open}", t"Add tab", "", web.say(FiguresSaid.AddTab { name: web.TYPED }), menu.set("")) }
-            l.draw(at, changes, layout, tab_menu, single, mut v)
+        v.el("div", CONTENTS, [.Key(draft.open.clone())]) { v =>
+            if may.contains("make") && menu.now == "copy" { named(mut v, "copy ${draft.open}", t"Duplicate dashboard", v.tongue.says(t"Copy of $name"), web.say(FiguresSaid.Copy { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
+            if changes && menu.now == "rename" { named(mut v, "rename ${draft.open}", t"Rename dashboard", name, web.say(FiguresSaid.Rename { id: at.open.clone(), name: web.TYPED }), menu.set("")) }
+            if changes && menu.now == "tab" { named(mut v, "tab ${draft.open}", t"Add tab", "", web.say(FiguresSaid.AddTab { name: web.TYPED }), menu.set("")) }
+            l.draw(draft, changes, layout, tab_menu, single, mut v)
         }
     }
 }

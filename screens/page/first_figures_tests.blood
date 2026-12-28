@@ -71,3 +71,22 @@ test "on a shared dashboard last quarter opens its own deals and a lone tab leav
     p.press("3 last quarter")
     assert p.address().starts_with("/deal?view=all&only=") && p.address().contains("quarter-3m") && p.address().contains("won")
 }
+
+test "the first resize keeps both the note being added and the chart being edited at their saved address" {
+    let p = without_dashboards(["see", "make", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Text", "Remember the sales call")
+    p.press("Settings for Won this quarter")
+    p.press("Edit chart")
+    p.types("Chart title", "My wins")
+    assert !p.sent.any({ a => a.contains("\"do\":\"change\"") })
+    p.widens("Width of Open deals by stage", 7)
+    let made = p.app.d.pending[0]
+    assert made.make && made.kind == "dashboard"
+    p.has.insert("dashboard", "[{\"id\":\"${made.id}\",${made.set[1..]}]")
+    p.settles()
+    assert p.address().starts_with("/figures/")
+    assert p.holds("Text") == "Remember the sales call"
+    assert p.holds("Chart title") == "My wins"
+}
