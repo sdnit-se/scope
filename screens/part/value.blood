@@ -270,13 +270,13 @@ pub fn sends_here(mut v: web.View) -> bool {
     false
 }
 /// A field of a record on a line of its own, called what the server calls it, with the way to where it leads. From a phone number that is the note of a call at `writes`, and then the call.
-pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "") {
+pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = false, words: str = "", writes: str = "", compact: bool = false) {
     let .Some(f) = field_of(v, kind, name) else { return }
-    v.el("div", FACT, [.Key("$kind $name")]) { v =>
+    v.el("div", FACT, [.Key("$kind $name"), .IsIf("compact", compact)]) { v =>
         let is_long = !(f.holds is .Prose) && said(v.tongue, f, r.field(name)).char_count() > LONG
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             v.el("span", FACT_KEY, []) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) }
-            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine) }
+            v.el("div", TOLD_VALUE, [.IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: compact && f.holds is .Date | .Time) }
         }
         if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
         let text = (try std.json.decode<str>(r.field(name))).ok() ?? ""
@@ -372,6 +372,11 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
         .Choices => { if !choices_hued(mut v, f, list(now)) { v.text(said(v.tongue, f, now)) } },
         // To the last öre in a tooltip, and so in a copy.
         .Money => { let (seen, exact) = (seen_sum(v.tongue, f, now), said(v.tongue, f, now)); v.el("span", web.PLAIN, [if seen == exact { .None } else { .Attr("title", exact) }]) { v => v.text(seen) } },
+        .Date | .Time if short && lines => {
+            let stamp = (try std.json.decode<str>(now)).ok() ?? ""
+            let .Some((brief, full)) = waiting_day(v.tongue, stamp) else { v.text(said(v.tongue, f, now)); return }
+            v.el("time", web.PLAIN, [.Attr("datetime", stamp), .Attr("title", full)]) { v => v.text(brief) }
+        },
         // One that needs two lines goes on with its `@`, and not in the middle of a word.
         .Email => {
             let text = said(v.tongue, f, now)

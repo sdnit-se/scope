@@ -400,26 +400,29 @@ fn List.asks_for(mut s: List, asked: ListAt, at: ListAt, lay: Lay, kind: Option<
         s.one.asks(lay.kind, at.open, mut d)
         if lay.kind is "person" | "company" | "deal" && (try scope.Id.parse(at.open)).ok() is .Some(id) {
             let back = lay.to(ListAt { gmail: "", ..asked.clone() })
-            if !asked.gmail.is_empty() {
-                let message = match asked.gmail {
-                    "connected" => t"Gmail connected.",
-                    "read_only" => t"Gmail connected for reading only. Connect again to send.",
-                    "send_only" => t"Gmail connected for sending only. Connect again to log mail.",
-                    "cancelled" => t"Gmail not connected.",
-                    "wrong" => t"Choose the Gmail account you sign in with.",
-                    _ => t"Couldn’t connect Gmail. Try again.",
-                }
-                d.tell(message.key, asked.gmail != "connected")
-                d.go(back)
-            }
-            // A server redirect returns to the mounted screens. A local go already adds the mount.
-            let outside = "${d.mount}$back"
-            if d.letters.contains("mail.write") && (at.write == "mail" || at.write.starts_with("mail.")) { s.one.mail.asks(id, at.write, outside, mut d) }
-            if at.write == "log" && d.letters.contains("mail.log") {
-                d.apart(mut s.one.mail.begun, "mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
-                s.one.log.asks(s.one.mail.begun, outside, mut d)
-            }
+            s.one.asks_mail(id, at.write, asked.gmail, back, mut d)
         }
+    }
+}
+
+fn Open.asks_mail(mut s: Open, id: scope.Id, writing: str, gmail: str, back: str, mut d: web.Data) {
+    if !gmail.is_empty() {
+        let message = match gmail {
+            "connected" => t"Gmail connected.",
+            "read_only" => t"Gmail connected for reading only. Connect again to send.",
+            "send_only" => t"Gmail connected for sending only. Connect again to log mail.",
+            "cancelled" => t"Gmail not connected.",
+            "wrong" => t"Choose the Gmail account you sign in with.",
+            _ => t"Couldn’t connect Gmail. Try again.",
+        }
+        d.tell(message.key, gmail != "connected")
+        d.go(back)
+    }
+    let outside = "${d.mount}$back"
+    if d.letters.contains("mail.write") && (writing == "mail" || writing.starts_with("mail.")) { s.mail.asks(id, writing, outside, mut d) }
+    if writing == "log" && d.letters.contains("mail.log") {
+        d.apart(mut s.mail.begun, "mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
+        s.log.asks(s.mail.begun, outside, mut d)
     }
 }
 

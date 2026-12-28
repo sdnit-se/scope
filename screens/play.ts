@@ -296,9 +296,10 @@ const today = async () => {
   const page = await opens('/today')
   await tells(page, 'J when nothing has the keyboard', async () => {
     await page.keyboard.press('j')
-    const next = page.locator('aside footer').getByText('Up next', { exact: true })
+    const next = page.locator('aside .today-heading')
     await next.waitFor()
     const first = page.url()
+    is('the list already shows what comes next', await page.locator('.today-next').count() === 0)
     await next.click()
     const queue = page.locator('.today-waiting')
     await queue.evaluate(list => { list.scrollTop = list.scrollHeight })
@@ -1714,7 +1715,7 @@ const daily = async () => {
     const page = await opens('/today', { width, touch: engine !== 'firefox', apple: true }), device = width < 500 ? 'an iPhone' : 'an iPad', press = (one: Locator) => engine === 'firefox' ? one.click() : one.tap()
     const keyboard = (high: number) => page.evaluate((high) => { (globalThis as any).keyboard(high); return new Promise((done) => setTimeout(done, 150)) }, high), fits = () => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)
     await tells(page, `Today on ${device}`, async () => {
-      const row = page.locator('.today-row', { hasText: 'Task' }).first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
+      const row = page.locator('.today-row[data-kind="task"] .today-task-name').first(), words = (await row.getAttribute('aria-label') ?? await row.innerText()).split('\n')[0]!, all = page.locator('.today-row'), before = await all.count()
       await press(row); await page.waitForURL(/today\/task/); await press(page.getByRole('button', { name: 'Done', exact: true }).first()); await page.getByText(/done/i).first().waitFor()
       is(`Today fits ${device} with something open (${words})`, await fits())
       await page.goto(`${at}/today`); await all.first().waitFor(); await page.waitForFunction((n) => document.querySelectorAll('.today-row').length < n, before); good++
