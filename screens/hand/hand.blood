@@ -100,7 +100,7 @@ fn World.picks(w: World, mut d: Dice_, step: u64) -> Step {
 // ── Doing it ──
 
 /// A press on this says that what is written goes.
-const THROWS: Vec<str> = ["Cancel", "Discard", "Throw", "Take", "Remove", "Delete", "Clear", "Undo", "Let it be", "Keep theirs", "Drop", "Erase", "Trash", "Move to trash", "Start over", "Show theirs", "Close", "Back", "Reset", "Edit", "Begin again"]
+const THROWS: Vec<str> = ["Cancel", "Discard", "Throw", "Take", "Remove", "Delete", "Clear", "Undo", "Let it be", "Keep theirs", "Drop", "Erase", "Trash", "Move to trash", "Start over", "Show theirs", "Close", "Back", "Reset", "Edit", "Begin again", "Link"]
 fn World.press(mut w: World, at: u32) {
     let dom = w.app.drawn.nodes[at].dom
     let keeps = w.app.drawn.nodes[at].tag == "button" && (w.near(at, "leave") != web.NONE || {
@@ -244,14 +244,17 @@ fn word_in(text: str) -> str { for one in text.split(" ") { if one.starts_with("
 fn World.minds(mut w: World, s: Step, step: u64) {
     w.typed.retain({ one => !(one.on == s.what && one.name == s.name) })
     let word = word_in(s.text)
+    if !word.is_empty() && !record_in(w.app.address).is_empty() { w.wrote.push((word.clone(), record_in(w.app.address))) }
     let low = s.name.lower()
-    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
+    if word.is_empty() || ["search", "filter", "find", "sök", "code", "such as", "through", "what time", "width in pixels", "where it leads"].any({ one => low.contains(one) }) || low == "from" || low == "until" { return }
     // What finds one of several in a list below it is no text of anybody's.
     if w.focus != 0 && w.node(w.focus) is .Some(at) && (w.attr(at, "role") == "combobox" || w.has(at, "aria-controls") || w.app.drawn.nodes[at].name == "words") { return }
     let over = if w.focus != 0 && w.node(w.focus) is .Some(at) { let i = at; let found = false; while i != web.NONE { if w.has(i, "popover") { found = true }; i = w.app.drawn.nodes[i].parent }; found } else { false }
     w.typed.push(Typed { word, on: s.what.clone(), name: s.name.clone(), step, over })
 }
 fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
+/// The record that an address is about.
+fn record_in(address: str) -> str { for one in address.split("?")[0].split("/") { if one.len() == 36 { return one.clone() } }; "" }
 fn head(one: str) -> str { one.split(": ")[0].clone() }
 fn World.looks(mut w: World, s: Step) {
     let ids: Map<u64, u64> = Map.new()
@@ -264,6 +267,12 @@ fn World.looks(mut w: World, s: Step) {
         }
         ids.insert(n.id, i)
     }
+    // What is written about one record is never there at another.
+    let here = record_in(w.app.address)
+    if !here.is_empty() && !w.careless { for i in 0..w.app.drawn.nodes.len() { if w.is_field(i.to_u32()) {
+        let word = word_in(w.attr(i.to_u32(), "value"))
+        if !word.is_empty() && !w.server.taken.contains(word) && w.wrote.any({ one => one.0 == word && one.1 != here }) && !w.wrote.any({ one => one.0 == word && one.1 == here }) { w.says("what was typed at one record stands in \"${w.called(i.to_u32())}\" at another"); break }
+    } } }
     if w.typed.is_empty() || w.careless { return }
     w.typed.retain({ one => !one.word.is_empty() })
     // A sheet that waits beside another page is kept with all of it.
