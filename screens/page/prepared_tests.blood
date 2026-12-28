@@ -75,6 +75,14 @@ test "a suggested answer lies below the writer, and one press makes it somebody'
     assert in_order(p, ["What about weekends?", "Send", "Suggested answer", "Machine-written", "Friday suits us.", "Use this"]) && p.holds("Write a reply") == ""
     p.press("Use this")
     assert p.holds("Write a reply") == "Friday suits us." && !p.shows("Suggested answer")
+    // It is begun like one that is typed, so whoever writes again meanwhile is not missed.
+    let first = "{\"id\":\"$C\",\"thread\":{\"id\":\"$A\"},\"sender\":\"kim@example.test\",\"answer_to\":\"kim@example.test\",\"at\":\"2026-12-27T09:00:00Z\",\"body\":\"What about weekends?\",\"direction\":\"received\"}"
+    let again = with_draft("ready")
+    again.becomes("message", "[$first]")
+    again.press("Use this")
+    assert !again.shows("wrote again")
+    again.becomes("message", "[${first.replace("\"id\":\"$C\"", "\"id\":\"$N1\"").replace("09:00", "10:00")},$first]")
+    assert again.shows("wrote again while you were writing.")
     // It is read before it goes, like all that they write themselves.
     assert !p.sent.any({ one => one.contains("reply.write") && !one.contains("\"preview\":true") })
 }
@@ -194,6 +202,17 @@ test "the day begins with what has come since, each number with its list, until 
     late.settles()
     answers_now(mut late, a_day("ready", 6).replace("d1", "d3"))
     assert !late.shows("Mark as read")
+    // Who has left it open overnight meets the next day's numbers in the morning, and no longer yesterday's.
+    let open = with_day(a_day("ready"))
+    open.waits(86_400_000)
+    answers_now(mut open, a_day("missing").replace("d1", ""))
+    assert !open.shows("Mark as read")
+    answers_now(mut open, a_day("ready", 7).replace("d1", "d4"))
+    assert open.shows("7 customers in touch")
+    // One that comes after the list is drawn would push that, and stays away.
+    let slow = with_day(a_day("missing").replace("d1", ""))
+    answers_now(mut slow, a_day("ready"))
+    assert !slow.shows("Mark as read") && slow.shows("Task")
     // Nothing is said of a day that has nothing, or where it is off, and nobody asks a model for it.
     for says in [a_day("off"), a_day("missing")] { let quiet = with_day(says); assert !quiet.shows("Mark as read") && !quiet.sent.any({ one => one.contains("\"do\":\"prepare\"") }) }
 }

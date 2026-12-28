@@ -20,8 +20,8 @@ pub struct Short {
     knows: bool = false,
     /// The call that said that it is wrong, and what stood there. For as long as that stands nothing else comes in its place, and it comes back when that was refused or is undone.
     wrong: str = "", was: Option<Prepared> = .None,
-    /// That call said that it was read. Then it stays away here, also when the server knows of a newer one meanwhile and so did not take that.
-    is_read: bool = false,
+    /// The day that it was shown for or not, by its number, when it is what a day begins with.
+    on_day: i64 = 0,
 }
 impl std.Json for Short {
     fn to_json(x: Self, mut out: [u8], mut at: u64) {
@@ -45,16 +45,15 @@ struct HasRead { kind: str, revision: str }
 struct CalledWrong { kind: str, record: scope.Id, revision: str, undo: bool = false }
 
 pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
-    if !(kind is "company" | "person" | "deal" | "thread" | "day") { s.knows = true; return }
+    if !(kind is "company" | "person" | "deal" | "thread") { s.knows = true; return }
     if s.about != "$id" { s = Short { about: "$id", is_on: s.is_on } }
-    let ask = Prepares { kind: kind.clone(), record: if kind == "day" { .None } else { .Some(id) } }
+    let ask = Prepares { kind: kind.clone(), record: .Some(id) }
     d.asks(mut s.said, "prepared", ask)
     if !s.wrong.is_empty() {
         s.shown = .None
         if d.stands(s.wrong) { return }
-        if !s.is_read { s.shown = s.was.clone() }
+        s.shown = s.was.clone()
         s.wrong = ""
-        s.is_read = false
     }
     if !s.said.sorry.is_empty() { s.knows = true; return }
     // What was so the last time that somebody looked says nothing of now.
@@ -66,9 +65,7 @@ pub fn Short.asks(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
     if kind == "thread" && s.is_old() { s.shown = .None }
     // Of one that was called wrong the server says that it is empty.
     if now.flagged || now.state is "off" | "empty" { s.shown = .None; return }
-    // A day is there from the beginning or not at all, since it stands over what somebody works with.
-    if now.state == "ready" && s.shown.is_none() && !(kind == "day" && s.asked) { s.shown = .Some(now.clone()) }
-    if kind == "day" { s.asked = true; return }
+    if now.state == "ready" && s.shown.is_none() { s.shown = .Some(now.clone()) }
     if now.state == "missing" && !s.asked {
         s.asked = true
         s.late = s.shown.is_none()
@@ -173,23 +170,43 @@ fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>)
         v.el("a", part.BUTTON, [.Is("edged"), .To("${part.list_of(it.kind)}&only=${web.encoded(std.json.encode(tests))}")]) { v => v.say(says) }
     } else { v.el("span", part.QUIET, []) { v => v.say(says) } }
 }
-/// It was read here, and is gone on every device.
+/// It stands over what somebody works with, so it is there when that is first drawn, by an answer that is known then, or not at all.
+pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
+    d.asks(mut s.said, "prepared", Prepares { kind: "day" })
+    let today = (d.now / 1_000 + d.ahead) / 86_400
+    // Whoever is back here before the server has heard that it was read does not meet it again.
+    let is_ready = s.said.now is .Some(now) && now.state == "ready" && !now.flagged && now.revision != d.kept("read day")
+    if s.on_day == 0 {
+        if s.said.now.is_none() && !is_drawn { return }
+        s.on_day = today
+        if is_ready { s.shown = s.said.now.clone() }
+        return
+    }
+    // Whoever has left the page open overnight begins the next day with that one.
+    if s.on_day != today {
+        s.shown = .None
+        if is_ready && d.is_so(s.said) && s.said.now is .Some(now) && now.revision != s.about { s.on_day = today; s.shown = s.said.now.clone() }
+    } else if s.shown.is_some() && s.said.now is .Some(now) && d.is_so(s.said) && now.state is "off" | "empty" { s.shown = .None }
+    if s.shown is .Some(it) { s.about = it.revision.clone() }
+}
+/// It was read here, and is gone on every device. It stays away also when the numbers have become others meanwhile, so that the server did not take that.
 fn Short.reads(mut s: Short, mut d: web.Data) {
     let revision: str = if s.shown is .Some(it) { it.revision.clone() } else { return }
-    s.was = s.shown.clone()
+    s.about = revision.clone()
     s.shown = .None
-    s.is_read = true
-    s.wrong = d.sends_own([scope.Step { name: "prepared.read", input: std.json.encode(HasRead { kind: "day", revision }) }])
+    d.keep("read day", revision)
+    let _ = d.sends_own([scope.Step { name: "prepared.read", input: std.json.encode(HasRead { kind: "day", revision }) }])
 }
 
 /// An answer to a conversation, below the place where one is written, so that it never moves that. It becomes somebody's own by a press, and is read and sent like all that they write.
-fn suggested(mut v: web.View, it: Short, draft: web.Own<LetterDraft>, wrong: web.Act) {
+fn suggested(mut v: web.View, it: Short, draft: web.Own<LetterDraft>, begins: Option<LetterDraft>, wrong: web.Act) {
     let .Some(has) = it.shown else { return }
+    let .Some(as_typed) = begins else { return }
     let (used, seen) = (v.own("used ${has.revision}", false), v.own("seen ${has.revision}", false))
     if has.draft.is_empty() || used.now { return }
     let begun = !draft.now.text.is_empty()
     let text = if begun { "${draft.now.text}\n\n${has.draft}" } else { has.draft.clone() }
-    let takes = draft.set(LetterDraft { text, ..draft.now.clone() }).and(used.set(true)).and(web.focus("write"))
+    let takes = draft.set(LetterDraft { text, ..as_typed.clone() }).and(used.set(true)).and(web.focus("write"))
     v.el("section", SUGGESTED, [.Key("suggested"), .Label(t"Suggested answer")]) { v =>
         v.el("div", SHORT_TOP, []) { v =>
             v.el("h3", part.STRONG, []) { v => v.say(t"Suggested answer") }
