@@ -10,8 +10,6 @@ pub struct SettingsAt {
 }
 @derive(std.Json)
 pub struct Settings {
-    gmail: web.Learnt<scope.gmail.There> = web.Learnt.none(),
-    connections: web.Asked<web.Record> = web.Asked.none(),
     me: web.Asked<web.Record> = web.Asked.none(), filled: web.Asked<web.Record> = web.Asked.none(), colleagues: web.Asked<Colleague> = web.Asked.none(),
     told: web.Asked<Told_> = web.Asked.none(), pauses: web.Asked<Pause_> = web.Asked.none(), mine: Mine = Mine {}, jobs: web.Learnt<scope.Jobs> = web.Learnt.none(), stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
 }
@@ -36,14 +34,7 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
             },
             "look" => (),
             // An address that nobody knows shows the profile.
-            _ => if d.member is .Some(me) {
-                d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) })
-                if d.first.alone && d.kind("connection").is_some() && d.kind("setting") is .Some(k) && k.may.contains("change") {
-                    d.find(mut s.filled, scope.Find { kind: "setting", fields: .Some(["value", "secret"]), limit: .Some(1), fits: .Some(is_text("name", "gmail.client")) })
-                    d.find(mut s.connections, scope.Find { kind: "connection", fields: .Some([]), limit: .Some(1), fits: .Some(scope.Where { all: .Some([web.is("member", me), is_text("purpose", "send"), empty_field("ended_at", true), empty_field("over_at", true)]) }) })
-                    if s.needs_gmail() && s.has_client() { d.asks(mut s.gmail, "gmail.connect", scope.gmail.Connect { purpose: "mail", back: .Some("/next/settings/you") }) }
-                }
-            },
+            _ => { if d.member is .Some(me) { d.find(mut s.me, scope.Find { kind: "member", limit: .Some(1), fits: .Some(web.is("id", me)) }) } },
         }
     }
     fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { match what { .Earlier => s.mine.many = std.num.min(s.mine.many + 80, 500), .Undoes(sorted) => s.mine.undoes(sorted, mut d) } }
@@ -63,9 +54,6 @@ impl web.Page<SettingsAt, SettingsSaid> for Settings {
     }
 }
 
-fn Settings.needs_gmail(s: Settings) -> bool { s.connections.state() is .Here && s.connections.len() == 0 && s.filled.state() is .Here }
-fn Settings.has_client(s: Settings) -> bool { s.filled.len() == 1 && s.filled.row(0).field("value") != "null" && s.filled.row(0).field("secret") == "true" }
-
 fn set_you(mut v: web.View, s: Settings, at: SettingsAt) {
     part.settings_page(mut v, "/settings/you", t"Your profile") { v =>
         if s.me.len() == 0 { part.stands(mut v, s.me.state(), 0, t"Your profile cannot be shown."); return }
@@ -78,12 +66,6 @@ fn set_you(mut v: web.View, s: Settings, at: SettingsAt) {
             } }
             for name in ["given", "family", "title"] { set_own(mut v, r, name, .None, at) }
             if part.field_of(v, "member", "email") is .Some(f) { part.setting(mut v, "email", web.Words { key: f.words.clone() }, .Some(t"You sign in with it"), at.at == "email") { v => v.text(part.said(v.tongue, f, r.field("email"))) } }
-        }
-        if v.first.alone && part.may(v, "setting change") && s.needs_gmail() {
-            part.settings_group(mut v, t"Gmail", .Some(t"Connect your account to read and send mail from a customer’s page.")) { v =>
-                if s.has_client() { connect_gmail(mut v, s.gmail) }
-                else { part.button(mut v, t"Set up Gmail", web.go("/settings/connections?at=gmail.client")) }
-            }
         }
         part.settings_group(mut v, t"Where you are", .None) { v => set_own(mut v, r, "zone", .Some(t"Such as Europe/Stockholm. Without one it is the company's"), at) }
         part.settings_group(mut v, t"How you are told", .None) { v => v.el("p", part.PROSE, []) { v => v.say(t"What waits for you stands in Today. Scope writes to you only about signing in, and when you give others access also when somebody new has come.") } }

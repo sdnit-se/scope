@@ -8,6 +8,7 @@ pub struct Labelled { pub id: scope.Id, pub key: Option<str>, pub name: Option<s
 /// All that these pages know.
 @derive(std.Json)
 pub struct Mine {
+    client: web.Asked<web.Record> = web.Asked.none(),
     ways: web.Asked<Connected> = web.Asked.none(), labels: web.Asked<Labelled> = web.Asked.none(), done: web.Learnt<scope.sorting.History> = web.Learnt.none(), many: u64 = 40,
     checks: str = "", checked_at: i64 = 0, read: web.Learnt<scope.gmail.There> = web.Learnt.none(), send: web.Learnt<scope.gmail.There> = web.Learnt.none(), sort: web.Learnt<scope.gmail.There> = web.Learnt.none(),
     /// What nobody knows the end of and somebody wants undone: the call, and why it was refused.
@@ -36,6 +37,10 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
     if at.open != "sorted" { d.find(mut m.labels, scope.Find { kind: "label", order: .Some(["id"]), limit: .Some(100) }) }
     if m.way("sort").is_some() { let many = m.many; d.asks(mut m.done, "sort.history", Look_ { limit: many }); if m.done.now.is_some() || !m.done.sorry.is_empty() { m.seen = m.done.clone() } } else { m.seen = web.Learnt.none() }
     if at.open == "sorted" || !(m.ways.state() is .Here) { return }
+    if m.ways.len() == 0 && d.first.alone && d.kind("setting") is .Some(k) && k.may.contains("change") {
+        d.find(mut m.client, scope.Find { kind: "setting", fields: .Some(["value", "secret"]), limit: .Some(1), fits: .Some(is_text("name", "gmail.client")) })
+        if !(m.client.state() is .Here) || m.needs_client() { return }
+    }
     // Google may have ended one meanwhile, and nobody says so unasked. It is asked when somebody comes here, and again when something is done after ten minutes, and says nothing when it does not answer.
     if m.ways.len() > 0 && (m.checks.is_empty() || d.now - m.checked_at >= 600_000) { m.checked_at = d.now; m.checks = d.sends_own([scope.Step { name: "gmail.check", input: "{}" }], 0, "") }
     // The way to Google is there before it is pressed, for what is not connected or has run out.
@@ -49,6 +54,10 @@ fn Mine.asks(mut m: Mine, at: SettingsAt, mut d: web.Data) {
         let ask = scope.gmail.Connect { purpose: purpose.clone(), changes: purpose == "sort", back: .Some("${d.mount}/settings/mail?at=$purpose") }
         if purpose == "read" { d.asks(mut m.read, "gmail.connect", ask) } else if purpose == "send" { d.asks(mut m.send, "gmail.connect", ask) } else { d.asks(mut m.sort, "gmail.connect", ask) }
     }
+}
+fn Mine.needs_client(m: Mine) -> bool {
+    m.ways.len() == 0 && m.client.state() is .Here &&
+        (m.client.len() == 0 || m.client.row(0).field("value") == "null" || m.client.row(0).field("secret") != "true")
 }
 fn Mine.way(m: Mine, purpose: str) -> Option<Connected> {
     for i in 0..m.ways.len() { if m.ways.row(i).purpose == .Some(purpose.clone()) { return .Some(m.ways.row(i).to_owned()) } }
@@ -65,6 +74,10 @@ fn came_back(m: Mine) -> Option<web.Words> {
 
 fn set_mail(mut v: web.View, m: Mine, at: SettingsAt) {
     part.settings_page(mut v, "/settings/mail", t"Your Gmail") { v =>
+        if v.first.alone && part.may(v, "setting change") && m.needs_client() {
+            part.nowhere(mut v, t"Connect your account to read and send mail from a customer’s page.", t"Set up Gmail", "/settings/connections?at=gmail.client")
+            return
+        }
         if came_back(m) is .Some(words) { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(words) } }
         part.settings_group(mut v, t"Connected to", .Some(t"Each for itself. Scope never reads more than it says here.")) { v =>
             connected(mut v, m, "read", t"Find mail to keep", t"Scope looks for what you search for, when you do, to put it on a customer", m.read, at)
