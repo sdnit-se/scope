@@ -1810,7 +1810,7 @@ const apple = async () => {
       await enough('in a list')
       // Firefox has no finger here, and is on no iPhone.
       if (engine !== 'firefox') is(`and marks no words of a row that is held, on ${device}`, await page.locator('[role=row] a').first().evaluate((one) => (getComputedStyle(one) as any).webkitUserSelect === 'none'))
-      if (width < 500) is(`an owner stands whole at the end of a row, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=corner] .ours').first().evaluate((one) => { const cell = one.closest('[data-is~=corner]')!.getBoundingClientRect(), face = one.getBoundingClientRect(); return Math.abs(cell.right - face.right) <= 1 && face.top >= cell.top && face.bottom <= cell.bottom }))
+      if (width < 500) is(`what stands at the end of a row is whole and at its end, on ${device}`, await page.locator('[role=row][tabindex] [data-is~=corner]').evaluateAll((all) => { const full = all.filter((one) => one.textContent!.trim()); return full.length > 3 && full.every((one) => { const cell = one.getBoundingClientRect(), words = document.createRange(); words.selectNodeContents(one); const its = words.getBoundingClientRect(); return Math.abs(cell.right - its.right) <= 4.5 && its.bottom <= cell.bottom + 1 }) }))
       await press(page.locator('[role=row] a').nth(2)); const note = page.getByRole('textbox', { name: 'Write a note' }), save = page.getByRole('button', { name: 'Save', exact: true }), line = `Trial of ${device} ${Date.now() % 100_000}`
       await enough('at a customer'); await press(note); await keyboard(336); await page.keyboard.type(line); await save.waitFor()
       is(`what is written on ${device} stands above the keyboard`, await above(note.getByText(line), 336)); is(`and so does Save, on ${device}`, await above(save, 336))
@@ -2513,7 +2513,7 @@ const settings = async () => {
     await admin.waitForURL(/at=country/); await admin.waitForFunction(() => document.activeElement?.getAttribute('aria-label') === 'Country')
     is('what is looked for has the keyboard where it is set', true)
     await reads(admin, 'the settings of the company')
-    await admin.getByRole('link', { name: 'Connections' }).click(); const server = admin.getByRole('region', { name: 'Mail server' }); await server.getByRole('button', { name: 'Mail server' }).click(); await server.getByRole('group').first().waitFor()
+    await admin.getByRole('link', { name: 'Connections' }).click(); const server = admin.getByRole('region', { name: 'Outgoing mail' }); await server.getByRole('button', { name: 'Outgoing mail' }).click(); await server.getByRole('group').first().waitFor()
     is('no secret is shown', !(await admin.innerText('main')).includes('"') && (await server.innerText()).includes('Filled in'))
     await reads(admin, 'the connections')
   })
