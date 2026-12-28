@@ -17,6 +17,9 @@ const seen = (page: Page) => {
   const last: Call[] = []
   calls.set(page, last)
   page.on('close', () => part.pages.delete(page))
+  // Safari forgets then to say that a box has grown, and a menu stood outside the window for that. It comes as an error or in the console, and in each page that a play opens.
+  const forgot = (words: string) => { if (words.includes('ResizeObserver loop')) failed(`a box has grown and Safari does not say so, at ${page.url()}: ${words.slice(0, 120)}`, part) }
+  page.on('pageerror', (one) => forgot(one.message)); page.on('console', (one) => forgot(one.text()))
   page.on('request', (request) => {
     if (!request.url().endsWith('/do')) return
     const call: Call = { asked: request.postData()?.slice(0, 230) ?? '/do' }
@@ -56,7 +59,7 @@ const opens = async (address: string, how: How = {}) => {
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const part = current.getStore()!
   // WebKit says the last of a request that was cut off because the page was loaded anew.
-  page.on('pageerror', (one) => { if (!one.message.includes('due to access control checks')) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
+  page.on('pageerror', (one) => { if (!/due to access control checks|ResizeObserver loop/.test(one.message)) failed(`error in ${address}: ${one.message} ${one.stack?.split('\n').slice(1, 12).join(' < ') ?? ''}`, part) })
   // Nothing that is written here is about something that is not there. An id that has been broken on its way is. Only of somebody who has been erased it is the answer that says so.
   page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && !one.request().postData()?.includes('"person.all"')) failed(`404 for ${one.request().postData()?.slice(0, 300)}`, part) })
   await page.goto(at + address)
@@ -174,7 +177,7 @@ const people_lists = async () => {
   await does('change', { changes: [{ kind: 'list', id: list, make: true, set: { name: `Play ${mark}` } }, { kind: 'list', id: other, make: true, set: { name: `Other ${mark}` } },
     { kind: 'person', id: person.id, make: true, set: { given: 'Playa', family: mark, email: person.email } }, ...some.map((id, i) => ({ kind: 'person', id, make: true, set: { given: `Some${i}`, family: mark } })),
     { kind: 'listed', id: crypto.randomUUID(), make: true, set: { list, person: person.id } }, ...some.map((id) => ({ kind: 'listed', id: crypto.randomUUID(), make: true, set: { list: other, person: id } }))] })
-  const page = await mine.newPage()
+  const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   await tells(page, 'a list of people', async () => {
     await page.goto(`${at}/lists/${list}`); await page.getByText('1 person is on the list').waitFor()
@@ -213,7 +216,7 @@ const people_lists = async () => {
     await page.getByText('2 people get no more mailings.').waitFor()
     is('mailings are stopped to those who are picked and to nobody else', (await does('find', { kind: 'person', fields: ['blocked_at'], where: { all: [{ field: 'family', is: mark }, { field: 'blocked_at', empty: false }] } })).rows.length === 2)
     // The same press for companies, by somebody who may change these, and one press takes it back.
-    const seller = await colleague(browser, { as: 'seller', width: 950 }), theirs = await seller.newPage(); theirs.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
+    const seller = await colleague(browser, { as: 'seller', width: 950 }), theirs = seen(await seller.newPage()); theirs.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
     const stopped = async () => (await does('find', { kind: 'company', fields: ['blocked_at'], where: { field: 'blocked_at', empty: false } })).rows.length, before = await stopped()
     await theirs.goto(`${at}/customers?view=all`); const firms = theirs.locator('[role=row][tabindex]'); await firms.nth(2).waitFor()
     for (const n of [0, 1]) await firms.nth(n).click({ modifiers: ['ControlOrMeta'], position: { x: 540, y: 18 } })
@@ -249,7 +252,7 @@ const mailings = async () => {
     { kind: 'listed', id: crypto.randomUUID(), make: true, set: { list, person: person.id } },
     { kind: 'design', id: design, make: true, set: { name: `Design ${mark}`, content: { page: {}, footer, starter: [{ id: 'one', cols: [{ id: 'two', share: 1, parts: [{ id: 'three', type: 'spacer', h: 20 }] }] }] } } },
     { kind: 'draft', id: draft, make: true, set: { name, list, ground: 'newsletter', content: { subject: name, preheader: '', sections: [] } } }] })
-  const page = await mine.newPage()
+  const page = seen(await mine.newPage())
   page.setDefaultTimeout(engine === 'chromium' ? 4_000 : 20_000)
   const made: string[] = [], open = () => new URL(page.url()).pathname.split('/')[2]!
   await tells(page, 'mail to many', async () => {
