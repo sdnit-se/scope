@@ -410,6 +410,8 @@ fn laid(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64
     let shown = arranged(columns, own, scale)
     let by = sort.strip_prefix("-") ?? sort
     for one in mut shown {
+        // Only beside something that is open is there so little room that a stage may go by its signs.
+        if !beside { one.signs = 0 }
         if own.wide.lookup(one.key).is_some() { continue }
         if one.grows && beside { one.px = std.num.min(one.px, 76) }
         let heading = (((letters_wide(tongue.says(one.words), true) + 12) * scale + 99) / 100).to_u64()
@@ -471,7 +473,7 @@ fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
     // So many that they would be nothing but dots scroll, as wide together as they are by themselves.
     let room = across
     if wide(out).to_i64() > across {
-        for i in 0..out.len() { if out[i].needs > 0 { out[i].px = if out[i].leads { out[i].needs } else { std.num.min(columns[i].px, columns[i].widest) } } }
+        for i in 0..out.len() { if out[i].needs > 0 { out[i].px = if out[i].leads { out[i].needs } else if out[i].signs > 0 { out[i].signs } else { std.num.min(columns[i].px, columns[i].widest) } } }
         room = std.num.max(wide(columns), wide(out)).to_i64()
     }
     // First what two rows of three need, then the end of a long name, then what most of the rows need, and then the longest.
@@ -490,7 +492,16 @@ fn evened(columns: Vec<Column>, across: i64) -> Vec<Column> {
 fn within(columns: Vec<Column>, px: i64, by: str) -> Vec<Column> {
     let (keys, left): (Vec<str>, i64) = ([], px - 12)
     let needs = [20 + (if one.signs > 0 { one.signs } else if one.needs == 0 || one.whole { one.px } else if one.leads { one.needs } else if one.stays { std.num.min(one.needs, 100) } else { std.num.min(one.fair, one.needs) }).to_i64() for one in columns]
-    for i in 0..columns.len() { let one = columns[i]; if one.leads || one.firm || one.key == by { keys.push(one.key.clone()); left -= needs[i] } }
+    // Of these the name and the company may be as narrow as 100 before one of them goes and the list would scroll.
+    let least = left
+    for step in 0..3 { for i in 0..columns.len() {
+        let one = columns[i]
+        if step != (if one.leads { 0u64 } else if one.key == by { 1 } else if one.firm { 2 } else { 3 }) { continue }
+        least -= if one.signs == 0 && one.needs > 0 && !one.whole { std.num.min(needs[i], 120) } else { needs[i] }
+        if step == 2 && least < 0 { break }
+        keys.push(one.key.clone())
+        left -= needs[i]
+    } }
     // Rather a face more than all of a longer name beside it.
     let little = columns.fold(0i64, { sum, one => if one.firm && one.fair > 0 && one.signs == 0 { sum + one.fair.to_i64() / 7 } else { sum } })
     for i in 0..columns.len() { let one = columns[i]; if one.faces && !keys.contains(one.key) && left + little >= needs[i] { keys.push(one.key.clone()); left -= needs[i] } }
