@@ -37,10 +37,10 @@ pub fn does_access(said: Access, mut d: web.Data) {
         .Withdraw(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("invitation", it)], t"The invitation is withdrawn.") } },
         .Leave { member, to } => {
             let (who, next) = (scope.Id.parse(member) catch { std.Malformed { .. } => return }, (try std.json.decode<scope.Id>(std.json.encode(to))).ok() ?? return)
-            d.does("member.leave", scope.colleagues.Leave { member: who, to: next }, t"They have left, and their work is handed over.")
+            d.does("member.leave", scope.colleagues.Leave { member: who, to: next }, t"Work transferred. Sign-in disabled.")
         },
-        .Return(member) => { if (try scope.Id.parse(member)).ok() is .Some(it) { d.change([web.set("member", it, [web.put<Option<str>>("left_at", .None)])], t"They can sign in again.") } },
-        .Role(name) => d.change([web.make("role", d.fresh(), [web.put("name", "c_${slug(name)}"), web.put("words", name.trim())])], t"${name.trim()} is there now."),
+        .Return(member) => { if (try scope.Id.parse(member)).ok() is .Some(it) { d.change([web.set("member", it, [web.put<Option<str>>("left_at", .None)])], t"Sign-in restored.") } },
+        .Role(name) => d.change([web.make("role", d.fresh(), [web.put("name", "c_${slug(name)}"), web.put("words", name.trim())])], t"${name.trim()} added."),
         .Rights { role, to } => {
             let writes: Vec<web.Write> = []
             for one in to {
@@ -79,8 +79,8 @@ pub fn slug(name: str) -> str {
 /// The few lines that somebody goes by who gives a role, each with whether it holds. They are read from what the server itself goes by.
 pub fn comes_to(role: scope.colleagues.RoleSums) -> Vec<(web.Words, bool)> {
     [
-        (t"See customers and contacts", role_may(role, "company", "see") && role_may(role, "person", "see")), (t"See deals", role_may(role, "deal", "see")), (t"Work with openings and applications", role_may(role, "opening", "change") && role_may(role, "application", "change")),
-        (t"See what has been invoiced", role.kinds.any({ one => one.kind == "company" && !one.hidden.contains("invoiced_this_year") })), (t"Send mail to many customers", role.all || role.does.contains("mailing.customers")), (t"Give others access and change settings", role_may(role, "holds", "make")),
+        (t"See customers and contacts", role_may(role, "company", "see") && role_may(role, "person", "see")), (t"See deals", role_may(role, "deal", "see")), (t"Manage openings and applications", role_may(role, "opening", "change") && role_may(role, "application", "change")),
+        (t"View invoicing", role.kinds.any({ one => one.kind == "company" && !one.hidden.contains("invoiced_this_year") })), (t"Send customer mailings", role.all || role.does.contains("mailing.customers")), (t"Manage access and settings", role_may(role, "holds", "make")),
     ]
 }
 pub fn role_may(role: scope.colleagues.RoleSums, kind: str, what: str) -> bool { role.kinds.any({ one => one.kind == kind && one.may.contains(what) }) }
@@ -88,10 +88,10 @@ pub fn role_may(role: scope.colleagues.RoleSums, kind: str, what: str) -> bool {
 /// What roles are given by name, as somebody says it who decides who may do it, with the names of the operations.
 pub fn works() -> Vec<(web.Words, str)> {
     [
-        (t"Connect their own Gmail", "gmail.connect gmail.check gmail.disconnect"), (t"Have the mail in their own inbox sorted", "sort.list sort.preview sort.decide sort.on sort.off sort.now sort.mail sort.undo sort.settle"), (t"Write mail, and keep mail on a customer", "mail.write mail.settle mail.log mail.search mail.open"),
-        (t"Answer from the shared addresses", "reply.write reply.settle"), (t"Take care of what comes in through the forms", "form.assign form.deal"), (t"Add or decline contacts from new senders", "person.answer"), (t"Write mailings", "mailing.write mailing.move"), (t"Test and stop mailings", "mailing.test mailing.stop mailings.turn"),
-        (t"Send mail to many customers", "mailing.customers"), (t"Write down a yes or a no to mailings", "consent.record"), (t"Save mail designs and their pictures", "draft.save picture.add"), (t"Upload files and pictures", "file.done file.discard picture.drop"), (t"Change the views that everybody sees", "view"),
-        (t"Merge records that are the same", "merge"), (t"See everything that is kept about a person", "person.all"), (t"Erase a person for good", "person.erase"), (t"Read and erase what is confidential about candidates", "sealed.read sealed.erase case.confirm application.answers"),
+        (t"Connect their own Gmail", "gmail.connect gmail.check gmail.disconnect"), (t"Sort personal inbox", "sort.list sort.preview sort.decide sort.on sort.off sort.now sort.mail sort.undo sort.settle"), (t"Send and save customer mail", "mail.write mail.settle mail.log mail.search mail.open"),
+        (t"Reply from shared mailboxes", "reply.write reply.settle"), (t"Manage form submissions", "form.assign form.deal"), (t"Accept or decline new senders", "person.answer"), (t"Write mailings", "mailing.write mailing.move"), (t"Test and stop mailings", "mailing.test mailing.stop mailings.turn"),
+        (t"Send customer mailings", "mailing.customers"), (t"Record mailing consent", "consent.record"), (t"Save designs and images", "draft.save picture.add"), (t"Upload files and pictures", "file.done file.discard picture.drop"), (t"Edit shared views", "view"),
+        (t"Merge duplicate records", "merge"), (t"View all personal data", "person.all"), (t"Permanently erase personal data", "person.erase"), (t"Read and erase confidential candidate data", "sealed.read sealed.erase case.confirm application.answers"),
     ]
 }
 

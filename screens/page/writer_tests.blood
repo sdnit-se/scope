@@ -341,7 +341,11 @@ test "a picture whose tab was closed before the server had all of it is said whe
         let p = a_text("Look", std.json.encode(prose.left(prose.Kept { body: "Look" }, lines, a_text("").now.to_i64())), "null", "closed")
         p.settles()
         assert saves(p) == 0
-        p.waits(6_000)
+        // Another tab may still be sending it, which takes long at times.
+        p.waits(100_000)
+        p.settles()
+        assert saves(p) == 0
+        p.waits(25_000)
         p.settles_once()
         assert last_saved(p).contains("![Boat.png](/file/$A)") && last_saved(p).contains("file.done")
         if !refused.is_empty() { p.refuses(refused) }
@@ -477,6 +481,37 @@ test "Text style offers all six headings and saves their level" {
         let marks = "#".repeat(level)
         assert last_saved(p).contains("\"body\":\"$marks Plans\"")
     }
+}
+
+test "each of several pictures is put on the note as soon as it has come" {
+    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
+    p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"},{\"key\":\"b\",\"name\":\"Quay.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.settles()
+    p.rests("Text")
+    p.settles()
+    let later = p.pours[1].clone()
+    p.pours = [p.pours[0].clone()]
+    p.poured()
+    p.settles()
+    assert last_saved(p).contains("![Boat.png](/file/") && !last_saved(p).contains("Quay.png") && p.shows("Saving ...")
+    p.pours = [later]
+    p.poured()
+    p.settles()
+    assert last_saved(p).contains("![Boat.png](/file/") && last_saved(p).contains("![Quay.png](/file/") && p.shows("Saved")
+}
+
+test "a picture that is cut comes back in one step, and the next one takes back what was before it" {
+    let p = a_text("![Boat](/file/$A)\n\nLook")
+    p.writes("Text", "!")
+    let before = p.holds("Text")
+    assert before.ends_with("Look!")
+    p.press_at("Text", "$A")
+    p.asks("Text", "deleteByCut")
+    p.keys("Text", "Mod+z")
+    assert p.holds("Text") == before
+    p.keys("Text", "Mod+z")
+    assert p.holds("Text").ends_with("Look")
 }
 
 test "Escape after a sign is for good, and what was found for other letters is not taken" {
