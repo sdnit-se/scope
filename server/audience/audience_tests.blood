@@ -733,3 +733,28 @@ test "a company keeps its people and those below out of mailings, including new 
         }
     }
 }
+
+test "the old company stops counting when another record of the writer is trashed or merged" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Seller", ["seller"])?
+            let (before, now, old) = (new_id(), new_id(), new_id())
+            let (list, people) = listed_people(seller, ["reed@bay.test"])?
+            wrote(seller, [
+                Change.make("company", before, [to("name", "North"), to("blocked_at", Db.now())]),
+                Change.make("company", now, [to("name", "Bay")]),
+                Change.to("person", people[0], [to("company", now)]),
+                Change.make("person", old, [to("given", "Reed"), to("company", before), to("more_emails", worded_list("reed@bay.test"))]),
+            ])?
+            assert left_out(seller, list, "business")? == "reed:company"
+            wrote(seller, [Change { kind: "person", id: .Some(old), trash: .Some(true) }])?
+            assert left_out(seller, list, "business")? == "reed:gets it"
+            wrote(seller, [Change { kind: "person", id: .Some(old), trash: .Some(false) }])?
+            assert left_out(seller, list, "business")? == "reed:company"
+            let _ = tried(seller, "merge", scope.many.Merge { kind: "person", into: people[0], from: [old] })?
+            assert left_out(seller, list, "business")? == "reed:gets it"
+            wrote(seller, [Change.to("company", now, [to("blocked_at", Db.now())])])?
+            assert left_out(seller, list, "business")? == "reed:company"
+        }
+    }
+}
