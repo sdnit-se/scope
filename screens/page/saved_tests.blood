@@ -304,3 +304,34 @@ test "Mine starts with all my companies even when none in the first view are min
         assert p.address() == "/customers?view=prospects"
     }
 }
+
+test "All leaves Mine for everybody, on a phone too" {
+    for wide in [390u64, 1_440] {
+        let p = a_list("/customers")
+        p.happens(web.Happened { what: "wide", text: "$wide" })
+        p.press("Mine")
+        p.settles()
+        assert p.shows("Account owner: me") && !p.shows("All 3")
+        if !p.shows("All") { p.press("More lists") }
+        p.press("All")
+        p.settles()
+        assert p.address() == "/customers?view=all" && p.shows("All 3") && !p.shows("Account owner: me")
+    }
+}
+
+test "Mine and M keep the open company, search, columns, order and other filters, and a second press restores the previous list" {
+    let city = "{\"field\":\"city\",\"has\":\"vi\"}"
+    let mine = web.encoded("[$city,{\"field\":\"owner\",\"is\":\"me\"}]")
+    for use_key in [false, true] {
+        let tests = if use_key { "[$city,{\"field\":\"owner\",\"is\":\"$B\"}]" } else { "[$city]" }
+        let state = "words=sten&sort=-name&columns=name%2Ccity"
+        let before = "/customers/$A?view=active&$state&only=${web.encoded(tests)}"
+        let p = a_list(before)
+        if use_key { p.hits("m") } else { p.press("Mine") }
+        p.settles()
+        assert p.address() == "/customers/$A?view=all&$state&only=$mine"
+        if use_key { p.hits("m") } else { p.press("Mine") }
+        p.settles()
+        assert p.address() == before
+    }
+}
