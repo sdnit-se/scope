@@ -44,7 +44,18 @@ fn Taking.reads_kind(mut all: Taking, mut d: web.Data) -> bool {
         all.count = 0
     }
     let .Some(ask) = all.ask.clone() else { return false }
-    let rows = match move d.fresh_page(ask, !all.begun) { .Waits => { all.begun = true; return false }, .Sorry(why) => return all.breaks(why), .Here(rows) => rows }
+    let rows = match move d.fresh_page(ask, !all.begun) {
+        .Waits => { all.begun = true; return false },
+        .Sorry(why) => {
+            // A thousand kept mails with all their text can be more than one answer holds.
+            let many = (ask.limit ?? 1) / 2
+            if many == 0 || !why.starts_with("The answer is too large.") { return all.breaks(why) }
+            all.ask = .Some(scope.Find { limit: .Some(many), ..ask })
+            all.begun = false
+            return true
+        },
+        .Here(rows) => rows,
+    }
     for r in rows {
         let cells: Vec<str> = [r.id.clone()]
         for f in fields { csv_fields(mut cells, f, r.field(f.name)) }
