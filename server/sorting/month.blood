@@ -100,27 +100,28 @@ priv fn past_headers(look: LookingBack) -> PastHeaders needs { scope.Outside, sc
     let heads = Heads {}
     let ids = [m.id.clone() for m in page.messages]
     let own = own_in(gmail, look.plan.reader.account)
-    let found = checked_mail(gmail, ids, since, own, [], mut heads)?
+    let names = if ids.is_empty() { GmailLabels {} } else { gmail.get<GmailLabels>("labels")? }
+    let found = checked_mail(gmail, ids, since, own, [], mut heads, names)?
     PastHeaders { found, next: page.next.clone() }
 }
 
 /// Release the reservation in a separate transaction, even if Google was
 /// unavailable or writing a later note fails. No second request to Google.
 @derive(std.Json)
-priv struct Preview { reader: scope.mail.Reader, until: str, headers: Option<PastHeaders> }
+priv struct MonthPreview { reader: scope.mail.Reader, until: str, headers: Option<PastHeaders> }
 
 priv fn try_headers(look: LookingBack) -> Option<PastHeaders> needs { scope.Outside, scope.Vault } {
     try past_headers(look)
 }
 
-priv fn release_preview(look: LookingBack, headers: Option<PastHeaders>) -> scope.Then<Preview, PastPage>
+priv fn release_preview(look: LookingBack, headers: Option<PastHeaders>) -> scope.Then<MonthPreview, PastPage>
     needs { scope.Records } fails { scope.Refusal }
 {
     release_month(look.plan.reader)?
-    .Out(Preview { reader: look.plan.reader.clone(), until: look.period.until.clone(), headers: headers.clone() })
+    .Out(MonthPreview { reader: look.plan.reader.clone(), until: look.period.until.clone(), headers: headers.clone() })
 }
 
-priv fn preview_ready(page: Preview) -> scope.Nothing fails { scope.Refusal } {
+priv fn preview_ready(page: MonthPreview) -> scope.Nothing fails { scope.Refusal } {
     if page.headers.is_none() { fail about_gmail("Could not read the last month. Try again.") }
     scope.Nothing {}
 }
@@ -131,7 +132,7 @@ priv fn after_release(reader: scope.mail.Reader) -> scope.mail.Reader needs { sc
     r
 }
 
-priv fn counted(look: Preview, _ok: scope.Nothing) -> PastPage needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn counted(look: MonthPreview, _ok: scope.Nothing) -> PastPage needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let r = after_release(look.reader)?
     let got = look.headers.clone() ?? fail scope.Refusal.broken()
     let matched = matches_for(r.member, got.found)?

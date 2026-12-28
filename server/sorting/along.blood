@@ -52,10 +52,9 @@ priv fn allowed_mail(one: scope.mail.GmailMessage, names: GmailLabels, since: st
 }
 
 priv fn checked_mail(
-    gmail: scope.gmail.Gmail, ids: Vec<str>, since: str, own: Vec<str>, sorting: Vec<str>, mut heads: Heads
+    gmail: scope.gmail.Gmail, ids: Vec<str>, since: str, own: Vec<str>, sorting: Vec<str>, mut heads: Heads, names: GmailLabels
 ) -> CheckedMail needs { scope.Outside } fails { scope.Refusal } {
     if ids.is_empty() { return CheckedMail {} }
-    let names = gmail.get<GmailLabels>("labels")?
     let fields = HEADS.clone()
     fields.append_move(["Bcc", "Message-ID", "References", "Reply-To", "List-Post", "List-Help", "List-Subscribe", "X-Auto-Response-Suppress", "X-Autoreply", "X-Autorespond"])
     let query = std.text.join(["&metadataHeaders=$name" for name in fields], "")
@@ -114,7 +113,7 @@ priv fn keep_matches(
     let ours = scope.mail.ours(own)?
     let kept = 0u64
     for one in all.check {
-        if accepted.find({ a => a.id == one.id }) is .Some(a) && scope.mail.keep_for(reader, one.item, ours, a.on)? { kept += 1 }
+        if accepted.find({ a => a.id == one.id }) is .Some(a) && scope.mail.keep_for(reader, one.id, one.item, ours, a.on)? { kept += 1 }
     }
     kept
 }
@@ -125,7 +124,7 @@ priv fn together(one: Reading, plan: Collect) -> Found needs { scope.Outside, sc
     let watch = watched(gmail, one.topic, r.watched, true)
     let other = if one.box is .Some(box) { box.place.clone() } else { "" }
     let from = if number(other) > 0 && number(other) < number(r.place) { other.clone() } else { r.place.clone() }
-    let changes = gmail.get<Changes>("history?startHistoryId=${scope.gmail.percent(from)}&historyTypes=messageAdded&maxResults=$TURNS") catch {
+    let changes = gmail.get<Changes>("history?startHistoryId=${scope.gmail.percent(from)}&historyTypes=messageAdded&historyTypes=labelAdded&maxResults=$TURNS") catch {
         scope.Refusal { code: .Unknown, .. } => return Found { outcome: "forgotten" },
         _ => ?,
     }
@@ -133,7 +132,9 @@ priv fn together(one: Reading, plan: Collect) -> Found needs { scope.Outside, sc
     let place = if more && !changes.history.is_empty() { changes.history[changes.history.len() - 1].id.clone() } else { changes.place.clone() }
     if place.is_empty() || more && number(place) <= number(from) { return Found { outcome: "failed" } }
     let (all, sorting): (Vec<str>, Vec<str>) = ([], [])
+    let labelled: Vec<Labelled> = []
     for turn in changes.history {
+        if number(turn.id) > number(r.place) { labelled.append_cloned(turn.labelled) }
         for added in turn.added {
             all.push(added.message.id.clone())
             if !other.is_empty() && number(turn.id) > number(other) { sorting.push(added.message.id.clone()) }
@@ -141,8 +142,12 @@ priv fn together(one: Reading, plan: Collect) -> Found needs { scope.Outside, sc
     }
     let heads = Heads {}
     let own = if all.is_empty() { [] } else { own_in(gmail, r.account) }
-    let customer = checked_mail(gmail, scope.once_each(all), r.since, own, sorting, mut heads)?
-    Found { outcome: if heads.unread > 0 { "failed" } else { "read" }, place, more, until: watch, heads, customer }
+    let names = if all.is_empty() && labelled.is_empty() { GmailLabels {} } else { gmail.get<GmailLabels>("labels")? }
+    let private_labels = [label.id.clone() for label in names.labels if scope.mail.private_words(label.name)]
+    let private_ids = [change.message.id.clone() for change in labelled if change.labels.any({ id => private_labels.contains(id) })]
+    let customer = checked_mail(gmail, scope.once_each(all), r.since, own, sorting, mut heads, names)?
+    customer.check = customer.check.filter({ m => !private_ids.contains(m.id) })
+    Found { outcome: if heads.unread > 0 { "failed" } else { "read" }, place, more, until: watch, heads, customer, private_ids }
 }
 
 priv fn finished_reading(
@@ -154,6 +159,7 @@ priv fn finished_reading(
     let .Some(latest) = now.get_view(0) else { return }
     let next = scope.mail.Reader { busy: "", asked: "", ..r.clone() }
     if found.outcome == "shut" { scope.gmail.ended(r.id)?; return }
+    scope.mail.labelled_private(r, found.private_ids)?
     if found.outcome == "read" && read is .Some(messages) {
         if !messages.check.is_empty() {
             // A notification from Gmail has no signed-in colleague. Only after
