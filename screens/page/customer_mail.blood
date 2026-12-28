@@ -13,7 +13,7 @@ pub struct SavedLetter { pub id: scope.Id, pub title: Option<str>, pub at: Optio
 @derive(std.Json)
 pub struct MyMail {
     know: web.Learnt<scope.mail.Keeping> = web.Learnt.none(),
-    notes: web.Asked<SavedLetter> = web.Asked.none(), former: web.Asked<Colleague> = web.Asked.none(),
+    notes: web.Asked<SavedLetter> = web.Asked.none(),
     after: Option<scope.Id> = .None, changing: str = "", month: LastMonth = LastMonth {},
 }
 
@@ -116,7 +116,6 @@ fn MyMail.asks(mut s: MyMail, mut d: web.Data) {
         if s.month.ready && !s.month.importing && !s.month.people.is_empty() { d.find(mut s.month.names, kept_rows("person", s.month.people)) }
     }
     if info.notes.is_empty() { s.notes = web.Asked.none() } else { d.find(mut s.notes, kept_rows("note", info.notes)) }
-    if info.former.is_empty() { s.former = web.Asked.none() } else { d.find(mut s.former, kept_rows("member", info.former)) }
 }
 
 fn kept_on_customers(mut v: web.View, m: Mine) {
@@ -127,13 +126,13 @@ fn kept_on_customers(mut v: web.View, m: Mine) {
     }
     let read = m.way("read")
     let show = info.allowed && part.may(v, "mail.automatic do")
-    if !show && info.held == 0 && info.notes.is_empty() && info.former.is_empty() && s.after.is_none() { return }
+    if !show && info.held == 0 && info.notes.is_empty() && info.former_mail.is_empty() && s.after.is_none() { return }
     part.settings_group(mut v, t"Mail with customers") { v =>
         if show && read is .Some(it) && it.ended_at.is_none() {
             let words = t"Keep customer mail automatically"
             part.setting(mut v, "keep", words, .Some(t"Mail with people at our customers is kept on the customer from now on. Whoever reads the customer's notes can read it. Private mail, candidates and everybody unknown stay out."), false) { v =>
                 let ask = scope.mail.Automatic { on: !info.on, connection: it.id }
-                v.el("div", MAIL_CHOICE, []) { v =>
+                v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
                     part.switch(mut v, words, info.on, kept_action(.Switch(ask)), !s.changing.is_empty())
                     v.el("span", WHO_TO, []) { v => v.text(web.or_empty(it.account)) }
                 }
@@ -143,12 +142,7 @@ fn kept_on_customers(mut v: web.View, m: Mine) {
         } else if show {
             v.el("p", part.PROSE, []) { v => v.say(t"Connect Gmail for reading to keep customer mail automatically.") }
         }
-        if info.held > 0 {
-            let n = info.held
-            v.el("p", part.PROSE, [.Role("status")]) { v =>
-                v.say(if n == 1 { t"One message must stay on legal hold." } else { t"$n messages must stay on legal hold." })
-            }
-        }
+        held_notice(mut v, info.held)
         if !info.notes.is_empty() || s.after.is_some() {
             part.setting(mut v, "kept", t"Kept by itself", .Some(t"Making a conversation private removes automatic copies for everybody and keeps it out from now on. Nothing changes in Gmail."), false) { v =>
                 if part.may(v, "mail.remove do") {
@@ -158,18 +152,26 @@ fn kept_on_customers(mut v: web.View, m: Mine) {
             saved_conversations(mut v, s, info)
         }
         if part.may(v, "mail.remove do") && part.may(v, "person.erase do") {
-            for i in 0..s.former.len() {
-                let person = s.former.row(i)
-                let who = web.or_empty(person.name)
+            for person in info.former_mail {
+                let who = person.name.clone()
                 part.setting(mut v, "former ${person.id}", t"$who", .Some(t"No longer connected"), false) { v =>
-                    part.surely(mut v, "remove ${person.id}", t"Remove their copies", t"Remove automatic mail kept by $who. Mail kept by hand or by other colleagues stays.", kept_action(.Remove(scope.mail.RemoveAuto { all: true, member: .Some(person.id) })), false, .Some(t"Remove their copies"))
+                    held_notice(mut v, person.held)
+                    if person.removable {
+                        part.surely(mut v, "remove ${person.id}", t"Remove their copies", t"Remove automatic mail kept by $who? Mail kept by hand or by other colleagues stays.", kept_action(.Remove(scope.mail.RemoveAuto { all: true, member: .Some(person.id) })), false, .Some(t"Remove their copies"))
+                    }
                 }
             }
         }
     }
 }
 
-const MAIL_CHOICE: web.Look = web.look("mail-choice", [.Row(.S4), .Wrap, .Keep])
+fn held_notice(mut v: web.View, n: u64) {
+    if n > 0 { v.el("p", part.PROSE, [.Role("status")]) { v =>
+        v.say(if n == 1 { t"One message must stay on legal hold." } else { t"$n messages must stay on legal hold." })
+    } }
+}
+
+const KEEP_CUSTOMER_MAIL: web.Look = web.look("keep-customer-mail", [.Row(.S4), .Wrap, .Keep])
 const KEPT_ROW: web.Look = web.look("kept-row", [.Row(.S4), .Edge(.Top, .Line), .Pad(.S3, .S4), .Beyond(.S4), .Keep])
 const KEPT_SUBJECT: web.Look = web.look("kept-subject", [.Grow, .Stack(.None)])
 const KEPT_TITLE: web.Look = web.look("kept-title", [.Weight(.Strong), .OneLine])
@@ -224,7 +226,7 @@ fn last_month(mut v: web.View, m: LastMonth) {
                 v.el("p", part.PROSE, []) { v => v.say(if n == 1 { t"One message" } else { t"$n messages" }) }
                 if names.len() == m.people.len() && !names.contains("") {
                     v.el("p", part.PROSE, []) { v => v.text(std.text.join(names, ", ")) }
-                    v.el("div", MAIL_CHOICE, []) { v =>
+                    v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
                         part.button(mut v, t"Keep these messages", kept_action(.Accept), kind: .Main)
                         part.button(mut v, t"Cancel", kept_action(.Cancel))
                     }
