@@ -1207,7 +1207,7 @@ const motion = async () => {
     const row = rows.first()
     await row.focus()
     await page.keyboard.press('x')
-    is('a tick is drawn unless less motion is wanted', await moves(row.locator('use[href="#done"]').first()) === !less)
+    is('a tick is drawn unless less motion is wanted', await moves(row.locator('.picked-mark .sign')) === !less)
     await page.keyboard.press('Escape')
     await row.click({ button: 'right', position: { x: 120, y: 16 } })
     const menu = page.locator('[popover=auto]:popover-open').first()
