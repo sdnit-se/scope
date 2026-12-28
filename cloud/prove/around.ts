@@ -4,6 +4,7 @@ import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { brotliCompressSync } from "node:zlib"
 import { laid } from "../config.ts"
+import { asks_by_hand } from "../hands.ts"
 import { started } from "../local.ts"
 
 const here = import.meta.dir, dir = mkdtempSync(`${tmpdir()}/around-`), port = 20_000 + Math.floor(Math.random() * 9_000), at = `http://127.0.0.1:${port}`
@@ -132,8 +133,9 @@ try {
   is("a file of a version that is gone", (await fetch(`${at}/assets/index-old.js`, { headers: { ...loads.headers, cookie: "__Host-twenty-session=abc" } })).status === 404)
 
   // ── By hand ──
-  const signed = (what: string) => createHmac("sha256", "a word").update(`scope: ${what}`).digest("hex"), shelf = (path: string, ask: RequestInit = {}, word = signed("hands")) => fetch(`${at}/hands/${path}`, { ...ask, headers: { "x-hands": word, "x-gate": "sesame" } })
-  const hand = (words: string[], word = signed("hands")) => fetch(`${at}/hands`, { method: "POST", headers: { "x-hands": word }, body: JSON.stringify({ words, comes: "and this" }) })
+  const signed = (what: string) => createHmac("sha256", "a word").update(`scope: ${what}`).digest("hex"), with_mark = (path: string, mark: string, ask: RequestInit = {}) => fetch(`${at}/hands${path}`, { ...ask, headers: { "x-hands": mark, "x-gate": "sesame" } })
+  const shelf = (path: string, ask: Parameters<typeof asks_by_hand>[2] = {}, word = "") => word ? with_mark(`/${path}`, word, ask as RequestInit) : asks_by_hand(`${at}/hands/${path}`, "a word", { ...ask, headers: { "x-gate": "sesame" } })
+  const said_by_hand = (words: string[]) => JSON.stringify({ words, comes: "and this" }), hand = (words: string[], mark?: string) => mark === undefined ? asks_by_hand(`${at}/hands`, "a word", { method: "POST", body: said_by_hand(words) }) : with_mark("", mark, { method: "POST", body: said_by_hand(words) })
   const key = await hand(["key", "Kim", "owner"])
   is("whoever put the company here has the program do something", key.status === 200 && (await key.text()) === "key Kim owner and this")
   is("and nobody else", (await hand(["key"], "x".repeat(64))).status === 403 && (await hand(["key"], "")).status === 403 && (await hand(["key"], "é".repeat(64))).status === 403)

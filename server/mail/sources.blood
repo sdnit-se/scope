@@ -132,15 +132,16 @@ priv fn list_kept(ask: KeptPage) -> Keeping needs { scope.Records } fails { scop
     if ask.only.len() > 200 { fail scope.Refusal.on("only", "Choose at most 200 messages.") }
     let which = if ask.only.is_empty() { start.clone() } else { sql"s.id IN ${scope.these(ask.only)}" }
     let limit = if ask.only.is_empty() { 50u64 } else { 200u64 }
-    let all: Vec<scope.One> = scope.known_unseen(PASSIVE, sql"""
-        SELECT s.id FROM mail_sources s JOIN note n ON n.id = s.id
-        WHERE $which AND EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
-        ORDER BY s.id DESC LIMIT ${limit + 1}
-        """)?
+    let kinds = scope.Records.kinds()?
+    let all: Vec<scope.One> = if kinds.find({ k => k.name == "note" }) is .Some(note) {
+        scope.known_unseen(PASSIVE, sql"""
+            SELECT s.id FROM mail_sources s JOIN note t ON t.id = s.id
+            WHERE $which AND ${note.guard()} AND EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})
+            ORDER BY s.id DESC LIMIT ${limit + 1}
+            """)?
+    } else { [] }
     let more = all.len() > limit
-    let ids = [row.id for row in all.slice(0, std.num.min(limit, all.len()))]
-    let visible = if ids.is_empty() { [] } else { [one.id for one in seen("note", ids)] }
-    let notes = [id for id in ids if visible.contains(id)]
+    let notes = [row.id for row in all.slice(0, std.num.min(limit, all.len()))]
     let former_mail: Vec<FormerMail> = []
     if ask.former && scope.Records.may("person.erase") {
         let gone: Vec<Contributions> = scope.known_unseen("Only contributions from visible, disconnected colleagues.", sql"""
