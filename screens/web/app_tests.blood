@@ -358,6 +358,48 @@ test "the rows of an answer retain the JSON of fields that a page does not know"
     assert (try std.json.decode<Rows<Record>>("{\"rows\":[{}]}")).is_err()
 }
 
+test "the news of one's own note and its answer refresh the list once, while a new question goes at once" {
+    let d = Data { now: 1_000 }
+    let ask = step("customers.standing", scope.Nothing {})
+    d.known.insert(ask.clone(), Known { version: 1, rests: ["note"], old: false })
+    d.does("change", scope.Nothing {}, t"Saved.")
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    let id = d.flights[0].id.clone()
+    assert !d.line_said("note about")
+    d.sends(mut out)
+    assert d.flights.len() == 1 && d.due() > d.now
+    let other = step("inbox", scope.Nothing {})
+    uses(mut d.known, other.clone(), 0)
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks.len() == 1 && d.flights[1].asks[0] == other
+    d.came(id, 200, std.bytes.of_str("{\"answers\":[{}]}"))
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks.len() == 1 && d.flights[1].asks[0] == ask
+    // News that comes later may be somebody else's. It must still be heard.
+    let look = d.flights[1].id.clone()
+    assert !d.line_said("note")
+    d.came(look, 200, std.bytes.of_str("{\"answers\":[{\"rests\":[\"note\"]}]}"))
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks[0] == ask
+}
+
+test "a write whose answer never arrives does not prevent the page from hearing what changed" {
+    let d = Data { now: 59_999 }
+    let ask = step("customers.standing", scope.Nothing {})
+    d.known.insert(ask.clone(), Known { version: 1, rests: ["note", "clock"], old: false })
+    d.does("change", scope.Nothing {}, t"Saved.")
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    assert !d.line_said("note")
+    d.now = 60_000
+    d.sends(mut out)
+    assert d.due() > d.now + 1
+    d.now = d.due()
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks[0] == ask
+}
+
 test "what came before the program belongs to the exact questions in that call" {
     let d = Data { now: 1_000 }
     let one = step("one", scope.Nothing {})
