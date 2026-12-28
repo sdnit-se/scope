@@ -105,8 +105,10 @@ fn Team.asks(mut box: Team, at: TodayAt, mut d: web.Data) {
         d.find(mut box.letters, scope.Find { kind: "letter", fits: .Some(scope.Where { field: .Some("state"), equals: .Some(.Str { value: "unsure" }) }), order: .Some(["-handed_at"]), limit: .Some(2000) })
     }
     if d.kind("thread").is_some() { d.find(mut box.waiting, conversations(false)) }
-    if at.tray == "team" && d.kind("mark").is_some() {
-        d.find(mut box.marks, scope.Find { kind: "mark", fields: .Some(["what", "read_at"]), fits: .Some(scope.Where { field: .Some("what"), has: .Some("thread:") }), order: .Some(["-read_at"]), limit: .Some(2000) })
+    // Only of those that wait here: what somebody has read in all their time is more than is given at once.
+    if at.tray == "team" && d.kind("mark").is_some() && box.waiting.len() > 0 {
+        let keys = [conversation_key(box.waiting.row(n).id) for n in 0..box.waiting.len()]
+        d.find(mut box.marks, scope.Find { kind: "mark", fields: .Some(["what", "read_at"]), fits: .Some(scope.Where { field: .Some("what"), equals: .Some(scope.to("what", keys).1) }), limit: .Some(keys.len()) })
     }
     if at.tray == "archive" && d.kind("thread").is_some() { d.find(mut box.archive, conversations(true)) }
     if !at.open.is_empty() && d.kind("brand").is_some() {
@@ -197,6 +199,9 @@ fn Team.news(box: Team, at: TodayAt) -> Vec<str> {
     }
     out
 }
+
+/// Whether opening it is news to the server. While nobody knows yet what has been read, it is.
+fn Team.is_unread(box: Team, at: TodayAt, key: str) -> bool { at.tray == "team" && key.starts_with("thread:") && (box.marks.state() is .Waits || box.news(at).contains(key)) }
 
 fn Team.queue(box: Team, at: TodayAt, now: i64) -> Vec<scope.inbox.Item> {
     let (rows, news) = (box.rows(at), box.news(at))
