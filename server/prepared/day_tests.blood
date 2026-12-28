@@ -14,7 +14,7 @@ test "a morning is ready in advance with only the colleague's counts, and a narr
                 Change.make("task", new_id(), [to("title", "Personal task"), to("owner", seller.member), to("due", moment_after(Db.now(), "-1 day"))]),
                 Change.make("task", new_id(), [to("title", "Another task"), to("owner", owner.member), to("due", moment_after(Db.now(), "-1 day"))]),
             ])?
-            let previous = moment_after(Db.now(), "-2 hours")
+            let previous = moment_after(start_of("UTC", Db.now(), "day", "0 days"), "-5 hours")
             let _ = as_a_call({ => try Db.ask(sql"INSERT INTO pass_used (id, at) VALUES ($session, $previous)") })?
             let _ = as_a_call({ => try admitted("a visit") })?
             let _ = as_a_call({ => try Db.ask(sql"UPDATE job SET due = :now WHERE every = 'prepared.mornings'") })?
@@ -34,13 +34,49 @@ test "a morning is ready in advance with only the colleague's counts, and a narr
             assert at(tried(less, "prepared", day)?, "facts.late") == "0"
             assert refusal(seller, "prepared", proposal_for("day", owner.member ?? fail Refusal.broken())).contains("own")
             let mark = scope.prepared.Seen { kind: "day", revision: at(answer, "revision") }
-            assert refusal(owner, "prepared.read", mark) != "done"
+            assert refusal(seller, "prepared.read", scope.prepared.Seen { kind: "day", revision: "" }) != "done"
+            // It is read for the day and on every device, whatever becomes late afterwards. The next day begins with its own.
+            let _ = as_scope([Change.make("task", new_id(), [to("title", "Later"), to("owner", seller.member), to("due", previous)])])?
             let _ = tried(seller, "prepared.read", mark)?
             let other = tried(admitted("a visit")?, "prepared", day)?
             assert at(other, "state") == "empty" && at(other, "read") == "true" && at(other, "facts").is_empty()
-            let _ = as_scope([Change.make("task", new_id(), [to("title", "Later"), to("owner", seller.member), to("due", previous)])])?
-            assert refusal(seller, "prepared.read", mark) != "done"
+            assert at(tried(owner, "prepared", day)?, "facts.late") == "1"
+            let _ = as_a_call({ => try Db.ask(sql"UPDATE proposal_marks SET revisions = replace(revisions, ${day_in("UTC", Db.now())[..4]}, '2020')") })?
             assert at(tried(seller, "prepared", day)?, "facts.late") == "2"
+        }
+    }
+}
+
+/// Somebody with a way in who was here at these moments.
+priv fn was_here(who: Actor, all: Vec<str>) needs { Db, Vault, Outside } fails { Refusal } {
+    let session = new_id()
+    let _ = as_scope([Change.make("pass", session, [to("hash", hashed("$session")), to("member", who.member)])])?
+    for at in all { let _ = as_a_call({ => try Db.ask(sql"INSERT INTO pass_used (id, at) VALUES ($session, $at) ON CONFLICT (id) DO UPDATE SET at = excluded.at") })? }
+}
+
+test "a day counts from when somebody was last here on an earlier day of theirs, whatever breaks they take" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = tried(olga()?, "change", switched_on())?
+            for (name, zone) in [("Astrid", "Europe/Stockholm"), ("Kenji", "Asia/Tokyo"), ("Dana", "America/Los_Angeles")] {
+                let begins = start_of(zone, Db.now(), "day", "0 days")
+                let there = hired(name, ["seller"])?
+                let _ = as_scope([Change.to("member", there.member ?? fail Refusal.broken(), [to("zone", zone)])])?
+                assert at(tried(there, "prepared", asking("day", "{}"))?, "facts.since") == start_of(zone, Db.now(), "day", "-1 day")
+                // Two visits yesterday, and today one after the other with half an hour or more between them.
+                let evening = moment_after(begins, "-2 hours")
+                was_here(there, [moment_after(begins, "-9 hours"), evening.clone(), moment_after(begins, "5 minutes")])?
+                assert at(tried(there, "prepared", asking("day", "{}"))?, "facts.since") == evening
+                was_here(there, [moment_after(begins, "$n minutes") for n in [40u64, 80, 81, 115, 150, 200, 235]])?
+                assert at(tried(there, "prepared", asking("day", "{}"))?, "facts.since") == evening
+            }
+            // Whoever comes back after a week hears of all of it, from the first look and for the rest of the day.
+            let away = hired("Away", ["seller"])?
+            let left = moment_after(Db.now(), "-7 days")
+            was_here(away, [left.clone()])?
+            assert at(tried(away, "prepared", asking("day", "{}"))?, "facts.since") == left
+            was_here(away, [Db.now(), moment_after(Db.now(), "45 minutes")])?
+            assert at(tried(away, "prepared", asking("day", "{}"))?, "facts.since") == left
         }
     }
 }
