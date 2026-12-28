@@ -17,7 +17,7 @@ test "one entry in history for all files over a list, Escape and Back return to 
     p.happens(web.Happened { what: "go", text: "/files/$A?full=yes" })
     p.settles()
     assert p.has_attr("inert", "") && p.has_attr("src", "/file/$A") && p.has_attr("href", "/file/$A?save=1")
-    assert p.pushed == pushes + 1
+    assert p.pushed == pushes + 1 && p.shows("1 of 2")
     p.hits("ArrowRight")
     p.settles()
     assert p.address() == "/files/$B?full=yes" && p.pushed == pushes + 1
@@ -66,4 +66,23 @@ test "a file on a note and one in Today both open over the same page and leave i
         assert p.address() == before && !p.has_attr("inert", "")
         if today { assert p.shows("What about weekends?") } else { assert p.holds("Write a note") == "Keep this" }
     }
+}
+
+test "a damaged document and one beyond the preview limit each offer the download and say why" {
+    for large in [true, false] {
+        let p = files_trial("/files")
+        let bytes = if large { 40000000 } else { 23 }
+        p.becomes("file", "[{\"id\":\"$B\",\"name\":\"Draft.docx\",\"size\":$bytes}]")
+        p.happens(web.Happened { what: "go", text: "/files/$B?full=yes" })
+        p.settles()
+        if !large { p.happens(web.Happened { what: "read", text: "/file/$B", status: 200 }, "broken") }
+        assert p.shows("Download") && p.has_attr("href", "/file/$B?save=1") && p.has_attr("href", "#download")
+        if large { assert p.shows("larger than what can be shown here (40 MB)") } else { assert p.shows("It may open in Word.") }
+    }
+}
+
+test "column widths fit what is in the sheet within both limits" {
+    let sheet = part.Sheet { name: "Test", rows: [part.SheetRow { nr: 1, cells: ["x", "Midrange text", "A very long sentence that nobody wants in the way of the rest"] }] }
+    let widths = column_widths(sheet)
+    assert widths[1] == 64 && widths[2] > 64 && widths[2] < 320 && widths[3] == 320
 }

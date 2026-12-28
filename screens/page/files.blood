@@ -35,9 +35,12 @@ fn card(mut v: web.View, one: Filed) {
 fn what_and_how_large(by: web.Tongue, one: Filed) -> str {
     let parts = web.or_empty(one.name).split(".")
     let what: str = if parts.len() > 1 { parts[parts.len() - 1].upper() } else { "" }
-    let size = one.size ?? 0.0
-    let large = if size < 1_000.0 { "${size.to_u64()} B" } else if size < 1_000_000.0 { "${(size / 1_000.0 + 0.5).to_u64()} KB" } else { "${by.number(std.text.fmt_f64_fixed(size / 1_000_000.0, 1))} MB" }
+    let large = file_size(by, one)
     if what.is_empty() { large } else { "$what, $large" }
+}
+fn file_size(by: web.Tongue, one: Filed) -> str {
+    let size = one.size ?? 0.0
+    if size < 1_000.0 { "${size.to_u64()} B" } else if size < 1_000_000.0 { "${(size / 1_000.0 + 0.5).to_u64()} KB" } else if size.to_u64() % 1_000_000 == 0 { "${(size / 1_000_000.0).to_u64()} MB" } else { "${by.number(std.text.fmt_f64_fixed(size / 1_000_000.0, 1))} MB" }
 }
 /// One that was put on the record itself.
 fn filed(mut v: web.View, e: scope.activity.Entry, one: Filed) {
@@ -50,7 +53,7 @@ fn filed(mut v: web.View, e: scope.activity.Entry, one: Filed) {
                 if is_drawn(web.or_empty(one.type)) { v.el("span", ABOUT_IT, []) { v => v.text(web.or_empty(one.name)) } }
                 v.leaf("span", part.GAP, [])
                 if web.moment(e.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
-                part.menu(mut v, "file ${one.id}", t"More for ${web.or_empty(one.name)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Down, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: says_here(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }])
+                part.menu(mut v, "file ${one.id}", t"More for ${web.or_empty(one.name)}", [part.Item { words: t"Download", act: web.nothing(), sign: .Download, out: "/file/${one.id}?save=1" }, part.Item { words: t"Move to trash", act: says_here(.Throw { file: one.id }), sign: .Trash, bad: true, apart: true }])
             }
             cards(mut v, [one.clone()])
         }
@@ -72,7 +75,7 @@ fn shown_file(mut v: web.View, id: str, r: web.Record) {
         // A phone shows no document within a page, and does in a tab of its own.
         if seen { v.el("a", part.BUTTON, [.Is("edged"), .To(src.clone()), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Open in a tab") } }
         v.el("a", part.BUTTON, [.Is("edged"), .To("$src?save=1"), .Attr("download", "")]) { v =>
-            part.sign(mut v, .Down)
+            part.sign(mut v, .Download)
             v.say(t"Download")
         }
     }

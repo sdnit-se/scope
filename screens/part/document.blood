@@ -7,7 +7,7 @@ const PREVIEW_LIMITS: zip.Options = zip.Options { max_entries: 512, max_archive_
 @derive(std.Json)
 pub struct Passage {
     pub text: str = "", pub heading: bool = false, pub point: bool = false,
-    pub cells: Vec<str> = [], pub picture: str = "",
+    pub table: u64 = 0, pub cells: Vec<str> = [], pub picture: str = "",
 }
 
 fn media_in(book: zip.Archive) -> Map<str, str> {
@@ -59,6 +59,7 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
     scan.finish()
     let out: Vec<Passage> = []
     let (line, row, cell, words, inside) = (Passage {}, Passage {}, "", false, false)
+    let tables = 0u64
     let (count, pictures, size) = (0u64, 0u64, 0u64)
     loop {
         let step = (try scan.next()).ok() ?? return .None
@@ -84,7 +85,9 @@ pub fn document(bytes: [u8]) -> Option<Vec<Passage>> {
                 line.point = style.starts_with("list")
             },
             "numPr" => line.point = true,
-            "tr" => row = Passage {},
+            "tbl" => tables += 1,
+            "tr" => row = Passage { table: tables },
+            "tblHeader" => row.heading = !(attribute(t, buf, "val") is "0" | "false" | "off"),
             "tc" => { inside = true; cell = "" },
             "blip" => {
                 let key = attribute(t, buf, "embed")

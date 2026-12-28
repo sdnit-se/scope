@@ -121,6 +121,7 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
                 let to = attribute(t, buf, "Target")
                 book.paths.insert(attribute(t, buf, "Id"), if to.starts_with("/") { to[1..].clone() } else { "xl/$to" })
             },
+            "pane" if book.preview && (attribute(t, buf, "state") is "frozen" | "frozenSplit") => sheet.frozen = (std.num.parse_f64(attribute(t, buf, "ySplit")) ?? 0.0) >= 1.0,
             "workbookPr" => book.later = attribute(t, buf, "date1904") is "1" | "true",
             "sheet" => book.pages.push((attribute(t, buf, "name"), attribute(t, buf, "id"))),
             "cellXfs" => formats = true,
@@ -160,12 +161,14 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
                 if book.preview && (book.cells > 150_000 || book.letters > 5_000_000 || column >= 128) { return false }
                 if book.cells > 500_000 || book.letters > 32_000_000 { return false }
                 while row.cells.len() < column { row.cells.push("") }
+                if book.preview && (what is "" | "n") && !(style < book.styles.len() && book.dates.contains(book.styles[style])) { row.numbers.push(column) }
                 row.cells.push(value)
             },
             "row" => {
                 if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
                 if sheet.rows.len() > 10_012 { if book.preview { return false }; break }
                 row.cells = []
+                row.numbers = []
             },
             _ => (),
         } }

@@ -2,9 +2,9 @@
 namespace part
 
 @derive(std.Json)
-pub struct Sheet { pub name: str, pub rows: Vec<SheetRow> = [] }
+pub struct Sheet { pub name: str, pub frozen: bool = false, pub rows: Vec<SheetRow> = [] }
 @derive(std.Json)
-pub struct SheetRow { pub nr: u64, pub cells: Vec<str> = [] }
+pub struct SheetRow { pub nr: u64, @std.Json(omit_empty) pub numbers: Vec<u64> = [], pub cells: Vec<str> = [] }
 pub fn SheetRow.at(row: SheetRow, i: u64) -> str { if i < row.cells.len() { row.cells[i].clone() } else { "" } }
 
 fn unguard(text: str) -> str { if text.starts_with("\u{200d}") && guarded(text[3..]) { text[3..].clone() } else { text.clone() } }
@@ -25,21 +25,25 @@ fn delimiter(data: [u8]) -> u8 {
     best
 }
 pub fn text_sheet(name: str, bytes: [u8], preview: bool = false) -> Option<Sheet> {
+    let large = false
+    read_sheet(name, bytes, preview, mut large)
+}
+pub fn read_sheet(name: str, bytes: [u8], preview: bool, mut large: bool) -> Option<Sheet> {
     // Excel also writes tab-separated Unicode text and CSV in the old Windows alphabet.
     // Pick the encoding once, even when some of the cells happen to be valid in both.
     if bytes.len() >= 2 && bytes[0] == 255 && bytes[1] == 254 {
         if bytes.len() % 2 != 0 { return .None }
         let units = [std.bytes.load_u16_le(bytes, i * 2) for i in 1..bytes.len() / 2]
         let text = (try std.utf16.utf16_to_utf8_strict(units)).ok() ?? return .None
-        return csv_sheet(name, std.bytes.of_str(text), preview)
+        return csv_sheet(name, std.bytes.of_str(text), preview, mut large)
     }
     let data = if bytes.len() >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { bytes[3..] } else { bytes }
-    if std.bytes.is_valid_utf8(data) { return csv_sheet(name, data, preview) }
+    if std.bytes.is_valid_utf8(data) { return csv_sheet(name, data, preview, mut large) }
     let text = std.text.from_windows_1252(data)
-    csv_sheet(name, std.bytes.of_str(text), preview)
+    csv_sheet(name, std.bytes.of_str(text), preview, mut large)
 }
-fn csv_sheet(name: str, data: [u8], preview: bool) -> Option<Sheet> {
-    let opts = csv.Options { delimiter: if name.lower().ends_with(".tsv") { '\t' } else { delimiter(data) }, strict_quotes: true, max_fields_per_row: if preview { 128 } else { 1024 } }
+fn csv_sheet(name: str, data: [u8], preview: bool, mut large: bool) -> Option<Sheet> {
+    let opts = csv.Options { delimiter: if name.lower().ends_with(".tsv") { '\t' } else { delimiter(data) }, strict_quotes: true, max_fields_per_row: 1024 }
     let sheet = Sheet { name: name.clone() }
     let rec = csv.OwnedRecord.new()
     let (at, line, nr, cells): (u64, u64, u64, u64) = (0, 1, 0, 0)
@@ -48,12 +52,14 @@ fn csv_sheet(name: str, data: [u8], preview: bool) -> Option<Sheet> {
         if row is .Some(r) { at = r.next; line = r.line } else { break }
         nr += 1
         cells += rec.len()
-        if preview && (nr > 10_012 || cells > 150_000) { return .None }
+        if preview && (nr > 10_012 || cells > 150_000 || rec.len() > 128) { large = true; return .None }
         if cells > 500_000 { return .None }
         let one = SheetRow { nr }
         for i in 0..rec.len() {
-            if preview && rec.field(i).len() > 64_000 { return .None }
-            one.cells.push(unguard((try std.text.from_utf8_slice(rec.field(i))).ok() ?? return .None))
+            if preview && rec.field(i).len() > 64_000 { large = true; return .None }
+            let text = unguard((try std.text.from_utf8_slice(rec.field(i))).ok() ?? return .None)
+            if preview && !text.is_empty() && (try std.num.parse_f64(text.trim().replace(",", "."))).ok().is_some() { one.numbers.push(i) }
+            one.cells.push(text)
         }
         if one.cells.any({ s => !s.trim().is_empty() }) { sheet.rows.push(one) }
         if sheet.rows.len() > 10_012 { break }

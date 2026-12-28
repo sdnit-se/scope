@@ -5,7 +5,7 @@ test "reading Word keeps headings, points, rows and local images, and ignores in
     a.put("word/document.xml", std.bytes.of_str(r#"<w:document><w:body>
         <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>At sea</w:t></w:r></w:p>
         <w:p><w:numPr/><w:t>One &amp; two</w:t><w:instrText>do something</w:instrText></w:p>
-        <w:tbl><w:tr><w:tc><w:p><w:t>Boat</w:t></w:p></w:tc><w:tc><w:p><w:t>Ship</w:t></w:p></w:tc></w:tr></w:tbl>
+        <w:tbl><w:tr><w:trPr><w:tblHeader/></w:trPr><w:tc><w:p><w:t>Boat</w:t></w:p></w:tc><w:tc><w:p><w:t>Ship</w:t></w:p></w:tc></w:tr></w:tbl>
         <a:blip r:link="outside"/><a:blip r:embed="outside"/><a:blip r:embed="photo"/>
         </w:body></w:document>"#), .Deflated)?
     a.put("word/_rels/document.xml.rels", std.bytes.of_str(r#"<Relationships>
@@ -17,7 +17,7 @@ test "reading Word keeps headings, points, rows and local images, and ignores in
     let got = document(a.to_bytes()) ?? []
     assert got.len() == 4 && got[0].heading && got[0].text == "At sea"
     assert got[1].point && got[1].text == "One & two"
-    assert got[2].cells == ["Boat", "Ship"] && got[3].picture.starts_with("data:image/png;base64,")
+    assert got[2].heading && got[2].table == 1 && got[2].cells == ["Boat", "Ship"] && got[3].picture.starts_with("data:image/png;base64,")
     assert !std.json.encode(got).contains("elsewhere.test")
 }
 
@@ -43,4 +43,15 @@ test "the preview stops at wide rows and long empty stretches without shortening
     assert text_sheet("wide.csv", std.bytes.of_str(wide), true).is_none()
     let sparse = std.text.join([" " for i in 0..10020], "\n")
     assert text_sheet("sparse.csv", std.bytes.of_str(sparse), true).is_none()
+}
+
+test "a frozen row and numbers are read as such, even beside dates and a string of digits" {
+    let a = zip.Archive.new()
+    a.put("xl/workbook.xml", b"<workbook><sheet name=\"Bookings\" r:id=\"one\"/></workbook>", .Deflated)?
+    a.put("xl/_rels/workbook.xml.rels", b"<Relationships><Relationship Id=\"one\" Target=\"worksheets/a.xml\"/></Relationships>", .Deflated)?
+    a.put("xl/styles.xml", b"<styleSheet><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"14\"/></cellXfs></styleSheet>", .Deflated)?
+    a.put("xl/worksheets/a.xml", std.bytes.of_str(r#"<worksheet><sheetViews><sheetView><pane ySplit="1" state="frozen"/></sheetView></sheetViews>
+        <sheetData><row r="1"><c r="A1"><v>123</v></c><c r="B1" s="1"><v>43000</v></c><c r="C1" t="inlineStr"><is><t>0042</t></is></c></row></sheetData></worksheet>"#), .Deflated)?
+    let pages = workbook(a.to_bytes(), true) ?? []
+    assert pages.len() == 1 && pages[0].frozen && pages[0].rows[0].numbers == [0u64]
 }
