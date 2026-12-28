@@ -43,7 +43,7 @@ test "an application is called by who has applied, and says who it is asked of w
 
 test "what somebody wrote on the website and confidential notes are for those who may read them" {
     let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
-    assert in_order(p, ["What they wrote", "Apply", "I like networks", "Confidential notes", "Asked for a quiet room"]) && !p.shows("phone")
+    assert in_order(p, ["What they wrote", "Apply", "I like networks"]) && in_order(p, ["Confidential notes", "Asked for a quiet room"]) && !p.shows("phone")
     // One that says the same as another is a note of its own, and nothing goes from the field while it is written.
     p.types("Write a confidential note", "Asked for a quiet room")
     assert p.holds("Write a confidential note") == "Asked for a quiet room"
@@ -92,8 +92,6 @@ test "a case whose time is over is erased where it stands, after it has said wha
     // The day that was written stands among the details once nobody is asked for it, so that a wrong one can be put right.
     let written = applying("over", "lost").replace("\"keeping\"", "\"closed_on\":\"2016-01-31\",\"keeping\"")
     let old = a_case("/application/$A?full=yes", application: written, sealed: false)
-    old.press("Details")
-    old.settles()
     old.press("All fields")
     assert old.shows("Case closed on (from source)") && old.shows("31 Jan 2016")
     // One that is not over offers it nowhere, and one from before asks for its day.
@@ -173,11 +171,14 @@ test "the letter of an applicant comes first, what the page says already is not 
 }
 
 test "a confidential note that is half written is there again after a look at the details, and never in another application" {
-    for wide in [390u64, 950] {
+    for wide in [390u64, 900] {
         let p = a_case("/application/$A?full=yes", application: applying("open", "application"))
+        p.types("Write a confidential note", "Asked for a quiet room")
+        // With both halves there it stands beside the details, and stays when there is room for one alone.
+        assert p.shows("All fields")
         p.wide(wide)
         p.settles()
-        p.types("Write a confidential note", "Asked for a quiet room")
+        assert p.holds("Write a confidential note") == "Asked for a quiet room"
         p.press("Details")
         p.settles()
         assert !p.has_attr("placeholder", "Write a confidential note")

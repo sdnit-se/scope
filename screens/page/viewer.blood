@@ -78,6 +78,8 @@ const FILE_CENTER: web.Look = web.look("file-center", [.Grow, .Stack(.S4), .Acro
 const FILE_FIT: web.Look = web.look("file-fit", [.AtMost(.Whole), .LowAtMost(.Whole)])
 const FILE_FRAME: web.Look = web.look("file-frame", [.Grow, .Wide(.Whole)])
 const FILE_READ: web.Look = web.look("file-read", [.Grow, .Scrolls, .Stack(.None), .Across(.Middle), .Pad(.S6, .S5)])
+/// Where the page around it scrolls.
+const FILE_FLOWS: web.Look = web.look("file-flows", [.Keep, .Stack(.None), .Pad(.S5, .S5)])
 const FILE_WORDS: web.Look = web.look("file-words", [.Keep, .Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
 const FILE_SECTION: web.Look = web.look("file-section", [.Weight(.Strong), .Type(.Large)])
 const FILE_LINE: web.Look = web.look("file-line", [.Over(.Top), .High(.Row), .Grid(.None), .Across(.Stretch)])
@@ -169,7 +171,7 @@ fn FileView.holds(s: FileView, mut v: web.View, one: Filed, name: str, within: b
         return
     }
     if !s.sheets.is_empty() { s.table(mut v); return }
-    if !s.passages.is_empty() { s.document(mut v); return }
+    if !s.passages.is_empty() { s.document(mut v, within); return }
     let holds = web.or_empty(one.type)
     if holds is "application/pdf" | "text/plain" {
         if holds == "application/pdf" && (v.narrow || !v.pdf) {
@@ -247,7 +249,7 @@ fn sheet_cells(mut v: web.View, row: scope.preview.SheetRow) {
     }
 }
 
-fn FileView.document(s: FileView, mut v: web.View) {
+fn FileView.document(s: FileView, mut v: web.View, within: bool) {
     if s.partial {
         v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
             let count = 0u64
@@ -257,7 +259,7 @@ fn FileView.document(s: FileView, mut v: web.View) {
             download_file(mut v, "/file/${s.id}")
         }
     }
-    v.el("div", FILE_READ, [.Attr("data-scroll-keys", ""), .Attr("tabindex", "-1")]) { v =>
+    v.el("div", if within { FILE_FLOWS } else { FILE_READ }, [if within { .None } else { .Attr("data-scroll-keys", "") }, .Attr("tabindex", "-1")]) { v =>
         v.el("article", FILE_WORDS, []) { v =>
             let i = 0u64
             while i < s.passages.len() {

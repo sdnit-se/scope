@@ -67,6 +67,8 @@ const SENT_TOP: web.Look = web.look("sent-top", [.Row(.S3), .High(.Field), .Keep
 const SENT_NAME: web.Look = web.look("sent-name", [.Grow, .OneLine, .Weight(.Firm)])
 /// As high as what one sees at once, with the beginning of what is below it.
 const SENT_PAGE: web.Look = web.look("sent-page", [.Stack(.None), .Keep, .High(.Paper), .Round(.Corner), .Edge(.All, .Edge), .Clips])
+/// A document of ours is as high as what is written in it, up to that.
+const SENT_TEXT: web.Look = web.look("sent-text", [.Stack(.None), .Keep, .LowAtMost(.Paper), .Scrolls, .Round(.Corner), .Edge(.All, .Edge)])
 const SENT_ROW: web.Look = web.look("sent-row", [.Row(.S4), .Keep, .LowAtLeast(.Catch)])
 
 /// The CV itself, with the other files behind their names.
@@ -77,28 +79,29 @@ fn sent_files(mut v: web.View, s: Open, w: Way) {
     let name = called_file(v.tongue, one)
     let read = s.sent_in.shown.id == "${one.id}" && s.sent_in.shown.is_read(one)
     let framed = type is "application/pdf" | "text/plain"
-    let seen = read || framed && v.pdf && !v.narrow || is_drawn(type)
+    let seen = read || framed && !v.narrow && (v.pdf || type == "text/plain") || is_drawn(type)
+    let written = read && web.or_empty(one.name).lower().ends_with(".docx")
     v.el("section", SENT_IN, [.Key("sent in"), .Label(t"CV")]) { v =>
         if all.len() > 1 || seen { v.el("div", SENT_TOP, []) { v =>
             if all.len() > 1 { part.tabs(mut v, t"Files", [part.Tab { words: t"${called_file(v.tongue, it)}", to: w.leads.replace(web.encoded(web.TYPED), "$CV.${it.id}"), on: it.id == one.id, menu: "files" } for it in all], true, room_in(mut v, w) - 80) } else { v.el("span", SENT_NAME, [.Attr("title", name.clone())]) { v => v.text(name) } }
             v.leaf("span", part.GAP, [])
             if seen {
                 v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"By itself"), .Attr("title", v.tongue.says(t"By itself")), .To(part.address_of("file", "${one.id}"))]) { v => part.sign(mut v, .Beside) }
-                v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .Attr("title", v.tongue.says(t"Download")), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) }
+                takes_down(mut v, src)
             }
         } }
-        if seen { v.el("div", SENT_PAGE, [.Key("page ${one.id}")]) { v => s.sent_in.shown.holds(mut v, one, name, true) } } else { v.el("div", SENT_ROW, [.Key("row ${one.id}")]) { v =>
+        if seen { v.el("div", if written { SENT_TEXT } else { SENT_PAGE }, [.Key("page ${one.id}"), if written { .Attr("data-scroll-keys", "") } else { .None }]) { v => s.sent_in.shown.holds(mut v, one, name, true) } } else { v.el("div", SENT_ROW, [.Key("row ${one.id}")]) { v =>
             part.sign(mut v, file_sort(type, name).1)
             v.el("span", TWO_LINES, []) { v =>
                 if all.len() == 1 { v.texts("span", NAME_OF, name) }
                 v.texts("span", SECOND, what_and_how_large(v.tongue, one))
             }
             // A phone shows no document within a page, and does in a tab of its own.
-            if framed { open_tab(mut v, src, false) }
-            download_file(mut v, src)
+            if framed { open_tab(mut v, src, false); takes_down(mut v, src) } else { download_file(mut v, src) }
         } }
     }
 }
+fn takes_down(mut v: web.View, src: str) { v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .Attr("title", v.tongue.says(t"Download")), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) } }
 /// The next one's first file, fetched when nothing else is. The browser asks for it again when it is opened, and hears that it has it.
 fn fetches_ahead(mut v: web.View, s: Open) {
     let next = in_reading_order(lying_in(s.sent_in.ahead), lying_in(s.sent_in.ahead_on_them), [])
