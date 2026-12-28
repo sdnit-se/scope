@@ -131,12 +131,10 @@ fn kept_on_customers(mut v: web.View, m: Mine) {
         if show && read is .Some(it) && it.ended_at.is_none() {
             let words = t"Keep customer mail automatically"
             v.el("p", part.QUIET_LINES, []) { v => v.say(t"Mail with people at our customers is kept on the customer from now on. Whoever reads the customer's notes can read it. Private mail, candidates and everybody unknown stay out.") }
-            part.setting(mut v, "keep", words, .None, false) { v =>
+            let account = web.or_empty(it.account)
+            part.setting(mut v, "keep", t"Keep automatically", .Some(t"$account"), false) { v =>
                 let ask = scope.mail.Automatic { on: !info.on, connection: it.id }
-                v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
-                    part.switch(mut v, words, info.on, kept_action(.Switch(ask)), !s.changing.is_empty())
-                    v.el("span", WHO_TO, []) { v => v.text(web.or_empty(it.account)) }
-                }
+                part.switch(mut v, words, info.on, kept_action(.Switch(ask)), !s.changing.is_empty())
             }
             if info.stale { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(t"Some mail may be missing. Turn this off and on to start again, then look at the last 30 days.") } }
             if info.on && part.may(v, "mail.month do") && part.may(v, "mail.import do") { last_month(mut v, s.month) }
@@ -173,7 +171,7 @@ fn held_notice(mut v: web.View, n: u64) {
     } }
 }
 
-const KEEP_CUSTOMER_MAIL: web.Look = web.look("keep-customer-mail", [.Row(.S4), .Wrap, .Keep])
+const KEEP_CUSTOMER_MAIL: web.Look = web.look("keep-customer-mail", [.Row(.S4), .Wrap, .Shrink])
 const KEPT_ROW: web.Look = web.look("kept-row", [.Row(.S4), .Edge(.Top, .Line), .Pad(.S3, .S4), .Beyond(.S4), .Keep])
 const KEPT_SUBJECT: web.Look = web.look("kept-subject", [.Grow, .Stack(.None)])
 const KEPT_TITLE: web.Look = web.look("kept-title", [.Weight(.Strong), .OneLine])
@@ -211,34 +209,39 @@ fn saved_conversations(mut v: web.View, s: MyMail, info: scope.mail.Keeping) {
 }
 
 fn last_month(mut v: web.View, m: LastMonth) {
-    part.setting(mut v, "month", t"Last 30 days", .Some(t"See how many messages and with whom before you decide."), false) { v =>
-        if !m.why.is_empty() {
-            v.el("p", part.PROSE, [.Role("status")]) { v => v.say(web.Words { key: m.why.clone() }) }
-        } else if !m.call.is_empty() {
-            let (n, kept) = (m.count, m.kept)
-            v.el("p", part.PROSE, [.Role("status")]) { v => v.say(if m.importing { t"Keeping mail. $kept saved so far." } else { t"Looking in Gmail. $n found so far." }) }
-            if !m.importing { part.button(mut v, t"Cancel", kept_action(.Cancel)) }
-            return
-        } else if m.ready {
-            let (n, kept) = (m.count, m.kept)
-            if m.importing || n == 0 {
-                v.el("p", part.PROSE, [.Role("status")]) { v => v.say(if !m.importing { t"No more customer mail to keep." } else if kept == 1 { t"One message kept." } else { t"$kept messages kept." }) }
-            } else {
-                let names = [web.or_empty(m.names.row(i).name) for i in 0..m.names.len()]
-                v.el("p", part.PROSE, []) { v => v.say(if n == 1 { t"One message" } else { t"$n messages" }) }
-                if names.len() == m.people.len() && !names.contains("") {
-                    v.el("p", part.PROSE, []) { v => v.text(std.text.join(names, ", ")) }
-                    v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
-                        part.button(mut v, t"Keep these messages", kept_action(.Accept), kind: .Main)
-                        part.button(mut v, t"Cancel", kept_action(.Cancel))
-                    }
-                } else {
-                    part.empty(mut v, if m.names.state() is .Waits { t"Fetching ..." } else { t"Look at the last 30 days again." })
+    let hint: Option<web.Words> = if v.narrow || m.ready || !m.why.is_empty() || !m.call.is_empty() { .None } else { .Some(t"See how many messages and with whom before you decide.") }
+    part.setting(mut v, "month", t"Last 30 days", hint, false) { v =>
+        v.el("div", KEEP_CUSTOMER_MAIL, []) { v => month_actions(mut v, m) }
+    }
+}
+
+fn month_actions(mut v: web.View, m: LastMonth) {
+    if !m.why.is_empty() {
+        v.el("p", part.PROSE, [.Role("status")]) { v => v.say(web.Words { key: m.why.clone() }) }
+    } else if !m.call.is_empty() {
+        let (n, kept) = (m.count, m.kept)
+        v.el("p", part.PROSE, [.Role("status")]) { v => v.say(if m.importing { t"Keeping mail. $kept saved so far." } else { t"Looking in Gmail. $n found so far." }) }
+        if !m.importing { part.button(mut v, t"Cancel", kept_action(.Cancel)) }
+        return
+    } else if m.ready {
+        let (n, kept) = (m.count, m.kept)
+        if m.importing || n == 0 {
+            v.el("p", part.PROSE, [.Role("status")]) { v => v.say(if !m.importing { t"No more customer mail to keep." } else if kept == 1 { t"One message kept." } else { t"$kept messages kept." }) }
+        } else {
+            let names = [web.or_empty(m.names.row(i).name) for i in 0..m.names.len()]
+            v.el("p", part.PROSE, []) { v => v.say(if n == 1 { t"One message" } else { t"$n messages" }) }
+            if names.len() == m.people.len() && !names.contains("") {
+                v.el("p", part.PROSE, []) { v => v.text(std.text.join(names, ", ")) }
+                v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
+                    part.button(mut v, t"Keep these messages", kept_action(.Accept), kind: .Main)
                     part.button(mut v, t"Cancel", kept_action(.Cancel))
                 }
-                return
+            } else {
+                part.empty(mut v, if m.names.state() is .Waits { t"Fetching ..." } else { t"Look at the last 30 days again." })
+                part.button(mut v, t"Cancel", kept_action(.Cancel))
             }
+            return
         }
-        part.button(mut v, t"Look first", kept_action(.Preview))
     }
+    part.button(mut v, t"Look first", kept_action(.Preview))
 }
