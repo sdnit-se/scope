@@ -91,10 +91,10 @@ fn Saving.arrives(mut s: Saving) {
     s.has_saved = true
 }
 
-/// What a browser keeps of a text that has just been saved without the files that are still on their way: whoever has those goes on with it, and saves it once more with each that comes.
+/// What a browser keeps of a text that has just been saved without the files that are still on their way: the window that sends those goes on with it, and saves it once more with each that comes.
 pub fn left(from: Kept, lines: Vec<Line>, now: i64) -> str { std.json.encode(Unsaved { turn: 0, from: from.clone(), lines: lines.clone(), when: now }) }
-/// Whether that is a text which no window has yet, and one of these files is in it.
-pub fn is_left_for(kept: str, coming: Vec<str>) -> bool { if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.turn == 0 && it.lines.any({ l => is_lacking(l, coming) }) } else { false } }
+/// Whether that is a text which no window has yet.
+pub fn is_nobodys(kept: str) -> bool { if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.turn == 0 } else { false } }
 
 /// `there` is what the server has, and `kept` what this browser has kept, if something was not saved.
 pub fn saving(there: Kept, kept: str) -> Saving {
@@ -113,8 +113,8 @@ fn Saving.is_more(s: Saving) -> bool { kept(s.w.lines, s.from) != s.from }
 fn silent(lines: Vec<Line>) -> i64 { if lines.any({ l => l.is is "image" | "file" && held_number(l.set, "sent") > 0 }) { 120_000 } else { 5_000 } }
 /// When what was kept there is from so long ago that nobody has it any more.
 pub fn is_left_at(kept: str) -> i64 { if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.when + silent(it.lines) + 1 } else { std.i64.MAX } }
-/// When the window that had it is gone this one saves it, and at once when nobody had it and the files of it that are still `coming` come from here.
-pub fn Saving.takes_over(mut s: Saving, now: i64, coming: Vec<str>) { if s.shows && (now >= s.wakes_at() || s.turn == 0 && s.w.lines.any({ l => is_lacking(l, coming) })) { s.takes_it(); s.wants = true } }
+/// When the window that had it is gone this one saves it, and at once when nobody had it and this one has left it so itself.
+pub fn Saving.takes_over(mut s: Saving, now: i64, left_here: bool) { if s.shows && (now >= s.wakes_at() || s.turn == 0 && left_here) { s.takes_it(); s.wants = true } }
 /// When it is to be looked at again: to take it over, or to say that this window still has it, while a file is on its way for longer than others wait.
 pub fn Saving.wakes_at(s: Saving) -> i64 { if s.shows { s.heard + silent(s.w.lines) + 1 } else if s.has && s.awaits > 0 { s.when + 30_000 } else { std.i64.MAX } }
 

@@ -59,11 +59,12 @@ fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Ke
     let there: Option<prose.Kept> = if found is .Some(it) && it.rows.len() == 1 { .Some(prose.Kept { body: web.or_empty(it.rows[0].body), blocks: web.or_empty(it.rows[0].blocks) }) } else { .None }
     let own = v.stays<prose.Saving, prose.Did>(name, prose.saving(if there is .Some(now) { now.clone() } else { first.clone()? }, kept.now))
     let s = own.now.clone()
-    let coming = on_their_way(v)
+    // The files that this window is sending for a text.
+    let coming: Vec<str> = ["${f.id}" for f in v.files if f.quiet]
     s.unseen = first.is_none()
     if s.unseen { let why = s.is_out_of_sight(); if !why.is_empty() { v.then(web.tells(why)) } }
     s.sees(kept.now, v.tongue.now)
-    s.takes_over(v.tongue.now, coming)
+    s.takes_over(v.tongue.now, v.left_here.contains(name))
     s.knows(v.now_at())
     if there is .Some(now) { s.hears(now, v.asked_at("find", asks)) }
     let throws = v.kind("file") is .Some(files) && files.may.contains("trash")
@@ -73,8 +74,6 @@ fn saves_itself(mut v: web.View, kind: str, id: scope.Id, first: Option<prose.Ke
     v.becomes(own, s)
     .Some(web.Own { now: s, ..own })
 }
-/// The files that this window is sending for a text.
-fn on_their_way(v: web.View) -> Vec<str> { ["${f.id}" for f in v.files if f.quiet] }
 /// Texts that somebody left before they were saved, a moment ago or when this browser was last open, go on being saved wherever one is.
 fn left_texts(mut v: web.View) {
     for name in v.all_kept("text ") {
@@ -86,7 +85,7 @@ fn left_texts(mut v: web.View) {
         if here is .Some(it) && it.1 && !it.0.unseen { continue }
         let kept = v.kept(name, "").now
         let left = prose.is_left_at(kept)
-        if !(here is .Some(it) && it.0.is_ours()) && v.tongue.now < left && !prose.is_left_for(kept, on_their_way(v)) { v.wakes(left); continue }
+        if !(here is .Some(it) && it.0.is_ours()) && v.tongue.now < left && !(v.left_here.contains(name) && prose.is_nobodys(kept)) { v.wakes(left); continue }
         v.el("div", web.PLAIN, [.Key(name.clone()), .Attr("hidden", "")]) { v => let _ = saves_itself(mut v, of[1], id, .None) }
     }
 }
