@@ -15,7 +15,7 @@ const NEAR_DAYS: web.Look = web.look("near-days", [.Row(.S4), .Wrap, .AtMost(.Be
 /// A month at a time, under a field that understands `fri 8`, `8 jan` and `+2w`. The arrows go by days and weeks, Page Up and Page Down by months, and Home and End along the week. `empties` is
 /// there when it may be no day at all. `what` is where the words go that are typed before a day. Where a
 /// time is set beside it, `beside` is what is typed as a day, and `day_in` the day that stands there.
-pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false, what: Option<web.Own<str>> = .None, beside: Option<web.Own<str>> = .None) {
+pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, empties: Option<web.Act> = .None, ahead: bool = false, what: Option<web.Own<str>> = .None, beside: Option<web.Own<str>> = .None, behind: bool = false) {
     let today = v.tongue.today()
     let at = v.own("day", iso(value ?? today))
     let typed = if beside is .Some(it) { it.clone() } else { v.own("typed", v.open_text.clone()) }
@@ -68,8 +68,14 @@ pub fn calendar(mut v: web.View, value: Option<std.time.Date>, picks: web.Act, e
             } }
         }
         v.el("div", NEAR_DAYS, []) { v =>
-            button(mut v, t"Tomorrow", picks.with(iso(after(today, 1))))
-            button(mut v, t"Next Monday", picks.with(iso(after(today, 7 - weekday(today)))))
+            // What has happened did so today or yesterday, and all else is most likely soon.
+            if !ahead && (if value is .Some(day) { iso(day) <= iso(today) } else { behind }) {
+                button(mut v, t"Today", picks.with(iso(today)))
+                button(mut v, t"Yesterday", picks.with(iso(after(today, -1))))
+            } else {
+                button(mut v, t"Tomorrow", picks.with(iso(after(today, 1))))
+                button(mut v, t"Next Monday", picks.with(iso(after(today, 7 - weekday(today)))))
+            }
             if empties is .Some(act) {
                 v.leaf("span", GAP, [])
                 button(mut v, t"No date", act, kind: .Bare)
@@ -95,7 +101,7 @@ pub fn date(mut v: web.View, what: str, label: web.Words, value: Option<std.time
     v.el("div", AROUND, []) { v =>
         let open = v.open == what
         button(mut v, if value is .Some(day) { t"$label: $day" } else { label.clone() }, if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: .Date, opens: .Some(open))
-        if open { popup(mut v, label, "dialog", web.shuts()) { v => calendar(mut v, value, web.shuts().and(picks.clone())) } }
+        if open { popup(mut v, label, "dialog", web.shuts()) { v => calendar(mut v, value, web.shuts().and(picks.clone()), .None, false, .None, .None, true) } }
     }
 }
 

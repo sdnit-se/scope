@@ -4,6 +4,8 @@ namespace page
 
 @derive(std.Json)
 pub struct Open {
+    mail: MailDesk = MailDesk {},
+    log: LogDesk = LogDesk {},
     pub whole: web.Asked<web.Record> = web.Asked.none(),
     /// The same, when it lies in the trash.
     pub gone: web.Asked<web.Record> = web.Asked.none(),
@@ -24,9 +26,18 @@ pub struct Open {
     pub texts: Texts = Texts {},
 }
 @derive(std.Json, web.Row)
-pub struct Note { pub id: scope.Id, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
+pub struct Note { pub id: scope.Id, pub went: Option<str> = .None, pub title: Option<str>, pub body: Option<str>, pub blocks: Option<str>, pub at: Option<str>, pub sort: Option<str>, pub happened: Option<str>, pub made_by: Option<web.Link>, pub about: Option<With> }
 /// What is written in it, as the server keeps it.
-fn Note.kept(n: Note) -> prose.Kept { prose.Kept { body: web.or_empty(n.body), blocks: web.or_empty(n.blocks) } }
+fn Note.kept(n: Note) -> prose.Kept {
+    let body = web.or_empty(n.body)
+    // Older notes described a sent mail even when the outcome was unknown.
+    // Replace only Scope's envelope, never a sentence in the letter.
+    if n.went.is_some() && n.went != .Some("sent") && (try body.split_once("\n\n---\n\n")).ok() is .Some(two) {
+        let head = two.before.replace("**Sent:**", "**Written:**").replace("Composed in the CRM and sent with Gmail", "Composed in Scope for Gmail")
+        body = "$head\n\n---\n\n${two.after}"
+    }
+    prose.Kept { body, blocks: web.or_empty(n.blocks) }
+}
 fn Note.read(n: Note, whole: bool = false) -> part.Text { if n.sort == .Some("email") { part.read_letter(web.or_empty(n.title), n.kept(), whole) } else { part.read_text(web.or_empty(n.title), n.kept(), whole) } }
 @derive(std.Json, web.Row)
 pub struct Step { pub id: scope.Id, pub title: Option<str>, pub due: Option<str>, pub state: Option<str>, pub owner: Option<web.Link> }
@@ -64,13 +75,16 @@ fn Way.id_(w: Way) -> Option<scope.Id> { (try scope.Id.parse(w.id)).ok() }
 
 @derive(std.Json)
 pub enum OpenSaid {
+    Mail(MailAction), Log(LogAction),
     /// `at` is when it was, as the server takes it, or nothing for now, and `with` whom it was with.
-    Write { text: str, sort: str, at: str, with: Vec<web.Link> }, Tick { id: scope.Id, done: bool },
+    Write { text: str, sort: str, at: str, with: Vec<web.Link> },
+    /// Somebody whom a call or a meeting was with. `off` is what joins the two, when they are taken off it.
+    Met { note: scope.Id, person: scope.Id, off: Option<scope.Id> }, Tick { id: scope.Id, done: bool },
     /// Another record is put on this one by its own field, or by one that joins the two, and taken off it.
     Link { kind: str, field: str, other: str, id: std.json.Value, shown: std.json.Value }, Unlink { kind: str, id: scope.Id },
     Join { kind: str, field: str, id: std.json.Value, shown: std.json.Value }, Part { kind: str, field: str, id: scope.Id }, Make { kind: str, field: str, name: str },
     /// Files that a hand has picked or dropped, and one that goes.
-    Files { picked: str }, Picture { picked: str }, Throw { file: scope.Id },
+    Files { picked: str }, Throw { file: scope.Id },
     /// Nothing of it can be erased while it is held, and what is erased never comes back.
     Hold { why: str }, LetGo { hold: scope.Id }, Confirm, Erase, EraseNote { note: scope.Id }, Seal { text: str, day: str }, Keep { why: str, day: str }, IsNew { name: str, email: str },
     /// Asked for first, and done at once when it is about this record alone. `sure` is said when it is about more.
@@ -138,7 +152,10 @@ fn Open.laid_out(s: Open) -> Vec<str> {
 pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Data) {
     let .Some(id) = (try scope.Id.parse(open)).ok() else { return }
     match what {
+        .Mail(it) => s.mail.on(id, it, mut d),
+        .Log(it) => s.log.on(id, it, mut d),
         .Write { text, sort, at, with } => writes_down(mut d, id, text, sort, at, with),
+        .Met { note, person, off } => d.change([if off is .Some(link) { web.trash("about", link) } else { web.make("about", d.fresh(), [web.put("item", note), web.put("target", person)]) }], t"Saved."),
         .Tick { id: task, done } => d.change([web.set("task", task, [web.put("state", if done { "done" } else { "todo" })])], if done { t"Done." } else { t"It is to be done again." }),
         .Join { kind: other, field, id: which, shown: _ } => { if (try scope.Id.parse((try std.json.decode<str>(std.json.encode(which))).ok() ?? "")).ok() is .Some(it) { d.change([web.set(other, it, [web.put(field, id)])], t"It stands here now.") } },
         .Link { kind: by, field, other, id: which, shown } => { if (try scope.Id.parse((try std.json.decode<str>(std.json.encode(which))).ok() ?? "")).ok() is .Some(it) { d.change([web.make(by, d.fresh(), [web.put(field, id), web.put_shown(other, .Str { value: "$it" }, shown)])], t"It stands here now.") } },
@@ -150,7 +167,6 @@ pub fn Open.on(mut s: Open, kind: str, open: str, what: OpenSaid, mut d: web.Dat
             d.change([web.make(other, new, puts)], t"${name.trim()} is there now.")
         },
         .Files(picked) => d.sends_files(picked, id),
-        .Picture(picked) => d.sends_files(picked, id, true),
         .Hold(why) => d.change([web.make("hold", d.fresh(), [web.put("held", id), web.put("why", why.trim())]).beside("held", id)], t"It is held now."),
         // It is held for the reason, and looked at again that day, which stands in Today then.
         .Keep { why, day } => {
@@ -200,7 +216,7 @@ fn noon(day: str) -> str { if day.is_empty() { "" } else { "${day}T12:00:00.0000
 fn writes_down(mut d: web.Data, about: scope.Id, text: str, sort: str, at: str, with: Vec<web.Link>) {
     let (note, k, when) = (d.fresh(), prose.kept(prose.drafted(text), prose.Kept {}), if at.is_empty() { d.moment() } else { at.clone() })
     let puts: Vec<web.Put> = [web.put("body", k.body), web.put("sort", sort), web.shows_as("title", k.body.split("\n")[0]), web.shows_as("at", when), web.shows_as("said", true)]
-    if !with.is_empty() { puts.push(web.shows_as("about", With { first: with.clone() })) }
+    if !with.is_empty() || sort is "call" | "meeting" { puts.push(web.shows_as("about", With { first: with.clone() })) }
     if !k.blocks.is_empty() { puts.push(web.put("blocks", k.blocks)) }
     if d.member is .Some(me) { puts.push(web.shows_as("made_by", web.Link { id: me, name: .Some("") })) }
     if !at.is_empty() { puts.push(web.put("happened", at)) }
@@ -226,8 +242,7 @@ const READS: web.Look = web.look("reads", [.Stack(.S5), .Keep, .Wide(.Whole), .A
 /// Twelve months that a finger can hit need all of this.
 const ASIDE: web.Look = web.look("aside", [.Wide(.Waits), .Keep, .Scrolls, .Stack(.None), .Edge(.Left, .Line), .Pad(.S2, .S6)])
 const HEAD_OF: web.Look = web.look("head-of", [.Row(.S5), .Keep, .Pad(.S5, .S6), .Across(.Start), .Is("beside", [.Pad(.None, .None)])])
-const APPLIED: web.Look = web.look("applied", [.Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
-const FACE: web.Look = web.look("face", [.Hand, .Keep, .Round(.Corner), .Hover([.Back(.Press)])])
+const APPLIED: web.Look = web.look("applied", [.Pad(.S1, .None), .Type(.Large), .Weight(.Strong), .Lines, .Is("less", [.Type(.Read)])])
 const NAMES: web.Look = web.look("names", [.Grow, .Stack(.None), .AtLeast(.Name)])
 const UNDER: web.Look = web.look("under", [.Row(.S6), .Ink(.Soft), .Wrap])
 const AS_WIDE: web.Look = web.look("as-wide", [.Keep, .AtMost(.Whole)])
@@ -265,9 +280,9 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
         keys.append_move(keys_between(w.before, w.after))
         keys.append_move(part.keys_of("record", behind(does)))
         v.el("section", ALONE, keys) { v =>
+            if nowhere { part.gone(mut v, w.shuts); return }
             opened_last(mut v, w, name, trashed)
             head(mut v, w, k, r, name, does)
-            if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
             if !has_two(v, w) { v.el("div", MIDDLE, [.Key("one")]) { v => v.el("div", READS, []) { v => in_turn(mut v, s, w, k, r, name, trashed) } }; return }
             v.el("div", COLUMNS, []) { v =>
                 v.el("div", MIDDLE, [.Key("said")]) { v => v.el("div", READS, []) { v => happened(mut v, s, w, k, r, name, trashed) } }
@@ -277,9 +292,9 @@ pub fn Open.draws(s: Open, w: Way, first: Option<web.Record>, does: Vec<part.Ite
         return
     }
     part.panel(mut v, w.id, name, w.shuts) { v => v.el("div", DROPS, heard_beside(v, k, does)) { v =>
+        if nowhere { part.gone(mut v, w.shuts); return }
         opened_last(mut v, w, name, trashed)
         head(mut v, w, k, r, name, does)
-        if nowhere { part.empty(mut v, t"This is not there any more, or closed to you."); return }
         in_turn(mut v, s, w, k, r, name, trashed)
     } }
 }
@@ -322,16 +337,15 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
     v.el("div", HEAD_OF, [.IsIf("beside", !w.alone)]) { v =>
         if k.name is "company" | "person" | "member" && w.id_() is .Some(id) {
             let mark = (try std.json.decode<web.Link>(r.field(if k.name == "company" { "logo" } else { "picture" }))).ok()
-            // A press on it puts another picture there, and so does one that is dropped on it.
-            let may = k.may.contains("change") && k.name != "company" && v.kind("file") is .Some(files) && files.may.contains("make")
+            let may = k.may.contains("change") && v.kind("file") is .Some(files) && files.may.contains("make") && r.raw != "{}"
             let to = web.Link { id, name: .Some(name.clone()) }
-            if may { v.el("div", web.PLAIN, [.Files(one(.Picture { picked: web.TYPED }))]) { v => v.el("button", FACE, [.Attr("type", "button"), .Chooses, .Label(t"Another picture"), .Attr("title", v.tongue.says(t"Another picture"))]) { v => part.face(mut v, k.name, to, mark, true) } } } else { part.face(mut v, k.name, to, mark, true) }
+            if may { part.picture(mut v, id, mark.is_some()) { v => part.face(mut v, k.name, to, mark, true) } } else { part.face(mut v, k.name, to, mark, true) }
         }
         v.el("div", NAMES, []) { v =>
             v.el("h1", web.PLAIN, [.Name("record"), .Attr("tabindex", "-1")]) { v =>
                 // An application is called by who has applied, whatever the website wrote there.
                 // One that somebody has made by hand without a person has a name that is written there.
-                if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("span", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
+                if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("div", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
             }
             if w.alone { under(mut v, w, k, r, name, does) }
         }
@@ -384,7 +398,10 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does:
 fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name: str, trashed: bool) {
     if trashed { v.el("div", TRASHED, [.Role("status")]) { v =>
         part.sign(mut v, .Trash)
-        v.el("span", part.STRONG, []) { v => v.say(t"This lies in the trash.") }
+        v.el("span", part.STRONG, []) { v =>
+            v.say(t"This lies in the trash.")
+            if k.name == "assignment" { v.text(" "); v.say(t"Kleer leaves this assignment alone until you take it back.") }
+        }
         v.leaf("span", part.GAP, [])
         if k.may.contains("trash") { part.button(mut v, t"Take it back", one(.Restore)) }
         if k.may.contains("erase") && k.name != "person" { erases(mut v, "erase", t"$name and all of its history go for good, and nobody can bring them back.", one(.Erase).and(web.go(w.shuts))) }
@@ -394,6 +411,8 @@ fn happened(mut v: web.View, s: Open, w: Way, k: scope.Kind, r: web.Record, name
     if k.name == "task" && !trashed && k.may.contains("change") && w.id_() is .Some(id) {
         let done = r.field("state") == "\"done\""
         v.el("div", NEXT_STEP, [.Key("state")]) { v =>
+            // A list need not have its day, and what is not known yet is not said.
+            if !s.has_come(w.id) { return }
             part.sign(mut v, if done { .Done } else { .Date })
             v.el("div", NEXT_WORDS, []) { v => if done { v.say(t"This is done") } else if web.moment((try std.json.decode<str>(r.field("due"))).ok() ?? "") is .Some(when) { let (day, _) = v.tongue.clock(when); v.el("span", DUE, [.IsIf("late", day < v.tongue.today())]) { v => v.say(t"$day") } } else { v.say(t"Without a day") } }
             part.button(mut v, if done { t"Do it again" } else { t"Done" }, one(.Tick { id, done: !done }), sign: if done { .Reply } else { .Done })
@@ -418,7 +437,7 @@ const WRITES: web.Look = web.look("writes", [.Stack(.S4), .Keep])
 @derive(std.Json)
 struct How_ { time: str = "", sort: str = "" }
 /// What it can be, in this order. Mail is another thing to write, and stands last.
-const SORTS: [(str, str); 3] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting")]
+const SORTS: [(str, str); 4] = [("note", "Note"), ("call", "Call"), ("meeting", "Meeting"), ("mail", "Mail")]
 const ABOUT_WHEN: web.Look = web.look("about-when", [.Row(.S3), .Wrap, .Keep])
 const TIME_OF: web.Look = web.look("time-of", [.High(.Button), .Pad(.None, .S3), .Round(.Corner), .Edge(.All, .Edge), .Back(.Near), .Keep])
 /// Whoever picks what it is has said so of what is written there.
@@ -429,32 +448,43 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
         let draft = part.draft(mut v, "note $id")
         let (picked, how) = (v.along("day $id", draft.text, ""), v.along("how $id", draft.text, How_ {}))
         // The address says what it is. That stays with the text from the first letter that is written so, or when it is picked here. A call that nobody answered leaves no trace, in this tab or in another.
-        if draft.is_new && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
-        let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else { w.writing.clone() }, web.encoded(web.TYPED))
+        let can_mail = (w.kind is "company" | "person" | "deal") && v.letters.contains(if w.writing == "log" { "mail.log" } else { "mail.write" })
+        let mailing = (w.writing == "mail" || w.writing.starts_with("mail.") || w.writing == "log")
+        if mailing && !can_mail { part.empty(mut v, t"You do not have permission to use mail here."); return }
+        if draft.is_new && !mailing && !w.writing.is_empty() && how.now.sort != w.writing { how.now.sort = w.writing.clone(); v.becomes(how, how.now.clone()) }
+        let (writing, slot) = (if w.writing.is_empty() { how.now.sort.clone() } else if w.writing == "log" { "mail" } else { w.writing.clone() }, web.encoded(web.TYPED))
         let (sort, whom): (str, str) = if (try writing.split_once(".")).ok() is .Some(two) { (two.before.clone(), two.after.clone()) } else { (if SORTS.any({ one => one.0 == writing }) { writing.clone() } else { "note" }, "") }
+        let addressee = if (try scope.Id.parse(whom)).ok().is_some() { whom.clone() } else { "" }
         let goes_on = if whom.is_empty() { "" } else { ".$whom" }
-        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), does: is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }), on: one.0 == sort } for one in SORTS])
+        part.tabs(mut v, t"What it is", [part.Tab { words: web.Words { key: one.1.clone() }, to: w.writes.replace(slot, if one.0 == "note" { "" } else if one.0 == "mail" && addressee.is_empty() { "mail" } else { "${one.0}$goes_on" }), does: if one.0 == "mail" { web.nothing() } else { is_said_as(how, if one.0 == "note" { "" } else { "${one.0}$goes_on" }) }, on: one.0 == sort } for one in SORTS if one.0 != "mail" || can_mail])
+        if sort == "mail" && can_mail && w.id_() is .Some(key) {
+            let log = w.writes.replace(slot, "log")
+            if w.writing == "log" {
+                v.el("div", WRITES, [.Key("log $id"), .Label(t"Log mail")]) { v => s.log.draw(mut v, key, s.mail.begun, log) }
+                return
+            }
+            v.el("div", WRITES, [.Key("mail $id"), .Label(t"Write mail")]) { v => s.mail.draw(mut v, key, addressee, log) }
+            return
+        }
         let today = v.tongue.today()
         let day = web.day(picked.now) ?? today
         let (_, clock) = v.tongue.clock(web.Moment { ms: v.tongue.now })
         // A call was just now and a meeting began when the last hour did, until somebody says otherwise. Of another day it is only known that it was that day.
         let time: str = if !how.now.time.is_empty() { how.now.time.clone() } else if day != today || sort == "note" { "12:00" } else if sort == "meeting" { "${clock[..2]}:00" } else { clock }
         let at: str = if sort == "note" { noon(picked.now) } else if day == today && how.now.time.is_empty() && sort == "call" { "" } else { v.tongue.at(day, part.time_said(time) ?? 720) }
-        let (likely, all) = whom_with(s, w, r, whom)
-        let with: Vec<web.Link> = if sort == "note" { [] } else if likely is .Some(it) { [it.clone()] } else { [] }
+        let whoms = whom_with(s, w, r, whom, if sort == "note" { "" } else { draft.words() })
+        let with: Vec<web.Link> = if sort == "note" { [] } else if whoms.sure is .Some(it) { [it.clone()] } else { [] }
         let sends = if draft.is_empty() { web.nothing() } else {
             web.sends(draft.text, "", web.sends_along(picked, "", web.sends_along(how, How_ {}, one(.Write { text: draft.text.now.clone(), sort: sort.clone(), at: at.clone(), with: with.clone() }))))
                 .and(if w.writing.is_empty() { web.nothing() } else { web.go(w.writes.replace(slot, "")) })
         }
+        // One, two and three are whom it was with, wherever the keyboard is here but in the text.
+        v.el("div", WRITES, if sort == "note" { [] } else { whom_by_number(w, how, sort, slot, whoms) }) { v =>
         part.writer(mut v, t"Write a note", draft, sends, name: "write")
         if sort != "note" { v.el("div", ABOUT_WHEN, []) { v =>
             part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED))
             v.leaf("input", TIME_OF, [.Attr("type", "time"), .Label(t"What time"), .Value(time.clone()), .Type(how.set(How_ { time: web.TYPED, ..how.now.clone() }))])
-            if !all.is_empty() {
-                let lines: Vec<part.Item> = [part.Item { words: t"${web.or_empty(one.name)}", act: is_said_as(how, "$sort.${one.id}").and(web.go(w.writes.replace(slot, "$sort.${one.id}"))), to: .Some(one.clone()), on: likely is .Some(it) && it.id == one.id, marks: .One } for one in all]
-                lines.push(part.Item { words: t"Nobody", act: is_said_as(how, "$sort.nobody").and(web.go(w.writes.replace(slot, "$sort.nobody"))), sign: .Close, level: true, on: likely.is_none(), marks: .One })
-                part.actions(mut v, "with", [part.Item { words: if likely is .Some(it) { t"With ${web.or_empty(it.name)}" } else { t"With whom" }, act: web.nothing(), sign: .People, body: .Lines, lines }])
-            }
+            asks_whom(mut v, w, how, sort, slot, whoms)
         } }
         part.bar(mut v) { v =>
             if sort == "note" { part.date(mut v, "when", t"When", .Some(day), picked.set(web.TYPED)) }
@@ -463,23 +493,65 @@ fn composer(mut v: web.View, s: Open, w: Way, r: web.Record, puts_files: bool) {
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Save", sends, kind: .Main, off: draft.is_empty())
         }
+        }
     }
 }
-/// Whom it was with, and all whom it can have been with: those who work at a company, and whom a deal is with. Without a word it is the one that somebody was last in touch with, or the only one.
+/// Whom a call or a meeting was with. A name that is filled in and wrong is worse than none, so there is one only when it is `sure`: somebody has said so, by a press on them or on their phone, or
+/// nobody else works there. All others stand with the likeliest first: whom the words name, and then who was last in touch.
+struct Whoms { sure: Option<web.Link> = .None, all: Vec<web.Link> = [], named: Vec<scope.Id> = [], near: Vec<web.Link> = [] }
 /// With somebody's own record it was with them, which says itself.
-fn whom_with(s: Open, w: Way, r: web.Record, whom: str) -> (Option<web.Link>, Vec<web.Link>) {
-    let all: Vec<(str, web.Link)> = []
-    if w.kind == "person" { return (.None, []) }
+fn whom_with(s: Open, w: Way, r: web.Record, whom: str, words: str) -> Whoms {
+    if w.kind == "person" { return Whoms {} }
+    let (all, said): (Vec<(bool, str, web.Link)>, str) = ([], " ${words.lower().replace("\n", " ").replace(",", " ").replace(".", " ").replace(":", " ").replace(";", " ").replace("!", " ").replace("?", " ").replace("(", " ").replace(")", " ")} ")
     for side in s.sides { if side.kind == "person" { for i in 0..side.rows.len() {
         let one = side.rows.row(i)
-        if (try scope.Id.parse(one.id)).ok() is .Some(id) { all.push(((try std.json.decode<str>(one.field("last_said"))).ok() ?? "", web.Link { id, name: .Some((try std.json.decode<str>(one.field("name"))).ok() ?? ""), kind: .Some("person") })) }
+        let name = text_in(one, "name")
+        if (try scope.Id.parse(one.id)).ok() is .Some(id) { all.push((first_named(said, name), text_in(one, "last_said"), web.Link { id, name: .Some(name), kind: .Some("person") })) }
     } } }
-    if all.is_empty() && (try std.json.decode<web.Link>(r.field("contact"))).ok() is .Some(it) { all.push(("", web.Link { kind: .Some("person"), ..it })) }
-    all.sort_by { a, b => b.0.cmp(a.0) }
-    let links = [one.1.clone() for one in all]
-    if !whom.is_empty() { for one in links { if "${one.id}" == whom { return (.Some(one.clone()), links) } }; return (.None, links) }
-    (if all.len() == 1 || !all.is_empty() && !all[0].0.is_empty() { .Some(links[0].clone()) } else { .None }, links)
+    let of_company = !all.is_empty()
+    if !of_company && (try std.json.decode<web.Link>(r.field("contact"))).ok() is .Some(it) { all.push((first_named(said, web.or_empty(it.name)), "", web.Link { kind: .Some("person"), ..it })) }
+    // `Kim Lind asked` is about that one, and not about all who are called Kim.
+    if all.any({ one => whole_named(said, web.or_empty(one.2.name)) }) { for i in 0..all.len() { all[i].0 = whole_named(said, web.or_empty(all[i].2.name)) } }
+    all.sort_by { a, b => if a.0 != b.0 { b.0.cmp(a.0) } else { b.1.cmp(a.1) } }
+    let links = [one.2.clone() for one in all]
+    let sure: Option<web.Link> = if whom.is_empty() && of_company && links.len() == 1 { .Some(links[0].clone()) } else { .None }
+    for one in links { if "${one.id}" == whom { sure = .Some(one.clone()) } }
+    let near = [links[i].clone() for i in 0..std.num.min(NEAREST, links.len())]
+    // Whoever was picked among the others stands in the place of the last.
+    if sure is .Some(it) && !near.any({ one => one.id == it.id }) { near[near.len() - 1] = it.clone() }
+    Whoms { sure, all: links, named: [one.2.id for one in all if one.0], near }
 }
+/// `Kim asked`, `Kims price` and `Kim Lind`, by the first name.
+fn first_named(said: str, name: str) -> bool {
+    let first = name.trim().split(" ")[0].lower()
+    first.len() > 1 && (said.contains(" $first ") || said.contains(" ${first}s "))
+}
+fn whole_named(said: str, name: str) -> bool { let whole = name.trim().lower(); whole.contains(" ") && (said.contains(" $whole ") || said.contains(" ${whole}s ")) }
+/// How many of them have a press of their own.
+const NEAREST: u64 = 3
+/// The likeliest stand there to be pressed, by 1, 2 and 3 as well, and the others behind one more press. Another press on whoever is chosen lets go of them.
+fn asks_whom(mut v: web.View, w: Way, how: web.Own<How_>, sort: str, slot: str, of: Whoms) {
+    if of.all.is_empty() { return }
+    let nobody = if of.all.len() == 1 { "nobody" } else { "" }
+    v.el("div", WHOM, [.Role("group"), .Label(t"With whom")]) { v =>
+        for i in 0..of.near.len() {
+            let one = of.near[i]
+            let (name, on) = (web.or_empty(one.name), of.sure is .Some(it) && it.id == one.id)
+            let first = name.split(" ")[0].clone()
+            // Two who are called the same are told apart by all of their names.
+            let called = if of.all.fold(0u64, { n, other => if web.or_empty(other.name).split(" ")[0] == first { n + 1 } else { n } }) > 1 { name.clone() } else { first }
+            part.button(mut v, t"$called", with_them(w, how, sort, slot, if on { nobody } else { "${one.id}" }), sign: if of.named.contains(one.id) { .Mention } else { .None }, on: on, key: if v.touch { "" } else { "${i + 1}" })
+        }
+        if of.all.len() > of.near.len() {
+            let lines = [part.Item { words: t"${web.or_empty(one.name)}", act: with_them(w, how, sort, slot, "${one.id}"), to: .Some(one.clone()), on: of.sure is .Some(it) && it.id == one.id, marks: .One } for one in of.all]
+            part.actions(mut v, "with", [part.Item { words: t"Somebody else", act: web.nothing(), sign: .More, body: .Lines, lines }], true)
+        }
+    }
+}
+const WHOM: web.Look = web.look("whom", [.Row(.S2), .Wrap, .Shrink])
+fn with_them(w: Way, how: web.Own<How_>, sort: str, slot: str, whom: str) -> web.Act { let what = if whom.is_empty() { sort.clone() } else { "$sort.$whom" }; is_said_as(how, what).and(web.go(w.writes.replace(slot, what))) }
+/// The numbers of those who stand there, for wherever the keyboard is but in the text.
+fn whom_by_number(w: Way, how: web.Own<How_>, sort: str, slot: str, of: Whoms) -> Vec<web.Set> { [.Keys("${i + 1}", with_them(w, how, sort, slot, "${of.near[i].id}")) for i in 0..of.near.len()] }
 
 const NEXT_STEP: web.Look = web.look("next-step", [.Row(.S4), .Keep, .LowAtLeast(.Place), .Back(.Point), .Round(.Large), .Pad(.S4, .S5), .Wrap])
 /// Empty until it is done.
