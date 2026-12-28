@@ -140,7 +140,7 @@ pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false
     } }
 }
 
-const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2)])
+const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2), .Is("more", [.Wide(.Beside)])])
 const ITEM: web.Look = web.look("item", [
     .Row(.S4), .High(.Field), .Keep, .Pad(.None, .S4), .Round(.Corner), .Wide(.Whole), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Back(.Point), .Ring(.None)]), .Is("on", [.Back(.Chosen)]), .Is("bad", [.Ink(.Late)]), .Touch([.High(.Catch)]),
 ])
@@ -179,7 +179,8 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
     // It begins at the one that is on. Which one the keyboard is at.
     let first = items.find_index({ one => one.on && one.marks != .Any }) ?? 0
     let at = v.own("at", first)
-    v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
+    // A name and a number need more room than a name.
+    v.el("div", ITEMS, [.Role("presentation"), .IsIf("more", items.any({ one => one.to.is_some() && !one.more.is_empty() })), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
         let one = items[i]
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
         if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [

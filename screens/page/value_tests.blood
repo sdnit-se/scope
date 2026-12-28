@@ -46,7 +46,11 @@ fn wrote(mut p: web.Trial) -> str {
 
 test "every sort of field is shown as people write it, in both languages" {
     let (p, said) = (things(), "")
-    for one in ["Umeå", "12,500.5\u{a0}kr", "1,250", "35%", "070-123 45 67", "Fri 8 Jan", "Consulting", "Networks", "a@example.test, b@example.test", "Kim Lind", "Filled in"] { assert "$one ${p.shows(one)}" == "$one true" }
+    for one in ["Umeå", "12,501\u{a0}kr", "1,250", "35%", "070-123 45 67", "Fri 8 Jan", "Consulting", "Networks", "a@example.test, b@example.test", "Kim Lind", "Filled in"] { assert "$one ${p.shows(one)}" == "$one true" }
+    // Nobody reads the last of a large sum, and it is there for whoever points at it.
+    let exact = false
+    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "title") == .Some("12,500.5\u{a0}kr") { exact = true } }
+    assert exact
     assert part.said(web.Tongue { language: .Swedish }, scope.Field.plain("sum", "Amount", .Money), "{\"amount\":-1234567.25,\"currency\":\"EUR\"}") == "-1\u{a0}234\u{a0}567,25\u{a0}EUR"
 }
 
@@ -100,7 +104,7 @@ test "a letter begins to write, one key empties and another copies" {
 
 test "numbers and sums are taken as people write them, and what is none stands there with why" {
     let (p, said) = (things(), "")
-    p.press("Amount: 12,500.5\u{a0}kr")
+    p.press("Amount: 12,501\u{a0}kr")
     p.types("Amount", "40 EUR")
     p.keys("Amount", "Enter")
     said = wrote(mut p)
@@ -236,6 +240,13 @@ test "a link is found by its name, and colleagues are all there with oneself fir
     p.press("Stenvik Energi")
     said = wrote(mut p)
     assert said.contains("\"set\":{\"firm\":\"$C\"},\"from\":{\"firm\":null}")
+}
+
+test "an empty day is most likely one to come, but for the few that can only have been" {
+    let p = things()
+    p.becomes("thing", thing("\"starts\":\"2027-01-08T13:30:00.000000Z\"|\"starts\":null"))
+    p.press("Starts")
+    assert p.shows("Tomorrow") && p.shows("Next Monday") && !p.shows("Yesterday")
 }
 
 test "a block on mailings is lifted only with a fresh reason, by the calendar or the keyboard" {

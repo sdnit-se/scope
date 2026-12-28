@@ -82,6 +82,8 @@ fn Writes.head(s: Writes, at: LetterAt, mut v: web.View, locked: bool) {
             way_to_see(mut v, t"On a phone", .Phone, phone, LetterAt { seen: "phone", ..at.clone() })
             way_to_see(mut v, t"In the dark", .Dark, !at.dark.is_empty(), LetterAt { dark: if at.dark.is_empty() { "yes" } else { "" }, ..at.clone() })
         }
+        // On a phone it is among the rest.
+        if !v.narrow { part.menu(mut v, "seen", t"See it as somebody gets it", s.seen_as(at), .People) }
         part.menu(mut v, "letter", t"More", s.more(at, v, locked))
     }
 }
@@ -90,6 +92,16 @@ fn on_phone(at: LetterAt, v: web.View) -> bool { at.seen == "phone" || at.seen.i
 fn way_to_see(mut v: web.View, words: web.Words, sign: part.Sign, on: bool, to: LetterAt) {
     v.el("button", part.TAB, [.Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("on", on), .Aria("pressed", "$on"), .Press(web.go(web.to("designer", to)))]) { v => part.sign(mut v, sign, same: true, meets: on) }
 }
+/// As text alone, only to look at, and as whom.
+fn Writes.seen_as(s: Writes, at: LetterAt) -> Vec<part.Item> {
+    let out: Vec<part.Item> = []
+    for (is, words) in [("", t"Write in it"), ("yes", t"Only look at it"), ("words", t"In plain words, without pictures")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("designer", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() }) }
+    if s.what == "draft" {
+        out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
+        out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
+    }
+    out
+}
 fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.Item> {
     let out: Vec<part.Item> = []
     if v.narrow && !locked {
@@ -97,11 +109,7 @@ fn Writes.more(s: Writes, at: LetterAt, v: web.View, locked: bool) -> Vec<part.I
         out.push(part.Item { words: t"Undo", act: presses(.Undo), sign: .Undo })
     }
     if !locked { out.push(part.Item { words: t"Do it again", act: presses(.Redo), sign: .Redo, key: "Ctrl Shift Z" }) }
-    for (is, words) in [("", t"Write in it"), ("yes", t"Only look at it"), ("words", t"In plain words, without pictures")] { out.push(part.Item { words: words.clone(), act: web.go(web.to("designer", LetterAt { preview: is.clone(), ..at.clone() })), marks: .One, on: at.preview == is, apart: is.is_empty() && !out.is_empty() }) }
-    if s.what == "draft" {
-        out.push(part.Item { words: t"As Anna gets it, who has a name", act: web.go(web.to("designer", LetterAt { by: "", ..at.clone() })), marks: .One, on: at.by.is_empty(), apart: true })
-        out.push(part.Item { words: t"As somebody without a name gets it", act: web.go(web.to("designer", LetterAt { by: "nobody", ..at.clone() })), marks: .One, on: !at.by.is_empty() })
-    }
+    if v.narrow { out.append_move(s.seen_as(at)) }
     if s.what == "design" { out.push(part.Item { words: t"How it was before", act: presses(.On, "history"), sign: .Time, apart: true }) }
     out.push(part.Item { words: t"Make a copy", act: presses(.Copy), sign: .Copy, apart: true })
     out
