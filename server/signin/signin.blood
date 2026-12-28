@@ -252,7 +252,7 @@ priv fn met(asked: Asked, told: Told) -> scope.Page needs { scope.Records, scope
           WHERE s.member = m.id) AS second
         FROM member_all m WHERE lower(google) = ${told.sub.lower()}
           OR lower(email) IN ${scope.listed(scope.mail_spellings(told.email))}
-          ORDER BY google IS ${told.sub} DESC, gone LIMIT 1
+          ORDER BY google IS ${told.sub} DESC, gone, google IS NULL, id LIMIT 1
         """)?
     scope.Records.acting("signed-in")?
     let (member, second) = if found is .Some(one) {
@@ -266,10 +266,10 @@ priv fn met(asked: Asked, told: Told) -> scope.Page needs { scope.Records, scope
         }
         (one.id, one.second)
     } else {
-        let .Some(asks) = who_asks(told)? else {
+        let .Some(role) = role_for(told)? else {
             return sorry("That address does not have access to Scope here. Ask somebody who does to invite you.")
         }
-        (newly_come(asked.came, told, asks)?, false)
+        (newly_come(asked.came, told, role)?, false)
     }
     if !second && !second_needed() { return sent_to(asked.back, session_for(member, asked.came)?) }
     let step = if second { "second" } else { "enrol" }
@@ -277,39 +277,44 @@ priv fn met(asked: Asked, told: Told) -> scope.Page needs { scope.Records, scope
 }
 
 @derive(std.Json, scope.Row)
-priv struct Asks { role: str, invitation: Option<scope.Id> }
+priv struct Open { id: scope.Id, role: str }
 
-/// What lets in somebody who is no colleague yet: an invitation, or an account at the company's own domains, of the
-/// address and of the Workspace alike.
-priv fn who_asks(told: Told) -> Option<Asks> needs { scope.Records } fails { scope.Refusal } {
-    let invited: Option<Asks> = scope.known_one(sql"""
-        SELECT role, id AS invitation FROM invitation
-        WHERE lower(email) IN ${scope.listed(scope.mail_spellings(told.email))} AND came IS NULL AND ends_at > :now
-          ORDER BY id DESC LIMIT 1
+/// The invitations to an address that nobody has used, the latest first. An older database can have one for each
+/// spelling of it.
+priv fn open_to(email: str) -> Vec<Open> needs { scope.Records } fails { scope.Refusal } {
+    scope.known(sql"""
+        SELECT id, role FROM invitation
+        WHERE lower(email) IN ${scope.listed(scope.mail_spellings(email))} AND came IS NULL AND ends_at > :now
+          ORDER BY id DESC
         """)?
-    if invited.is_some() { return invited }
+}
+
+/// The role of somebody who is no colleague yet and may come in: by an invitation, or by an account at the company's own
+/// domains, of the address and of the Workspace alike.
+priv fn role_for(told: Told) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let invited = open_to(told.email)?
+    if !invited.is_empty() { return .Some(invited[0].role.clone()) }
     let at = told.email.split("@")
     for name in [at[at.len() - 1].clone(), told.workspace.clone()] {
         if scope.known<scope.One>(sql"""
             SELECT id FROM domain WHERE lower(name) IN ${scope.listed(spellings_of(name))} AND proven_at IS NOT NULL
             """)?.is_empty() { return .None }
     }
-    .Some(Asks { role: "newcomer", invitation: .None })
+    .Some("newcomer")
 }
 
-/// Makes a colleague of whoever comes for the first time.
-priv fn newly_come(came: Came, told: Told, asks: Asks) -> scope.Id needs { scope.Records } fails { scope.Refusal } {
+/// Makes a colleague of whoever comes for the first time. All that they were invited by is used then, so that none of it
+/// lets somebody in once more.
+priv fn newly_come(came: Came, told: Told, role: str) -> scope.Id needs { scope.Records } fails { scope.Refusal } {
     let id = scope.Records.fresh()?
     let changes: Vec<scope.Change> = [
         scope.Change.make("member", id, [
             scope.to("given", told.given), scope.to("family", told.family), scope.to("email", told.email),
             scope.to("language", came.language), scope.to("google", told.sub),
         ]),
-        scope.Change.make("holds", scope.Records.fresh()?, [scope.to("member", id), scope.to("role", asks.role)]),
+        scope.Change.make("holds", scope.Records.fresh()?, [scope.to("member", id), scope.to("role", role)]),
     ]
-    if asks.invitation is .Some(invitation) {
-        changes.push(scope.Change.to("invitation", invitation, [scope.to("came", id)]))
-    }
+    for one in open_to(told.email)? { changes.push(scope.Change.to("invitation", one.id, [scope.to("came", id)])) }
     let _ = scope.Records.put(changes)?
     id
 }
