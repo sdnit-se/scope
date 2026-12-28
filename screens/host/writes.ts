@@ -12,6 +12,7 @@ const text_of = (node: Node | null | undefined) => element(node)?.closest<HTMLEl
 const is_thing = (node: Node) => node instanceof HTMLElement && node.contentEditable === 'false'
 /** What a line says. The break that keeps an empty one open is no letter. */
 const says = (node: Node): string => (node instanceof Text ? node.data : is_thing(node) ? THING : [...node.childNodes].map(says).join(''))
+const MAC = /^(Mac|iP)/.test(navigator.platform)
 const place_of = (child: Node) => [...child.parentNode!.childNodes].indexOf(child as ChildNode)
 
 /** Which letter of which line that is. */
@@ -176,18 +177,20 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   /** Nobody can write in a picture, and a browser that finds the caret there lets go of the letter. So the text makes a line under it first, and the browser goes on in that. */
   const makes_room = (here?: HTMLElement) => { const it = here && ends(); if (it && it[0].line === it[1].line && shut(here, it[1])) tell({ what: 'writes', node: number(here), text: '"Below"' }) }
   /** Chromium does nothing with what is marked from a picture on, neither when it is to go nor when a letter is to take its place. So that goes first, and the letter comes into what is left. */
-  const clears = (event: KeyboardEvent, writes: boolean) => {
-    const here = text_of(event.target as Node), it = here && ends(), goes = event.key === 'Backspace' || event.key === 'Delete'
-    if (!here || !it || it[0].line === it[1].line || !shut(here, it[0]) && !shut(here, it[1]) || !goes && (!writes || event.ctrlKey || event.metaKey)) return
+  const clears = (event: KeyboardEvent, letter: boolean) => {
+    // With Shift the one cuts, and with Alt the other takes back.
+    const here = text_of(event.target as Node), it = here && ends(), goes = !event.altKey && !event.shiftKey && (event.key === 'Backspace' || event.key === 'Delete')
+    if (!here || !it || it[0].line === it[1].line || !shut(here, it[0]) && !shut(here, it[1]) || !goes && !letter) return
     asks(here, { how: 'deleteContentBackward', text: '', own: '', was: marked(), from: it[0], to: it[1], when: Date.now() })
     if (goes) event.preventDefault()
   }
   root.addEventListener('keydown', (event) => {
     // The keyboard of an Android phone does not say which key it was, and that can be the one that takes the picture away. There it is the word that begins.
+    // With Alt a letter is one on a Mac alone, and elsewhere it opens the browser's own menus.
+    const mod = event.ctrlKey || event.metaKey, letter = !event.isComposing && (event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !mod && (!event.altKey || MAC)))
     // Safari pastes nothing where nobody can write, and says nothing of it either.
-    const writes = event.key === 'Process' || event.key === 'Dead' || [...event.key].length === 1 && (event.getModifierState('AltGraph') || !event.ctrlKey && !event.metaKey || !event.altKey && event.key.toLowerCase() === 'v')
-    if (writes && !event.isComposing) makes_room(text_of(event.target as Node))
-    clears(event, writes)
+    if (letter || mod && !event.altKey && event.key.toLowerCase() === 'v') makes_room(text_of(event.target as Node))
+    clears(event, letter)
     // From within a picture a browser marks no more than that, and Safari marks nothing when one stands at an end of the text.
     const here = (event.ctrlKey || event.metaKey) && !event.altKey && !event.shiftKey && event.key.toLowerCase() === 'a' ? text_of(event.target as Node) : undefined, it = here && ends()
     const all = here?.querySelectorAll<HTMLElement>('[data-line]'), first = all?.[0], last = all?.[all.length - 1]

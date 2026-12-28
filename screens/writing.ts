@@ -304,6 +304,8 @@ const puts = async () => {
       await clears(); await keys.type(words); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); if (words) await keys.press('Backspace'); else await keys.type('under')
       await keys.press('ControlOrMeta+a'); await stands_now(page, `Ctrl A marks all of a text with a picture ${what}`, wants); await keys.press(key); await reads(page, `and ${key} takes its place`, [key === 'y' ? 'y|' : '|'])
     }
+    await clears(); await keys.type('some words'); await gives(page, 'paste', 'Quay.png', 'image/png'); await text(page).locator('img').waitFor(); await keys.press('Backspace'); await keys.press('ControlOrMeta+a')
+    await keys.press('Alt+d'); await text(page).focus(); await stands_now(page, 'a key of the browser with Alt takes nothing away', ['|some words', ''])
     if (engine === 'chromium') { const cdp = await page.context().newCDPSession(page); await alone(); await cdp.send('Input.imeSetComposition', { text: 'にほ', selectionStart: 2, selectionEnd: 2 }); await cdp.send('Input.insertText', { text: '日本' }); await reads(page, 'a word that is composed as well', ['', '日本|']) }
     await clears()
   })
