@@ -355,6 +355,30 @@ test "all spellings of one mailbox are one, for how often it is written to, for 
     }
 }
 
+test "a letter that came back from somebody who had a copy of it stops nothing to whoever it was to" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, _, _) = answering_website()?
+            form_sent("visit-0001", "site:contact", r#"{"email":"kim@kund.test"}"#)?
+            assert gone_to("kim@kund.test").len() == 1
+            let letter = Db.ask(sql"SELECT r.uid FROM letter l JOIN record r ON r.id = l.id WHERE l.recipient = 'kim@kund.test'")?
+            // It went to Bo as well, who has left there.
+            let bo = new_id()
+            let _ = as_scope([
+                Change { id: .Some(bo), ..stopped_at("bo@kund.test")? },
+                Change.make("report", new_id(), [to("what", "bounced"), to("letter", letter), to("address", bo), to("happened", Db.now())]),
+            ])?
+            let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-3 days")}")?
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-3 days")}")?
+            form_sent("visit-0002", "site:contact", r#"{"email":"kim@kund.test"}"#)?
+            assert of_submission(sven, "visit-0002", "unanswered")? == "null" && gone_to("kim@kund.test").len() == 2
+            // And Bo hears nothing more, whichever way the address is spelled.
+            form_sent("visit-0003", "site:contact", r#"{"email":"Bo+news@kund.test"}"#)?
+            assert of_submission(sven, "visit-0003", "unanswered")?.starts_with("Nothing arrives at the address") && gone_to("bo@kund.test").is_empty() && gone_to("bo+news").is_empty()
+        }
+    }
+}
+
 test "no more than ten forms in an hour are taken from one mailbox, however its address is spelled" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

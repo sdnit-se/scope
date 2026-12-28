@@ -88,13 +88,17 @@ pub fn is_shared(address: str) -> bool needs { scope.Records } fails { scope.Ref
     scope.known<From>(sql"SELECT address FROM mailbox_all UNION ALL SELECT forwards_to FROM mailbox_all")?.any { one => scope.one_mailbox(one.address) == mine }
 }
 
-/// Whether nothing is sent to a mailbox any more, whichever spelling of it a letter came back from. A hash tells nothing of other spellings, so the letters are asked.
+@derive(std.Json, scope.Row)
+priv struct CameBack { address: str, key: Option<str> }
+
+/// Whether nothing is sent to a mailbox any more, whichever spelling of it a letter came back from. A hash tells nothing of other spellings, so the letters are asked. A letter
+/// goes to several at times, and when it came back from somebody who had a copy that says nothing of whoever it was to.
 pub fn is_stopped(address: str) -> bool needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let mine = scope.one_mailbox(address)
     if unreachable([address.clone(), mine.clone()])?.is_some() { return true }
     let (low, high) = scope.first_letters(mine)
-    scope.known<From>(sql"""
-        SELECT DISTINCT l.recipient AS address FROM report p JOIN letter_all l ON l.id = p.letter
+    scope.known<CameBack>(sql"""
+        SELECT DISTINCT l.recipient AS address, k.key FROM report p JOIN letter_all l ON l.id = p.letter LEFT JOIN address_all k ON k.id = p.address
         WHERE p.what IN ('bounced', 'complained') AND ${sql.frag(scope.mailbox_begins("l.recipient"))} IN ($low, $high)
-        """)?.any { one => scope.one_mailbox(one.address) == mine }
+        """)?.any { one => scope.one_mailbox(one.address) == mine && if one.key is .Some(key) { scope.address_keys(one.address).contains(key) } else { true } }
 }
