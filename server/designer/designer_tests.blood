@@ -515,7 +515,20 @@ test "a brand has its own words in each language that somebody has written them 
     let own = scope.designer.Brand { why: "You asked for it.", ..english }.turned(false)
     let said = scope.designer.Mail { lang: .Some("en"), ..mail.clone() }
     assert own.why == "Du har bett om det." && scope.designer.drawn(design, said, own, scope.designer.Values {}, .Leaves).text.contains("You asked for it.\nUnsubscribe: ")
-    // One in which nobody has written anything keeps nothing.
+    // A reason that somebody has taken away stays away in that language, both here and in what leaves.
+    let without = scope.designer.Brand { why: "", ..brand.turned(true) }.turned(false)
+    assert without.why == "Du har bett om det." && without.turned(true).why == "" && without.said_in(true).why == ""
+    let away = scope.designer.Brand { why: "", ..brand.clone() }.turned(true)
+    assert away.why == "" && away.turned(false).why == ""
+    let both = scope.designer.Brand { why: "You asked for it.", ..away }.turned(false)
+    assert both.why == "" && both.turned(true).why == "You asked for it."
+    // One in which nobody has written anything says the same as before in both.
     let plain: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND)?
-    assert !std.json.encode(plain.turned(true)).contains("other") && std.json.encode(plain.turned(true).turned(false)) == std.json.encode(plain)
+    let again = plain.turned(true).turned(false)
+    assert again.why == plain.why && again.unsub == plain.unsub && again.prefs == plain.prefs && again.lang.is_none() && again.said_in(true).unsub == "Unsubscribe"
+    // Who has only looked at the other language finds Scope's sentence there once there is a reason in this one.
+    let written = scope.designer.Brand { why: "Du har bett om det.", ..again }
+    assert written.said_in(true).why.starts_with("You get this email because")
+    let scopes = scope.designer.Brand { why: "Du får det här mejlet eftersom du har sagt ja till nyheter från Scope.", ..plain }
+    assert scopes.turned(true).other.is_none()
 }
