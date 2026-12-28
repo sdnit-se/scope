@@ -188,6 +188,8 @@ pub struct Field {
     @std.Json(omit_empty) pub open: str = "",
     /// For a link, what gives the picture of the record `o` that it leads to, in SQL. Empty where nothing that it can lead to has one that the caller may see.
     @std.Json(omit_empty) pub face: str = "",
+    /// And how the text of that one begins, where it is a note that is only called a note.
+    @std.Json(omit_empty) pub begun: str = "",
     /// Whether two records may not share it.
     pub one: bool,
     pub needed: bool,
@@ -218,6 +220,8 @@ pub struct Kind {
     pub may: Vec<str>,
     /// Which rows the caller may see, in SQL.
     @std.Json(omit_empty) pub guarded: str = "",
+    /// How the text of its record `r` begins, in SQL, while what that is called says nothing. Empty for a kind whose name has no `begins=`.
+    @std.Json(omit_empty) pub begun: str = "",
     pub fields: Vec<Field>,
 }
 
@@ -569,7 +573,7 @@ priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sig
             name: field.name.clone(), words: in_english(field.words), icon: field.icon.clone(), description: field.description.clone(), holds: field.holds, links: field.links.clone(), choices: choices_in_english(field.choices), shown: field.shown.clone(),
             formula: if field.beside.is_empty() { field.formula.clone() } else { .Some("SELECT x.\"${field.name}\" FROM \"${field.beside}\" x WHERE x.id = t.id") },
             reads: if field.formula.is_some() { .Some(field.sources()) } else { .None }, country: if phone && !country.is_empty() { .Some(country.clone()) } else { .None },
-            face: pictured_in_sql(s, c, field), called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
+            face: pictured_in_sql(s, c, field), begun: begun_there(s, c, field), called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
         })
     }
     for (name, words, holds) in IN_EVERY_KIND {
@@ -578,7 +582,7 @@ priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sig
         let (called, open) = if link { named_in_sql(s, c, kind, plain) } else { ("", "") }
         fields.push(Field { formula: .Some(common_at(name)), links: plain.links.clone(), called, open, common: true, sets: false, ..Field.plain(name, words, holds) })
     }
-    Kind { name: kind.name.clone(), words: in_english(kind.words), single: if kind.single is .Some(one) { .Some(in_english(one)) } else { .None }, icon: kind.icon.clone(), description: kind.description.clone(), opens: kind.opens.clone(), label: kind.label.clone(), may: sight.may.clone(), guarded: guarded(s, c, kind), fields }
+    Kind { name: kind.name.clone(), words: in_english(kind.words), single: if kind.single is .Some(one) { .Some(in_english(one)) } else { .None }, icon: kind.icon.clone(), description: kind.description.clone(), opens: kind.opens.clone(), label: kind.label.clone(), may: sight.may.clone(), begun: begun_in_sql(s, kind, sight.sees, "r"), guarded: guarded(s, c, kind), fields }
 }
 
 priv fn choices_in_english(all: Option<Vec<Choice>>) -> Option<Vec<Choice>> {
@@ -631,6 +635,33 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
     ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", open)
 }
 
+/// Names that an import or somebody in a hurry gives every note. They tell none of them from the next.
+priv const SAY_NOTHING: str = "'', 'anteckning', 'anteckningar', 'notering', 'note', 'notes'"
+
+/// How the text of a record begins while its name says nothing, in SQL for its line `r` in the register. The text is only read for such a one, by its number.
+priv fn begun_in_sql(s: Shape, kind: AKindHere, sees: Set<str>, r: str) -> str {
+    for name in s.of(kind) { if name.name == kind.label && sees.contains(name.name) {
+        let from = shown_word(name.shown, "begins")
+        for text in s.of(kind) { if text.name == from && sees.contains(from) {
+            let table = if text.beside.is_empty() { "${kind.name}_all" } else { text.beside.clone() }
+            return "CASE WHEN lower(trim(replace(coalesce($r.name, ''), ':', ''))) IN ($SAY_NOTHING) THEN (SELECT substr(x.\"$from\", 1, 300) FROM \"$table\" x WHERE x.id = $r.id) END"
+        } }
+    } }
+    ""
+}
+/// The same of the record `o` that a link leads to.
+priv fn begun_there(s: Shape, c: Caller, field: AFieldHere) -> str {
+    if !(field.holds is .Link | .Any) { return "" }
+    let ways: Vec<str> = []
+    for sight in c.sights {
+        if field.links is .Some(to) && to != sight.kind { continue }
+        let .Some(there) = s.kind(sight.kind) else { continue }
+        let begun = begun_in_sql(s, there, sight.sees, "o")
+        if !begun.is_empty() { ways.push("WHEN '${sight.kind}' THEN $begun") }
+    }
+    if ways.is_empty() { "" } else { "CASE o.kind ${std.text.join(ways, " ")} END" }
+}
+
 /// The picture of the record `o` that a link leads to: of a company its logo. Colleagues are left out, since the screens have all of those at once.
 priv fn pictured_in_sql(s: Shape, c: Caller, field: AFieldHere) -> str {
     if !(field.holds is .Link | .Any) || !c.sights.any({ one => one.kind == "file" }) { return "" }
@@ -680,6 +711,7 @@ pub fn Field.currency(f: Field) -> sql.Query { if f.formula is .Some(text) { sql
 /// The value as JSON, as an answer carries it: a link with the name of what it leads to, if the caller may see that and it is not in the trash.
 pub fn Field.told(f: Field, faces: bool = false) -> sql.Query {
     let face = if faces && !f.face.is_empty() { sql", 'face', ${sql.frag(f.face)}" } else { sql"" }
+    if faces && !f.begun.is_empty() { face = sql"$face, 'begins', ${sql.frag(f.begun)}" }
     match f.holds {
         .Secret => sql"iif(${f.at()} IS NULL, 'false', 'true')",
         .Link | .Any | .Links if f.open.is_empty() => sql"'null'",
