@@ -256,6 +256,7 @@ test "when the program ends between writing down and changing, nothing is done t
             assert stands()? == "a1 unsure" && mailbox()? == "off unsure 110 0" && asked_out("/modify") == 0
             in_gmail("a1", "\"INBOX\"")
             let settles = scope.sorting.SettleSorted { sorted: the_sorted("message", "a1")?, undo: true }
+            assert std.json.encode(tried(box.sven, "sort.history", scope.sorting.AskHistory { limit: .None })?).contains("\"unchecked\":true")
             assert refusal(box.sven, "sort.settle", settles).contains("which labels were already there")
             let _ = tried(box.sven, "sort.settle", scope.sorting.SettleSorted { undo: false, ..settles })?
             assert stands()? == "a1 kept" && asked_out("/modify") == 0
@@ -834,6 +835,44 @@ test "an undo that Gmail surely did not do leaves the change as certain as it wa
                 let _ = worked_off()?
                 assert stands()? == "1000 undone Label_9 left"
             }
+        }
+    }
+}
+
+test "a change that was on its way when sorting was paused does not come back once it is turned on again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (box, book) = (a_sorted_mailbox()?, working_book()?)
+            let _ = as_scope([
+                Change.to("connection", box.connection, [to("sorts", true)]),
+                Change.make("sorted", new_id(), [
+                    to("member", box.sven.member), to("message", "a1"), to("keys", worded_list("nyhetsbrev")), to("leaves", true),
+                    to("source", "incoming"), to("state", "meant"),
+                ]),
+            ])?
+            in_gmail("a1")
+            Posted.answers("/modify", 429, "")
+            let changing = sorting_continues(book, sorting_begins(book, box)?)?
+            assert stands()?.starts_with("a1 going")
+            for turn in ["sort.off", "sort.on"] { let _ = tried(box.sven, turn, Nothing {})? }
+            let _ = as_a_call({ => try waited(book, changing) })?
+            assert stands()?.is_empty()
+        }
+    }
+}
+
+test "undoing all while one is changed leaves that change certain when Google then refuses the undo" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (box, book) = (sorting_at_google()?, working_book()?)
+            let mail = to_be_sorted(box, ["nyhetsbrev"])?
+            let changing = sorting_continues(book, sorting_begins(book, box)?)?
+            let _ = tried(box.sven, "sort.undo", scope.sorting.UndoSorting {})?
+            let _ = as_a_call({ => try waited(book, changing) })?
+            assert stands()?.starts_with("$mail undoing") && !labels_there(mail)?.contains("INBOX")
+            Posted.answers("/token", 400, r#"{"error":"invalid_grant"}"#)
+            let _ = worked_off()?
+            assert stands()?.starts_with("$mail done")
         }
     }
 }
