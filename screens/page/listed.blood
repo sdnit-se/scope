@@ -5,7 +5,7 @@ namespace page
 pub enum ListSaid {
     Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
     Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str },
-    Pick { id: str }, Reach { id: str }, LetGo, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
+    Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
     One { said: OpenSaid },
 }
 fn kept_as(tests: Vec<scope.Where>) -> str { if tests.is_empty() { "" } else { std.json.encode(tests) } }
@@ -92,7 +92,16 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             let (from, to): (u64, u64) = (s.place_of(s.last) ?? 0, s.place_of(id) ?? return)
             for i in std.num.min(from, to)..std.num.max(from, to) + 1 { let one = s.row(i).id.clone(); if !s.picked.contains(one) { s.picked.push(one) } }
         },
+        .PickAll => { s.picked = [s.row(i).id.clone() for i in 0..s.order.len()]; s.last = "" },
         .LetGo => s.picked = [],
+        .Copy { id, columns } => {
+            let k = if d.kind(lay.kind) is .Some(it) { it.to_owned() } else { return }
+            let ids: Vec<str> = if s.picked.is_empty() { [id.clone()] } else { s.picked.clone() }
+            let n = ids.len()
+            if n > COPIES { d.tells(t"That is too much to copy. Export it as a file."); return }
+            d.copies(s.as_text(d.tongue, k, columns, ids))
+            d.tells(if n == 1 { t"Copied." } else { t"$n rows copied." })
+        },
         .Put { field, value, shown } => {
             let writes: Vec<web.Write> = []
             for one in s.picked { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set(lay.kind, id, [web.put_shown(field, value, shown)])) } }
@@ -193,12 +202,13 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     // What the rows stand under is not said once more in each of them, unless somebody has asked for that column.
     let by = if at.columns.is_empty() { grouped_by(at, tab) } else { "" }
     let columns = columns_drawn([one.clone() for one in columns_of(at, tab, lay, .Some(k.clone())) if one != by], lay, k)
+    let names = [one.key.clone() for one in columns]
     let fields = k.fields.clone()
     let (before, after) = around(s, at, lay)
     let keys = keys_of_list(lay, at, !s.picked.is_empty())
     if !lay.own { keys.append_move(keys_between(before, after)) }
     part.beside(mut v, keys) { v =>
-        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() })]) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }]) { v =>
             top(mut v, s, at, lay, k, tab, columns)
             for one in mut columns { one.sum = summed(v, s, one.key) }
             if v.narrow { finds(mut v, at) }
@@ -211,7 +221,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             }
             if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
                 let place: Option<u64> = match which { .Now { id, at: i } => .Some(s.place_of(id) ?? i), .Of(id) => s.place_of(id), .At(i) => .Some(i) }
-                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else { part.can(k, on(s, at, lay, r)) }) } else { (place, "", []) }
+                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else if lay.own { part.can(k, on(s, at, lay, r)) } else { s.with_copy(part.can(k, on(s, at, lay, r)), names, r.id) }) } else { (place, "", []) }
             }) { v, i, key =>
                 let r = s.row(i)
                 if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label) } } }
@@ -221,6 +231,25 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
         }
         if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
     }
+}
+/// More than this is a file, and not something to paste.
+const COPIES: u64 = 300
+/// Among what can be done with a row, before what is apart from the rest: it is copied as it stands here, or all that are picked.
+fn List.with_copy(_s: List, move items: Vec<part.Item>, names: Vec<str>, id: str) -> Vec<part.Item> {
+    let at = items.find_index({ one => one.apart }) ?? items.len()
+    items.insert(at, part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: id.clone(), columns: names.clone() }), sign: .Files, key: "Ctrl C" }) catch { std.NotFound { .. } => () }
+    items
+}
+/// Row by row as somebody reads them, with a tab between the values, so that it can be pasted into a spreadsheet.
+fn List.as_text(s: List, by: web.Tongue, k: scope.Kind, names: Vec<str>, ids: Vec<str>) -> str {
+    let rows: Vec<str> = []
+    for id in ids { if s.rows.at(id) is .Some(it) {
+        let r = it.to_owned()
+        let cells: Vec<str> = [called(r, .Some(k))]
+        for name in names { if name != k.label && named_in(k.fields, name) is .Some(f) { cells.push(part.said(by, f, r.field(name)).replace("\t", " ").replace("\n", " ")) } }
+        rows.push(std.text.join(cells, "\t"))
+    } }
+    std.text.join(rows, "\n")
 }
 /// What a list hears wherever the keyboard is in it, and when it is nowhere. Escape lets go of what is picked first, and then closes what is open.
 fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
@@ -660,6 +689,7 @@ fn chosen(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
         let tab = s.tab(at, lay)
         items.push(list_csv(mut v, lay, tab, columns_drawn(columns_of(at, tab, lay, .Some(k.clone())), lay, k), "picked"))
         for name in ["turn_down", "erase", "trash"] { if part.can_one(name, k, all) is .Some(it) { items.push(it) } }
+        items.insert(0, part.Item { words: t"Copy", act: web.say(ListSaid.Copy { id: "", columns: columns_of(at, tab, lay, .Some(k.clone())) }), sign: .Files }) catch { std.NotFound { .. } => () }
         part.actions(mut v, "picked", items)
         part.button(mut v, t"Let go", web.say(ListSaid.LetGo), kind: .Bare, sign: .Close, alone: true)
     }
