@@ -107,8 +107,34 @@ const clocks = async () => {
     await tells(page, `a time in ${zone}`, async () => {
       await does('change', { changes: [{ kind: 'task', id, make: true, set: { title: `Clock ${zone}` } }] })
       await page.goto(`${at}/task/${id}?view=all`)
-      await page.locator('aside').getByRole('link', { name: 'Details' }).click()
+      await page.locator('aside').getByRole('link', { name: 'Details' }).click({ timeout: 20_000 })
       const due = value(page, 'Due date'), year = new Date().getUTCFullYear() + 1
+      await due.focus()
+      const pasted = `${year}-04-08`
+      await due.evaluate((el, text) => {
+        const data = new DataTransfer()
+        data.setData('text/plain', text)
+        el.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }))
+      }, pasted)
+      const day = page.getByRole('textbox', { name: /^A day/ })
+      await day.waitFor()
+      await page.keyboard.press('Shift+Tab')
+      await painted(page)
+      is('a pasted day stays until a decision', await day.isVisible() && await day.inputValue() === pasted)
+      await page.locator('[popover=auto]:popover-open').getByRole('button', { name: 'Cancel' }).click()
+      await day.waitFor({ state: 'hidden' })
+      await due.click()
+      const time = page.getByRole('textbox', { name: /^Time/ })
+      const save = page.locator('[popover=auto]:popover-open').getByRole('button', { name: 'Save', exact: true })
+      await save.focus(); await page.keyboard.press('Tab')
+      await painted(page)
+      is('Tab stays in a calendar with a time', await time.evaluate((el) => el.closest('[popover]')!.contains(document.activeElement)))
+      await page.locator('[popover]:popover-open [role=gridcell][aria-selected=false]').nth(14).click()
+      await save.focus(); await page.keyboard.press('Tab')
+      await painted(page)
+      is('a day picked without typing stays after Tab', await time.isVisible())
+      await page.keyboard.press('Escape')
+      await time.waitFor({ state: 'hidden' })
       for (const [day, moment] of [[`${year}-04-08`, '07:00'], [`${year}-11-08`, '08:00'], [`${year}-01-18`, '08:00']]) {
         await due.click(); await page.getByRole('textbox', { name: /^A day/ }).fill(day!); await page.keyboard.press('Enter')
         await page.getByRole('textbox', { name: /^Time/ }).fill('09:00')
@@ -1029,6 +1055,61 @@ const keys = async () => {
     await page.reload(); await rows.first().waitFor(); is('it stays so after a reload', await wide(menu) < 90); await folds('Unfold the menu'); is('and comes back', await wide(menu) === was)
     await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then O').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
   })
+  await tells(page, 'leaving a popup by Tab', async () => {
+    await page.goto(at + '/customers?view=all')
+    await page.getByRole('button', { name: 'New company' }).click()
+    const dialog = page.getByRole('dialog', { name: 'New company' })
+    const name = dialog.getByRole('textbox').first()
+    await name.fill('First letters')
+    await press('Tab')
+    is('a step within it goes to Save', await dialog.getByRole('button', { name: 'Save' }).evaluate((el) => document.activeElement === el))
+    await press('Tab'); await press('Tab')
+    await painted(page)
+    is('Tab cannot throw away a half written name', await name.isVisible() && await name.inputValue() === 'First letters')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await dialog.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: 'New company' }).click()
+    await name.waitFor()
+    await press('Shift+Tab')
+    is('Shift Tab in an empty form goes to Cancel', await dialog.getByRole('button', { name: 'Cancel' }).evaluate((el) => el === document.activeElement))
+    await press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.locator('[role=row][tabindex]').nth(2).click({ button: 'right' })
+    const menu = page.locator('[popover=auto]:popover-open [role=menuitem]')
+    await menu.last().focus()
+    await press('Tab')
+    await menu.last().waitFor({ state: 'hidden' })
+    is('a menu of choices closes when Tab leaves it', !await page.locator('[popover=auto]:popover-open').count())
+    await page.goto(at + '/task?view=all&sort=due')
+    await page.getByRole('button', { name: 'Keep this list' }).click()
+    const title = page.getByRole('textbox', { name: 'Keep this list' })
+    await title.fill('This month'); await press('Shift+Tab'); await painted(page)
+    is('Shift Tab leaves a name for the list intact', await title.isVisible() && await title.inputValue() === 'This month')
+  })
+  const recruiter = await opens('/application', { as: 'recruiter' })
+  await tells(recruiter, 'choosing an applicant', async () => {
+    await recruiter.getByRole('button', { name: 'New application' }).click()
+    const who = recruiter.getByRole('combobox', { name: 'New application' })
+    await who.fill('Ada Lind'); await recruiter.keyboard.press('Tab'); await painted(recruiter)
+    is('Tab leaves the name in the picker', await who.isVisible() && await who.inputValue() === 'Ada Lind')
+  })
+  await close(recruiter.context())
+  const admin = await opens('/application', { as: 'admin' })
+  await tells(admin, 'an earlier answer', async () => {
+    await admin.goto(at + '/news')
+    await admin.getByRole('button', { name: 'New news' }).click()
+    const form = admin.locator('[popover=auto]:popover-open').last()
+    await form.getByRole('textbox').fill('Our new office')
+    await form.getByRole('button', { name: 'Save' }).click()
+    await form.getByRole('grid').waitFor()
+    await form.getByRole('textbox').focus()
+    await admin.keyboard.press('Shift+Tab')
+    await painted(admin)
+    is('the day still to be given keeps the title', await form.evaluate(el => el.contains(document.activeElement)))
+    await form.getByRole('button', { name: 'Cancel' }).click()
+    await form.waitFor({ state: 'hidden' })
+  })
+  await close(admin.context())
   await close(page.context())
 }
 
@@ -1343,6 +1424,44 @@ const rooms = async () => {
   }))
 }
 
+const covered = async () => {
+  const page = await opens('/deal?view=all', { width: 390 })
+  const mark = crypto.randomUUID().slice(0, 8)
+  for (const count of [8, 200]) {
+    const name = `Phone ${mark} ${count}`
+    for (let start = 0; start < count; start += 100) {
+      const changes = Array.from({ length: Math.min(100, count - start) }, (_, i) => ({ kind: 'deal', id: crypto.randomUUID(), make: true, set: { name: `${name} ${start + i}` } }))
+      const reply = await page.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes } }] } })
+      if (!reply.ok()) throw Error(`Making ${count} deals gave ${reply.status()}`)
+    }
+    await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'name', has: name }]))}`)
+    const grid = page.locator(`main [role=grid][aria-rowcount="${count + 1}"]`)
+    await grid.waitFor()
+    if (count === 200) await grid.evaluate((el) => { el.scrollTop = Math.floor(el.scrollHeight / 2) })
+    const line = grid.locator(`[aria-rowindex="${count === 8 ? 4 : 105}"] a`).first()
+    await line.scrollIntoViewIfNeeded()
+    await painted(page)
+    const top = () => grid.evaluate((el) => el.scrollTop)
+    const before = await top(), y = (await line.boundingBox())!.y
+    await line.tap()
+    const panel = page.locator('.beside > aside')
+    await panel.getByRole('textbox', { name: 'Write a note' }).fill('Meet us at the side door')
+    // A keyboard takes part of the window and gives it back while the list is covered.
+    for (const height of [535, 844]) {
+      await page.setViewportSize({ width: 390, height })
+      await painted(page)
+      is(`the ${count} deals keep their place without taking focus`, !await grid.isVisible() && await grid.evaluate((el) => el.clientHeight > 0) && await top() === before)
+    }
+    await panel.getByRole('button', { name: 'Close', exact: true }).tap()
+    await panel.waitFor({ state: 'hidden' })
+    await painted(page)
+    is(`all ${count} deals are still there`, count === 8 ? await grid.locator('[role=row][tabindex]').count() === 8 : before > 0 && await grid.isVisible())
+    is(`the same deal of ${count} comes back under the finger`, await top() === before && Math.abs((await line.boundingBox())!.y - y) < 2)
+  }
+  await close(page.context())
+}
+
+
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
@@ -1363,6 +1482,7 @@ const narrow = async () => {
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
     await page.locator('[role=row] a').nth(2).tap(); await page.waitForSelector('aside')
     is('and so does a company', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth && document.querySelector('aside')!.getBoundingClientRect().width === innerWidth))
+    is('the covered list is out of the reading and tab order', !await page.locator('main [role=grid]').first().isVisible())
     is('nothing of the list is seen through it', await page.evaluate(() => { const box = document.querySelector('aside')!.getBoundingClientRect(); return [10, 60, 100, 300].every((y) => !!document.elementFromPoint(200, box.top + y)?.closest('aside')) }))
     await page.screenshot({ path: `${pictures}/open-390.png` })
     // The keyboard of a phone makes the window lower, and what opened upwards stays where it was.
@@ -2070,7 +2190,7 @@ const named = Object.entries({
   firsts,
   board,
   days,
-  narrow,
+  narrow, covered,
   rollout,
   roles,
   makes,
