@@ -86,30 +86,24 @@ fn all_said(lines: Vec<Line>) -> str { std.text.join([text_of(l.runs) for l in l
 /// Which line of `now` each of `old` has become, in their order: the same, or else one that has much of it.
 fn lines_paired(old: Vec<Line>, now: Vec<Line>) -> Vec<Option<u64>> {
     let out: Vec<Option<u64>> = [Option<u64>.None for _ in old]
-    let same = alike([line_said(l) for l in old], [line_said(l) for l in now])
-    for i in 0..same.len() { if same[i] is .Some(at) { out[at] = .Some(i) } }
-    // Between two that are the same, those that are nearest to each other.
-    let (from, begin): (u64, u64) = (0, 0)
-    for n in 0..=old.len() {
-        let at: Option<u64> = if n == old.len() { .Some(now.len()) } else { out[n] }
-        let .Some(end) = at else { continue }
-        nearest(mut out, old, now, from, n, begin, end)
-        from = n + 1
-        begin = end + 1
-    }
+    let (a, b) = ([line_said(l) for l in old], [line_said(l) for l in now])
+    let (front, back): (u64, u64) = (0, 0)
+    while front < a.len() && front < b.len() && a[front] == b[front] { out[front] = .Some(front); front += 1 }
+    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] { back += 1; out[a.len() - back] = .Some(b.len() - back) }
+    let (rows, others) = (a.len() - front - back, b.len() - front - back)
+    if rows * others > MOST { let same = alike(a, b); for i in 0..same.len() { if same[i] is .Some(at) { out[at] = .Some(i) } }; return out }
+    // All between is weighed as a whole: an empty line far down is not the one far up when there is more that belongs together.
+    let some: Vec<Option<u64>> = [Option<u64>.None for _ in 0..rows]
+    pairs(mut some, rows, others, { i, k => if a[front + i] == b[front + k] && !old[front + i].runs.is_empty() { 120 } else { nearness(old[front + i], now[front + k]) } })
+    for i in 0..rows { if some[i] is .Some(k) { out[front + i] = .Some(front + k) } }
     out
 }
+/// More than so many pairs of lines are not weighed, and only those that are the same go together.
+const MOST: u64 = 40_000
 fn line_said(l: Line) -> str { "${l.is}${l.set}|${std.text.join(["${a.is}${a.set}" for a in l.within], ">")}|${std.json.encode(l.runs)}" }
-/// Pairs these of the old with those of the new, so that all of them together are as near as can be.
-fn nearest(mut out: Vec<Option<u64>>, old: Vec<Line>, now: Vec<Line>, from: u64, to: u64, begin: u64, end: u64) {
-    if from >= to || begin >= end { return }
-    let some: Vec<Option<u64>> = [Option<u64>.None for _ in from..to]
-    pairs(mut some, to - from, end - begin, { i, k => nearness(old[from + i], now[begin + k]) })
-    for i in 0..some.len() { if some[i] is .Some(k) { out[from + i] = .Some(begin + k) } }
-}
 /// Which of so many goes with which of so many others, in their order, where `near` says how well two go together, or 0 when they do not.
 fn pairs(mut out: Vec<Option<u64>>, rows: u64, others: u64, near: (u64, u64) -> u64) {
-    if rows == 0 || others == 0 || rows * others > 40_000 { return }
+    if rows == 0 || others == 0 || rows * others > MOST { return }
     let wide = others + 1
     let (how, best): (Vec<u64>, Vec<u64>) = ([0u64 for _ in 0..rows * wide], [0u64 for _ in 0..(rows + 1) * wide])
     for i in 0..rows { let r = rows - 1 - i; for j in 0..others {
