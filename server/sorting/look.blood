@@ -196,23 +196,23 @@ priv fn judged(one: Judging) -> Judged needs { scope.Outside, scope.Vault } fail
             Evidence { mail: one.mails[i].clone(), sender: one.senders[i].clone(), seen: seen.clone(), scores }
         )
     }
-    out.mails = scored(one.bench, written_to(one.bench.way, out.mails)?)?
+    out.mails = scored(one.bench, written_to(one.bench, out.mails)?)?
     out
 }
 
 /// Mail from somebody whom the reader has written to never leaves by itself. Only Gmail knows that, so it is asked
 /// about those that would.
-priv fn written_to(way: scope.gmail.Way, mails: Vec<Evidence>) -> Vec<Evidence>
+priv fn written_to(bench: Bench, mails: Vec<Evidence>) -> Vec<Evidence>
     needs { scope.Outside, scope.Vault } fails { scope.Refusal }
 {
     // Any label may be made to let mail leave, so this asks as if all did.
     let all_leave = [Label { key: key.clone(), name: key.clone(), on: true, leaves: true } for key in BUILT_IN]
     let doubtful = mails.filter { one =>
         !one.mail.says.bulk() && one.sender == "unknown" && !one.mail.from.address.is_empty()
-            && decide(all_leave, one).leaves
+            && (decide(all_leave, one).leaves || decide(bench.labels, one).leaves)
     }
     if doubtful.is_empty() { return mails.clone() }
-    let (gmail, out) = (scope.gmail.opened(way)?, mails.clone())
+    let (gmail, out) = (scope.gmail.opened(bench.way)?, mails.clone())
     for address in scope.once_each([one.mail.from.address.clone() for one in doubtful]) {
         let asks = "messages?maxResults=1&q=${scope.gmail.percent("in:sent to:$address")}"
         match (try gmail.get<Listed>(asks)) {
@@ -256,7 +256,7 @@ priv fn in_parts<T: std.Clone>(all: Vec<T>, most: u64) -> Vec<Vec<T>> {
 }
 
 /// What the reader has written of labels that this mail has not been held against.
-priv fn unasked(labels: Vec<Label>, one: Evidence) -> Vec<str> {
+pub fn unasked(labels: Vec<Label>, one: Evidence) -> Vec<str> {
     let missing = labels.filter { label =>
         label.on && !BUILT_IN.contains(label.key) && !label.asks.trim().is_empty() && !fits(label, one.mail)
             && !one.scores.any({ score => score.asked == label.asks })
@@ -279,18 +279,39 @@ pub struct Latest {
 @derive(std.Json, scope.Ts, scope.Row)
 pub struct Already { pub message: str, pub keys: Vec<str> }
 
-priv fn list(_ask: scope.Nothing) -> scope.gmail.Way needs { scope.Records } fails { scope.Refusal } {
-    scope.gmail.way("sort")?
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Listing {
+    /// The Gmail that is meant. When another one is connected by now, this says so.
+    @std.Json(omit_empty) pub connection: Option<scope.Id> = .None,
+    /// Only what is in the inbox. The rest cannot be sorted.
+    pub inbox: bool = false,
 }
 
-priv fn listed(way: scope.gmail.Way) -> Latest needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
-    let gmail = scope.gmail.opened(way)?
-    let not_mine = scope.gmail.percent("-in:sent -in:draft -in:chats")
-    let found: Listed = gmail.get("messages?maxResults=200&q=$not_mine")?
-    Latest { ids: [one.id.clone() for one in found.messages], own: own_in(gmail, way.account), done: [] }
+@derive(std.Json)
+priv struct Lists { way: scope.gmail.Way, inbox: bool }
+
+priv fn list(ask: Listing) -> Lists needs { scope.Records } fails { scope.Refusal } {
+    Lists { way: way_meant(ask.connection)?, inbox: ask.inbox }
 }
 
-priv fn as_listed(_way: scope.gmail.Way, found: Latest) -> Latest needs { scope.Records } fails { scope.Refusal } {
+/// The Gmail that is connected for sorting, if it is the one that was looked at.
+priv fn way_meant(connection: Option<scope.Id>) -> scope.gmail.Way needs { scope.Records } fails { scope.Refusal } {
+    let way = scope.gmail.way("sort")?
+    if connection is .Some(meant) && meant != way.connection {
+        fail scope.Refusal.new(.Moved, "Another Gmail is connected by now. Look again.")
+    }
+    way
+}
+
+priv fn listed(ask: Lists) -> Latest needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let gmail = scope.gmail.opened(ask.way)?
+    let which = scope.gmail.percent("${if ask.inbox { "in:inbox " } else { "" }}-in:sent -in:draft -in:chats")
+    let found: Listed = gmail.get("messages?maxResults=200&q=$which")?
+    Latest { ids: [one.id.clone() for one in found.messages], own: own_in(gmail, ask.way.account), done: [] }
+}
+
+priv fn as_listed(_ask: Lists, found: Latest) -> Latest needs { scope.Records } fails { scope.Refusal } {
     let member = scope.Records.by().member ?? fail nobodys()
     Latest { done: done_with(member, found.ids)?, ..found.clone() }
 }
@@ -312,6 +333,8 @@ pub struct Preview {
     pub own: Vec<str>,
     /// The labels to decide with, which need not be saved.
     pub labels: Vec<Label>,
+    /// The Gmail that is meant.
+    @std.Json(omit_empty) pub connection: Option<scope.Id> = .None,
 }
 
 @derive(std.Json, scope.Ts)
@@ -337,7 +360,7 @@ priv fn preview(ask: Preview) -> Looking needs { scope.Records } fails { scope.R
     if ask.ids.is_empty() || ask.ids.len() > 10 { fail scope.Refusal.on("ids", "Ask for ten mails at a time.") }
     if !ask.ids.all({ id => is_message(id) }) { fail scope.Refusal.on("ids", "That is no message in Gmail.") }
     let member = scope.Records.by().member ?? fail nobodys()
-    Looking { ask: ask.clone(), member, bench: bench(scope.gmail.way("sort")?, ask.labels)? }
+    Looking { ask: ask.clone(), member, bench: bench(way_meant(ask.connection)?, ask.labels)? }
 }
 
 priv fn is_message(id: str) -> bool {
@@ -401,6 +424,16 @@ pub struct Pick {
     /// What a preview has found. Nothing of who wrote or about what needs to come along.
     @std.Json(omit_empty) pub seen: Option<Seen> = .None,
     pub scores: Vec<Score> = [],
+    /// Where it was said to go. If it would go anywhere else by now, nothing is done with it.
+    @std.Json(omit_empty) pub shown: Option<Shown> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Shown {
+    pub labels: Vec<str>, pub leaves: bool,
+    /// What they were called, in the order of the labels.
+    @std.Json(omit_empty) pub names: Vec<str> = [],
 }
 
 /// Without `picks` it is new mail.
@@ -452,7 +485,8 @@ priv fn begin(ask: Look) -> Reading needs { scope.Records } fails { scope.Refusa
     }
     let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
     let .Some(box) = found else { return Reading {} }
-    if box.ending || !ask.picks.is_empty() && ask.run != box.run { return Reading {} }
+    if box.ending { return Reading {} }
+    if !ask.picks.is_empty() && ask.run != box.run { left_alone(box, ask.picks, [], "paused")?; return Reading {} }
     // One that waits for access, or that was left when a server ended, has another try.
     if waits_there(box.member)? { apply_later(box.id)? }
     let done = [one.message.clone() for one in done_with(box.member, [pick.message.clone() for pick in ask.picks])?]
@@ -570,6 +604,12 @@ priv fn sort_only(
 ) -> scope.Then<Sifting, scope.Nothing> needs { scope.Records } fails { scope.Refusal } {
     let (.Some(box), .Some(way)) = (one.box.clone(), one.way.clone()) else { return .End(write_down(one, found, [])?) }
     if found.outcome != "read" || found.heads.mails.is_empty() { return .End(write_down(one, found, [])?) }
+    // What somebody has chosen the labels for is judged by nobody, so a model that does not answer keeps none of it.
+    if !one.picks.is_empty() && one.picks.all({ pick => pick.labels.is_some() }) {
+        let (mails, of) = (found.heads.mails.clone(), senders(box.member, found.heads.mails)?)
+        let all = [Evidence { mail: mails[i].clone(), sender: of[i].clone(), seen: nothing_seen(), scores: [] } for i in 0..mails.len()]
+        return .End(write_down(one, found, all)?)
+    }
     // Without a model that is set up nothing can be judged.
     let bench = bench(way, as_labels(labels_of(box.member)?)) catch { scope.Refusal { .. } =>
         return .End(write_down(one, Found { outcome: "failed", ..found.clone() }, [])?)

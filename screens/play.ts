@@ -1667,6 +1667,7 @@ const firsts = async () => {
     }
     const fits = () => page.evaluate(() => { const list = document.querySelector('[role=grid]')!; return list.scrollWidth <= list.clientWidth })
     await page.goto(`${at}/deal`); await page.waitForSelector('[role=row][tabindex]'); is('the deals fit on an unfolded phone', await fits())
+    is('only the right-aligned figures have digits of equal width', await page.locator('[role=gridcell][data-is~=end]').first().evaluate((cell) => getComputedStyle(cell).fontVariantNumeric === 'tabular-nums' && getComputedStyle(cell.parentElement!).fontVariantNumeric === 'normal'))
     await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]'); is('and the customers', await fits())
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     is('beside a customer no column is cut', await fits())
@@ -1788,6 +1789,7 @@ const rooms = async () => {
               right = end
             }
             for (const one of head.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
+            for (const word of document.querySelectorAll<HTMLElement>('[role=columnheader][aria-sort=none] button span')) if (word.scrollWidth > word.clientWidth + 1) out.push(`${word.textContent} is cut`)
             const field = head.querySelector('input')!; if (!field.closest('[data-is~=alone]') && field.clientWidth < 56) out.push(`the filter has ${field.clientWidth}`)
             return out
           })
@@ -1807,6 +1809,27 @@ const rooms = async () => {
       is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
     await page.unrouteAll({ behavior: 'wait' })
+    if (sv) await tells(page, 'the columns beside a record', async () => {
+      for (const [view, width, columns] of [
+        ['customers?view=former', 1366, 'name,city,domain,last_said,owner'],
+        ['assignment?view=ended', 1366, 'name,company,role,since,last'],
+        ['application?view=closed', 1440, 'name,opening,why_not,closed_at,kept_until,owner'],
+        ['people?view=all', 1600, 'name,title,company,email,phone,last_said'],
+      ] as const) {
+        await page.setViewportSize({ width, height: 900 }); await page.goto(`${at}/${view}&columns=${columns}`)
+        await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
+        const headings = page.getByRole('grid').first().getByRole('columnheader')
+        const shown = () => headings.evaluateAll(all => all.map(one => one.getAttribute('data-rides')!.split(' ').at(-1)).join(','))
+        is(`${view} keeps all its columns at ${width}`, await shown() === columns)
+        if (view === 'people?view=all') {
+          const last = headings.filter({ hasText: 'Senaste kontakt' })
+          for (const order of ['ascending', 'descending']) {
+            await last.getByRole('button').click()
+            is(`the heading stays in sight when sorted ${order}`, await last.getAttribute('aria-sort') === order && await shown() === columns)
+          }
+        }
+      }
+    })
     await close(mine)
   }))
 }
