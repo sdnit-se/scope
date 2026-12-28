@@ -85,21 +85,24 @@ pub struct Notice {
 /// Keep one sheet in this tab, from preview through undo. It gets a call number when saving begins.
 @derive(Eq, std.Json)
 pub struct Importing {
-    pub whole: str, pub to: str, pub busy: bool, pub saved: u64, pub total: u64,
+    pub whole: str, pub to: str, pub busy: bool, pub saved: u64, pub total: u64, pub stopped: bool = false,
 }
 pub fn Importing.progress(it: Importing) -> Words {
     let (saved, total) = (it.saved, it.total)
     t"$saved of $total rows saved"
 }
 @derive(Copy, std.Json)
-struct Counted { saved: u64, total: u64 }
+struct Counted { saved: u64, total: u64, stopped: bool = false }
 
 /// Keep only what the server confirmed, and only if this tab is closed. Opening a second tab is harmless.
 pub fn Data.sheet(mut d: Data, move next: Option<Importing>) {
     if d.importing == next { return }
     if d.member is .Some(me) {
         let warn = next is .Some(sheet) && (sheet.whole.is_empty() || sheet.busy)
-        let value = if next is .Some(it) && it.busy { std.json.encode(Counted { saved: it.saved, total: it.total }) } else { "" }
+        // Stop waits for the batch on its way. Keep its final count without asking anyone to stay.
+        let value = if next is .Some(it) && (it.busy || it.stopped && it.saved < it.total) {
+            std.json.encode(Counted { saved: it.saved, total: it.total, stopped: it.stopped && !it.busy })
+        } else { "" }
         d.now_here.local_files.push(.OnClose { name: "${UNSAVED}import $me", warn, value })
     }
     d.importing = move next
@@ -550,7 +553,7 @@ pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) {
     let call = "${d.fresh()}"
     let changes: Vec<scope.Change> = []
     // Undo of a creation puts it in the trash. The whole call must be reversible.
-    let stays = writes.any({ w => w.change.make && d.kind(w.change.kind) is .Some(k) && (!k.may.contains("trash") || !k.may.contains("change")) })
+    let stays = writes.any({ w => w.change.make && d.kind(w.change.kind) is .Some(k) && !k.may.contains("trash") })
     for w in move writes {
         d.pending.push(Pending { turn: d.turn, call: call.clone(), ..w.shown.clone() })
         changes.push(w.change.clone())

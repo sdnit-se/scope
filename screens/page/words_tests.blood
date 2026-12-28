@@ -6,7 +6,7 @@ fn words_in(source: str) -> Vec<str> {
     let (out, at): (Vec<str>, u64) = ([], 0)
     while (try source.find_from("t\"", at)).ok() is .Some(start) {
         at = start + 2
-        if start > 0 && (std.text.is_ascii_alnum(source.byte(start - 1)) || source.byte(start - 1) == '"' || source.byte(start - 1) == '_' || source.byte(start - 1) == '`') { continue }
+        if start > 0 && (std.text.is_ascii_alnum(source.byte(start - 1)) || source.byte(start - 1) == '"' || source.byte(start - 1) == '_' || source.byte(start - 1) == '`' || source.byte(start - 1) == '\\') { continue }
         let key: str = ""
         while at < source.len() && source.byte(at) != '"' {
             if source.byte(at) == '$' {
@@ -25,8 +25,9 @@ fn words_in(source: str) -> Vec<str> {
     out
 }
 
-test "an XML tag called t is a string, not the beginning of a translation" {
+test "an XML tag called t and a tab are strings, not the beginning of a translation" {
     assert words_in(r#"let tag = "t" | "v"; v.say(t"Sales")"#) == ["Sales"]
+    assert words_in(r#"["\t"] { v.say(t"Sales") }"#) == ["Sales"]
 }
 
 fn sources(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
@@ -122,5 +123,18 @@ test "a Swedish name that the server says in English is the same one again for w
         }
         // What a company calls something of its own stays as it is.
         assert scope.in_english("Nätverkskund") == "Nätverkskund"
+    }
+}
+
+test "what is written for a new builder leads to files that are there" {
+    provide { std.sys.Host } {
+        let lost: Vec<str> = []
+        for from in ["screens/README.md", "screens/page/README.md", "screens/part/README.md", "screens/part/WRITING.md", "screens/host/README.md"] {
+            let words = std.sys.Fs.read_text(from)?.split("`")
+            for i in 0..words.len() { if i % 2 == 1 && !words[i].contains(" ") && !words[i].contains("*") {
+                for folder in ["page/", "part/", "web/", "host/", "letter/", "hand/"] { if words[i].starts_with(folder) && words[i].contains(".") && !std.sys.Fs.exists("screens/${words[i]}")? { lost.push("$from: ${words[i]}") } }
+            } }
+        }
+        assert std.text.join(lost, ", ") == ""
     }
 }
