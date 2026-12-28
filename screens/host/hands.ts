@@ -3,7 +3,7 @@
 import { gridWidth, places } from './places.ts'
 type Tell = (what: { what: string; node: number; text?: string }) => void
 type One = { key: string; from: number; to: number; riders: HTMLElement[]; by: number }
-type Held = { node: HTMLElement; list: HTMLElement } & ({ travel: { follow(x: number, y: number): void; end(): string | undefined } } | { travel?: undefined; across: boolean; x: number; y: number; all: One[]; at: number; before: string | undefined })
+type Held = { node: HTMLElement; list: HTMLElement } & ({ travel: { follow(x: number, y: number): void; end(drops: boolean): string | undefined } } | { travel?: undefined; across: boolean; x: number; y: number; all: One[]; at: number; before: string | undefined })
 
 const MOVED = 4, LIFTED = 350
 const named = (node: HTMLElement, what: 'drag' | 'widen') => { const [name = '', ...key] = (node.dataset[what] ?? '').split(' '); return { name, key: key.join(' '), list: node.closest<HTMLElement>(`[data-list="${CSS.escape(name)}"]`)! } }
@@ -54,7 +54,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
   const stirs = (x: number, y: number) => { stirred ||= !down || Math.hypot(x - down.x, y - down.y) > MOVED; follows(x, y) }
   const ends = (drops: boolean) => {
     if (held) {
-      const { list, node } = held, before = held.travel ? held.travel.end() : held.before
+      const { list, node } = held, before = held.travel ? held.travel.end(drops) : held.before
       if (!held.travel) {
         delete list.dataset.parting
         for (const one of held.all) for (const rider of one.riders) { delete rider.dataset.lifted; rider.style.translate = '' }
