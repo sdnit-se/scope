@@ -444,6 +444,51 @@ test "Escape after a sign is for good, and what was found for other letters is n
     assert !p.shows("Heading 1") && p.holds("Text") == "/hea"
 }
 
+test "a text is saved without a picture that is still on its way, once more with it, and both go in one call" {
+    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
+    p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+    p.writes("Text", "here")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("here") && !last_saved(p).contains("/file/") && p.shows("Saving ...")
+    p.poured()
+    p.settles()
+    let last = last_saved(p)
+    assert last.contains("![Boat.png](/file/") && last.contains("\"do\":\"file.done\"") && last.contains("\"on\":\"$K\"") && p.shows("Saved")
+    // One that the server has not got after all does not keep the words from being saved.
+    p.puts_files("Text", "[{\"key\":\"b\",\"name\":\"Plan.png\",\"size\":7,\"type\":\"image/png\"}]")
+    p.poured()
+    p.settles()
+    p.writes("Text", "more")
+    p.refuses("Not all of Plan.png has come. Send it again.")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("more") && !last_saved(p).contains("Plan.png") && p.shows("Not all of Plan.png has come. Send it again.")
+}
+
+test "one can look for somebody again where one has hit Escape" {
+    let p = a_text("")
+    p.writes("Text", "/")
+    p.shuts()
+    p.empties("Text")
+    p.writes("Text", "/he")
+    assert p.shows("Heading 1")
+}
+
+test "a cut that is taken back is none, so what is taken away after that goes" {
+    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("![Boat](/file/$A)\n\nLook"))], kinds: kinds)
+    p.press_at("Text", "$A")
+    p.asks("Text", "deleteByCut")
+    p.keys("Text", "Mod+z")
+    p.press_at("Text", "$A")
+    p.asks("Text", "deleteContentBackward")
+    p.rests("Text")
+    p.settles()
+    assert last_saved(p).contains("\"trash\":true") && last_saved(p).contains("$A")
+}
+
 test "Tab moves a point in, and leaves the text after Escape" {
     let p = a_text("- one\n- two")
     p.keys("Text", "Tab")

@@ -14,6 +14,8 @@ pub struct Saving {
     from: Kept, since: u64 = 0,
     /// What is on its way, as which call, and whether that has to be asked again before anything else goes, since it was another window or another day's page that sent it.
     sent: Option<Kept> = .None, call: str = "", again: bool = false,
+    /// Files that go on this record with what is on its way, those that the server would not have, and whether a text without some that are still coming has gone, so that it goes once more.
+    files: Vec<web.Pair> = [], held: Vec<str> = [], awaits: bool = false,
     /// How much of it is saved or on its way, by the count of its edits.
     saved: u64 = 0,
     /// It is to be saved now, and it waits for what somebody else has written before it can be.
@@ -28,7 +30,7 @@ pub struct Saving {
 }
 /// What the browser keeps of a text that is not saved: that, what it goes on from, what of it is on its way, and where whoever writes is in it, since they go on there in another window.
 @derive(std.Json)
-struct Unsaved { turn: u64, from: Kept, lines: Vec<Line>, marked: Marked = Marked {}, sent: Option<Kept> = .None, call: str = "", when: i64 = 0 }
+struct Unsaved { turn: u64, from: Kept, lines: Vec<Line>, marked: Marked = Marked {}, sent: Option<Kept> = .None, call: str = "", files: Vec<web.Pair> = [], when: i64 = 0 }
 
 impl web.On<Did> for Saving {
     fn on(mut s: Self, what: Did) {
@@ -44,6 +46,9 @@ impl web.On<Did> for Saving {
                 s.saved = std.u64.MAX
                 s.waits = true
                 s.wants = moved
+                // The words go without a file that is not taken, which stays here with why.
+                if !moved && !s.files.is_empty() { for one in s.files { s.held.push(one.name.clone()) }; s.waits = false; s.wants = true }
+                s.files = []
             },
             _ => {
                 let was = s.w.edits
@@ -65,6 +70,9 @@ fn Saving.arrives(mut s: Saving) {
     let .Some(now) = s.sent.clone() else { return }
     s.from = now
     s.since = NOW
+    // They stand on this record now, so nothing notes any more that they do not.
+    for one in s.files { for l in mut s.w.lines { if l.set.contains("/file/${one.name}") { let _ = sent_with(mut l) } } }
+    s.files = []
     s.sent = .None
     s.again = false
     s.has_saved = true
@@ -101,8 +109,8 @@ pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
     s.heard = now
     s.seal = seal_of(kept_)
     let .Some(it) = (try std.json.decode<Unsaved>(kept_)).ok() else {
-        // With nothing left there, all that the other window had is saved.
-        if s.shows { s.sent = .Some(kept(s.w.lines, s.from)); s.arrives(); s.saved = s.w.edits; s.shows = false }
+        // With nothing left there, all that the other window had is saved, its files too.
+        if s.shows { for l in mut s.w.lines { let _ = sent_with(mut l) }; s.sent = .Some(kept(s.w.lines, s.from)); s.arrives(); s.saved = s.w.edits; s.shows = false }
         return
     }
     // This window's turn came later, and it says so again.
@@ -119,6 +127,7 @@ pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
     s.since = NOW
     s.sent = it.sent
     s.call = it.call
+    s.files = it.files
     s.turn = it.turn
     s.saved = s.w.edits
     s.has = false
@@ -145,25 +154,33 @@ pub fn Saving.hears(mut s: Saving, there: Kept, asked: u64) {
     if document(without_ends(now)) == document(theirs) { s.saved = s.w.edits; s.wants = false } else { s.saved = std.u64.MAX; s.wants = true }
 }
 /// What is to be sent, what it goes on from, and as which call.
-pub struct Goes { pub now: Kept, pub from: Kept, pub call: str, pub files: Vec<(scope.Id, u64)> = [] }
-/// What is to be sent now, as this call, if it is another one than what is there.
-pub fn Saving.goes(mut s: Saving, call: str) -> Option<Goes> {
+pub struct Goes { pub now: Kept, pub from: Kept, pub call: str, pub files: Vec<web.Pair> = [] }
+/// What is to be sent now, as this call, if it is another one than what is there. A file that is still `coming` stands here and is not sent, since nobody else could see it.
+pub fn Saving.goes(mut s: Saving, call: str, coming: Vec<str>) -> Option<Goes> {
+    let lacks: Vec<str> = [id.clone() for id in coming]
+    for id in s.held { lacks.push(id.clone()) }
+    if s.awaits && !s.w.lines.any({ l => is_lacking(l, coming) }) { s.awaits = false; s.wants = true }
     if !s.has || !s.wants || s.waits { return .None }
-    if s.again && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone() }) }
+    if s.again && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone(), files: s.files.clone() }) }
     if s.sent.is_some() { return .None }
     s.wants = false
     if s.w.edits == s.saved { return .None }
-    // A picture out of a note that is still being written stands on nothing yet, and is put on this one.
-    let files = sent_with(mut s.w.lines)
-    let now = kept(s.w.lines, s.from)
-    s.saved = s.w.edits
+    let lines: Vec<Line> = [l.clone() for l in s.w.lines if !is_lacking(l, lacks)]
+    s.awaits = s.w.lines.any({ l => is_lacking(l, coming) })
+    let files: Vec<web.Pair> = []
+    for l in mut lines { if sent_with(mut l) is .Some(it) { files.push(web.Pair { name: "${it.0}", value: "${it.1}" }) } }
+    let now = kept(lines, s.from)
+    s.saved = if lines.len() == s.w.lines.len() { s.w.edits } else { std.u64.MAX }
     if now == s.from { return .None }
     s.sent = .Some(now.clone())
     s.call = call.clone()
-    s.sorry = ""
+    s.files = files.clone()
+    if !s.w.lines.any({ l => is_lacking(l, s.held) }) { s.sorry = "" }
     .Some(Goes { now, from: s.from.clone(), call: call.clone(), files })
 }
-fn Saving.unsaved(s: Saving) -> str { std.json.encode(Unsaved { turn: s.turn, from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked, sent: s.sent.clone(), call: s.call.clone(), when: s.when }) }
+/// Whether it is the place of one of these files, which stands on nothing yet.
+fn is_lacking(l: Line, files: Vec<str>) -> bool { l.is is "image" | "file" && held_number(l.set, "sent") > 0 && files.any({ id => l.set.contains("/file/$id") }) }
+fn Saving.unsaved(s: Saving) -> str { std.json.encode(Unsaved { turn: s.turn, from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked, sent: s.sent.clone(), call: s.call.clone(), files: s.files.clone(), when: s.when }) }
 /// What this browser is to keep from now on, when that is something else.
 pub fn Saving.keeps(mut s: Saving, now: i64) -> Option<str> {
     if !s.has { return .None }

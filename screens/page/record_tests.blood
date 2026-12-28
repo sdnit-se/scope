@@ -178,8 +178,8 @@ test "a picture and a file in a note stand where one writes, are sent at once, a
     let note = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })[0].clone()
     assert note.contains("![Boat.png](/file/") && note.contains("[Plan.pdf](/file/") && !note.contains("\\\"sent\\\"")
     let id = note.split("\"kind\":\"note\",\"id\":\"")[1][..36].clone()
-    let done = p.sent.filter({ one => one.contains("file.done") && one.contains("\"on\":\"$id\"") })
-    assert done.len() == 2 && done.all({ one => one.contains("\"draft\":false") })
+    // Both are put on it by the very call that makes it.
+    assert note.split("file.done").len() == 3 && note.split("\"on\":\"$id\"").len() == 3 && !note.contains("\"draft\":true")
 }
 
 test "a note that has just been written is called by its words and not by the signs that it is kept with" {
@@ -221,18 +221,23 @@ test "a note is saved once, whatever becomes of a file in it that stands somewhe
     assert p.holds("Write a note") == "" && !p.shows("All of that file is here already.") && p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") }).len() == 1
 }
 
-test "one that is still on its way when the note is saved is put on it when it has come" {
-    let p = much()
-    p.writes("Write a note", "Look")
-    p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
-    p.settles()
-    p.press("Save")
-    p.settles()
-    assert !p.sent.any({ one => one.contains("file.done") })
-    p.poured()
-    p.settles()
-    let done = p.sent.filter({ one => one.contains("file.done") })
-    assert done.len() == 1 && done[0].contains("\"draft\":false") && !done[0].contains("\"on\":\"$B\"")
+test "a note goes when its picture has come, with that in the same call, and comes back when that does not come" {
+    for comes in [true, false] {
+        let p = much()
+        p.writes("Write a note", "Look")
+        p.puts_files("Write a note", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
+        p.settles()
+        p.press("Save")
+        p.settles()
+        // It stands there for whoever wrote it, and nobody else sees it with a hole in it.
+        assert p.holds("Write a note") == "" && p.shows("Look") && !p.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
+        p.poured(if comes { 200 } else { 400 }, if comes { "{}" } else { "{\"sentence\":\"The file is too large.\",\"code\":\"invalid\"}" })
+        p.settles()
+        let notes = p.sent.filter({ one => one.contains("\"kind\":\"note\"") && one.contains("\"make\":true") })
+        if comes { assert notes.len() == 1 && notes[0].contains("file.done") && notes[0].contains("![Boat.png](/file/") } else {
+            assert notes.is_empty() && p.shows("The file is too large.") && p.holds("Write a note").starts_with("Look") && !p.app.drawn.attrs.any({ one => one.value.contains("/file/") })
+        }
+    }
 }
 
 test "a note is not offered on a task, which has no place to write one" {

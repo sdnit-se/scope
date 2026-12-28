@@ -6,12 +6,17 @@ struct Win {
     /// What it has of what the browser keeps, and what of that is on its way to it. And the same of what the server has.
     kept: str, comes: Vec<str> = [], there: Option<Told_> = .None, answers: Vec<Told_> = [],
     told: Vec<Told> = [],
+    /// Files that somebody has put in here and that are still on their way.
+    coming: Vec<str> = [],
 }
 struct Told { call: str, moved: bool }
 /// What the server had, and when that was asked.
 struct Told_ { text: Kept, asked: u64 }
 struct Sent { win: u64, goes: Goes }
-struct World { text: Kept, done: Vec<str> = [], stores: Vec<str> = ["", ""], wins: Vec<Win> = [], net: Vec<Sent> = [], now: i64 = 100_000, calls: u64 = 0 }
+struct World { text: Kept, done: Vec<str> = [],
+    /// The files that stand on the record.
+    on: Vec<str> = [],
+    stores: Vec<str> = ["", ""], wins: Vec<Win> = [], net: Vec<Sent> = [], now: i64 = 100_000, calls: u64 = 0 }
 
 fn World.opens(mut w: World, browser: u64) {
     let kept = w.stores[browser].clone()
@@ -27,7 +32,7 @@ fn World.draws(mut w: World, i: u64) {
     win.s.takes_over(w.now)
     if win.there is .Some(there) { win.s.hears(there.text, there.asked) }
     w.calls += 1
-    if win.s.goes("call ${w.calls}") is .Some(goes) { w.net.push(Sent { win: i, goes }) }
+    if win.s.goes("call ${w.calls}", win.coming) is .Some(goes) { w.net.push(Sent { win: i, goes }) }
     if win.s.keeps(w.now) is .Some(kept) {
         // Nothing is written over that this one has not heard of. It hears that first, and says it again.
         if w.stores[win.browser] != win.kept { win.kept = w.stores[win.browser].clone(); win.comes = []; w.wins[i] = win; w.draws(i); return }
@@ -43,7 +48,7 @@ fn World.serves(mut w: World, k: u64) {
     let one = w.net[k].clone()
     let _ = w.net.try_remove(k)
     let moved = !w.done.contains(one.goes.call) && w.text != one.goes.from
-    if !moved && !w.done.contains(one.goes.call) { w.text = one.goes.now.clone(); w.done.push(one.goes.call.clone()) }
+    if !moved && !w.done.contains(one.goes.call) { w.text = one.goes.now.clone(); w.done.push(one.goes.call.clone()); for f in one.goes.files { w.on.push(f.name.clone()) } }
     w.wins[one.win].told.push(Told { call: one.goes.call, moved })
 }
 fn World.hears_told(mut w: World, i: u64) { if w.wins[i].told.is_empty() { return }; let one = w.wins[i].told[0].clone(); let _ = w.wins[i].told.try_remove(0); w.does(i, .Saved { call: one.call, sorry: if one.moved { "moved" } else { "" }, moved: one.moved }) }
@@ -57,6 +62,7 @@ fn World.settles(mut w: World) -> bool {
         for i in 0..w.wins.len() {
             if !w.wins[i].open { continue }
             while !w.wins[i].comes.is_empty() { w.hears_kept(i) }
+            w.wins[i].coming = []
             w.does(i, .Rests)
             while !w.net.is_empty() { w.serves(0) }
             while !w.wins[i].told.is_empty() { w.hears_told(i) }
@@ -84,13 +90,14 @@ fn seams(text: str) -> Vec<u64> { [i for i in 0..=text.len() if i == text.len() 
 /// comes to rest, and nothing goes on being put in again.
 fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
     let (seed, w, did, n): (u64, World, str, u64) = (seed_, World { text: Kept { body: "w900 w901\n\nw902 w903\n\n- w904\n- w905" } }, "", 0)
+    let files: Vec<str> = []
     let (typed, gone): (Vec<str>, Vec<str>) = (["w900", "w901", "w902", "w903", "w904", "w905"], [])
     w.opens(0)
     w.opens(0)
     w.opens(1)
     for _move in 0..moves {
         seed = thrown_next(seed)
-        let what = thrown_of(seed, 20)
+        let what = thrown_of(seed, 23)
         seed = thrown_next(seed)
         let i = thrown_of(seed, w.wins.len())
         if !w.wins[i].open { continue }
@@ -102,6 +109,8 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
         let l = lines[thrown_of(seed, lines.len())]
         seed = thrown_next(seed)
         let text = text_of(l.runs)
+        // Letters go where letters are.
+        if what < 6 && !has_letters(l.is) { continue }
         match what {
             0 | 1 | 2 | 3 | 4 => {
                 n += 1
@@ -118,8 +127,18 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
             13 | 14 => { did.push("$i is told, "); w.hears_told(i) },
             15 => { did.push("$i asks, "); w.wins[i].answers.push(Told_ { text: w.text.clone(), asked: w.now.to_u64() }) },
             16 | 17 => { did.push("$i has its answer, "); w.hears_there(i) },
-            18 => { did.push("$i closes and another opens, "); w.wins[i].open = false; w.opens(w.wins[i].browser) },
-            _ => if takes_away && !text.is_empty() {
+            20 | 21 => if has_letters(l.is) && files.len() < 4 {
+                let (id, p) = ("00000000-0000-4000-8000-0000000001${10 + files.len()}", Place { line: l.id, at: text.len() })
+                files.push(id.clone())
+                w.wins[i].coming.push(id.clone())
+                did.push("$i puts picture ${files.len()}, ")
+                w.wins[i].s.w.marked = Marked { from: p, to: p }
+                w.does(i, .Files { all: [NewFile { id, name: "p", size: 5, picture: true }] })
+            },
+            22 => if !w.wins[i].coming.is_empty() { did.push("one of $i has come, "); let _ = w.wins[i].coming.try_remove(0); w.draws(i) },
+            // The browser asks whoever closes one while a file is on its way.
+            18 => if w.wins[i].coming.is_empty() { did.push("$i closes and another opens, "); w.wins[i].open = false; w.opens(w.wins[i].browser) },
+            _ => if what == 19 && takes_away && !text.is_empty() {
                 let all = text.split(" ")
                 let k = thrown_of(seed, all.len())
                 if all[k].len() != 4 { continue }
@@ -133,7 +152,12 @@ fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
         }
         w.now += 100
     }
-    if !w.settles() { return "it never comes to rest\n$did\n${w.says()}" }
+    let at_rest = w.settles()
+    for f in files {
+        let many = w.text.body.split("/file/$f").len() - 1
+        if many > (if both_hands { 2 } else { 1 }) || many == 0 && !both_hands || many > 0 && !w.on.contains(f) { return "picture $f stands there $many times, on the record ${w.on.contains(f)}\n$did\n${w.says()}" }
+    }
+    if !at_rest { return "it never comes to rest\n$did\n${w.says()}" }
     for word in typed {
         let many = w.text.body.split(word).len() - 1
         if many > (if both_hands { 2 } else { 1 }) || many == 0 && !both_hands && !gone.contains(word) { return "$word stands there $many times\n$did\n${w.says()}" }

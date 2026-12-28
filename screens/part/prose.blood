@@ -84,17 +84,14 @@ pub fn files_in(k: Kept) -> Vec<str> {
     for i in 1..parts.len() { let one = parts[i].clone(); if one.len() >= 36 && (try scope.Id.parse(one[..one.floor_char_boundary(36)])).is_ok() && !out.contains(one[..36]) { out.push(one[..36].clone()) } }
     out
 }
-/// Those that were sent for a text which has no record yet, and how large they are. What that is noted by goes, since nobody else knows it.
-pub fn sent_with(mut lines: Vec<Line>) -> Vec<(scope.Id, u64)> {
-    let out: Vec<(scope.Id, u64)> = []
-    for l in mut lines { if l.is is "image" | "file" {
-        let size = held_number(l.set, "sent")
-        if size == 0 { continue }
-        let at = held_text(l.set, if l.is == "image" { "src" } else { "url" })
-        if at.starts_with("/file/") && (try scope.Id.parse(at[6..])).ok() is .Some(id) { out.push((id, size)) }
-        l.set = l.set.replace(",\"sent\":$size", "")
-    } }
-    out
+/// The file that stands in a line and on no record yet, and how large it is. What that is noted by goes from the line, since nobody else knows it.
+pub fn sent_with(mut l: Line) -> Option<(scope.Id, u64)> {
+    let size = if l.is is "image" | "file" { held_number(l.set, "sent") } else { 0 }
+    if size == 0 { return .None }
+    let at = held_text(l.set, if l.is == "image" { "src" } else { "url" })
+    l.set = l.set.replace(",\"sent\":$size", "")
+    if !at.starts_with("/file/") { return .None }
+    .Some(((try scope.Id.parse(at[6..])).ok()?, size))
 }
 pub fn set_with(is: str, set: str, name: str, value: str) -> str {
     let now = held_with(if set.is_empty() { usual(is) } else { set.clone() }, name, value)

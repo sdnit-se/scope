@@ -269,7 +269,7 @@ const puts = async () => {
     const picture = text(page).locator('img'); await picture.waitFor(); await page.waitForFunction(() => (document.querySelector('[contenteditable=true] img') as HTMLImageElement)?.naturalWidth === 40); good++
     await keys.type('After'); await reads(page, 'one writes on below it', ['Before', '', 'After|'])
     await gives(page, 'drop', 'Plan.txt', 'text/plain'); await text(page).getByText('Plan.txt').waitFor(); good++
-    is('nothing of it is on the customer yet', await page.locator('aside article').filter({ hasText: 'Plan.txt' }).count(), 0)
+    is('nothing of it is on the customer yet', await page.locator('aside article').filter({ hasText: 'Plan.txt' }).allInnerTexts(), [])
     await page.waitForTimeout(600); await keys.press('ControlOrMeta+Enter'); await page.waitForSelector('text=Note saved.')
     const note = page.locator('aside article').filter({ hasText: 'After' }).first(); await note.locator('img').waitFor()
     await page.screenshot({ path: `${pictures}/puts-${engine}.png` })

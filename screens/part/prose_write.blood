@@ -22,7 +22,7 @@ pub struct Writing {
     /// What it may hold beside plain lines, when that is not all: `["bulletList", "bold", "link"]`. Nothing else gets in, however it comes.
     @std.Json(omit_empty) pub only: Vec<str> = [],
     /// The last thing that was done was to write, and here nobody looks for anything though there is a sign.
-    writes: bool = false, shut: Option<Place> = .None,
+    writes: bool = false, shut: Option<Place> = .None, shut_sign: str = "",
     /// Files whose place was cut out, to be put in elsewhere, so they are not thrown away with it.
     @std.Json(omit_empty) pub cut: Vec<str> = [],
     /// Tab is a list's own until somebody has hit Escape in it, so that whoever has no mouse comes out of here. It is that again with the next thing that they do.
@@ -202,12 +202,19 @@ pub fn Writing.marks(w: Writing) -> Vec<str> {
 // ── What is done ──
 
 pub fn Writing.does(mut w: Writing, what: Did) {
+    w.is_done(what)
+    // One that was cut out and is back in its place is there like any other, and goes like any other.
+    if !w.cut.is_empty() { let there = files_in(kept(w.lines, Kept {})); w.cut.retain({ id => !there.contains(id) }) }
+    // It is shut for as long as the sign stands there.
+    if w.shut is .Some(p) { let stands = if w.at(p.line) is .Some(i) { text_of(parted(parted(w.lines[i].runs, p.at).1, 1).0) } else { "" }; if stands != w.shut_sign { w.shut = .None } }
+}
+fn Writing.is_done(mut w: Writing, what: Did) {
     if !(what is .Marks { .. }) { w.composes = if what is .Said(it) { it.composes } else { false } }
     w.lets_go = false
     if !(what is .Marks { .. } | .NotNow) { w.writes = match what { .Said(it) => it.how.is_empty(), .Seeks { .. } => true, _ => false } }
     match what {
         .LetsGo => { w.lets_go = true; return },
-        .NotNow => { if w.seeks() is .Some(it) { w.shut = .Some(Place { line: w.marked.to.line, at: it.from }) }; return },
+        .NotNow => { if w.seeks() is .Some(it) { w.shut = .Some(Place { line: w.marked.to.line, at: it.from }); w.shut_sign = it.sign }; return },
         .Undo => { w.goes_back(); return },
         .Redo => { w.goes_on(); return },
         .Marks(at) => { w.marks_as(at); return },
@@ -248,6 +255,7 @@ pub fn Writing.does(mut w: Writing, what: Did) {
         .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
         .Link(to) => { if w.may("link") { w.links(to) } },
         .Seeks(sign) => {
+            w.shut = .None
             let (i, at, _, _) = w.span()
             let before = text_of(parted(w.lines[i].runs, at).0)
             w.adds_letters(if before.is_empty() || before.ends_with(" ") || before.ends_with("\n") { sign.clone() } else { " $sign" })

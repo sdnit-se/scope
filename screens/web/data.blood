@@ -33,6 +33,8 @@ pub struct Flight {
     pub says: str = "",
     /// Is out until it has come back. Before that it waits until then.
     pub out: bool = false, pub wait: i64 = 0, pub began: i64 = 0, pub tries: u64 = 0, pub turn: u64 = 0,
+    /// Files that stand in what it writes and are still on their way. It goes when they are there, and puts them on this in the same call. When one does not come it is refused with that.
+    pub files: Vec<scope.Id> = [], pub on: Option<scope.Id> = .None,
     /// It takes back what another did, or is taken back itself. Neither can be taken back once more.
     pub back: bool = false,
     /// The page that sent it asks what became of it with `d.fate`, and says that itself, or the part with this slot hears it.
@@ -462,19 +464,18 @@ priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
 /// An empty text empties it.
 fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
 /// Several values of one record, for somebody who keeps them until they are there. Nobody else is told, whether they were taken or not. It goes as this `call`, so whoever does not know what became of it says the same again, and it is done once.
-pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>) {
+pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
     let changes: Vec<scope.Change> = [change]
-    // One that is still on its way is put nowhere when it comes.
-    for f in mut d.files { if gone.contains("${f.id}") { f.draft = true } }
     // A file goes into the trash with the place where it stood, and comes back with that. One that is on another record stays there.
     for (ids, trash) in [(gone.clone(), true), (back.clone(), false)] { if !ids.is_empty() {
         let these = scope.Where { all: .Some([scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) }, is("on", at)]) }
         changes.push(scope.Change { kind: "file", fits: .Some(these), trash: .Some(trash) })
     } }
     d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(Changes_ { changes })}}]", turn: d.turn, own: true, slot })
+    d.puts_on([(scope.Id.parse(one.name) ?? at, std.num.parse_u64(one.value) ?? 1) for one in files], at)
 }
 /// One thing is wrong with a value at a time, and without a sentence nothing is.
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
@@ -627,22 +628,35 @@ pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id, slot: u64) -> Vec<E
     }
     out
 }
-/// The text is written now that these stand in, each with its size, so they are put on it. One that is still on its way is when it has come.
+/// What has just been written with `change` has these files in it, each with its size, and they are put on that in the same call, so that neither is there without the other. It waits for those that
+/// are still on their way.
 pub fn Data.puts_on(mut d: Data, files: Vec<(scope.Id, u64)>, on: scope.Id) {
+    if d.flights.is_empty() { return }
+    let last = d.flights.len() - 1
     for (id, size) in files {
-        if d.files.find_index({ one => one.id == id && !one.is_told(d.flights) }) is .Some(at) { d.files[at].on = on; d.files[at].draft = false; continue }
-        d.flights.push(Flight { id: "${d.fresh()}", steps: "[${step("file.done", Finish_ { id, on, size, picture: false, draft: false })}]", turn: d.turn, own: true })
+        if d.files.any({ one => one.id == id }) { d.flights[last].files.push(id); d.flights[last].on = .Some(on) } else { d.flights[last].takes(id, on, size) }
     }
 }
-/// Whether the server has been told that all of it is there.
-fn Sending.is_told(one: Sending, flights: Vec<Flight>) -> bool { one.out && flights.any({ f => f.id == one.call }) }
+fn Flight.takes(mut f: Flight, id: scope.Id, on: scope.Id, size: u64) { f.steps = "${f.steps[..f.steps.len() - 1]},${step("file.done", Finish_ { id, on, size, picture: false, draft: false })}]" }
+/// A file has come, so what waits for it takes it along, or it does not, and then that is refused with why.
+priv fn Data.file_ends(mut d: Data, one: Sending, why: str) {
+    if !why.is_empty() && one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
+    let refused: Vec<Flight> = []
+    for f in mut d.flights { if f.files.contains(one.id) {
+        f.files.retain({ id => id != one.id })
+        if why.is_empty() { if f.on is .Some(on) { f.takes(one.id, on, one.size) } } else { refused.push(f.clone()) }
+    } }
+    for f in refused { d.flights.retain({ other => other.id != f.id }); d.written(f, why, "invalid") }
+}
 pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
     let one = d.files[at].clone()
     if status != 200 {
-        if one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
         let _ = d.files.try_remove(at)
-        d.tell((std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence, true)
+        let why = (std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence
+        // What waited for it says so itself.
+        if !d.flights.any({ f => f.files.contains(one.id) }) { d.tell(why, true) }
+        d.file_ends(one, why)
         return
     }
     let call = "${d.fresh()}"
@@ -651,12 +665,13 @@ pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish_ { id: one.id, on: one.on, size: one.size, picture: one.picture, draft: one.draft })}]", turn: d.turn, back: true })
 }
 /// The first of its two calls has come back, or the last.
-priv fn Data.files_go(mut d: Data, call: str, refused: bool) {
+priv fn Data.files_go(mut d: Data, call: str, refusal: str) {
+    let refused = !refusal.is_empty()
     let .Some(at) = d.files.find_index({ one => one.call == call }) else { return }
     let one = d.files[at].clone()
     if !refused && !one.out { d.files[at].pours = true; return }
     let _ = d.files.try_remove(at)
-    if refused && one.slot != 0 { d.lost.push(Lost { slot: one.slot, id: "${one.id}" }) }
+    d.file_ends(one, refusal)
     if refused || one.quiet || one.draft { return }
     // The way back from a file is the trash. It is the last thing that was done, and nothing before it is taken back instead.
     let back = if one.picture { "" } else { "$FILE${one.id}" }
@@ -849,7 +864,8 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     for i in 0..d.flights.len() {
         let f = d.flights[i].clone()
         let looks = f.looks()
-        if !looks && writes { continue }
+        // What waits for a file keeps nothing else waiting, or that would never come.
+        if !looks && writes || !f.files.is_empty() { continue }
         writes = writes || !looks
         if f.out || f.wait > now { continue }
         d.flights[i].out = true
@@ -1049,10 +1065,8 @@ priv fn read_answers(body: [u8], mut out: Vec<str>, name: str = "answers") -> bo
 
 fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "") {
     let (turn, moved) = (d.turn, code == "moved")
-    d.files_go(f.id, !refusal.is_empty())
+    d.files_go(f.id, refusal)
     if f.own {
-        // One that stands somewhere already, as when a half-written note was copied, stays there, and is shown here too.
-        if !refusal.is_empty() && f.slot == 0 && f.steps.starts_with("[{\"do\":\"file.done\"") && code != "taken" { d.tell(refusal, true) }
         let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
         // Beside the text the key for it takes this back as the last thing that was done, and not what was done before.
         if f.slot != 0 { if refusal.is_empty() && !f.back { d.past.push(f.id.clone()) }; d.ends.push(end) } else { d.fates.push(end) }

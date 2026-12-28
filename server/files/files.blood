@@ -162,8 +162,10 @@ pub struct Finish {
 }
 
 priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    if !ask.draft && !ask.picture && is_kept(ask.id)? {
+    if !ask.draft && !ask.picture && is_kept(ask.id, false)? {
         let _ = on_record(ask.on)?
+        // One that stands somewhere stays there, as when a half-written note was copied into another.
+        if !is_kept(ask.id, true)? { return scope.Nothing {} }
         scope.Records.acting("file")?
         let _ = scope.Records.put([scope.Change.to("file", ask.id, [scope.to("on", ask.on)])])?
         return scope.Nothing {}
@@ -201,12 +203,12 @@ priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { sco
     scope.Nothing {}
 }
 
-/// Whether the caller has sent all of this one and it stands on nothing yet.
-priv fn is_kept(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+/// Whether the caller has sent all of this one, and, if that is asked, whether it stands on nothing yet.
+priv fn is_kept(id: scope.Id, free: bool) -> bool needs { scope.Records } fails { scope.Refusal } {
     let me = scope.it(scope.Records.by().member)
     let mine: Vec<Row> = scope.known_unseen("Only my unlinked uploads.", sql"""
         SELECT f.id FROM file f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
-        WHERE f.id = $id AND f."on" IS NULL AND f.type IS NOT NULL AND m.by = $me
+        WHERE f.id = $id AND (f."on" IS NULL OR NOT $free) AND f.type IS NOT NULL AND m.by = $me
         """)?
     !mine.is_empty()
 }
