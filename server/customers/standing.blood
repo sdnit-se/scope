@@ -229,12 +229,8 @@ priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { sco
     let first = months_back(today, 11)
     let recent = scope.Where { field: .Some("month"), from: .Some(.Str { value: first.clone() }) }
     let months: Vec<MonthLine> = if of_month.is_empty() { [] } else { every("month", if of_month.contains("amount") { ["company", "month", "amount"] } else { ["company", "month"] }, scope.Where { all: .Some([current, recent.clone()]) })? }
-    // Whether anything was invoiced at all still goes by all current customers.
     let knows = !months.is_empty()
-    if !knows && only.is_some() && !of_month.is_empty() {
-        let any = scope.Where { all: .Some([is("company.customer", "current"), recent]) }
-        knows = !scope.Records.find(scope.Find { kind: "month", fields: .Some([]), fits: .Some(any), limit: .Some(1) })?.each<scope.One>()?.is_empty()
-    }
+    let check_all = !knows && only.is_some() && !of_month.is_empty()
 
     let tasks = late_tasks()?
     let out: Vec<Customer> = []
@@ -254,6 +250,12 @@ priv fn standing(ask: Standings) -> Standing needs { scope.Records } fails { sco
             if at < 12 && one.amount is .Some(sum) { sums[at] += std.num.parse_f64(std.json.encode(sum.amount)) ?? 0.0 }
         } }
         let lately = heard is .Some(h) && h.at[..std.num.min(10, h.at.len())] >= months_from(today, -2)
+        // Only a quiet customer can stand differently for what was invoiced to somebody else.
+        if check_all && !lately && there.is_empty() {
+            check_all = false
+            let any = scope.Where { all: .Some([is("company.customer", "current"), recent.clone()]) }
+            knows = !scope.Records.find(scope.Find { kind: "month", fields: .Some([]), fits: .Some(any), limit: .Some(1) })?.each<scope.One>()?.is_empty()
+        }
         let stands = where_it_stands(direction, lately, there, this_year, knows, sees_work, today)
         if (stands is .Quiet | .NotInvoiced) && company.made_at >= months_from(today, -2) { stands = .New }
         out.push(Customer {
