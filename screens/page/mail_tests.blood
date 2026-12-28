@@ -468,8 +468,24 @@ test "a repeat takes a separate decision and a second preview, even with the sen
     assert !sent.preview && sent.id == next.id
 }
 
+test "the way to Google from a letter is for what is missing and no more" {
+    for (has, purpose) in [("\"sends\":\"sara@example.test\",\"no_reading\":\"Not connected.\"", "read"), ("\"reads\":\"sara@example.test\",\"no_sending\":\"Not connected.\"", "send"), ("\"no_sending\":\"Not connected.\",\"no_reading\":\"Not connected.\"", "read send")] {
+        let p = much()
+        p.answers.insert("mail.begin", "{$has,\"senders\":[],\"to\":[],\"people\":[],\"contacts\":[],\"threads\":[],\"unsure\":[],\"rests\":[\"connection\"]}")
+        p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
+        writes_as(mut p, "Mail")
+        p.settles()
+        let asked = p.sent.filter { q => q.contains("gmail.connect") }
+        assert !asked.is_empty() && asked.all({ q => q.contains("\"purpose\":\"$purpose\"") })
+    }
+}
+
 test "a revoked grant gives a way back to this letter without writing a note" {
+    // Reading was never connected here, and it is sending that Google has ended.
     let p = starts_mail()
+    p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("\"senders\"", "\"no_reading\":\"Not connected.\",\"senders\""))
+    p.hears("connection")
+    p.settles()
     p.app.d.mount = "/next"
     p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
     p.types("Subject", "Visit")
@@ -480,7 +496,7 @@ test "a revoked grant gives a way back to this letter without writing a note" {
     p.happens(web.Happened { what: "came", text: "$id", status: 403 }, "{\"code\":\"forbidden\",\"field\":\"gmail\",\"sentence\":\"Google has ended the connection.\"}")
     p.settles()
     assert p.shows("Connect again") && p.holds("Write mail") == "Tuesday at ten?"
-    assert p.sent.any({ q => q.contains("gmail.connect") && q.contains("/next/customers/$B") })
+    assert p.sent.any({ q => q.contains("gmail.connect") && q.contains("/next/customers/$B") && q.contains("\"purpose\":\"read send\"") })
     assert !p.sent.any({ q => q.contains("mail.write") })
 }
 

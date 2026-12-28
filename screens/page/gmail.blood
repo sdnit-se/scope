@@ -67,7 +67,9 @@ fn Mine.leads(mut m: Mine, to: str, mut d: web.Data) {
     let at = m.trips.find_index({ one => one.to == to }) ?? { m.trips.push(Trip { to: to.clone() }); m.trips.len() - 1 }
     // Google leads back to the screens that somebody left, and to the setting that they pressed in.
     let back = "${d.mount}/settings/mail${if to.contains(" ") { "" } else { "?at=$to" }}"
-    d.asks(mut m.trips[at].there, "gmail.connect", scope.gmail.Connect { purpose: to.clone(), changes: to.contains("sort"), back: .Some(back) })
+    // Sorting that could only read is connected again as it was, and asks to change labels only where somebody presses that.
+    let as_it_was = m.way("sort") is .Some(it) && it.ended_at.is_some() && it.changes != .Some(true)
+    d.asks(mut m.trips[at].there, "gmail.connect", scope.gmail.Connect { purpose: to.clone(), changes: to.contains("sort") && !as_it_was, back: .Some(back) })
 }
 fn Mine.trip(m: Mine, to: str) -> web.Learnt<scope.gmail.There> { if m.trips.find_index({ one => one.to == to }) is .Some(i) { m.trips[i].there.clone() } else { web.Learnt.none() } }
 const PURPOSES: Vec<str> = ["read", "send", "sort"]
@@ -76,7 +78,9 @@ fn Mine.missing(m: Mine, letters: Vec<str>, may_sort: bool) -> Vec<str> { [one.c
 /// The addresses that something is connected at.
 fn Mine.boxes(m: Mine) -> Vec<str> { let out: Vec<str> = []; for i in 0..m.ways.len() { let name = web.or_empty(m.ways.row(i).account); if !out.contains(name) { out.push(name) } }; out }
 /// What has to be said yes to once more at an address.
-fn Mine.ran_out(m: Mine, account: str) -> Vec<str> { [one.clone() for one in PURPOSES if m.way(one) is .Some(it) && web.or_empty(it.account) == account && (it.ended_at.is_some() || one == "sort" && it.changes != .Some(true) && it.stopped != .Some("disconnect"))] }
+fn Mine.ran_out(m: Mine, account: str) -> Vec<str> { [one.clone() for one in PURPOSES if m.way(one) is .Some(it) && web.or_empty(it.account) == account && it.ended_at.is_some()] }
+/// Whether sorting is connected there without the right to change labels.
+fn Mine.only_reads(m: Mine, account: str) -> bool { m.way("sort") is .Some(it) && web.or_empty(it.account) == account && it.ended_at.is_none() && it.changes != .Some(true) && it.stopped != .Some("disconnect") }
 /// What is missing, as it goes to Google: each trip with the address that it is for. The server says what goes together.
 fn Mine.trips_for(m: Mine, missing: Vec<str>) -> Vec<(str, Vec<str>)> {
     let out: Vec<(str, Vec<str>)> = []
@@ -91,7 +95,7 @@ fn Mine.still(m: Mine, all: Vec<str>) -> str { std.text.join([one.clone() for on
 fn Mine.without(mut m: Mine, purpose: str) { if m.less.contains(purpose) { m.less.retain({ one => one != purpose }) } else { m.less.push(purpose.clone()) } }
 fn Mine.trips_there(m: Mine, mut d: web.Data) -> Vec<str> {
     let (boxes, missing, out): (Vec<str>, Vec<str>, Vec<str>) = (m.boxes(), m.missing(d.letters, d.named.contains("sort.on")), [])
-    for one in boxes { out.push(std.text.join(m.ran_out(one), " ")) }
+    for one in boxes { out.push(std.text.join(m.ran_out(one), " ")); if m.only_reads(one) { out.push("sort") } }
     out.push(std.text.join(missing, " "))
     if m.trip(std.text.join(missing, " ")).now is .Some(all) { out.push(std.text.join(all.apart, " ")) }
     // Where something is connected already each is turned on by itself, and else all at once.
@@ -174,7 +178,8 @@ fn mailbox(mut v: web.View, m: Mine, account: str, at: SettingsAt) {
         }
         let again = m.ran_out(account)
         v.el("div", part.SET_DOES, []) { v =>
-            if !again.is_empty() { to_google(mut v, if here.any({ one => one.ended_at.is_some() }) { t"Connect again" } else { t"Allow label changes" }, m.trip(std.text.join(again, " ")), false) }
+            if !again.is_empty() { to_google(mut v, t"Connect again", m.trip(std.text.join(again, " ")), false) }
+            if m.only_reads(account) { to_google(mut v, t"Allow label changes", m.trip("sort"), false) }
             // It goes by itself once the last change has come through, and until then nothing can be done with it.
             if here.any({ one => one.stopped != .Some("disconnect") }) {
                 part.surely(mut v, "leave $account", t"Disconnect", if sorts_here { t"Disconnect $account? Saved mail and Gmail's labels stay. Scope deletes its labels, rules and undo history." } else { t"Disconnect $account? Saved mail stays in Scope." }, sorts(.Leave { connection: "${here[0].id}", sorting: sorts_here, whole: true }), false, .Some(t"Disconnect"))
