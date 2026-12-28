@@ -263,7 +263,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
             } } } }
             if v.narrow { v.el("div", SEARCH_ROW, []) { v =>
                 part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words")
-                if !lay.own { part.actions(mut v, "shape", looks_offered(at, tab, lay, k), true) }
+                if !lay.own { view_buttons(mut v, looks_offered(at, tab, lay, k)) }
             } }
             tests_shown(mut v, s, at, tab, k, lay)
             if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
@@ -440,7 +440,7 @@ fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_list
     let room = wide - 40 - (if new == 0 { 0 } else if has_words { 52 + 8 * new.to_i64() } else { 36 }) - keeps
     // All that a list can be, each with its sign, or the filter and one sign for the rest, or that one alone.
     // Today has just the filter. An ordinary list has the column and grouping choices even without another shape.
-    let shapes: i64 = 108 + 36 * (looks ?? 0).to_i64()
+    let shapes: i64 = 72 + (if looks is .Some(n) && n > 0 { 12 + 28 * (1 + n.to_i64()) } else { 0 })
     let has_shapes = looks.is_some() && !is_phone && room - shapes >= own + 76
     let has_filter = has_shapes || looks.is_some() && room - 72 - (if is_phone { 0 } else { 40 }) >= own + 36
     room -= if has_shapes { shapes } else if has_filter { 72 } else { 36 }
@@ -485,21 +485,31 @@ fn list_names(mut v: web.View, label: web.Words, all: Vec<part.Tab>, take: u64, 
     }
 }
 /// The signs in the head toggle back to the table. Display names all the choices.
-fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, with_table: bool = false) -> Vec<part.Item> {
+fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind, in_menu: bool = false) -> Vec<part.Item> {
     let shapes: Vec<part.Item> = []
     let looks = looks_of(at, tab, k)
     if looks.is_empty() { return shapes }
     let table = if tab.looks.is_empty() || tab.looks == "table" { "" } else { "table" }
     let now = its_shape(at, tab, k).0
-    if with_table { let _ = try looks.insert(0, ("table", t"Table", part.Sign.Columns)) }
+    let _ = try looks.insert(0, ("table", t"Table", part.Sign.List))
     for (name, words, look) in looks {
         let on = now == name
         let to = if on || name == "table" { table.clone() } else { name.clone() }
         let go = web.go(lay.to(ListAt { looks: to, sort: "", per: "", day: "", ..at.clone() }))
-        shapes.push(part.Item { words: words.clone(), act: if !with_table { go } else if on { web.shuts() } else { web.shuts().and(go) }, sign: look, on })
+        let act = if on && (in_menu || name == "table") { web.shuts() } else if in_menu { web.shuts().and(go) } else { go }
+        shapes.push(part.Item { words: words.clone(), act, sign: look, on })
     }
     shapes
 }
+fn view_buttons(mut v: web.View, shapes: Vec<part.Item>) {
+    if shapes.is_empty() { return }
+    v.el("div", part.TABS, []) { v => for one in shapes {
+        v.el("button", part.TAB, [.Key(one.words.key.clone()), .Is("sign"), .IsIf("on", one.on), .Attr("type", "button"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), .Aria("pressed", "${one.on}"), .Press(one.act.clone())]) { v =>
+            part.sign(mut v, one.sign, same: true)
+        }
+    } }
+}
+const DISPLAY_FILES: web.Look = web.look("display-files", [.Row(.S4), .Wrap, .Edge(.Top, .Line), .Pad(.S4, .S4)])
 const DISPLAY_AS: web.Look = web.look("display-as", [.Row(.S4), .Pad(.S4, .S4), .PadSide(.Bottom, .None)])
 const SEARCH_ROW: web.Look = web.look("search-row", [.Row(.S4), .Keep, .Pad(.None, .Line)])
 
@@ -593,15 +603,20 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         }
         if lay.own { } else if room.has_shapes {
             part.actions(mut v, "list", [filter], true)
-            part.actions(mut v, "list", shapes, true)
+            view_buttons(mut v, shapes)
             v.el("div", part.AROUND, []) { v =>
                 part.button(mut v, t"Display", if open { web.shuts() } else { web.opens("display") }, kind: .Bare, sign: .Columns, alone: true, opens: .Some(open))
                 if open { part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
                     if !shapes.is_empty() { v.el("div", DISPLAY_AS, []) { v => part.actions(mut v, "shape", looks_offered(at, tab, lay, k, true), false, false, true) } }
                     part.side_by_side(mut v, display)
+                    if !files.is_empty() {
+                        v.el("div", DISPLAY_FILES, []) { v =>
+                            part.actions(mut v, "files", [part.Item { act: web.shuts().and(it.act.clone()), ..it.clone() } for it in files], false, false, true)
+                        }
+                        part.below_menu(mut v, files)
+                    }
                 } }
             }
-            if !files.is_empty() { part.menu(mut v, "files", t"Files", files) }
         } else {
             // In the narrow space beside a record, one menu holds what there is no room for.
             v.sheet = true
