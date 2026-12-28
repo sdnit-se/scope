@@ -287,7 +287,7 @@ pub fn said(by: web.Tongue, f: scope.Field, now: str) -> str {
         .Number => {
             let share = shown_as(f, "percent")
             let bare = if share { times(now, 100.0) } else { now.clone() }
-            "${by.number(if decimals(f) is .Some(n) { to_digits(bare, n) } else { bare })}${if share { if by.language == .Swedish { "\u{a0}%" } else { "%" } } else { "" }}"
+            "${by.number(if decimals(f) is .Some(n) { to_digits(bare, n) } else { bare })}${if share { per_cent(by) } else { "" }}"
         },
         .Money => if (try std.json.decode<scope.Money>(now)).ok() is .Some(sum) { by.sum(std.json.encode(sum.amount), sum.currency) } else { text },
         .Date => if web.day(text) is .Some(day) { by.day(day) } else { text },
@@ -317,6 +317,7 @@ fn times(number: str, by: f64) -> str {
     let out = std.json.encode(std.f64.round(much * by * 1_000_000_000.0) / 1_000_000_000.0)
     out.strip_suffix(".0") ?? out
 }
+fn per_cent(by: web.Tongue) -> str { if by.language == .Swedish { "\u{a0}%" } else { "%" } }
 fn to_digits(number: str, n: u64) -> str { if (try std.num.parse_f64(number)).ok() is .Some(much) { std.text.fmt_f64_fixed(much, n) } else { number.clone() } }
 
 /// A Swedish number as people write it, `070-123 45 67`, and any other with its country.
@@ -393,7 +394,7 @@ fn read(f: scope.Field, text: str, before: str) -> Read {
     let bare = text.trim()
     if bare.is_empty() { return if f.needed { .Not(t"This cannot be empty.") } else { .Is("null") } }
     match f.holds {
-        .Number if shown_as(f, "percent") => if number_said((bare.strip_suffix("%") ?? bare.to_owned()).trim()) is .Some(n) { .Is(times(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") },
+        .Number if shown_as(f, "percent") => if number_said(bare) is .Some(n) { .Is(times(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") },
         .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }

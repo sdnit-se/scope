@@ -165,7 +165,7 @@ fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, curre
         else { rule.empty = .Some(false) }
         if rule.field != ask.by && rule.field != ask.then { tests.push(rule) }
     }
-    if !currency.is_empty() {
+    if !currency.is_empty() && currency != "%" {
         let field = measure(ask).1
         if ask.by != .Some(field.clone()) && ask.then != .Some(field.clone()) { tests.push(scope.Where { field: .Some(field), has: .Some(currency.clone()) }) }
     }
@@ -262,11 +262,11 @@ fn one_series(by: web.Tongue, q: Question, series: Series, field: Option<scope.F
         let number = if q.running || cell.amount.encode().contains(".") { std.json.Value.from_f64(std.f64.round(value * 100.0) / 100.0).encode() } else { cell.amount.encode() }
         let shown = if cell.amount is .Null { "–" }
             else if cell.amount is .Str { value } { if web.day(value) is .Some(d) { by.day(d) } else { value.clone() } }
-            else if series.currency.is_empty() { by.number(number) } else { by.sum(number, series.currency) }
+            else if series.currency.is_empty() { by.number(number) } else if series.currency == "%" { "${by.number(number)}${per_cent(by)}" } else { by.sum(number, series.currency) }
         let short = if cell.amount.as_f64().is_some() { short_sum(by, if q.running { running } else { n }) } else { "" }
         let tick = if ask.per == .Some(.Week) { cell.label.split(" – ")[0].clone() } else { "" }
         let press = if q.running { web.Act {} } else { records_of(ask, cell.key, series.key, series.currency, by, field, second) }
-        out.push(Point { missing: cell.key is .Null, key: cell.key.encode(), label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value, shown: "${q.before}$shown${q.after}", short, tick, press })
+        out.push(Point { missing: cell.key is .Null, key: cell.key.encode(), label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value, shown: "${q.before}$shown${if series.currency == "%" && q.after.trim() == "%" { "" } else { q.after.clone() }}", short, tick, press })
     }
     out
 }
@@ -296,11 +296,19 @@ fn percentage(by: web.Tongue, q: Question, reply: Groups, of: Groups) -> Point {
 }
 
 const SERIES: web.Look = web.look("series", [.Row(.S5), .Wrap, .Keep, .Pad(.S2, .S2)])
+/// A share, which is kept as 0.35, comes as so many per cent, as a sum of money comes by its currency.
+fn in_per_cent(v: web.View, ask: scope.Total, move all: Groups) -> Groups {
+    let (name, field) = measure(ask)
+    if ask.sum.is_none() && ask.figures is .Some(some) && some.any({ one => one.works is .Different | .Filled | .Yes }) { return all }
+    if !(path(v, ask.kind, field) is .Some(f) && shown_as(f, "percent")) { return all }
+    for row in mut all.groups { if (row.lookup(name) ?? .Null).as_f64() is .Some(n) { row.insert(name.clone(), std.json.decode<std.json.Value>("{\"%\":${times(std.json.encode(n), 100.0)}}") ?? .Null) } }
+    all
+}
 fn answer_of(mut v: web.View, ask: scope.Total, mut age: web.Age) -> Option<Groups> {
     match v.refresh<scope.Total, Groups>("total", ask, mut age) {
         .Waits => { waits(mut v); .None },
         .Sorry(why) => { sorry(mut v, why); .None },
-        .Here(groups) => .Some(groups.clone()),
+        .Here(groups) => .Some(in_per_cent(v, ask, groups.clone())),
     }
 }
 pub fn Question.available(q: Question, v: web.View) -> bool {
