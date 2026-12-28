@@ -25,7 +25,7 @@ pub enum DesignsSaid {
 impl web.Page<DesignsAt, DesignsSaid> for Designs {
     fn asks(mut s: Self, at: DesignsAt, mut d: web.Data) {
         d.find(mut s.designs, scope.Find { kind: "design", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
-        s.shown.picks(s.designs, "name", at.words, { r, field => part.text_in(r, field) }, { r => part.text_in(r, "name") })
+        s.shown.picks(s.designs, "name", at.words, { r, field => r.text(field) }, { r => r.text("name") })
         s.hears_saved(mut d)
         let (waits, brand) = d.look<scope.Find, part.Rows>("find", BRAND)
         if brand is .Some(all) && !all.rows.is_empty() && !waits && !s.dirty {
@@ -65,7 +65,7 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
                 d.change([web.make("draft", new, puts)], t"Letter created.")
                 d.go(web.to("designer", LetterAt { open: "$new" }))
             },
-            .Copy { design } => { if s.designs.at(design) is .Some(one) { d.change([web.make("design", new, [web.put("name", "Copy of ${part.text_in(one, "name")}"), web.put("content", std.json.decode<std.json.Value>(one.field("content")) ?? .Null)])], t"Copied ${part.text_in(one, "name")}.") } },
+            .Copy { design } => { if s.designs.at(design) is .Some(one) { d.change([web.make("design", new, [web.put("name", "Copy of ${one.text("name")}"), web.put("content", std.json.decode<std.json.Value>(one.field("content")) ?? .Null)])], t"Copied ${one.text("name")}.") } },
             .Theirs => { s.dirty = false; s.moved = false; s.sorry = ""; s.before = []; d.touched(["brand"]) },
             .Undo => { let was = s.before.pop() catch { NotFound => return }; s.key = ""; s.kit = was; s.saves(mut d) },
             .Brand(said) => {
@@ -77,7 +77,7 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
     }
     fn view(s: Self, at: DesignsAt, mut v: web.View) {
         v.el("section", DESK, [.Label(t"How letters look"), if at.show == "brand" { .Keys("Mod+z", web.say(DesignsSaid.Undo)) } else { .Keys("/", web.focus("words")) }]) { v =>
-            v.el("h1", part.ONLY_SAID, []) { v => v.say(if at.show == "brand" { t"Brand" } else { t"Designs" }) }
+            v.says("h1", part.ONLY_SAID, if at.show == "brand" { t"Brand" } else { t"Designs" })
             v.el("header", part.TOP, []) { v =>
                 mail_tabs(mut v, if at.show == "brand" { "brand" } else { "designs" }, if s.designs.state() is .Waits { .None } else { .Some(s.shown.rows.len()) })
                 v.leaf("div", part.GAP, [])
@@ -200,14 +200,14 @@ fn Designs.cards(s: Designs, mut v: web.View, words: str) {
         order.sort_by { a, b => if a.1 != b.1 { b.1.cmp(a.1) } else { a.0.cmp(b.0) } }
         for (i, count) in order {
             let one = s.designs.row(i)
-            let (id, name) = ("${one.id}", part.text_in(one, "name"))
+            let (id, name) = ("${one.id}", one.text("name"))
             let to = web.to("designer", LetterAt { open: id.clone(), what: "design" })
             v.el("article", DESIGN_CARD, [.Key(id.clone()), .Called(name.clone())]) { v =>
                 if !s.kit.is_empty() { v.el("a", DESIGN_SEEN, [.To(to.clone()), .Called(name.clone())]) { v => sheet(mut v, drawn_design(one, s.kit), 640, t"How it looks") } }
                 v.el("div", DESIGN_FOOT, []) { v =>
                     v.el("div", DESIGN_NAMES, []) { v =>
                         v.el("h2", DESIGN_NAME, [.Attr("title", name.clone())]) { v => v.text(name) }
-                        if count > 0 { v.el("span", DESIGN_USED, [.Attr("title", v.tongue.says(t"Used by $count [letter|letters]"))]) { v => part.sign(mut v, .Mail); v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => v.text("$count") }; v.el("span", part.ONLY_SAID, []) { v => v.say(t"Used by $count [letter|letters]") } } }
+                        if count > 0 { v.el("span", DESIGN_USED, [.Attr("title", v.tongue.says(t"Used by $count [letter|letters]"))]) { v => part.sign(mut v, .Mail); v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => v.text("$count") }; v.says("span", part.ONLY_SAID, t"Used by $count [letter|letters]") } }
                     }
                     if writes { part.button(mut v, t"Write a letter", web.say(DesignsSaid.Letter { design: id.clone() }), kind: .Bare, sign: .Note, alone: true) }
                     part.menu(mut v, "design $id", t"More", [
@@ -229,7 +229,7 @@ fn Designs.brand(s: Designs, at: DesignsAt, mut v: web.View) {
         // On a phone the page is what one changes, and the look of it is one press away.
         if !v.narrow { v.el("div", STAGE, []) { v =>
             let here = if s.designs.at(at.seen) is .Some(_) { at.seen.clone() } else if s.designs.len() > 0 { "${s.designs.row(0).id}" } else { "" }
-            if s.designs.len() > 1 { v.el("div", web.PLAIN, []) { v => part.tabs(mut v, t"Seen in", [part.Tab { words: t"${part.text_in(s.designs.row(i), "name")}", to: web.to("designs", DesignsAt { seen: "${s.designs.row(i).id}", ..at.clone() }), on: "${s.designs.row(i).id}" == here } for i in 0..std.num.min(s.designs.len(), 4)]) } }
+            if s.designs.len() > 1 { v.el("div", web.PLAIN, []) { v => part.tabs(mut v, t"Seen in", [part.Tab { words: t"${s.designs.row(i).text("name")}", to: web.to("designs", DesignsAt { seen: "${s.designs.row(i).id}", ..at.clone() }), on: "${s.designs.row(i).id}" == here } for i in 0..std.num.min(s.designs.len(), 4)]) } }
             // In the brand's own language, since its words are what one looks at here.
             let content = letter.in_lang(if s.designs.at(here) is .Some(one) { one.field("content") } else { scope.designer.BLANK }, letter.lang_of(s.kit))
             let ask = letter.Letter.read(true, content, "").shown().asked(s.kit, scope.designer.Values.sample(), false, false)

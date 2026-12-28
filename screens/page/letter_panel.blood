@@ -44,7 +44,7 @@ fn Writes.panel(s: Writes, mut v: web.View, l: letter.Letter, on: str) {
                         here = letter.called(f.part.sort())
                     } else { here = section_called(l, on) }
                 }
-                v.el("h2", CRUMB_HERE, []) { v => v.say(here) }
+                v.says("h2", CRUMB_HERE, here)
             }
             let does = done_with(l, on)
             v.el("div", AT_THE_END, []) { v =>
@@ -75,14 +75,14 @@ fn Writes.history(s: Writes, mut v: web.View) {
     let (waits, all) = v.looks<scope.designer.AskHistory, scope.designer.Versions>("design.history", scope.designer.AskHistory { design: id })
     part.dials(mut v, t"Earlier versions", false) { v =>
         let versions = if all is .Some(it) { it.versions.clone() } else { [] }
-        if versions.is_empty() { if waits { part.waits(mut v) } else { v.el("p", part.PROSE, []) { v => v.say(t"No earlier versions") } } }
+        if versions.is_empty() { if waits { part.waits(mut v) } else { v.says("p", part.PROSE, t"No earlier versions") } }
         for one in versions { v.el("div", VERSION, [.Key("${one.revision}")]) { v =>
             let content = std.json.encode(one.content)
             v.el("div", VERSION_SEEN, []) { v => sheet(mut v, letter.Letter.read(true, content, "").shown().asked(s.brand, scope.designer.Values.sample(), false, false), 640, t"How it looked") }
             v.el("div", part.LINED, []) { v =>
-                v.el("span", part.STRONG, []) { v => v.text(one.name) }
-                if web.moment(one.until) is .Some(when) { v.el("span", part.QUIET, []) { v => v.say(t"Until $when") } }
-                if one.by is .Some(who) { v.el("span", part.QUIET, []) { v => v.say(t"Replaced by $who") } }
+                v.texts("span", part.STRONG, one.name)
+                if web.moment(one.until) is .Some(when) { v.says("span", part.QUIET, t"Until $when") }
+                if one.by is .Some(who) { v.says("span", part.QUIET, t"Replaced by $who") }
                 v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Restore", said(.Bring { name: one.name.clone(), content })) }
             }
         } }
@@ -153,7 +153,7 @@ fn part_tiles(mut v: web.View, l: letter.Letter, to: str) {
         let (_, all) = v.looks<scope.Find, part.Rows>("find", scope.Find { kind: "picture", fields: .Some(["sha", "name"]), order: .Some(["-made_at"]), limit: .Some(6), fits: .Some(scope.Where { all: .Some([scope.Where { field: .Some("name"), empty: .Some(false) }, scope.Where { field: .Some("size"), empty: .Some(false) }]) }) })
         if all is .Some(it) && !it.rows.is_empty() { v.el("div", PALETTE, [.Key("recent"), .Role("group"), .Label(t"Latest pictures"), .Attr("style", "--tracks:repeat(6,1fr)")]) { v =>
             for i in 0..std.num.min(it.rows.len(), 5) { let one = it.rows[i]
-            let (name, sha) = (part.text_in(one, "name"), part.text_in(one, "sha"))
+            let (name, sha) = (one.text("name"), one.text("sha"))
             v.leaf("button", RECENT, [.Key(sha.clone()), .Attr("type", "button"), .Called(name.clone()), .Attr("title", name), .Attr("style", "background:#fff url(${scope.designer.PICTURES}/$sha) center/cover"), .Press(web.shuts().and(puts("new image $sha", to)))])
             }
             // The rest of them are offered where it stands then.
@@ -170,9 +170,9 @@ fn inserts(mut v: web.View, l: letter.Letter, to: str) {
         if l.is_design && l.header.is_none() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"A header with the logo", web.shuts().and(presses(.Header)), sign: .New) } }
         let (_, kept) = v.looks<scope.Find, part.Rows>("find", scope.Find { kind: "section", fields: .Some(["name", "content"]), order: .Some(["name"]), limit: .Some(200) })
         if kept is .Some(all) { for one in all.rows { v.el("div", part.FACT, [.Key("${one.id}")]) { v =>
-            part.button(mut v, t"${part.text_in(one, "name")}", web.shuts().and(said(.Bring { name: "", content: one.field("content") })), kind: .Bare, sign: .Favorite)
+            part.button(mut v, t"${one.text("name")}", web.shuts().and(said(.Bring { name: "", content: one.field("content") })), kind: .Bare, sign: .Favorite)
             v.leaf("div", part.GAP, [])
-            part.button(mut v, t"Remove ${part.text_in(one, "name")}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
+            part.button(mut v, t"Remove ${one.text("name")}", web.does(part.Do.Trash { kind: "section", ids: ["${one.id}"] }), kind: .Bare, sign: .Close, alone: true)
         } } }
     }
 }
@@ -211,7 +211,7 @@ fn Writes.lists_for(s: Writes, mut v: web.View, then: web.Act) -> Vec<part.Item>
     let out: Vec<part.Item> = []
     if all is .Some(it) { for one in it.rows {
         let id = scope.Id.parse(one.id) catch { std.Malformed { .. } => continue }
-        let link = web.Link { id, name: .Some(part.text_in(one, "name")) }
+        let link = web.Link { id, name: .Some(one.text("name")) }
         let many = (try std.json.decode<HowMany>(one.field("people"))).ok() ?? HowMany {}
         out.push(part.Item { words: t"${web.or_empty(link.name)}", more: if one.field("view") != "null" { v.tongue.says(t"follows a view") } else { "${many.count}" }, act: web.shuts().and(writes.with_value(std.json.encode(id), std.json.encode(link))).and(then.clone()), on: now is .Some(to) && to.id == id, marks: .One })
     } }
@@ -225,7 +225,7 @@ fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
     part.dial_row(mut v, "lang") { v => part.pictures(mut v, t"Language", l.lang, letter.languages("", "en"), said(.Set { id: "", name: "lang", as_: .Text, text: web.TYPED })) }
     if v.narrow { inserts(mut v, l, "over ") }
     if l.is_design {
-        if s.used_by > 0 { v.el("p", part.QUIET, []) { v => v.say(t"${s.used_by} [letter follows|letters follow] this") } }
+        if s.used_by > 0 { v.says("p", part.QUIET, t"${s.used_by} [letter follows|letters follow] this") }
         for group in letter.page_dials(l) { s.group(mut v, group, "page", l.page) }
     }
 }
@@ -236,7 +236,7 @@ fn Writes.design_of(s: Writes, mut v: web.View) {
         if open { part.popup(mut v, t"Design", "menu", web.shuts()) { v =>
             let (_, all) = v.looks<scope.Find, part.Rows>("find", scope.Find { kind: "design", fields: .Some(["name"]), order: .Some(["name"]), limit: .Some(200) })
             let items: Vec<part.Item> = []
-            if all is .Some(it) { for one in it.rows { items.push(part.Item { words: t"${part.text_in(one, "name")}", marks: .One, on: s.design == "${one.id}", act: presses(.Follow, "${one.id}") }) } }
+            if all is .Some(it) { for one in it.rows { items.push(part.Item { words: t"${one.text("name")}", marks: .One, on: s.design == "${one.id}", act: presses(.Follow, "${one.id}") }) } }
             items.push(part.Item { words: t"No design", marks: .One, on: s.design.is_empty(), act: presses(.Follow, "") })
             if !s.design.is_empty() { items.push(part.Item { words: t"Edit design", sign: .Right, apart: true, act: web.go(web.to("designer", LetterAt { open: s.design.clone(), what: "design" })) }) }
             items.push(part.Item { words: t"Save as design", sign: .New, apart: s.design.is_empty(), act: presses(.AsDesign) })
@@ -408,7 +408,7 @@ fn picture_of(mut v: web.View, label: web.Words, now: str, act: web.Act, brings:
                 let (waits, all) = v.looks<scope.Find, part.Rows>("find", scope.Find { kind: "picture", fields: .Some(["sha", "name"]), order: .Some(["-made_at"]), limit: .Some(100), fits: .Some(scope.Where { all: .Some([scope.Where { field: .Some("name"), empty: .Some(false) }, scope.Where { field: .Some("size"), empty: .Some(false) }]) }) })
                 let rows = if all is .Some(it) { it.rows.clone() } else { [] }
                 if rows.is_empty() { if waits { part.waits(mut v) } else { part.empty(mut v, t"No pictures yet") } }
-                for one in rows { let name = part.text_in(one, "name"); v.leaf("button", PICK, [.Key(part.text_in(one, "sha").clone()), .Attr("type", "button"), .Called(name.clone()), .Attr("title", name), .Attr("style", "background:#fff url(${scope.designer.PICTURES}/${part.text_in(one, "sha")}) center/cover"), .Press(act.with(std.json.encode(part.text_in(one, "sha"))).and(web.shuts()))]) }
+                for one in rows { let name = one.text("name"); v.leaf("button", PICK, [.Key(one.text("sha").clone()), .Attr("type", "button"), .Called(name.clone()), .Attr("title", name), .Attr("style", "background:#fff url(${scope.designer.PICTURES}/${one.text("sha")}) center/cover"), .Press(act.with(std.json.encode(one.text("sha"))).and(web.shuts()))]) }
             } } }
         }
         v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Upload a picture", web.nothing(), kind: .Bare, sign: .Attach, alone: true) }

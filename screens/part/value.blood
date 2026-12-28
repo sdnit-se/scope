@@ -92,7 +92,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
         if unowned { set.push(.Is("unowned")) }
         if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
         if late { set.push(.Is("late")) }
-        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short || brief, brief) }; if late { v.says("span", LATE, t"late") } }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short || brief, brief) }; if late { v.says("span", ONLY_SAID, t"late") } }
         return
     }
     let imported = needs_type(kind, of.name, r)
@@ -181,7 +181,7 @@ fn made_here(v: web.View, kind: str, id: str, f: scope.Field, now: str) -> Optio
 fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.Words, let_be: web.Act) {
     let (mine, theirs) = (written(v.tongue, f, w.shown), said(v.tongue, f, c.now))
     // A link is written by its id.
-    let put = if (try std.json.decode<web.Link>(w.shown)).ok() is .Some(to) { std.json.encode(to.id) } else { w.shown.clone() }
+    let put = if web.link_in(w.shown) is .Some(to) { std.json.encode(to.id) } else { w.shown.clone() }
     popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
         sorry(mut v, w.sentence)
         v.el("p", web.PLAIN, []) { v => if theirs.is_empty() { v.say(t"Nothing stands there now.") } else { v.say(t"Now it says $theirs") } }
@@ -294,7 +294,7 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
     let .Some(f) = field_of(v, kind, name) else { return }
     v.el("div", FACT, [.Key("$kind $name"), .IsIf("compact", compact)]) { v =>
         // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
-        let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
+        let text = if f.holds is .Phone | .Email | .Web { r.text(name) } else { "" }
         let by_sign = !text.is_empty() && !(f.holds is .Web) && is_first_of_its_sort(v, kind, f)
         let is_long = !by_sign && !(f.holds is .Prose | .Web) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
         // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
@@ -303,7 +303,7 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
             v.el("div", TOLD_VALUE, [.Key("value"), .IsIf("long", is_long)]) { v => value(mut v, kind, f, r, mine: mine, short: brief_date && f.holds is .Date | .Time) }
         }
         if !by_sign && !text.is_empty() { reached_by(mut v, kind, name, f, r, text, writes) }
-        if f.holds is .Link && f.links is .Some(to) && to != "member" && (try std.json.decode<web.Link>(r.field(name))).ok() is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
+        if f.holds is .Link && f.links is .Some(to) && to != "member" && r.link(name) is .Some(it) { let there = web.or_empty(it.name); v.el("a", WAY_THERE, [.To(address_of(to, "${it.id}")), .Label(t"Open $there"), .Attr("title", v.tongue.says(t"Open $there"))]) { v => sign(mut v, .Beside) } }
     }
 }
 /// What a phone is to dial of a number as somebody wrote it, which is how the server keeps one. What it does not know for a number is dialled as it stands.
@@ -358,7 +358,7 @@ pub fn said(by: web.Tongue, f: scope.Field, now: str) -> str {
         .Date => if web.day(text) is .Some(day) { by.day(day) } else { text },
         .Time => if web.moment(text) is .Some(moment) { by.says(t"$moment") } else { text },
         .Flag => by.word(if now == "true" { "Yes" } else { "No" }),
-        .Link | .Any => if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { called_link(to) } else { text },
+        .Link | .Any => if web.link_in(now) is .Some(to) { called_link(to) } else { text },
         .Links => if (try std.json.decode<Several>(now)).ok() is .Some(all) && all.count > 0 { "${std.text.join([web.or_empty(one.name) for one in all.first], ", ")}${if all.count > all.first.len() { " +${all.count - all.first.len()}" } else { "" }}" } else { "" },
         .Secret => if now == "true" || now.starts_with("\"") && !text.is_empty() { by.word("Filled in") } else { "" },
         _ => text,
@@ -407,10 +407,10 @@ fn phone_said(text: str, home: str) -> str {
 pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lines: bool = false) {
     match f.holds {
         // Of what can be any kind, its sign says which.
-        .Link | .Any => { if (try std.json.decode<web.Link>(now)).ok() is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none()) } },
+        .Link | .Any => { if web.link_in(now) is .Some(to) { linked(mut v, f.links ?? to.kind ?? "", to, short, f.links.is_none()) } },
         .Flag => { if now == "true" { sign(mut v, .Done) } else { v.text(said(v.tongue, f, now)) } },
         .Choice => {
-            let held = (try std.json.decode<str>(now)).ok() ?? ""
+            let held = web.text_in(now)
             if stage_of(f, held) is .Some(stage) {
                 steps(mut v, word_for(v.tongue, f, held), stage.passed, stage.of, stage.how, !short)
             } else if !choices_hued(mut v, f, [held]) { v.text(said(v.tongue, f, now)) }
@@ -419,7 +419,7 @@ pub fn shows(mut v: web.View, f: scope.Field, now: str, short: bool = false, lin
         // To the last öre in a tooltip, and so in a copy.
         .Money => { let (seen, exact) = (seen_sum(v.tongue, f, now), said(v.tongue, f, now)); v.el("span", web.PLAIN, [if seen == exact { .None } else { .Attr("title", exact) }]) { v => v.text(seen) } },
         .Date | .Time if short && lines => {
-            let stamp = (try std.json.decode<str>(now)).ok() ?? ""
+            let stamp = web.text_in(now)
             let .Some((brief, full)) = waiting_day(v.tongue, stamp) else { v.text(said(v.tongue, f, now)); return }
             v.el("time", web.PLAIN, [.Attr("datetime", stamp), .Attr("title", full)]) { v => v.text(brief) }
         },
@@ -678,7 +678,7 @@ fn two(n: i64) -> str { if n < 10 { "0$n" } else { "$n" } }
 /// One or some of what the field may be, or a record that it leads to.
 fn picks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     if f.holds is .Link | .Any { leads(mut v, f, c, label); return }
-    let (held, several) = ((try std.json.decode<str>(c.now)).ok() ?? "", f.holds is .Choices)
+    let (held, several) = (web.text_in(c.now), f.holds is .Choices)
     let has = list(c.now)
     let items: Vec<Item> = []
     for one in f.choices ?? [] {
@@ -713,7 +713,7 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
     let writes = c.makes.is_some() && c.now == "null" && v.open_text.is_empty()
     let typed = if writes { let place = v.path.split("?")[0].clone(); v.kept("form finds ${c.what} $place", "") } else { v.own("finds ${c.what}", v.open_text.clone()) }
     let done = if writes { typed.set("") } else { web.nothing() }
-    let (words, now) = (typed.now.trim().clone(), (try std.json.decode<web.Link>(c.now)).ok())
+    let (words, now) = (typed.now.trim().clone(), web.link_in(c.now))
     let (found, waits_): (Vec<(web.Link, str)>, bool) = ([], false)
     if f.links is .Some(kind) {
         let (name, with) = if v.kind(kind) is .Some(k) { (k.label.clone(), k.fields.any({ one => one.name == "company" })) } else { ("name", false) }
@@ -723,10 +723,10 @@ fn leads(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         let (waits__, answer) = v.looks<scope.Find, Rows>("find", ask)
         waits_ = waits__
         if answer is .Some(all) { for one in all.rows {
-            let called = (try std.json.decode<str>(one.field(name))).ok() ?? ""
+            let called = one.text(name)
             if kind == "member" && !sorts_as(called).contains(sorts_as(words)) { continue }
             let id = scope.Id.parse(one.id) catch { std.Malformed { .. } => continue }
-            found.push((web.Link { id, name: .Some(called), kind: .Some(kind.clone()) }, if (try std.json.decode<web.Link>(one.field("company"))).ok() is .Some(at) { web.or_empty(at.name) } else { "" }))
+            found.push((web.Link { id, name: .Some(called), kind: .Some(kind.clone()) }, if one.link("company") is .Some(at) { web.or_empty(at.name) } else { "" }))
         } }
         // Whoever sits here comes first, since that is whom one gives most to.
         if kind == "member" { let me = v.me.member; found.sort_by { a, b => (me == .Some(b.0.id)).cmp(me == .Some(a.0.id)) } }

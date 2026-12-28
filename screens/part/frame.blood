@@ -50,6 +50,11 @@ pub const ONLY_SAID: web.Look = web.look("only-said", [.OnlySaid])
 pub const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Tile)])])
 pub const LINES_CLOSE: web.Look = web.look("lines-close", [.Stack(.S3), .Keep])
 pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
+pub const LINES: web.Look = web.look("lines", [.Stack(.None), .Keep])
+pub const ONE_LINE: web.Look = web.look("one-line", [.OneLine])
+/// What stands beside each other and goes on in a next row where there is no more room.
+pub const WRAPS: web.Look = web.look("wraps", [.Row(.S4), .Wrap, .Keep])
+pub const WRAPS_CLOSE: web.Look = web.look("wraps-close", [.Row(.S3), .Wrap, .Keep])
 
 /// A list and what is open, beside each other. On a phone what is open covers the list. Its keys are heard from a row, from what is open and when nothing has the keyboard.
 @inline
@@ -60,7 +65,7 @@ pub fn beside(mut v: web.View, move keys: Vec<web.Set>, body: (mut web.View) -> 
 pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web.Act, body: (mut web.View) -> ()) {
     v.el("section", PANE, [.Label(name.clone())]) { v =>
         v.el("header", TOP, []) { v =>
-            v.el("h1", TOP_NAME, []) { v => v.say(name) }
+            v.says("h1", TOP_NAME, name)
             v.el("span", FAINT, [.Aria("live", "polite")]) { v => v.say(t"$count") }
             v.leaf("div", GAP, [])
             v.el("div", FINDS, []) { v => field(mut v, t"Search", words, typed, sign: .Find) }
@@ -113,8 +118,8 @@ pub fn facts(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", FACTS, [
 pub fn fact(mut v: web.View, label: web.Words, value: str, compact: bool = false) {
     if value.is_empty() { return }
     v.el("div", FACT, [.IsIf("compact", compact)]) { v =>
-        v.el("span", FACT_KEY, []) { v => v.say(label) }
-        v.el("span", PROSE, []) { v => v.text(value) }
+        v.says("span", FACT_KEY, label)
+        v.texts("span", PROSE, value)
     }
 }
 pub const FACT: web.Look = web.look("fact", [.Row(.S4), .LowAtLeast(.Field), .Keep, .Is("compact", [.Touch([.LowAtLeast(.Catch)])])])
@@ -156,7 +161,7 @@ pub const WAY: web.Look = web.look("way", [.Row(.S4), .High(.Catch), .Keep, .Bey
 /// Of what kind, where an address does not say. `to` is that address, without the kind.
 pub fn of_which(mut v: web.View, heading: web.Words, kinds: Vec<str>, to: str) {
     v.el("section", PANE, [.Label(heading.clone())]) { v =>
-        v.el("header", TOP, []) { v => v.el("h1", TOP_NAME, []) { v => v.say(heading) } }
+        v.el("header", TOP, []) { v => v.says("h1", TOP_NAME, heading) }
         v.el("div", CHOICES_OF, []) { v => for name in kinds { if v.kind(name) is .Some(k) {
             let (its, said) = (sign_in(v, name), v.tongue.word(k.words))
             v.el("a", WAY, [.Key(name.clone()), .To("$to/$name")]) { v => v.el("span", LEVEL, []) { v => sign(mut v, its) }; v.text(said) }
@@ -216,7 +221,7 @@ pub fn site(a: web.Around, mut v: web.View) {
             v.el("div", BRAND, []) { v =>
                 // The menu is Scope's own, whoever has it. The logo of the company stands where the company speaks for itself.
                 v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) }
-                v.el("span", ONLY_BROAD, []) { v => v.text(if v.house.name.is_empty() { "Scope" } else { v.house.name.clone() }) }
+                v.texts("span", ONLY_BROAD, if v.house.name.is_empty() { "Scope" } else { v.house.name.clone() })
                 // Where there is room for names what is done with the menu stands above it, and what ends that stands where it began.
                 if v.wide >= 1_200 { v.leaf("div", GAP, []); if arranging { arranged_done(mut v, done) } else { menu(mut v, "the menu", t"The menu", [Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip }, new_folder(false)]) } }
             }
@@ -344,8 +349,8 @@ const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Unfolded([.Seen, .A
 fn finder(mut v: web.View) {
     v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Attr("title", v.tongue.says(t"Search")), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
         sign(mut v, .Find, place: true)
-        v.el("span", PLACE_NAME, []) { v => v.say(t"Search") }
-        v.el("kbd", FINDER_KEY, []) { v => v.text("Ctrl K") }
+        v.says("span", PLACE_NAME, t"Search")
+        v.texts("kbd", FINDER_KEY, "Ctrl K")
     }
 }
 @derive(std.Json)
@@ -388,6 +393,6 @@ fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, 
     set.append_move(more)
     v.el("a", PLACE, set) { v =>
         sign(mut v, of, place: true, meets: here)
-        v.el("span", PLACE_NAME, []) { v => v.say(words) }
+        v.says("span", PLACE_NAME, words)
     }
 }
