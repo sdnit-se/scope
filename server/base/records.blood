@@ -81,6 +81,9 @@ pub service Records {
     fn by() -> Actor;
     /// Whether the caller was given this by name.
     fn may(what: str) -> bool;
+    /// A background reader can check a colleague's current grant, even when a webhook woke it.
+    /// This grants the caller nothing.
+    fn may_for(member: Id, what: str) -> bool;
     /// What somebody with the roles of `by` may see and do, kind by kind.
     fn sights(by: Actor) -> Vec<Sight> fails { Refusal };
     /// Whether these roles may still change all that says who may do what.
@@ -360,6 +363,10 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn runs(roles: Vec<str>) -> bool { runs_all(roles) ?? false }
     fn jobs() -> Vec<Job> fails { Refusal } { let _ = at_home()?; jobs_listed_now()? }
     fn may(what: str) -> bool { may(Working.now().by, what) ?? false }
+    fn may_for(member: Id, what: str) -> bool {
+        let .Ok(now) = try colleague(member, "later") else { return false }
+        may(now, what) ?? false
+    }
     fn by() -> Actor { let w = Working.now(); if w.side is .Within { w.by } else { Actor.scope() } }
     fn address() -> str { let w = Working.now(); if w.side is .Within { w.home } else { "" } }
     fn abroad(url: str) -> str { let w = Working.now(); if w.side is .Within { w.reach.of(url) } else { "" } }

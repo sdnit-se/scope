@@ -1,0 +1,69 @@
+/// A message has to pass twice, first by its envelope, then as it is kept.
+namespace scope.mail
+
+@derive(Copy, std.Json, scope.Row)
+priv struct RecipientAt { id: scope.Id, company: Option<scope.Id>, candidate: bool }
+
+@derive(std.Json)
+pub struct CustomerMail { pub people: Vec<scope.Id>, pub companies: Vec<scope.Id> }
+
+/// No address guesses, no suggestions from the domain alone. Check candidates before
+/// taking out colleagues, even where nobody reading the note may see applications.
+pub fn customer_mail(mail: Message, ours: Ours, hidden: Vec<str>) -> Option<CustomerMail>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    if mail.from.is_none() || private_words(mail.subject) || blocked_thread(mail.thread)? { return .None }
+    let addresses = scope.once_each([p.address.clone() for p in everybody(mail)])
+    if addresses.len() + hidden.len() > 50 { return .None }
+    let (contacts, companies, domains, unknown): (Vec<scope.Id>, Vec<scope.Id>, Vec<str>, Vec<str>) = ([], [], [], [])
+    let all = addresses.clone()
+    all.append_cloned(hidden)
+    for address in scope.once_each(all) {
+        let spellings = scope.mail_spellings(address)
+        let found: Vec<RecipientAt> = scope.known_unseen("An application or an ambiguous address rules out keeping a message.", sql"""
+            SELECT DISTINCT p.id, c.id AS company, EXISTS(SELECT 1 FROM candidate a WHERE a.id = p.id) AS candidate
+            FROM person_email e JOIN person p ON p.id = e.person LEFT JOIN company c ON c.id = p.company
+            WHERE e.email IN ${scope.listed(spellings)}
+            """)?
+        if found.len() > 1 || found.any({ who => who.candidate }) { return .None }
+        if ours.has(address) { continue }
+        let domain = domain_of(spellings[0])
+        if found.is_empty() { unknown.push(domain); continue }
+        let .Some(company) = found[0].company else { return .None }
+        if !addresses.contains(address) { continue }
+        if !contacts.contains(found[0].id) { contacts.push(found[0].id) }
+        if !companies.contains(company) { companies.push(company) }
+        if !is_public(address) { domains.push(domain) }
+    }
+    if contacts.is_empty() || unknown.any({ d => !domains.contains(d) }) { return .None }
+    .Some(CustomerMail { people: contacts, companies })
+}
+
+pub fn private_words(words: str) -> bool {
+    let low = words.lower()
+    low.contains("privat") || low.contains("confidential") || low.contains("konfidentiell") || low.contains("sekretess")
+}
+
+/// Do not carry a rejected message into the second round. Gmail label ids have no
+/// meaning outside their mailbox. An unknown label can be a new private label.
+@derive(std.Json)
+pub struct SafeMail { pub mail: Message, pub hidden: Vec<str> }
+
+pub fn safe_mail(raw: GmailMessage, excluded: Vec<str>, known: Vec<str>, since: str) -> Option<SafeMail> {
+    let at: Option<str> = try scope.moment_of(came_at(raw.came)?)
+    if at? < since || raw.labels.any({ name => name is "SPAM" | "TRASH" | "DRAFT" || excluded.contains(name) || !known.contains(name) }) { return .None }
+    let part = part_in_gmail(raw.payload?)
+    let hidden: Vec<str> = []
+    for field in ["from", "to", "cc", "bcc", "subject", "message-id", "references", "in-reply-to"] {
+        let values = [h.value.clone() for h in part.heads if h.name == field]
+        if values.len() > 1 { return .None }
+        if values.is_empty() || !(field is "from" | "to" | "cc" | "bcc") { continue }
+        let people = people_in(values[0])
+        if people.len() != values[0].split("@").len() - 1 || field == "from" && people.len() != 1 { return .None }
+        if field == "bcc" { for p in people { hidden.push(p.address.clone()) } }
+    }
+    let mail = message_of(part, raw.came)?
+    if private_words(mail.subject) || mail.from.is_none() { return .None }
+    mail.text = scope.mailbox.cut(mail.text).0
+    .Some(SafeMail { mail, hidden })
+}

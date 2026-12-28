@@ -15,6 +15,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     )
     b.setting("gmail.topic", TOPIC, .Text)
     kinds(mut b)?
+    month(mut b)?
 
     b.asks(
         "sort.list", "The latest mail in your Gmail that a preview shows, and which of it is sorted already.",
@@ -173,7 +174,7 @@ priv fn kinds(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal }
 /// that has to be asked for anew.
 @derive(std.Json, scope.Row)
 priv struct Box {
-    id: scope.Id, nr: i64, member: scope.Id, sorts: bool, changes: bool, place: str, until: str, failures: u64,
+    id: scope.Id, nr: i64, member: scope.Id, account: str, sorts: bool, changes: bool, place: str, until: str, failures: u64,
     recent: bool, run: str, ending: bool,
 }
 
@@ -182,7 +183,7 @@ priv fn boxes(which: sql.Query) -> sql.Query needs { scope.Records } {
     let now = scope.moment()
     let (just_now, soon_over) = (scope.moment_after(now, "-15 seconds"), scope.moment_after(now, "3 days"))
     sql"""
-        SELECT c.id, c.id AS nr, c.member, coalesce(c.sorts, false) AS sorts, coalesce(c.changes, false) AS changes,
+        SELECT c.id, c.id AS nr, c.member, c.account, coalesce(c.sorts, false) AS sorts, coalesce(c.changes, false) AS changes,
           coalesce(c.sort_run, '') AS run, c.stopped IS 'disconnect' AS ending,
           coalesce(p.place, '') AS place, iif(p.watched_until > $soon_over, p.watched_until, '') AS until,
           coalesce(c.failures, 0) AS failures,
@@ -409,12 +410,18 @@ priv fn hear(visit: scope.Visit) -> Reading needs { scope.Records, scope.Vault }
     let news: News = std.json.decode_bytes(scope.mail.from_base64(std.bytes.of_str(called.message.data))) catch {
         std.json.Bad { .. } => return Reading {},
     }
+    let address = news.account.lower()
+    let told = number(std.json.encode(news.place).replace("\"", ""))
+    let keep = scope.mail.readers(sql"c.account = $address")?
+    if keep.get_view(0) is .Some(r) && !r.place.is_empty() && r.failed < MOST_FAILURES && r.current()? {
+        if told <= number(r.place) { return Reading {} }
+        return collect(r)?
+    }
     let found: Option<Box> = scope.known_one(boxes(
         sql"c.account = ${news.account.lower()} AND c.sorts AND c.ended_at IS NULL"
     ))?
     let .Some(box) = found else { return Reading {} }
-    let (told, known) = (number(std.json.encode(news.place).replace("\"", "")), number(box.place))
-    if box.failures > 0 || box.place.is_empty() || told <= known { return Reading {} }
+    if box.failures > 0 || box.place.is_empty() || told <= number(box.place) { return Reading {} }
     reading(box, [], false)?
 }
 
@@ -423,15 +430,15 @@ priv fn number(place: str) -> u64 { std.num.parse_u64(place) ?? 0 }
 
 priv fn heard(
     one: Reading, found: Found
-) -> scope.Then<Sifting, scope.Page> needs { scope.Records } fails { scope.Refusal } {
+) -> scope.Then<Sifting, scope.Page> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     // Most calls are about something else than new mail, what we have changed ourselves among it, and nothing is
     // written.
     let nothing = found.outcome == "read" && found.heads.mails.is_empty() && !found.more
-    if one.box.is_none() || nothing { return .End(thanks()) }
+    if one.collecting.is_none() && (one.box.is_none() || nothing) { return .End(thanks()) }
     match sift(one, found)? { .Out(more) => .Out(more.clone()), .End(_) => .End(thanks()) }
 }
 
-priv fn as_heard(one: Sifting, said: Sifted) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+priv fn as_heard(one: Sifting, said: Sifted) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let _ = as_sifted(one, said)?
     thanks()
 }
@@ -473,7 +480,7 @@ priv fn write_down(one: Reading, found: Found, mails: Vec<Evidence>) -> scope.No
     let incoming = one.picks.is_empty()
     // Somebody has turned it off meanwhile, or off and on again.
     if box.run != before.run || box.ending || incoming && (!box.sorts || number(box.place) < number(before.place)) { return scope.Nothing {} }
-    if found.outcome == "shut" { scope.gmail.ended(box.id)? }
+    if found.outcome == "shut" && one.collecting.is_none() { scope.gmail.ended(box.id)? }
     scope.Records.acting("sorting")?
     if found.outcome != "read" {
         if incoming { went_wrong(box, found.outcome)? }
@@ -483,7 +490,7 @@ priv fn write_down(one: Reading, found: Found, mails: Vec<Evidence>) -> scope.No
     let new = mails.filter { mail => mail.mail.inbox && !done.any({ each => each.message == mail.mail.id }) }
     let changes = meant(box, one.picks, new)?
     if !changes.is_empty() { let _ = scope.Records.put(changes)?; apply_later(box.id)? }
-    if incoming { come_so_far(box, found)? }
+    if incoming { come_so_far(box, found, one.collecting.is_some())? }
     scope.Nothing {}
 }
 
@@ -502,7 +509,7 @@ priv fn went_wrong(box: Box, how: str) needs { scope.Records } fails { scope.Ref
 
 /// Two may look at once when mail comes close together. Each has found all since where it began, so what the other has
 /// done is known, and the place that is furthest on counts.
-priv fn come_so_far(box: Box, found: Found) needs { scope.Records } fails { scope.Refusal } {
+priv fn come_so_far(box: Box, found: Found, together: bool) needs { scope.Records } fails { scope.Refusal } {
     let place = if number(found.place) < number(box.place) { box.place.clone() } else { found.place.clone() }
     let told = if found.until.is_empty() { sql.null() } else { sql.text(found.until) }
     scope.Records.keep("sorting_place", ["id", "place", "checked_at", "watched_until"], [
@@ -511,6 +518,7 @@ priv fn come_so_far(box: Box, found: Found) needs { scope.Records } fails { scop
     scope.Records.table_changed("sorting_place")?
     if box.failures > 0 { said_of(box.id, [scope.to("failures", 0u64)])? }
     // Where Gmail does not call, each look leaves the next.
+    if together { return }
     if found.more { look_later(box.id, "")? } else if found.until.is_empty() { look_later(box.id, "5 minutes")? }
 }
 

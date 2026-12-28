@@ -565,6 +565,7 @@ priv fn log(ask: Log) -> Logged needs { scope.Records } fails { scope.Refusal } 
         if id.is_empty() { fail scope.Refusal.on("mails", "A mail is kept as it was opened, with its id.") }
         if kept_before(id)? is .Some(there) {
             out.linked += kept_again(there, one.mail, links)?
+            by_hand(there.id)?
             out.again += 1
             continue
         }
@@ -646,7 +647,10 @@ priv fn kept_text(mail: Message, found_in: str, writing: bool = false) -> str ne
     if !writing { lines.push("**Sent:** ${shown_there(mail.at)}") }
     if !mail.files.is_empty() {
         let files = [plain("${one.name} (${size(one.bytes)})") for one in mail.files]
-        lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}")
+        if found_in == "Gmail" && !writing {
+            let what = if mail.files.len() == 1 { "1 file" } else { "${mail.files.len()} files" }
+            lines.push("**$what in the mail:** ${std.text.join([plain(one.name) for one in mail.files], ", ")}")
+        } else { lines.push("**Attachments (not stored):** ${std.text.join(files, ", ")}") }
     }
     lines.push("**Logged from:** ${plain(scope.shortly(found_in))}")
     let text = without_own_links(mail.text)
