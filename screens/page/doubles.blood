@@ -254,7 +254,7 @@ fn Doubles.suggestions(s: Doubles, at: DoublesAt, k: scope.Kind, ids: Vec<str>, 
     }
     if !(at.open is "company" | "person") { return }
     if !s.pairs.sorry.is_empty() { part.sorry(mut v, s.pairs.sorry); return }
-    let .Some(list) = s.pairs.now else { part.waits(mut v); return }
+    let .Some(list) = s.pairs.now else { part.empty(mut v, t"Fetching ..."); return }
     if list.pairs.is_empty() { part.empty(mut v, t"No likely doubles."); return }
     for pair in list.pairs {
         if pair.names.len() < 2 { continue }
@@ -275,7 +275,8 @@ fn Doubles.suggestions(s: Doubles, at: DoublesAt, k: scope.Kind, ids: Vec<str>, 
     }
 }
 fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
-    let .Some(kind) = v.kind(at.open) else { part.waits(mut v); return }
+    if at.open.is_empty() && v.knows { part.of_which(mut v, t"Likely doubles", [k.name.clone() for k in v.kinds if k.name is "company" | "person" && part.may_merge(k)], "/doubles"); return }
+    let .Some(kind) = v.kind(at.open) else { if v.knows { part.shut(mut v, at.open) } else { part.empty(mut v, t"Fetching ...") }; return }
     let k = kind.to_owned()
     let ids = at.chosen()
     let title = if ids.is_empty() { t"Likely doubles" } else { t"Merge records" }
@@ -288,7 +289,7 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
         if !part.may_merge(k) || ids.len() > 9 { part.empty(mut v, t"These records cannot be merged."); return }
         if ids.len() < 2 { s.suggestions(at, k, ids, mut v); return }
         if !s.refusal.is_empty() { part.sorry(mut v, v.tongue.word(s.refusal)); part.button(mut v, t"Try again", web.say(DoublesSaid.Again)); return }
-        let .Some(result) = s.after else { part.waits(mut v); return }
+        let .Some(result) = s.after else { part.empty(mut v, t"Fetching ..."); return }
         v.el("p", part.QUIET_LINES, []) { v => v.say(t"The blue values stay. Choose another value to use it instead.") }
         let different: Vec<MergeField> = []
         let same: Vec<MergeField> = []

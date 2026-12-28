@@ -339,7 +339,10 @@ test "a person, a colleague and the company have one picture each, and the one b
                 && Db.ask(sql"SELECT group_concat(input) FROM job WHERE does = 'files.gone'")?.contains("$first")
             let text = sent_in(nils, "jag.txt", std.bytes.of_str("hej"))?
             assert refusal(nils, "file.done", done_with(text, me, 3, true)).starts_with("invalid: A picture is")
+            // What stands around every page says it too, to whoever may see colleagues.
+            assert at(tried(sven, "house", Nothing {})?, "faces.*.file") == "$second" && at(tried(sven, "house", Nothing {})?, "faces.*.of") == "$me"
             let _ = tried(nils, "picture.drop", scope.files.DropPicture { of: me })?
+            assert at(tried(sven, "house", Nothing {})?, "faces.*.file") == ""
             assert at(tried(sven, "pictures", scope.files.Pictures { of: [me] })?, "pictures.*.file") == ""
                 && fetched(nils, second).status == 404
             // The logo is for everybody, also for those who have not signed in, and only an administrator gives it.
@@ -349,6 +352,9 @@ test "a person, a colleague and the company have one picture each, and the one b
             assert come(nobody, "logo.get", ask).status == 302
             let logo = sent_in(olga, "logo.gif", std.bytes.of_str("GIF89a logo"))?
             let _ = tried(olga, "file.done", done_with(logo, setting, 11, true))?
+            assert at(tried(nils, "house", Nothing {})?, "logo") == "$logo"
+            // Whoever waits for a role is told it too, and of no colleague.
+            assert at(tried(hired("Vera", [])?, "house", Nothing {})?, "logo") == "$logo" && at(tried(hired("Vilma", [])?, "house", Nothing {})?, "faces.*.of") == ""
             assert come(nobody, "logo.get", ask).bytes == b"GIF89a logo" && fetched(nobody, logo).status == 404
             // By its own name it is kept for good, and without one it is asked for again after an hour.
             assert come(
@@ -431,6 +437,32 @@ test "companies' logos come from their own websites, once for each address" {
             // What came by itself does not keep anybody from taking back what they brought in.
             assert undone(sven, at(both, "id"))? == "done"
             assert Db.ask(sql"SELECT group_concat(name, ', ') FROM company")? == "Här inne"
+            // One that somebody has chosen stays when the address becomes another, and when there was none.
+            Posted.answers("egen.test/", 200, "<link rel=icon href=/egen.gif>")
+            Posted.answers("egen.test/egen.gif", 200, "GIF89a site")
+            let own = new_id()
+            wrote(sven, [Change.make("company", own, [to("name", "Egen")])])?
+            let chosen = sent_in(sven, "egen.gif", std.bytes.of_str("GIF89a own"))?
+            let _ = tried(sven, "file.done", done_with(chosen, own, 10, true))?
+            wrote(sven, [Change.to("company", own, [to("domain", "egen.test")])])?
+            assert worked_off()? > 0
+            scope_does("logos.fetch", Nothing {})?
+            let its = r#"{"fields":["logo"],"where":{"field":"name","is":"Egen"}}"#
+            assert finds(sven, "company", its, "rows.0.logo.id")? == "$chosen"
+            // Taken off, it is the website's again.
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: own })?
+            scope_does("logos.fetch", Nothing {})?
+            assert fetched(sven, uuid(finds(sven, "company", its, "rows.0.logo.id")?)?).bytes == b"GIF89a site"
+            // So it is also where the website had been asked before, and whoever takes the website's away has none.
+            let another = sent_in(sven, "egen.gif", std.bytes.of_str("GIF89a own"))?
+            let _ = tried(sven, "file.done", done_with(another, own, 10, true))?
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: own })?
+            scope_does("logos.fetch", Nothing {})?
+            assert fetched(sven, uuid(finds(sven, "company", its, "rows.0.logo.id")?)?).bytes == b"GIF89a site"
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: own })?
+            scope_does("logos.fetch", Nothing {})?
+            assert finds(sven, "company", its, "rows.0.logo.id")? == ""
+            wrote(sven, [Change { kind: "company", id: .Some(own), trash: .Some(true) }])?
             // One that was replaced can be had back for a week.
             let berg = new_id()
             wrote(sven, [Change.make("company", berg, [to("name", "Berg"), to("domain", "berg.test")])])?

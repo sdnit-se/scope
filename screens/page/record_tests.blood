@@ -17,8 +17,9 @@ fn all_told() -> str {
     "{\"entries\":[${std.text.join(all, ",")}],\"more\":null,\"rests\":[\"note\",\"company\"]}"
 }
 fn leads_by(kind: str, reads: str) -> str { ",\"links\":\"$kind\",\"sets\":false,\"reads\":[\"$reads\"]" }
-fn a_record(address: str, told: str, has: Vec<(str, str)> = []) -> web.Trial {
+fn a_record(address: str, told: str, has: Vec<(str, str)> = [], viewer: bool = false) -> web.Trial {
     let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")] }
+    if viewer { site.covers = "files"; site.over = .Some(web.page<Line, web.Over, str>("line")) }
     let kinds: Vec<str> = [
         a_kind("company", "Companies", "Company", [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\""), field("customer", "Type of customer", "choice", ",\"choices\":[{\"is\":\"current\",\"words\":\"Current customer\"}]"), field("domain", "Domain name", "web"), field("last_said", "Last in touch", "time", ",\"sets\":false"), field("people", "People", "links", leads_by("person", "person.company")), field("deal_list", "Deals", "links", leads_by("deal", "deal.company")), field("assignments", "Consultants", "links", leads_by("assignment", "assignment.company")), field("months", "Invoicing by month", "links", leads_by("month", "month.company"))]),
         a_kind("person", "People", "Person", [field("name", "Name", "text", ",\"sets\":false"), field("title", "Job title", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("phone", "Phone", "phone"), field("email", "E-mail", "email")]),
@@ -199,6 +200,11 @@ test "beside its list it has one column, and each part of it is a press away" {
 test "a kind that the company has made itself has the same page without a line of ours" {
     let p = a_record("/boat/$A?full=yes", nothing_told())
     assert in_order(p, ["Saltkråkan", "By the bridge", "Stenvik Energi", "Nothing is planned", "Details", "Length", "12"])
+}
+
+test "a discarded assignment says what Kleer will do" {
+    let p = a_record("/assignment/$C?full=yes", nothing_told(), [("assignment trashed", "[{\"id\":\"$C\",\"name\":\"Kim\"}]")])
+    assert p.shows("Kleer leaves this assignment alone until you take it back.") && p.shows("Take it back")
 }
 
 test "what lies in the trash says so and is taken out of it, and what is not there says that" {
@@ -385,6 +391,8 @@ test "a letter from the old system says once what it is about, and on one line f
     assert short.to == "sara@example.test" && short.lines.len() == 1 && short.lines[0].runs[0].text.contains("nora")
     // Only a letter is read so. What is pasted in a note is all there.
     assert part.read_text("From: Nora", prose.Kept { body: "Hi\nFrom: Nora\nTo: Kim" }).from.is_empty()
+    // A box is drawn, and its signs are not said beside it, before the server has named the note either.
+    for (name, body) in [("[ ]", "- [ ] "), ("- [ ] Send it", "- [ ] Send it"), ("Send it", "- [x] Send it")] { assert part.read_text(name, prose.Kept { body: body.clone() }).title == "" }
     // What somebody wrote can begin with such a word.
     let note = part.read_letter("To: do on Monday", prose.Kept { body: "To: do on Monday\nCall Nora" })
     assert note.from == "" && note.to == "" && note.title == "To: do on Monday"
@@ -402,6 +410,11 @@ test "a field of the company's own beside ours is there once while both say the 
 fn stands_on(p: web.Trial, name: str) -> bool { let on = false; for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "aria-pressed") == .Some("true") && p.called(i.to_u32()) == name { on = true } }; on }
 /// The last call that made something.
 fn last_made(p: web.Trial) -> str { p.sent.fold("", { last, one => if one.contains("\"make\":true") { one.clone() } else { last } }) }
+test "what something is called is not said twice where it belongs" {
+    let p = a_record("/customers/$B?full=yes", nothing_told(), [("person", "[{\"id\":\"$P1\",\"name\":\"Nora Nykund\",\"title\":\"Nora Nykund\",\"phone\":null,\"email\":null}]")])
+    assert p.reads().split("Nora Nykund").len() == 2
+}
+
 test "a call says when it was and with whom by itself, and takes no more to save than a note" {
     let p = much()
     assert in_order(p, ["Note", "Call", "Meeting"]) && !p.shows("With Nora Nykund")
@@ -631,6 +644,32 @@ test "a day that is set asks what is to be done, with a likely word, and a day i
         assert said == words
         assert (if on is .Some(it) { std.time.format_date(it) } else { "" }) == day
     }
+}
+
+test "a customer has the logo that somebody gives it, which is stopped on its way, changed and taken off where it stands" {
+    let p = a_record("/customers/$B?full=yes&view=all", nothing_told())
+    let there: Vec<u32> = [p.app.drawn.nodes[i].dom for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files")]
+    let picked = "[{\"key\":\"k\",\"name\":\"mark.png\",\"size\":5},{\"key\":\"l\",\"name\":\"other.png\",\"size\":5}]"
+    p.happens(web.Happened { what: "files", node: there[there.len() - 1], text: picked.clone() })
+    p.settles()
+    // It has one, so only the first of those that were picked is sent.
+    assert p.pours.len() == 1 && !p.sent.any({ one => one.contains("other.png") })
+    p.press("Stop mark.png, which is on its way")
+    p.pours = []
+    p.settles()
+    assert p.app.d.files.is_empty() && !p.sent.any({ one => one.contains("file.done") })
+    assert [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len()].contains("Choose a picture")
+    p.happens(web.Happened { what: "files", node: there[there.len() - 1], text: picked.clone() })
+    p.settles()
+    p.poured()
+    assert p.sent[p.sent.len() - 1].contains("\"on\":\"$B\",\"size\":5,\"picture\":true")
+    p.becomes("company", "[{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"logo\":{\"id\":\"$C\",\"name\":\"mark.png\"}}]")
+    p.press("Change the picture")
+    assert p.shows("Another picture")
+    p.press("Take it away")
+    assert p.shows("The picture goes for good.") && !p.sent.any({ one => one.contains("picture.drop") })
+    p.press("Erase for good")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"picture.drop\",\"with\":{\"of\":\"$B\"}}")
 }
 
 test "how far a deal has come is one key away on its own page and beside its list, and by its menu" {
