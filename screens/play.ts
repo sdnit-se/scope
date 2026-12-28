@@ -644,6 +644,21 @@ const lists = async () => {
     await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
   })
+  await tells(page, 'two rules', async () => {
+    const rules = page.getByRole('group', { name: 'Filter by' }), many = async () => Number(await page.locator('[role=grid]').first().getAttribute('aria-rowcount')), two = JSON.stringify([{ field: 'stage', is: ['won'] }, { field: 'stage', is: ['meeting'] }])
+    await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(two)}`); await rules.getByRole('button', { name: 'and', exact: true }).waitFor(); await page.waitForFunction(() => !document.querySelector('[role=row][tabindex]'))
+    const was = (await rules.boundingBox())!.height
+    await rules.getByRole('button', { name: 'and', exact: true }).focus(); await page.keyboard.press('Enter'); await row(0).waitFor()
+    const either = rules.getByRole('button', { name: 'or', exact: true }), some = await many()
+    is(`one of two rules is enough once "and" is pressed (${some})`, some > 1 && page.url().includes(encodeURIComponent('"any"')) && (await either.isVisible())); await reads(page, 'rules of which one is enough')
+    is(`and the keyboard stays there (${await page.evaluate(() => document.activeElement?.textContent)})`, await either.evaluate((one) => one === document.activeElement))
+    is(`and nothing below them moves (${was}, ${(await rules.boundingBox())!.height})`, (await rules.boundingBox())!.height === was)
+    // Of one's own there are more in the lists beside this one, and a press leads there with the same rule.
+    await page.goto(`${at}/customers?view=prospects&only=${encodeURIComponent(JSON.stringify([{ field: 'owner', is: 'me' }]))}`); const more = page.getByRole('link', { name: /^\d+ more under / }).first(); await more.waitFor()
+    const said = await more.innerText(); await more.click(); await page.waitForURL((url) => !url.search.includes('view=prospects')); await row(0).waitFor()
+    const [n, name] = said.split(' more under '), there = page.locator('nav [aria-current]', { hasText: name }).first(); await there.getByText(n!, { exact: true }).waitFor().catch(() => {})
+    is(`how many more there are elsewhere is so (${said}, ${(await there.innerText()).replace(/\s+/g, ' ')})`, (await there.innerText()).replace(/\s+/g, ' ') === `${name} ${n}`)
+  })
   await tells(page, 'what does not stand in the list', async () => {
     await page.goto(`${at}/customers`); const id = await row(0).getAttribute('data-key')
     await page.goto(`${at}/customers/${id}?view=prospects`); await page.locator('aside').getByRole('button', { name: 'More', exact: true }).click()
