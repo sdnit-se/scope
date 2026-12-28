@@ -130,10 +130,12 @@ const attribute = (node: Element, name: string, value: string | undefined) => {
 }
 /** Texts of many lines that are written in where they stand. */
 const written = writes(root, (node) => numbers.get(node)!, (what) => tell(what), (to) => href(mount, to), gone, () => writes_down())
-const owed = owes(written, (node, text) => tell({ what: 'type', node: numbers.get(node)!, text, again: true }), () => location.pathname, () => (spare ? (JSON.parse(spare) as { data: { member?: string } }).data.member ?? undefined : undefined)), fresh: HTMLElement[] = []
+const owed = owes(written, (node, text) => tell({ what: 'type', node: numbers.get(node)!, text, again: true }), () => stood, () => (spare ? (JSON.parse(spare) as { data: { member?: string } }).data.member ?? undefined : undefined)), fresh: HTMLElement[] = []
 const bars = over_words(root, () => settles())
 let changing = false
-const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { if (behind) written.drawn(); else { written.settles(); bars() } changing = false; for (const one of fresh.splice(0)) { const id = program && where(program, numbers.get(one)!); if (id) owed.whose.set(one, String(id)) } } }
+/** The page that stands there. The address is another one already when somebody has gone back and it has not been drawn. */
+let stood = location.pathname
+const does = (text: string, anew?: () => void) => { changing = true; try { anew?.(); changes(text) } finally { if (behind) written.drawn(); else { stood = location.pathname; written.settles(); bars() } changing = false; for (const one of fresh.splice(0)) { const id = program && where(program, numbers.get(one)!); if (id) owed.whose.set(one, String(id)) } } }
 const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
@@ -888,7 +890,7 @@ const looks_in = () => {
 }
 const swaps = () => {
   if (!behind) return
-  const { ground, looks, then, timer } = behind, on = owed.whose.get(document.activeElement ?? root)
+  const { ground, looks, then, timer } = behind, on = owed.whose.get(document.activeElement ?? root), was = stood
   clearInterval(timer); owed.takes(root)
   const writing = writes_now()
   behind = undefined; composing = undefined; changing = true; root.ariaBusy = null
@@ -898,10 +900,11 @@ const swaps = () => {
     lays()
     for (const one of then) errand(one)
     for (const [node, top] of places) node.scrollTop = top
+    stood = location.pathname
     // They may have gone on to another field while nobody heard of it.
-    const to = writing ? [...owed.fields(root)].find((one) => owed.whose.get(one) === on) : undefined
+    const to = writing && stood === was ? [...owed.fields(root)].find((one) => owed.whose.get(one) === on) : undefined
     if (to && to !== document.activeElement) to.focus({ preventScroll: true })
-    misses = writing && !to ? on : undefined
+    misses = writing && stood === was && !to ? on : undefined
   } finally { written.settles(); bars(); changing = false }
   for (const one of nodes.values()) if (hears.get(one)?.has('scroll')) queueMicrotask(() => { if ((one as HTMLElement).isConnected) measured(one as HTMLElement) })
   queueMicrotask(pays)

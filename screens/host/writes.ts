@@ -1,11 +1,13 @@
 // A text of many lines that is written in where it stands. Letters are put in by the browser itself, since no script can do that for an IME, for what mends a spelling or for the keyboard of a
 // phone, and what the line says afterwards is told. Before the browser would do anything else, such as a new line or taking away across two, it is stopped, and Blood does it.
+import { places, same, THING, type Line } from './lines.ts'
 type Letters = [text: string, looks: string, to: string, thing: string]
 type Place = { line: number; at: number }
 export type Asked = { how: string; text: string; own: string; was: string; from: Place; to: Place; when: number }
 type Tell = (what: { what: string; node?: number; text?: string; key?: string }) => void
 
-const THING = '\ufffc'
+/** Not of a browser: what comes after this goes last in the text. */
+const END = 'end'
 const element = (node: Node | null | undefined) => (node instanceof HTMLElement ? node : node?.parentElement) ?? undefined
 const line_of = (node: Node | null | undefined) => element(node)?.closest<HTMLElement>('[data-line]') ?? undefined
 const text_of = (node: Node | null | undefined) => element(node)?.closest<HTMLElement>('[contenteditable=true]') ?? undefined
@@ -57,9 +59,7 @@ const spot = (line: HTMLElement, at: number): [Node, number] => {
 const put = (node: Text, now: string) => {
   const was = node.data
   if (was === now) return
-  let front = 0, back = 0
-  while (front < was.length && front < now.length && was[front] === now[front]) front++
-  while (back < was.length - front && back < now.length - front && was.at(-1 - back) === now.at(-1 - back)) back++
+  const [front, back] = same(was, now)
   node.replaceData(front, was.length - front - back, now.slice(front, now.length - back))
 }
 const fits = (node: Node, [text, looks, to, thing]: Letters) => !looks && !to && !thing ? node instanceof Text
@@ -163,10 +163,12 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   /** As the keys do, so that there is one way back. */
   const goes_back = (here: HTMLElement, how: string) => tell({ what: 'keys', node: number(here), key: how === 'historyUndo' ? 'Mod+z' : 'Mod+Shift+z' })
   const lines_of = (here: HTMLElement) => [...here.querySelectorAll<HTMLElement>('[data-line]')]
+  const stand = (here: HTMLElement, lines: Line[]) => places(lines, lines_of(here).map((line) => ({ id: line.dataset.line!, text: says(line) })))
   /** What a line is to say now, as if the browser had put it there. */
   const says_so = (here: HTMLElement, line: HTMLElement, text: string, at: number) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: { text, was: marked(), to: { line: Number(line.dataset.line), at }, composes: false, when: Date.now() } } }) })
   /** One of those that have waited is done where the caret is now. */
   const does = (here: HTMLElement, what: Asked) => {
+    if (what.how === END) { const last = lines_of(here).at(-1); if (last) { const [node, at] = shut(here, { line: Number(last.dataset.line), at: 0 }) ? [last.parentNode!, place_of(last) + 1] as const : spot(last, says(last).length); getSelection()!.collapse(node, at) } return }
     if (what.how === 'historyUndo' || what.how === 'historyRedo') { goes_back(here, what.how); return }
     // A picture has no letters, so a line under it is made first, as when somebody types there.
     if (what.how.startsWith('insert')) makes_room(here)
@@ -325,27 +327,32 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     drawn: () => { watching.takeRecords() },
     /** What a text says that the program has not heard, or nothing when it has heard all of it. */
     owes: (here: HTMLElement) => {
-      const all = lines_of(here), asked = waits_for.get(here)
-      if (!asked?.length && all.every((line) => says(line) === (wanted.get(line) ?? []).map(([text, , , thing]) => (thing ? THING : text)).join(''))) return undefined
+      const all = lines_of(here), asked = waits_for.get(here), lines = all.map((line, nth): Line => ({ id: line.dataset.line!, nth, was: (wanted.get(line) ?? []).map(([text, , , thing]) => (thing ? THING : text)).join(''), now: says(line) }))
+      if (!asked?.length && lines.every(({ was, now }) => was === now)) return undefined
       const it = page() === here ? ends() : undefined, nth = (one: Place) => Math.max(0, all.findIndex((line) => line.dataset.line === String(one.line)))
-      return { lines: all.map(says), marks: it && ([nth(it[0]), it[0].at, nth(it[1]), it[1].at] as [number, number, number, number]), asked }
+      const marks = it && ([nth(it[0]), it[0].at, nth(it[1]), it[1].at] as [number, number, number, number])
+      // Those with the caret as well, or it would not be found again.
+      return { lines: lines.filter(({ was, now, nth }) => was !== now || nth === marks?.[0] || nth === marks?.[2]), marks, asked }
     },
     /** The same is said to the next program, line by line and then in the order in which it was asked, for as long as there is one. */
-    pays: (here: HTMLElement, { lines = [], marks: at, asked: all = [] }: { lines?: string[]; marks?: [number, number, number, number]; asked?: Asked[] }, on: () => boolean) => {
+    pays: (here: HTMLElement, { lines = [], marks: at, asked: all = [] }: { lines?: Line[]; marks?: [number, number, number, number]; asked?: Asked[] }, on: () => boolean) => {
       // What is left of it stays with the text, in case that it is not heard this time either.
-      const left = [...all]
+      const now = stand(here, lines), own = (text: string): Asked[] => [END, 'insertParagraph', 'insertText'].map((how) => ({ ...unasked(how), text: how === 'insertText' ? text : '' }))
+      // What has no place any more, since the line has gone or has become another one, stands last on a line of its own.
+      const left = [...all, ...now.left.flatMap(own)]
       waits_for.set(here, left)
       // They stand on the page before they are told, so that they are there still when this program falls on them as well.
-      const others = lines.flatMap((text, i) => { const line = lines_of(here)[i]; return line && says(line) !== text ? [[i, text] as const] : [] })
-      for (const [i, text] of others) lines_of(here)[i]!.textContent = text
+      const others = [...now.at].filter(([, { i, text }]) => says(lines_of(here)[i]!) !== text)
+      for (const [, { i, text }] of others) lines_of(here)[i]!.textContent = text
       watching.takeRecords()
-      const stands = () => { const [first, last] = at ? [lines_of(here)[at[0]], lines_of(here)[at[2]]] : []; if (at && first && last && page() === here) getSelection()!.setBaseAndExtent(...spot(first, at[1]), ...spot(last, at[3])) }
+      const is = (nth: number) => lines_of(here)[now.at.get(nth)?.i ?? nth]
+      const stands = () => { const [first, last] = at ? [is(at[0]), is(at[2])] : []; if (at && first && last && page() === here) getSelection()!.setBaseAndExtent(...spot(first, at[1]), ...spot(last, at[3])) }
       // The caret as well, since letters may come between this program and the next.
       stands()
-      for (const [i, text] of others) {
+      for (const [nth, { i, text }] of others) {
         const line = lines_of(here)[i]
         if (!on()) return
-        if (line) says_so(here, line, text, at?.[2] === i ? at[3] : text.length)
+        if (line) says_so(here, line, text, at?.[2] === nth ? Math.min(at[3], text.length) : text.length)
       }
       if (!on()) return
       stands()
@@ -356,9 +363,9 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
       if (on() && was !== here) (was as HTMLElement | null)?.focus?.({ preventScroll: true })
     },
     /** It is not told of them again, and they stay on the page as they are. */
-    leaves: (here: HTMLElement, lines: string[] = []) => {
+    leaves: (here: HTMLElement, lines: Line[] = []) => {
       waits_for.delete(here)
-      for (const [i, line] of lines_of(here).entries()) if (lines[i] !== undefined && says(line) !== lines[i]) line.textContent = lines[i]!
+      for (const { i, text } of stand(here, lines).at.values()) { const line = lines_of(here)[i]!; if (says(line) !== text) line.textContent = text }
       watching.takeRecords()
     },
     /** What the program fell on is asked of the next one, before all else that has waited. The letters of a line stand on the page, and are read there. */

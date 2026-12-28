@@ -1,24 +1,27 @@
 // What somebody writes while there is no program to hear of it: it has fallen and the next one has not begun, or has not come so far that the field stands on the page again. The letters are in
 // the browser's own field all the while. Here it is written down which field that was, and the program that comes hears of it as if it had just been typed.
+import type { Line } from './lines.ts'
 import type { Asked } from './writes.ts'
 
-/** A text has its lines, where its caret stood, and in order what a browser asked after that. A field has what stands in it. */
-export type Owed = { at: number; path: string; who?: string; value?: string; typed?: boolean; from?: number | null; to?: number | null; lines?: string[]; marks?: [number, number, number, number]; asked?: Asked[]; secret?: boolean }
+/** A text has the lines that nobody has heard, where its caret stood, and in order what a browser asked after that. A field has what stands in it, and `kept` is whether this browser keeps that anyway. */
+export type Owed = { at: number; path: string; who?: string; value?: string; typed?: boolean; from?: number | null; to?: number | null; lines?: Line[]; marks?: [number, number, number, number]; asked?: Asked[]; kept: boolean }
 type Field = HTMLInputElement | HTMLTextAreaElement
 export const is_field = (node: unknown): node is Field => node instanceof HTMLTextAreaElement || node instanceof HTMLInputElement && !['checkbox', 'radio', 'file', 'button', 'submit', 'range', 'color'].includes(node.type)
 const LASTS = 600_000, NAME = 'scope.owed'
 
-export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'marks' | 'asked'> | undefined; pays(here: HTMLElement, it: Owed, on: () => boolean): void; leaves(here: HTMLElement, lines?: string[]): void }, tell: (node: HTMLElement, text: string) => void, path: () => string, who: () => string | undefined) => {
+export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'marks' | 'asked'> | undefined; pays(here: HTMLElement, it: Owed, on: () => boolean): void; leaves(here: HTMLElement, lines?: Line[]): void }, tell: (node: HTMLElement, text: string) => void, path: () => string, who: () => string | undefined) => {
   /** Which thing on the page that is, whichever program draws it: the program is asked while it is there. */
   const whose = new WeakMap<Element, string>(), typed = new Set<Field>(), all = new Map<string, Owed>(), tries = new Map<string, number>()
   const one = (node: HTMLElement, me?: string): Owed | undefined => {
     const has = { at: Date.now(), path: path(), who: me }
-    if (!is_field(node)) { const it = texts.owes(node); return it && { ...has, ...it } }
+    if (!is_field(node)) { const it = texts.owes(node); return it && { ...has, ...it, kept: true } }
     const active = document.activeElement === node
     if (!typed.has(node) && !active) return undefined
     // A field for a number or an address does not say where its caret is.
-    return { ...has, value: node.value, typed: typed.has(node), from: active ? node.selectionStart : null, to: active ? node.selectionEnd : null, secret: node instanceof HTMLInputElement && node.type === 'password' }
+    return { ...has, value: node.value, typed: typed.has(node), from: active ? node.selectionStart : null, to: active ? node.selectionEnd : null, kept: node.dataset.keeps !== undefined && node.type !== 'password' }
   }
+  /** A field of the same name stands on each customer's page, so it goes by the page too. */
+  const named = (id: string) => `${path()} ${id}`
   const fields = (root: ParentNode) => root.querySelectorAll<HTMLElement>('input,textarea,[contenteditable=true]')
   return {
     all, whose, fields,
@@ -27,7 +30,7 @@ export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'mar
     /** Before a page goes, also one that has just been drawn and not been told all yet. */
     takes: (root: ParentNode) => {
       const me = who()
-      for (const node of fields(root)) { const id = whose.get(node), it = id && one(node, me); if (it) all.set(id, it) }
+      for (const node of fields(root)) { const id = whose.get(node), it = id && one(node, me); if (id && it) all.set(named(id), it) }
       for (const node of typed) if (!node.isConnected) typed.delete(node)
     },
     /** `on` is whether there is still a program that hears it. One that falls on the same letters over and over is not told of them again: they stay in the field, and go with the next one that is typed. */
@@ -36,11 +39,11 @@ export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'mar
       // It is theirs who wrote it. A colleague who has signed in here since never meets it, and until it is known who that is it waits.
       const me = who()
       for (const node of fields(root)) {
-        const id = whose.get(node), it = id && all.get(id)
+        const mine = whose.get(node), id = mine && named(mine), it = id && all.get(id)
         if (!it) continue
         if (it.who && !me) continue
         all.delete(id)
-        if (it.who && it.who !== me || it.path !== path() || Date.now() - it.at > LASTS) continue
+        if (it.who && it.who !== me || Date.now() - it.at > LASTS) continue
         const n = (tries.get(id) ?? 0) + 1, gives_up = n > 3
         tries.set(id, n)
         if (is_field(node)) {
@@ -55,9 +58,9 @@ export const owes = (texts: { owes(here: HTMLElement): Pick<Owed, 'lines' | 'mar
       }
       } finally { if (!all.size) sessionStorage.removeItem(NAME) }
     },
-    /** The tab keeps what is owed, from the letter on that nobody has heard: at the end of a page it may be too late, since the next one may read before that has arrived. Never a secret. */
+    /** The tab keeps what is owed, from the letter on that nobody has heard: at the end of a page it may be too late, since the next one may read before that has arrived. What this browser would not keep by itself, such as a secret or a confidential note, is not written down here either. */
     keeps: () => {
-      const some = [...all].filter(([, it]) => !it.secret && (it.typed || it.lines))
+      const some = [...all].filter(([, it]) => it.kept && (it.typed || it.lines))
       try { if (some.length) sessionStorage.setItem(NAME, JSON.stringify(some)) } catch (e) { console.warn(e) }
     },
     again: () => {

@@ -201,6 +201,26 @@ each('stopped, and a colleague signs in in the same tab', async (page, place) =>
   await page.reload(); await text(page, 'Write a note').waitFor(); await text(page, 'Write a note').focus(); await page.waitForTimeout(1_000)
   await judge(page, `stopped, and a colleague signs in in the same tab, ${place.name}`, '', await stands(page))
 }, PLACES.filter(({ name }) => name === 'a note'))
+each('meanwhile: a colleague writes in the same note', async (page, place) => {
+  // Theirs stays, mine is there once, and it stops for good so that nothing of it was heard.
+  const note = page.url().split('/note/')[1]!.split('?')[0]!
+  await page.keyboard.type('Call Adam'); await page.keyboard.press('Enter'); await page.keyboard.type('Bring the key'); await page.getByText('Saved', { exact: true }).waitFor()
+  await ruins(page, { begin: 99, any: 1 }); await page.keyboard.type(' to Kim'); await settled(page)
+  await (await colleague(browser, { as: 'admin' })).request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'note', id: note, set: { body: 'From a colleague\n\nCall Adam\n\nBring the key', blocks: null } }] } }] } })
+  await page.reload(); await page.waitForSelector('[contenteditable=true]')
+  await judge(page, `meanwhile: a colleague writes in the same note, ${place.name}`, 'From a colleague\nCall Adam\nBring the key to Kim', await again(page, place))
+}, PLACES.filter(({ name }) => name === 'a note that saves itself'))
+each('left: goes back before the next program is there', async (page, place) => {
+  const address = page.url(); await page.keyboard.type(LETTERS.slice(0, 40)); await ruins(page, { any: 1, slow: 1_500 }); await page.keyboard.type(LETTERS.slice(40))
+  await page.goBack(); await settled(page); await page.goForward(); await page.waitForURL(address); await text(page, 'Write a note').waitFor()
+  await judge(page, `left: goes back before the next program is there, ${place.name}`, LETTERS, await again(page, place))
+}, PLACES.filter(({ name }) => name === 'a note'))
+each('unkept: stops where this browser keeps nothing', async (page, place) => {
+  // As a secret or a confidential note: whoever sits there next may not read it.
+  await page.evaluate(() => (document.activeElement as HTMLElement).removeAttribute('data-keeps')); await ruins(page, { begin: 99, any: 1 }); await page.keyboard.type(LETTERS); await settled(page)
+  const has = await page.evaluate(() => sessionStorage.getItem('scope.owed') ?? '')
+  said.push(`unkept: stops where this browser keeps nothing, ${place.name}: ${has ? `the tab has ${has.slice(0, 200)}` : 'the tab has none of it'}`); if (has) bad.push('unkept'); else good++
+}, PLACES.filter(({ name }) => name === 'a field'))
 each('falls at new lines and corrections', async (page, place) => {
   // Two lines, a word taken back and one mended, all while there is no program to hear of it.
   await page.keyboard.type('First'); await ruins(page, { any: 1, slow: 250 }); await page.keyboard.type(' line')
