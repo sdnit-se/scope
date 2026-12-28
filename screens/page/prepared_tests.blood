@@ -1,0 +1,61 @@
+/// What a model has prepared about a customer, with one that is only pretended.
+namespace page
+
+const PREPARED_RESTS: str = "\"rests\":[\"setting\",\"proposals\"]"
+fn short_line(text: str, quote: str) -> str { "{\"text\":\"$text\",\"sources\":[{\"kind\":\"note\",\"id\":\"$N1\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"quote\":\"$quote\",\"sort\":\"call\"}]}" }
+fn ready() -> str { "{\"state\":\"ready\",\"revision\":\"r1\",\"lines\":[${short_line("They asked about the harbor.", "The harbor is not connected")},${short_line("A second thing.", "ring")},${short_line("A third thing.", "ring")},${short_line("A fourth thing.", "ring")}],\"customers\":[],\"draft\":\"\",\"flagged\":false,$PREPARED_RESTS}" }
+fn stands_as(state: str, flagged: str = "false") -> str { "{\"state\":\"$state\",\"revision\":\"r1\",\"lines\":[],\"customers\":[],\"draft\":\"\",\"flagged\":$flagged,$PREPARED_RESTS}" }
+fn with_short(says: str, more: str = "?full=yes&view=all") -> web.Trial {
+    a_record("/customers/$B$more", all_told(), [("prepared", says.clone()),
+        ("note", "[{\"id\":\"$N1\",\"title\":\"Went through the ring\",\"body\":\"Went through the **ring**\\nThe harbor is not connected\\nCall in January\",\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"call\",\"made_by\":{\"id\":\"$A\",\"name\":\"Kim Lind\"}}]"),
+        ("task", "[{\"id\":\"$T1\",\"title\":\"Send the price\",\"due\":\"2026-12-20T10:00:00.000000Z\",\"state\":\"todo\",\"owner\":null}]"),
+    ])
+}
+fn answers_now(mut p: web.Trial, says: str) { p.answers.insert("prepared", says.clone()); p.becomes("proposals", "[]") }
+
+test "nothing of it is there while it is off, or when there is nothing to say" {
+    for state in ["off", "empty", "limited", "unavailable"] {
+        let p = with_short(stands_as(state))
+        assert !p.shows("In short") && !p.shows("Machine-written") && !p.sent.any({ one => one.contains("\"do\":\"prepare\"") })
+    }
+}
+test "three lines stand over what is next, two where there is little room, and the others one press away" {
+    let p = with_short(ready())
+    assert in_order(p, ["In short", "Machine-written", "They asked about the harbor.", "Thu 24 Dec", "A third thing.", "1 more", "Send the price", "Note", "Call"]) && !p.shows("A fourth thing.")
+    p.press("1 more")
+    assert p.shows("A fourth thing.")
+    let beside = with_short(ready(), "?view=all")
+    assert in_order(beside, ["A second thing.", "2 more", "Send the price"]) && !beside.shows("A third thing.")
+}
+test "a line shows what somebody said where one is, with its words marked" {
+    let p = with_short(ready())
+    p.press("They asked about the harbor. Thu 24 Dec")
+    p.settles()
+    assert in_order(p, ["Kim Lind", "Call", "Went through the ring", "The harbor is not connected", "Call in January", "Show it in the history"]) && p.address().starts_with("/customers/$B")
+    let (before, quote, after) = said_around("One **two** three", "two")
+    assert "$before|$quote|$after" == "One |two| three"
+    // A quote that has gone from the text meanwhile is still said.
+    assert said_around("Something else", "two").1 == "two"
+}
+test "lines that are written while somebody reads push nothing" {
+    let p = with_short(stands_as("missing"))
+    assert in_order(p, ["In short", "Being written ...", "Send the price"]) && p.sent.any({ one => one.contains("\"do\":\"prepare\"") && one.contains("$B") })
+    answers_now(mut p, ready())
+    assert p.shows("Show 4 lines") && !p.shows("They asked about the harbor.")
+    p.press("Show 4 lines")
+    assert in_order(p, ["They asked about the harbor.", "1 more", "Send the price"])
+    // It is asked for once, and what is made anew later leaves the lines as they are.
+    answers_now(mut p, stands_as("missing"))
+    assert p.shows("They asked about the harbor.") && p.sent.fold(0u64, { n, one => if one.contains("\"do\":\"prepare\"") { n + 1 } else { n } }) == 1
+}
+test "one press says that it is wrong, and another takes that back" {
+    let p = with_short(ready())
+    p.press("This is wrong")
+    assert !p.shows("In short") && p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"revision\":\"r1\"") && one.contains("\"undo\":false") })
+    answers_now(mut p, stands_as("ready", "true"))
+    assert !p.shows("In short") && p.shows("Thank you. It is gone.")
+    p.press("Undo")
+    assert p.sent.any({ one => one.contains("prepared.wrong") && one.contains("\"undo\":true") })
+    answers_now(mut p, ready())
+    assert p.shows("They asked about the harbor.")
+}
