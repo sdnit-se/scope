@@ -39,9 +39,16 @@ fn Rules.drops(mut r: Rules, i: u64) {
 fn Rules.adds(mut r: Rules, mut ids: Vec<u64>, id: u64, field: str) -> u64 {
     let i = ids.find_index({ one => one > id }) ?? ids.len()
     let between = i < r.ties.len() && r.ties[i]
-    ids.insert(i, id) catch { std.NotFound { .. } => ids.push(id) }
     let new = scope.Where { field: .Some(field.clone()) }
-    r.tests.insert(i, new) catch { std.NotFound { .. } => () }
-    r.ties.insert(i, between) catch { std.NotFound { .. } => () }
+    let (all, tests, ties) = (ids.clone(), r.tests.clone(), r.ties.clone())
+    ids = all[..i].to_vec()
+    ids.push(id)
+    ids.append_cloned(all[i..])
+    r.tests = tests[..i].to_vec()
+    r.tests.push(new)
+    r.tests.append_cloned(tests[i..])
+    r.ties = ties[..i].to_vec()
+    r.ties.push(between)
+    r.ties.append_cloned(ties[i..])
     i
 }

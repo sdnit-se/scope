@@ -32,19 +32,6 @@ pub enum Language { @std.Json(rename: "en") English, @std.Json(rename: "sv") Swe
 /// Which language, and what the clock shows where somebody sits. That is the zone that the server has for them, wherever their browser stands, since the server reads what they write by that. Until
 /// it has said which, `ahead` is how many seconds their browser is ahead of Greenwich today.
 pub struct Tongue { pub language: Language = .English, pub now: i64 = 0, pub ahead: i64 = 0, pub other: Map<str, str> = Map.new(), pub zone: str = "", pub clocks: Vec<(i64, i64)> = [] }
-/// It is what the browser says each time, and no part of a state that is kept.
-impl std.Json for Tongue {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) {
-        let _ = x
-        std.Json.to_json(false, mut out, mut at)
-    }
-    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Tongue {}
-    }
-    fn absent() -> Self fails { std.json.Bad } { Tongue {} }
-}
 /// From here on it is the clock of this zone, with summer time on the days that have it.
 pub fn Tongue.sits_in(mut t: Tongue, zone: str) {
     if zone.is_empty() || zone == t.zone { return }
@@ -154,6 +141,9 @@ pub const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 pub fn Tongue.word(t: Tongue, english: str) -> str { t.says(Words { key: english.clone() }) }
 /// `March 2027`, over a calendar.
 pub fn Tongue.month(t: Tongue, of: std.time.Date) -> str { "${t.word(LONG_MONTHS[of.month.to_u64() - 1]).replace(" (month)", "")} ${of.year}" }
+
+/// A sheet may cover many years. Include the year even for a day near today.
+pub fn Tongue.full_day(t: Tongue, date: std.time.Date) -> str { "${date.day.to_u64()} ${t.word(MONTHS[date.month.to_u64() - 1])} ${date.year}" }
 
 /// The one way to write a day: `Today`, `Mon 28 Dec`, and `14 May 2025` when that is more than half a year from now.
 pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
