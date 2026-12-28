@@ -9,7 +9,7 @@ trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 ./try screens & tests=$!
 screens/make quick & build=$!
 screens/hand/press build & hand=$!
-bun test screens/link.test.ts screens/picture.test.ts screens/pack.test.ts screens/taken.test.ts
+bun test screens/link.test.ts screens/lines.test.ts screens/picture.test.ts screens/pack.test.ts screens/taken.test.ts
 (cd front && bun install --silent --frozen-lockfile --ignore-scripts)
 front/node_modules/.bin/tsc -p screens/tsconfig.json
 wait "$build"
