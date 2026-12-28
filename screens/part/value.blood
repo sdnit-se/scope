@@ -22,7 +22,7 @@ pub struct Valued {
 
 const VALUE: web.Look = web.look("value", [
     .Wide(.Fit), .AtMostBeyond(.S2), .LowAtLeast(.Who), .Middle, .OneLine, .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Is("may", [.Hand, .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])]), .Is("open", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
-    .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]),
+    .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late), .Weight(.Strong)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]),
 ])
 
 /// How a sort of field is changed.
@@ -63,12 +63,14 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     // On a phone a row opens its record, and what is in it is changed there.
     let may = of.sets && changes && how != .Never && !(small && v.narrow)
     let (open, has) = (may && v.open == what, !small || more.now || v.has == called)
+    let late = due_in(kind) is .Some(due) && due.day == of.name && due.late(v.tongue, r)
     // Of the hundreds in a list all but one only show, and what is needed to change them is not worked out.
     if !open && !has && wrong.is_none() && how != .Turns {
         let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
         if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
-        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) } }
+        if late { set.push(.Is("late")) }
+        v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
         return
     }
     let f = if names && !of.needed { scope.Field { needed: true, ..of.clone() } } else { of.clone() }
@@ -79,9 +81,9 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
+        .Name(called.clone()), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", more.place == .Fact && f.holds is .Prose),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
-        if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: $text" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
+        if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { if late { "$label: $text, ${v.tongue.says(t"late")}" } else { "$label: $text" } } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
         if has { .Keys("Enter Space F2", does.clone()) } else { .None }, if has { .Keys("Letter", begins) } else { .None }, if has { .Keys("Mod+c", web.copies(text).and(web.tells(v.tongue.says(t"Copied.")))) } else { .None },
         // One that was refused is let be by the same key.
