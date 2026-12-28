@@ -96,11 +96,13 @@ pub fn number_said(text: str) -> Option<str> {
     if bare.is_empty() || bare.ends_with(".") || !(try std.num.parse_f64(bare)).is_ok() || std.bytes.of_str(bare).any({ c => !(std.text.is_ascii_digit(c) || c == '.' || c == '-') }) { .None } else { .Some(bare) }
 }
 
+/// What is taken for a currency. Any other three letters are none: `250 tkr` is a quarter of a million kronor, and never 250 of something called TKR.
+const CURRENCIES: Vec<str> = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "ISK", "CHF", "PLN", "CZK", "HUF", "RON", "TRY", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "INR", "KRW", "AED", "ZAR", "BRL", "MXN"]
 /// A sum and its currency: `12 500`, `12 500 kr`, `EUR 40`, `€40`. Without one it has the currency that was there before.
 pub fn sum_said(text: str, before: str) -> Option<(str, str)> {
     let (number, letters): (str, str) = ("", "")
     for c in text.trim().chars() { if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == 0x20ac || c == 0xa3 || c == '$' { letters.push(std.text.from_scalar(c)) } else { number.push(std.text.from_scalar(c)) } }
-    let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other.len() == 3 => other.clone(), _ => return .None }
+    let currency = match letters.upper() { "" => before.clone(), "KR" | "SEK" => "SEK", "€" => "EUR", "$$" => "USD", "£" => "GBP", other if other == before || CURRENCIES.contains(other) => other.clone(), _ => return .None }
     .Some((number_said(number) ?? return .None, currency))
 }
 
