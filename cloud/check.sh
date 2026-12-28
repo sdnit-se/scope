@@ -45,7 +45,7 @@ bytes=$(wc -c cloud/build/next/{customers.first.br,*.host.js.br,*.screens.wasm.b
 program=$(wc -c < cloud/build/next/*.screens.wasm.br)
 # Only main leaves its counts in `first.bytes`. Older runs counted the first page alone.
 echo "$bytes $program" > .look/now.bytes
-page_before= program_before=
+page_before='' program_before=''
 if [ -s .look/first.bytes ]; then read -r page_before program_before < .look/first.bytes; fi
 count() {
   awk -v name="$1" -v now="$2" -v was="$3" -v limit="${4:-}" -v exact="${EXACT:-}" 'BEGIN {
