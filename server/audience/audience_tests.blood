@@ -672,3 +672,28 @@ test "lifting a block on an old wire address frees both spellings and the person
         }
     }
 }
+
+test "a link to one old spelling stops measurement and mail agreed to under the other" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = olga()?
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let (before, now) = (new_id(), new_id())
+            let _ = as_scope([Change.make("address", before, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            old_link("former")?
+            let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+            let (list, people) = listed_people(by, [local.clone()])?
+            agrees(by, people, [local])?
+            let _ = as_scope([Change.make("consent", new_id(), [
+                to("address", now), to("about", "measuring"), to("said", "yes"),
+                to("source", "Agreed"), to("happened", "2026-03-01T10:00:00Z"),
+            ])])?
+            assert at_way_out("GET", "former")?.contains("Sluta mäta")
+            assert at_way_out("POST", "former", "action=no", "application/x-www-form-urlencoded", "personal")?.contains("Klart")
+            assert count(sql"SELECT 1 FROM consent WHERE address = $now AND about = 'measuring' AND said = 'no'")? == "1"
+            assert left_out(by, list, "newsletter")? == "one:gets it"
+            assert at_way_out("POST", "former", "List-Unsubscribe=One-Click")?.starts_with("200")
+            assert left_out(by, list, "newsletter")? == "one:no_consent"
+        }
+    }
+}
