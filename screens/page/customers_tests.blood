@@ -221,6 +221,8 @@ test "all that was written comes back together, and why it did is gone once it i
     p.refuses("Not now.")
     p.press("Save")
     // The day is today's again for the next one, and that of this one stands on the note itself.
+    assert p.focus == "record"
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.happens(web.Happened { what: "tick" })
     p.settles()
@@ -257,6 +259,7 @@ test "what was written comes back together also when it was left meanwhile, and 
 
 test "a day that was picked without a text is not there for the next one" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.press("Tue 22 Dec")
     // It can be picked before the text is written.
@@ -271,23 +274,55 @@ test "a day that was picked without a text is not there for the next one" {
     assert !p.sent[p.sent.len() - 1].contains("happened") && p.kept.lookup("day $B $ME") == .Some("\"\"")
 }
 
+fn is_one_line(p: web.Trial) -> bool { !p.shows("Save") && !p.has_attr("aria-label", "Bold") && p.shows("Call") && p.shows("Meeting") }
+test "the place to write is one line until somebody comes to it, and again once it is saved" {
+    let p = opens("/customers/$B")
+    assert is_one_line(p)
+    p.comes_to("Write a note")
+    assert p.shows("Save") && p.has_attr("aria-label", "Bold") && p.has_attr("aria-label", "When: Today")
+    p.writes("Write a note", "They wrote")
+    p.press("Save")
+    p.settles()
+    assert is_one_line(p) && p.holds("Write a note") == "" && p.focus == "record"
+    // Ctrl Enter saves as well, and one goes on with the next.
+    p.writes("Write a note", "One")
+    p.focus = ""
+    p.keys("Write a note", "Mod+Enter")
+    p.settles()
+    assert p.shows("Save") && p.holds("Write a note") == "" && p.focus == "" && p.sent.any({ one => one.contains("One") })
+    p.writes("Write a note", "Two")
+    p.press("Save")
+    p.settles()
+    // What is written opens it, however the keyboard came there.
+    p.writes("Write a note", "And")
+    assert p.shows("Save")
+    p.empties("Write a note")
+    assert is_one_line(p)
+    // One press leads to a call, as before.
+    p.press("Call")
+    assert p.has_attr("aria-label", "What time") && p.shows("Save") && p.address() == "/customers/$B?write=call"
+}
+
 test "what is open on one company is not open on the next" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     assert p.shows("Yesterday")
     p.press("Öberg Data")
-    assert p.address() == "/customers/$A" && p.shows("When: Today") && !p.shows("Yesterday")
+    assert p.address() == "/customers/$A" && !p.has_attr("aria-label", "When: Today") && !p.shows("Yesterday")
     // What only sorts or filters behind it lets it stand.
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.types("Search", "ö")
     assert p.address() == "/customers/$A?words=%C3%B6" && p.shows("Yesterday")
     // Nor is it when the browser goes back or forward.
     p.happens(web.Happened { what: "back", text: "/customers/$B" })
-    assert p.shows("When: Today") && !p.shows("Yesterday")
+    assert !p.has_attr("aria-label", "When: Today") && !p.shows("Yesterday")
 }
 
 test "the arrows go on from a day that was typed" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.types("A day, such as fri 8 or +2w", "8 jan")
     assert p.shows("January 2027")
@@ -351,7 +386,7 @@ test "one company's notes never stand under another's name, and why there are no
         p.loses()
         p.waits(2_000)
     }
-    assert !p.shows("Called them") && p.shows("Scope cannot be reached. Try again.") && !p.shows("Nothing has been written here yet.")
+    assert !p.shows("Called them") && p.shows("Scope cannot be reached. Try again.") && !p.shows("Nothing here yet.")
 }
 
 test "what is being written is there when the program has fallen and begins anew" {
@@ -392,13 +427,15 @@ test "a note that waits is let go of when it is written in another tab" {
 
 test "a day that is picked before the first letter stays, though another tab opens the same company or the program falls" {
     let p = opens("/customers/$B")
+    p.comes_to("Write a note")
     p.press("When: Today")
     p.press("Tue 22 Dec")
     let picked = p.kept.lookup("day $B $ME") ?? ""
     assert picked.contains("2026-12-22")
     // The other tab begins with today, and says nothing of it before something is written there.
     let other = opens("/customers/$B", [("day $B $ME", picked)])
-    assert other.shows("When: Today") && !other.kept.contains("day $B $ME")
+    other.comes_to("Write a note")
+    assert other.has_attr("aria-label", "When: Today") && !other.kept.contains("day $B $ME")
     other.writes("Write a note", "T")
     assert other.kept.lookup("day $B $ME") == .Some("\"\"")
     p.falls(1, "Write a note")?
@@ -415,7 +452,7 @@ test "only whoever writes the screens is shown what they are made of" {
 
 test "signing in never gives a colleague a draft with no owner" {
     let p = opens("/customers/$B", [("note $B", "\"An unfinished offer\""), ("day $B", "\"2026-12-22\"")])
-    assert p.holds("Write a note").is_empty() && p.shows("When: Today")
+    assert p.holds("Write a note").is_empty() && !p.has_attr("aria-label", "When: Today")
     assert !p.kept.contains("note $B $ME") && !p.kept.contains("day $B $ME")
     let current = opens("/customers/$B", [("note $B $ME", "\"Already mine\""), ("note $B", "\"Older\"")])
     assert current.holds("Write a note") == "Already mine"

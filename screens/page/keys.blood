@@ -29,26 +29,19 @@ impl web.Page<ListAt, ListSaid> for Doors {
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, doors_lay(at), what, mut d) }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = doors_lay(at)
-        let keys = keys_of_list(lay, at, false)
-        keys.append_move(s.list.steps(at, lay))
-        part.beside(mut v, keys) { v =>
-            part.settings_list(mut v, "/${lay.page}") { v => s.list.draws(at, lay.clone(), mut v) { v, r, key => if key == "address" { part.named(mut v, text_in(r, "address")) } else { v.text(s.role_called(v.tongue, text_in(r, "role"))) } } }
-            if at.open.is_empty() { return }
-            let shuts = lay.to(ListAt { open: "", ..at.clone() })
-            match at.open {
-                "new" => if lay.kind == "pass" { new_key(mut v, s, shuts) } else { new_mailbox(mut v, s, shuts) },
-                "agents" => agents(mut v, shuts),
-                _ => {
-                    let r = if s.one.at(at.open) is .Some(it) { it.to_owned() } else if s.list.rows.at(at.open) is .Some(it) { it.to_owned() } else { web.Record { id: at.open.clone(), raw: "{}" } }
-                    let name = text_in(r, if lay.kind == "pass" { "name" } else { "address" })
-                    part.panel(mut v, r.id, name, shuts) { v =>
-                        shape_top(mut v, name, shuts, .None)
-                        if r.raw == "{}" { if s.one.state() is .Here { part.gone(mut v, shuts) } else { part.stands(mut v, s.one.state(), 0, t"Fetching ...") }; return }
-                        if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, s, r, name) }
-                    }
-                },
-            }
-        }
+        s.list.beside(at, lay, mut v, { v, r, key => if key == "address" { part.named(mut v, text_in(r, "address")) } else { v.text(s.role_called(v.tongue, text_in(r, "role"))) } }) { v, shuts => match at.open {
+            "new" => if lay.kind == "pass" { new_key(mut v, s, shuts) } else { new_mailbox(mut v, s, shuts) },
+            "agents" => agents(mut v, shuts),
+            _ => {
+                let r = s.list.opened(s.one, at.open)
+                let name = text_in(r, if lay.kind == "pass" { "name" } else { "address" })
+                part.panel(mut v, r.id, name, shuts) { v =>
+                    opened_top(mut v, name, shuts, .None)
+                    if r.raw == "{}" { if s.one.state() is .Here { part.gone(mut v, shuts) } else { part.stands(mut v, s.one.state(), 0, t"Fetching ...") }; return }
+                    if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, s, r, name) }
+                }
+            },
+        } }
     }
 }
 fn is_named(name: str) -> scope.Where { scope.Where { field: .Some("name"), equals: .Some(.Str { value: name.clone() }) } }
@@ -90,7 +83,7 @@ fn to_copy(mut v: web.View, words: web.Words, text: str) {
 }
 fn new_key(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New key"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"New key"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"New key"), shuts, .None)
         let (secret, name, role, lasts, asked) = (v.own("secret", ""), part.begun(mut v, "key"), v.own("role", "seller"), v.own("lasts", 365i64), v.own("asked", ""))
         if !secret.now.is_empty() && s.list.rows.at(part.key_id(secret.now)).is_some() {
             v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
@@ -114,7 +107,7 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
 
 fn agents(mut v: web.View, shuts: str) {
     part.panel(mut v, "agents", v.tongue.says(t"Connect an agent"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
         let at = "${v.home}/mcp"
         v.el("div", SHOWN_ONCE, []) { v => to_copy(mut v, t"Copy the address", at) }
         section_of(mut v, t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
@@ -141,7 +134,7 @@ fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
 }
 fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New mailbox"), shuts) { v =>
-        shape_top(mut v, v.tongue.says(t"New mailbox"), shuts, .None)
+        opened_top(mut v, v.tongue.says(t"New mailbox"), shuts, .None)
         let domain = if s.filled.len() > 0 { text_in(s.filled.row(0), "value") } else { "" }
         if domain.is_empty() {
             if s.filled.state() is .Waits { part.empty(mut v, t"Fetching ..."); return }

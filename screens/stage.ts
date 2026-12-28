@@ -20,7 +20,8 @@ export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { a
   if (engine === 'webkit') await (await import('../front/browser.ts')).settle(mine)
   if (apple) await mine.addInitScript(() => {
     // The keyboard lies over the page there: only this hears of it.
-    let over = 0; const port = Object.defineProperties(new EventTarget(), { height: { get: () => innerHeight - over }, width: { get: () => innerWidth }, scale: { value: 1 }, offsetTop: { value: 0 } })
+    let over = 0
+    const port = new class extends EventTarget { get height() { return innerHeight - over } get width() { return innerWidth } get scale() { return 1 } get offsetTop() { return 0 } }()
     Object.defineProperty(window, 'visualViewport', { value: port }); Object.defineProperty(navigator, 'maxTouchPoints', { get: () => 5 })
     Object.assign(window, { keyboard: (high: number) => { over = high; port.dispatchEvent(new Event('resize')) } })
   })

@@ -505,7 +505,7 @@ root.addEventListener('dragover', (event) => {
 })
 for (const one of ['dragleave', 'drop', 'dragend']) root.addEventListener(one, (event) => { if (one !== 'dragleave' || !(event as DragEvent).relatedTarget) for (const it of root.querySelectorAll('[data-drops]')) it.removeAttribute('data-drops') })
 root.addEventListener('drop', (event) => { const all = event.dataTransfer?.files; if (all?.length) { event.preventDefault(); written.points(event); taken(near(event.target, 'files'), all) } })
-// Let go beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
+// Clear selection beside a place that takes files, one would be opened by the browser in place of Scope, with all that is half written there.
 for (const one of ['dragover', 'drop'] as const) addEventListener(one, (event) => {
   if (event.defaultPrevented || !event.dataTransfer?.types.includes('Files')) return
   event.preventDefault()
