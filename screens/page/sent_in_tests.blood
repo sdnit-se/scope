@@ -1,0 +1,69 @@
+/// What an applicant has sent, where one decides.
+namespace page
+
+fn sends(id: str, name: str, type: str, at: str = "2026-12-20T09:00:00Z") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"type\":\"$type\",\"size\":210000,\"made_at\":\"$at\"}" }
+const ALONE_AT: str = "/application/$A?full=yes"
+fn sent_by_nora(files: str, address: str = ALONE_AT, said: str = "{\"message\":\"I like networks\"}") -> web.Trial {
+    a_case(address, application: applying("open", "application"), person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\",\"phone\":\"+46701234567\",\"email\":\"nora@example.test\"}", files: files.clone(), said: said.clone())
+}
+const CV_AT: str = "/file/$P1#toolbar=0&navpanes=0&view=FitH"
+
+test "the CV is shown beside the history, then what they wrote, and how one reaches them is first in the details" {
+    let p = sent_by_nora("[${sends(P1, "Nora CV.pdf", "application/pdf")}]")
+    assert p.has_attr("src", CV_AT) && p.has_attr("href", "/file/$P1?save=1") && p.has_attr("href", "/files/$P1?full=yes")
+    assert in_order(p, ["Nora Nykund", "Nora CV.pdf", "What they wrote", "I like networks", "Details", "nora@example.test"])
+    assert p.has_attr("aria-label", "Call +46701234567") || p.has_attr("href", "tel:+46701234567")
+    // Both are there at once, and what they wrote is there once.
+    assert !p.has_attr("aria-label", "Sections") && p.reads().split("What they wrote").len() == 2
+}
+
+test "of several the CV comes first, and each has its name to be pressed" {
+    let p = sent_by_nora("[${sends(P2, "Letter.pdf", "application/pdf", "2026-12-21T09:00:00Z")},${sends(P1, "Nora_CV-2026.pdf", "application/pdf")}]")
+    assert in_order(p, ["Nora_CV-2026.pdf", "Letter.pdf"]) && p.has_attr("src", CV_AT)
+    p.press("Letter.pdf")
+    p.settles()
+    assert p.has_attr("src", CV_AT.replace(P1, P2)) && !p.has_attr("src", CV_AT)
+    let ids = [one.id for one in in_reading_order(
+        [filed_as(P1, "Photo.png", "image/png")?, filed_as(P2, "Letter.docx", "")?], [filed_as(N1, "Meritförteckning Nora.pdf", "application/pdf")?], [filed_as(P1, "Photo.png", "image/png")?])]
+    assert ["$id" for id in ids] == [N1, P2, P1]
+    for (name, is) in [("cv.pdf", true), ("Nora-CV2026.pdf", true), ("Resumé.pdf", false), ("resume_nora.docx", true), ("Curriculum Vitae.pdf", true), ("MCV-avtal.pdf", false), ("Avtal.pdf", false)] { std.test.assert_msg(is_called_cv(name) == is, name) }
+}
+fn filed_as(id: str, name: str, type: str) -> Filed fails { std.Malformed } { Filed { id: scope.Id.parse(id)?, name: .Some(name.clone()), type: .Some(type.clone()), size: .None, on: .None, made_at: .None, picture: .None } }
+
+test "one that cannot be shown is a row to take it down, and where nothing is sent there is no empty box" {
+    let p = sent_by_nora("[${sends(P1, "CV.pages", "application/zip")}]")
+    assert in_order(p, ["CV.pages", "Download", "What they wrote"]) && p.has_attr("href", "/file/$P1?save=1") && !p.has_attr("src", CV_AT)
+    let none = sent_by_nora("[]")
+    assert !none.has_attr("aria-label", "CV") && !none.shows("Download") && none.shows("Details") && none.shows("What they wrote")
+}
+
+test "a Word document is read and drawn here, and the next one is fetched only when it is there" {
+    let p = sent_by_nora("[${sends(P1, "CV.docx", "application/zip")}]")
+    assert p.shows("CV.docx") && !p.has_attr("rel", "prefetch")
+    p.happens(web.Happened { what: "read", text: "/file/$P1", status: 200 }, "no document")
+    assert p.has_attr("href", "/file/$P1?save=1") && p.shows("Download")
+}
+
+test "beside the list it stands behind a tab, and whoever goes on to the next stays with that" {
+    let p = sent_by_nora("[${sends(P1, "CV.pdf", "application/pdf")}]", "/application/$A")
+    assert in_order(p, ["History", "CV", "Details"]) && !p.has_attr("src", CV_AT)
+    p.press("CV")
+    p.settles()
+    assert p.has_attr("src", CV_AT) && p.address().contains("side=cv")
+    let lay = Lay { page: "application", kind: "application" }
+    assert to_another(lay, ListAt { open: A, side: "cv.$P1" }, B, "").contains("side=cv") && !to_another(lay, ListAt { open: A, side: "cv.$P1" }, B, "").contains(P1)
+    assert !to_another(lay, ListAt { open: A, side: "details" }, B, "").contains("side=")
+    // One who has sent none is not an empty tab.
+    let none = sent_by_nora("[]", "/application/$A?side=cv")
+    assert !none.shows("CV") && none.has_attr("aria-label", "Write a note")
+}
+
+test "whoever may see no files is given the address of none" {
+    let p = a_case("/application/$A?full=yes", application: applying("open", "application"), person: "{\"id\":\"$B\",\"name\":\"Nora Nykund\"}")
+    assert p.shows("Nora Nykund") && !p.sent.any({ one => one.contains("\"kind\":\"file\"") }) && !p.has_attr("aria-label", "CV") && !p.has_attr("rel", "prefetch")
+}
+
+test "a mail to an applicant is kept on the person, and there is none before it is known who it is" {
+    let open = Open { whole: web.Asked.none() }
+    assert open.mails_to("application", A).is_none() && open.mails_to("person", B) is .Some(_) && open.mails_to("opening", B).is_none()
+}
