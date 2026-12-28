@@ -159,18 +159,18 @@ test "what is arranged is seen by oneself alone, and nothing is written before i
     let p = a_page("")
     assert in_order(p, ["People 3", "Deals 1", "Details"]) && !p.shows("Only you see it")
     begins_page(mut p)
-    assert in_order(p, ["People", "Nora Nykund, Bo Alm and 1 more", "Deals", "Cameras", "Details", "Add block", "The page of all companies", "Only you see it like this, until you give it to everybody, in today's Scope too", "Undo", "As it was", "Give it to everybody"])
+    assert in_order(p, ["People", "Nora Nykund, Bo Alm and 1 more", "Deals", "Cameras", "Details", "Add block", "Page for all companies", "Only you see it", "Undo", "Reset", "Save for everybody"])
     lets_go(mut p, "Deals", "people")
     assert in_order(p, ["Deals", "People", "Details"]) && written_pages(p) == 0 && p.focus == "grip deal_list"
-    p.press("Take People off the page")
-    assert in_order(p, ["Deals", "People is off the page. Nothing is lost: it is still on the record, and can be added again.", "Undo", "Details"])
+    p.press("Remove People")
+    assert in_order(p, ["Deals", "People removed.", "Undo", "Details"])
     p.press("Undo")
-    assert in_order(p, ["Deals", "People", "Nora Nykund"]) && !p.shows("is off the page")
-    p.press("Give it to everybody")
+    assert in_order(p, ["Deals", "People", "Nora Nykund"]) && !p.shows(" removed.")
+    p.press("Save for everybody")
     let sent = p.sent[p.sent.len() - 1].clone()
     assert written_pages(p) == 1 && sent.contains("\"make\":true") && sent.contains("\"sort\":\"record\"") && sent.contains("\"kind\":\"company\"") && sent.contains("\"id\":\"timeline\"")
     p.settles()
-    assert p.shows("Everybody sees it like this now.") && p.shows("Undo")
+    assert p.shows("Saved for everybody.") && p.shows("Undo")
     // The write is known to be done before the page has come anew, and then it is over.
     let layout = sent.split("\"layout\":")[1].split("}}]}")[0]
     let id = sent.split("\"kind\":\"page\",\"id\":\"")[1].split("\"")[0]
@@ -191,15 +191,15 @@ test "it goes on from what everybody has, says what that was, and is there again
     p.falls()?
     p.settles()
     p.press("More")
-    p.press("Go on arranging this page")
+    p.press("Continue arranging")
     assert in_order(p, ["People", "Deals", "Details"])
-    p.press("Give it to everybody")
+    p.press("Save for everybody")
     let sent = p.sent[p.sent.len() - 1].clone()
     assert sent.contains("\"id\":\"$PAGE_ID\",\"make\":false") && sent.contains("\"from\":{\"layout\":$laid}") && sent.contains("\"looks\":\"table\"") && sent.contains("\"icon\":\"IconHome\"") && sent.contains("{\"id\":\"t\",\"type\":\"timeline\"}")
     // One that is refused is still there, and can be given again.
     p.refuses("Somebody has changed it since.", "moved")
     p.settles()
-    assert p.shows("Only you see it like this") && in_order(p, ["People", "Deals", "Details"])
+    assert p.shows("Only you see it") && in_order(p, ["People", "Deals", "Details"])
 }
 
 test "as Scope made it is given by taking the company's own page away, which one Undo brings back" {
@@ -208,28 +208,28 @@ test "as Scope made it is given by taking the company's own page away, which one
     // Beside a list there is as little room as on a phone.
     assert a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"only\",\"type\":\"text\",\"only\":\"phone\",\"body\":\"For the road\"}]}]}", "?view=all&side=details").shows("For the road")
     begins_page(mut p)
-    p.press("As it was")
-    p.press("As Scope made it")
+    p.press("Reset")
+    p.press("Scope’s default")
     assert in_order(p, ["People", "Deals", "Details"]) && written_pages(p) == 0
-    p.press("Give it to everybody")
+    p.press("Save for everybody")
     assert p.sent[p.sent.len() - 1].contains("\"kind\":\"page\",\"id\":\"$PAGE_ID\"") && p.sent[p.sent.len() - 1].contains("\"trash\":true")
     let q = a_page("{\"tabs\":[]}")
     begins_page(mut q)
-    q.press("Take People off the page")
-    q.press("As it was")
-    q.press("As everybody has it")
+    q.press("Remove People")
+    q.press("Reset")
+    q.press("Shared layout")
     assert q.shows("People 3") && !q.shows("Only you see it") && written_pages(q) == 0
 }
 
 test "fields go between groups, are folded and come back, and a group has a name" {
     let p = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"f\",\"type\":\"fields\",\"groups\":[{\"title\":\"Avtal\",\"fields\":[\"domain\",\"city\"]},{\"title\":\"Kontakt\",\"fields\":[\"last_said\"]}]}]}]}")
     begins_page(mut p)
-    p.press("Take City off the page")
+    p.press("Remove City")
     assert !p.shows("City Luleå") || in_order(p, ["Details", "Domain name", "Last in touch"])
     p.drops("Move Domain name", "{\"zone\":\"f 1\",\"before\":\"last_said\"}")
     assert p.focus == "grip field domain"
     assert in_order(p, ["Details", "Domain name", "Last in touch"])
-    p.press("Give it to everybody")
+    p.press("Save for everybody")
     assert p.sent[p.sent.len() - 1].contains("\"groups\":[{\"title\":\"Avtal\",\"fields\":[]},{\"title\":\"Kontakt\",\"fields\":[\"domain\",\"last_said\"]}]") && p.sent[p.sent.len() - 1].contains("\"more\":[\"city\"]")
 }
 
@@ -249,14 +249,14 @@ test "Ctrl Z while something is arranged takes that back, and never what was sav
     p.press("Save")
     p.settles()
     begins_page(mut p)
-    p.press("Take Deals off the page")
+    p.press("Remove Deals")
     // The keyboard is at Undo, since the cross that it was on is gone.
-    assert p.focus == "gone" && p.shows("Deals is off the page.")
+    assert p.focus == "gone" && p.shows("Deals removed.")
     let many = p.sent.len()
     p.hits("Mod+z")
     // The line with that Undo is gone too, and the next one is heard from the bar.
-    assert !p.shows("is off the page") && in_order(p, ["People", "Deals", "Details"]) && p.sent.len() == many && p.focus == "arrange bar"
-    p.press("Take City off the page")
+    assert !p.shows(" removed.") && in_order(p, ["People", "Deals", "Details"]) && p.sent.len() == many && p.focus == "arrange bar"
+    p.press("Remove City")
     assert p.shows("City stands behind All fields now. Nothing is lost.")
     p.hits("Mod+z")
     assert !p.shows("behind All fields now")
@@ -280,7 +280,7 @@ test "Escape is out of a text with what was written in it, and only then out of 
     q.types("Text", "Ring first")
     q.falls()?
     q.settles()
-    q.press("Give it to everybody")
+    q.press("Save for everybody")
     assert written_pages(q) == 1 && q.sent[q.sent.len() - 1].contains("Ring first")
     // Or let go of with the rest, and then it does not come back.
     let z = a_page("{\"tabs\":[{\"id\":\"home\",\"blocks\":[{\"id\":\"t\",\"type\":\"text\",\"body\":null}]}]}")
@@ -288,22 +288,22 @@ test "Escape is out of a text with what was written in it, and only then out of 
     z.types("Text", "Ring first")
     z.falls()?
     z.settles()
-    // Undo after As Scope made it finds it again.
-    z.press("As it was")
-    z.press("As Scope made it")
+    // Undo after Scope’s default finds it again.
+    z.press("Reset")
+    z.press("Scope’s default")
     assert !z.shows("Text")
     z.hits("Mod+z")
     assert z.holds("Text") == "Ring first"
-    z.press("As it was")
-    z.press("As everybody has it")
+    z.press("Reset")
+    z.press("Shared layout")
     begins_page(mut z)
     assert z.holds("Text") == ""
     p.keys("Text", "Escape")
-    assert p.shows("Only you see it like this") && p.focus == "grip #t"
+    assert p.shows("Only you see it") && p.focus == "grip #t"
     p.hits("Escape")
-    assert !p.shows("Only you see it like this")
+    assert !p.shows("Only you see it")
     p.press("More")
-    p.press("Go on arranging this page")
+    p.press("Continue arranging")
     assert p.holds("Text") == "Ring first"
 }
 
@@ -317,8 +317,8 @@ test "a field that stands by itself goes into a group, and a chart from an old p
     p.press("Add block")
     p.settles()
     p.press("Chart: Per stage Sales")
-    assert p.shows("A chart, as it stands in Figures")
-    p.press("Give it to everybody")
+    assert p.shows("Chart")
+    p.press("Save for everybody")
     // What stood there before goes along, after what is to stand there.
     let sent = p.sent[p.sent.len() - 1].split("\"from\":")[0].clone()
     assert sent.contains("\"fields\":[\"city\",\"domain\"]") && !sent.contains("\"field\":\"city\"") && sent.contains("\"type\":\"chart\"")
@@ -328,19 +328,19 @@ test "what somebody does while it is being given is kept, and is still theirs al
     let p = a_page("")
     begins_page(mut p)
     lets_go(mut p, "Deals", "people")
-    p.press("Give it to everybody")
+    p.press("Save for everybody")
     let sent = p.sent[p.sent.len() - 1].clone()
     let (id, layout) = (sent.split("\"kind\":\"page\",\"id\":\"")[1].split("\"")[0].clone(), sent.split("\"layout\":")[1].split("}}]}")[0].clone())
     p.has.insert("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
-    p.press("Take People off the page")
+    p.press("Remove People")
     p.becomes("page", "[{\"id\":\"$id\",\"layout\":$layout}]")
-    assert in_order(p, ["Deals", "People is off the page.", "Details", "Only you see it like this"]) && written_pages(p) == 1
-    p.press("Give it to everybody")
+    assert in_order(p, ["Deals", "People removed.", "Details", "Only you see it"]) && written_pages(p) == 1
+    p.press("Save for everybody")
     assert written_pages(p) == 2
     // The second is refused while the first is still among what was done lately, and nothing of it is lost.
     p.refuses("A colleague was first.", "moved")
     p.settles()
-    assert in_order(p, ["Deals", "Details"]) && !p.shows("People 3") && p.shows("Add block") && p.shows("Give it to everybody")
+    assert in_order(p, ["Deals", "Details"]) && !p.shows("People 3") && p.shows("Add block") && p.shows("Save for everybody")
 }
 
 test "a field that today's page has folded stays folded when another is moved" {
@@ -355,11 +355,11 @@ test "beside a list Ctrl Z is the arranging's too, wherever the keyboard is" {
     // The row of the list has a More of its own, before that of the record.
     p.app.d.keep("arrange company", std.json.encode(Arranging { on: true, steps: [usual_page(p.app.v.kinds[0], p.app.v.kinds)] }))
     p.waits(1)
-    p.press("Take Deals off the page")
+    p.press("Remove Deals")
     let many = p.sent.len()
-    assert p.shows("Deals is off the page.")
+    assert p.shows("Deals removed.")
     p.hits("Mod+z")
-    assert !p.shows("is off the page") && p.sent.len() == many
+    assert !p.shows(" removed.") && p.sent.len() == many
 }
 
 test "who has applied for a job stands in the middle of its page, and is nothing to arrange at the side" {

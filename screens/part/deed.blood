@@ -128,8 +128,8 @@ pub fn deeds() -> Vec<Deed> {
             if on.many() { let rows = on.all(); return if rows.is_empty() { .None } else { .Some(How { act: keeps_all(k.name, k.label, rows) }) } }
             .Some(How { act: keeps_it(k.name, on.r.id, text_in(on.r, k.label)) })
         } },
-        Deed { name: "pick", words: t"Pick", sign: .Done, key: "X", how: { k, on =>
-            if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Let go") } else { .None } }) }
+        Deed { name: "pick", words: t"Select", sign: .Done, key: "X", how: { k, on =>
+            if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Deselect") } else { .None } }) }
         } },
         Deed { name: "erase", words: t"Erase", sign: .Trash, undo: .Never, bad: true, apart: true, how: { k, on =>
             // Nobody can bring one back, so it is offered only when the time of each of them is known to be over.
@@ -221,11 +221,11 @@ pub fn does(what: str, mut d: web.Data) {
             let before = std.json.decode<std.json.Value>(was) ?? return
             for name in ["blocked_at", "blocked_why"] { d.stands_wrong(id, name, "", "") }
             let change = web.set(kind, at, [web.put<Option<str>>("blocked_at", .None), web.put("blocked_why", why)])
-            d.change([change.only_if("blocked_at", before)], t"The block on mailings is lifted.")
+            d.change([change.only_if("blocked_at", before)], t"Mailings allowed again.")
         },
-        .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
+        .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Saved.", true),
         .Picture { of, picked } => d.sends_files(picked, of, true),
-        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"The picture is removed.", true),
+        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"Picture removed.", true),
         .StopFile(id) => d.stops_file(id),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]
@@ -235,17 +235,17 @@ pub fn does(what: str, mut d: web.Data) {
         .Restore { kind, ids } => {
             let writes = [web.restore(kind, id, true) for id in ids_of(ids)]
             let n = writes.len()
-            if n > 0 { d.change(writes, if n == 1 { t"It is back where it was." } else { t"$n are back where they were." }) }
+            if n > 0 { d.change(writes, if n == 1 { t"Restored." } else { t"$n restored." }) }
         },
-        .EraseTrashed { kind, ids } => d.erases(kind, ids_of(ids), t"Erased for good."),
-        .Review { id, day } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("application", it, [web.put("review", "${day}T09:00")])], t"It is looked at again that day.") } },
+        .EraseTrashed { kind, ids } => d.erases(kind, ids_of(ids), t"Erased."),
+        .Review { id, day } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("application", it, [web.put("review", "${day}T09:00")])], t"Next review saved.") } },
         .Erase(ids) => {
             // A hundred at a time, and all of those or none, as when one is on hold. So each says how many it was.
             let all = ids_of(ids)
             let (n, from): (u64, u64) = (all.len(), 0)
             while from < n {
                 let to = std.num.min(n, from + 100)
-                d.does("erase", scope.Erase { id: all[from], also: [all[i] for i in from + 1..to] }, t"${to - from} [application is|applications are] erased.", true)
+                d.does("erase", scope.Erase { id: all[from], also: [all[i] for i in from + 1..to] }, t"${to - from} [application|applications] erased.", true)
                 from = to
             }
         },
@@ -253,7 +253,7 @@ pub fn does(what: str, mut d: web.Data) {
             let writes: Vec<web.Write> = []
             for one in ids { if (try scope.Id.parse(one)).ok() is .Some(id) { writes.push(web.set("application", id, [web.put("stage", "lost"), web.put("why_not", why)])) } }
             let n = writes.len()
-            if n > 0 { d.change(writes, t"$n [application is|applications are] closed.") }
+            if n > 0 { d.change(writes, t"$n [application|applications] closed.") }
         },
         .Ends { ids, day, runs_on, quiet } => {
             let (writes, until, runs): (Vec<web.Write>, Option<str>, Option<bool>) = ([], if day.is_empty() { .None } else { .Some(day.clone()) }, if runs_on { .Some(true) } else { .None })
@@ -282,7 +282,7 @@ pub fn does(what: str, mut d: web.Data) {
 
 /// Puts whoever fits on a mailing list, or on a new one that is called `name`. All of it is one call, so that one press takes it back.
 pub fn enlists(mut d: web.Data, list: str, name: str, who: scope.Where, n: u64) {
-    let says = if n == 1 { t"They are on the list." } else { t"All $n are on the list." }
+    let says = if n == 1 { t"Added to the list." } else { t"$n added to the list." }
     if (try scope.Id.parse(list)).ok() is .Some(to) { d.does("list.add", scope.audience.AddToList { list: to, fits: .Some(who.clone()) }, says); return }
     if name.trim().is_empty() { return }
     let id = d.fresh()
@@ -308,7 +308,7 @@ pub fn keys_everywhere() -> Vec<(str, web.Words)> {
 }
 /// What a list hears besides, and Today.
 pub fn keys_in_lists() -> Vec<(str, web.Words)> {
-    [("M", t"Mine or all"), ("↑ ↓", t"Row above or below"), ("Home End", t"First or last row"), ("← →", t"Along the row"), ("Ctrl A", t"Pick all of them"), ("Ctrl C", t"Copy"), ("J K", t"Next or previous"), ("W", t"Next step"), ("Shift X", t"Pick up to this row"), ("Ctrl Enter", t"Open")]
+    [("M", t"Mine or all"), ("↑ ↓", t"Row above or below"), ("Home End", t"First or last row"), ("← →", t"Along the row"), ("Ctrl A", t"Select all"), ("Ctrl C", t"Copy"), ("J K", t"Next or previous"), ("W", t"Next step"), ("Shift X", t"Select up to this row"), ("Ctrl Enter", t"Open")]
 }
 /// The sign of what is not somebody and has no logo.
 pub fn sign_of(kind: str) -> Sign {
