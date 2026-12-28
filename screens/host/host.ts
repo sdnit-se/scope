@@ -3,6 +3,7 @@ import { hands } from './hands.ts'
 import { draws, lays, letter, programs } from './letter.ts'
 import { href } from './link.ts'
 import { packs, type Part } from './pack.ts'
+import { takes, type Kind } from './taken.ts'
 import { writes } from './writes.ts'
 import { pictured, type Cut } from './picture.ts'
 
@@ -11,7 +12,7 @@ type Errand =
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Stays'; on: boolean }
-  | { do: 'Pack'; name: string; parts: Part[] }
+  | { do: 'Pack'; name: string; parts: Part[] } | { do: 'Take'; kinds: Kind[] }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'StopPour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
   | { do: 'Insert'; node: number; text: string }
   | { do: 'Knock'; name: string; to: string; body: string } | { do: 'Sent'; to: string; forgets?: string[] | null }
@@ -277,6 +278,18 @@ const pours = async (id: string, file: File) => {
   if (status === 200) for (const [key, one] of picked) if (one === file) picked.delete(key)
   tell({ what: 'poured', text: id, status }, said)
 }
+/** Reads everything for the archive, one at a time. Without kinds it stops the one that is being read. */
+let taking: AbortController | undefined
+const takes_all = (kinds: Kind[]) => {
+  taking?.abort()
+  if (!kinds.length) return
+  under++; warn()
+  const mine = takes(kinds, ({ is, of, count }) => {
+    if (is === 'saved' || is === 'stopped' || is === 'no') { under--; warn(); if (taking === mine) taking = undefined; else return }
+    if (taking === mine || !taking) tell({ what: 'taking', key: is, text: of, status: count })
+  })
+  taking = mine
+}
 /** The browser asks whoever leaves while something is on its way that would be lost with the page. */
 const stays = (event: Event) => event.preventDefault()
 let onClose: { name: string; value: string } | undefined
@@ -430,6 +443,7 @@ const errand = (one: Errand) => {
   else if (one.do === 'Anew') { removeEventListener('beforeunload', stays); location.reload() }
   else if (one.do === 'CopyLink') void copies(location.href).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Pack') void packs(one.name, one.parts).then((lacks) => tell({ what: 'packed', text: lacks }))
+  else if (one.do === 'Take') takes_all(one.kinds)
   else if (one.do === 'Copy') void copies(one.is_place ? location.origin + href(mount, one.text) : one.text).then((status) => tell({ what: 'copied', status }))
   else if (one.do === 'Knock') void fetch(one.to, one.body ? { method: 'POST', headers: { 'content-type': 'application/json' }, body: one.body } : { redirect: 'manual' })
     .then(async (answer) => ({ status: answer.type === 'opaqueredirect' ? 302 : answer.status, body: new Uint8Array(await answer.arrayBuffer()) })).catch(() => ({ status: 0, body: none })).then(({ status, body }) => tell({ what: 'heard', key: one.name, status }, body))
@@ -761,7 +775,6 @@ const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
 const size = () => `${wide()} ${Math.floor(high() / 50)}`
 let was_size = size()
 addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: high() }) } })
-const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
   if (!r.ok) throw Error(r.statusText)
@@ -778,7 +791,7 @@ const prepare = () => {
 }
 /** Nothing waits between the copy of the old one and the new one, or a reply could get lost there. Until the new one has said how the page looks, the old one is the program. */
 const begins = (next: WebAssembly.Instance, text: string, address: string, was?: string, { light = true, fell = 0, about = 0n } = {}) => {
-  const it = next.exports as unknown as Program, language = localStorage.getItem(kept + 'language') ?? 'en', dice = crypto.getRandomValues(new BigUint64Array(2))
+  const it = next.exports as unknown as Program, dice = crypto.getRandomValues(new BigUint64Array(2))
   const all = Object.fromEntries(Object.keys(localStorage).filter((one) => one.startsWith(kept)).map((one) => [one.slice(kept.length), localStorage.getItem(one)]))
   for (const [name, value] of Object.entries(all)) if (name.startsWith('text ')) had.set(name, value!)
   it.__wasm_call_ctors?.()
@@ -788,7 +801,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, mount, language, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
+  const first = JSON.stringify({ address, mount, language: document.documentElement.lang, hidden, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, zone: Intl.DateTimeFormat().resolvedOptions().timeZone, pdf: !!navigator.pdfViewerEnabled, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)
@@ -797,7 +810,6 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   if (!mine) throw Error('The saved state is unreadable.')
   const page = said(it, mine, it.screens_said(mine, 0, 0)), copy = said(it, mine, it.screens_saves(mine, 1))
   program = it; app = mine; spare = copy
-  document.documentElement.lang = language
   does(page, () => {
     if (!was) { document.getElementById('waiting')?.replaceChildren(); return }
     // The new one brings its own looks, and draws the page itself unless it has been told how that is.
@@ -868,7 +880,7 @@ const drawings = async (name: string) => {
 }
 export const start = async () => {
   void drawings('signs.svg')
-  const [module, text] = await Promise.all([prepare(), words(spoken)])
+  const [module, text] = await Promise.all([prepare(), words(document.documentElement.lang)])
   try { begins(await WebAssembly.instantiate(module, {}), text, here()) } catch (e) { if (!(e instanceof WebAssembly.RuntimeError)) throw e; await falls(e) }
 }
 /** For an agent in the browser, and for the tools of one: what is said is what a button would say. */

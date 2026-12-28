@@ -13,9 +13,9 @@ export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { 
 /** What stands in a text that somebody writes in, line by line. */
 export const wrote = (text: Locator) => text.evaluate((here) => [...here.querySelectorAll('[data-line]')].map((line) => line.textContent).join('\n'))
 
-export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; builds?: boolean; zone?: string; apple?: boolean }
-export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, builds = false, zone = 'Europe/Stockholm', apple = false }: How = {}): Promise<BrowserContext> => {
-  const mine = await browser.newContext({ viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: zone, ...(apple && { userAgent: `Mozilla/5.0 (${width < 500 ? 'iPhone; CPU iPhone OS 18_7 like Mac OS X' : 'Macintosh; Intel Mac OS X 10_15_7'}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 ${width < 500 ? 'Mobile/15E148 ' : ''}Safari/604.1`, deviceScaleFactor: width < 500 ? 3 : 2 }) })
+export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean; sv?: boolean; locale?: string; builds?: boolean; zone?: string; apple?: boolean }
+export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, locale, builds = false, zone = 'Europe/Stockholm', apple = false }: How = {}): Promise<BrowserContext> => {
+  const mine = await browser.newContext({ locale, viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: zone, ...(apple && { userAgent: `Mozilla/5.0 (${width < 500 ? 'iPhone; CPU iPhone OS 18_7 like Mac OS X' : 'Macintosh; Intel Mac OS X 10_15_7'}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 ${width < 500 ? 'Mobile/15E148 ' : ''}Safari/604.1`, deviceScaleFactor: width < 500 ? 3 : 2 }) })
   // Pressed as on a Mac, where a button does not take the keyboard. Playwright's WebKit is that of Linux.
   if (engine === 'webkit') await (await import('../front/browser.ts')).settle(mine)
   if (apple) await mine.addInitScript(() => {
