@@ -39,6 +39,9 @@ priv const STAYS: str =
 priv const ABOUT: str =
     "newsletters=Mailings, measuring=Opens and clicks in mailings, personal=Opens and clicks in personal mail"
 
+/// A company without a name still has an address. Only a missing or hidden block gives null.
+priv const BLOCKED_NAME: str = "coalesce(nullif(trim(name), ''), uid)"
+
 priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     for role in ["seller", "recruiter"] { for kind in ["address", "consent"] { b.right(role, kind, "see") } }
 
@@ -86,7 +89,7 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.view("blocked_company", BLOCKED_COMPANY, "Each company that gets no mailings, and which company stopped them.")
     b.view("blocked_address", BLOCKED_ADDRESS, "Each spelling of a living contact’s address at a company that gets no mailings.")
     b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
-        "CASE WHEN t.parent IN (SELECT id FROM blocked_company) THEN (SELECT name FROM company WHERE id = (SELECT stopped FROM blocked_company WHERE id = t.parent)) END",
+        "CASE WHEN t.parent IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM record WHERE id = (SELECT stopped FROM blocked_company WHERE id = t.parent)) END",
         reads: "parent name blocked_at trashed_at")
     b.rule("mailings-blocked-since", ["person", "company"], ["blocked_at"], { lines =>
         let now = scope.Records.now()
@@ -106,10 +109,10 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
 
     b.more("person")
     b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
-        "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT name FROM company WHERE id = (SELECT stopped FROM blocked_company WHERE id = t.company)) END",
+        "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM record WHERE id = (SELECT stopped FROM blocked_company WHERE id = t.company)) END",
         reads: "company company.parent company.name company.blocked_at company.trashed_at")
     b.field("blocked_for_address", "Same address on another record with mailings blocked at", .Text, formula:
-        "CASE WHEN EXISTS (SELECT 1 FROM blocked_company) AND (t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company)) THEN (SELECT name FROM company WHERE id = (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id)) END",
+        "CASE WHEN EXISTS (SELECT 1 FROM blocked_company) AND (t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company)) THEN (SELECT $BLOCKED_NAME FROM record WHERE id = (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id)) END",
         reads: "company email more_emails trashed_at company.parent company.name company.blocked_at company.trashed_at")
     b.field("not_measured", "Declined email tracking", .Flag)
     b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
