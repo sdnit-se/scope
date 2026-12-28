@@ -15,7 +15,7 @@ fn a_list(address: str, views: str = "[]", of_c: str = "2026-12-25", more: str =
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
     let kinds = "[${if more.contains("\"name\":\"view\"") { "" } else { "$A_VIEW," }}${company_kind()},{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"note\",\"words\":\"Notes\",\"single\":\"Note\",\"label\":\"title\",$may,\"fields\":[${field("title", "Title", "text")}]}$more]"
     let deals = "[{\"id\":\"$A\",\"name\":\"Network\",\"company\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\"},\"stage\":\"won\",\"amount\":{\"amount\":85000,\"currency\":\"SEK\"},\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T12:30:00Z\",\"others\":[\"bo@example.test\"]},{\"id\":\"$B\",\"name\":\"Switches\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":210000,\"currency\":\"SEK\"},\"closes\":null},{\"id\":\"$C\",\"name\":\"Cameras\",\"company\":null,\"stage\":\"meeting\",\"amount\":{\"amount\":9000,\"currency\":\"SEK\"},\"closes\":null}]"
-    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Import, ImportAt, ImportSaid>("import"), web.page<Any, ListAt, ListSaid>("*")] }
     web.trial(site, address, [("company", companies()), ("deal", deals), ("view", views.clone()), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: kinds, says: [("timeline", "{\"entries\":[],\"more\":null,\"rests\":[]}"), ("customers.standing", "{\"customers\":[${stood(A, "in_touch", "Lunch with Bo")},${stood(B, "our_turn", "Could you be there at weekends too?", "person")},${stood(C, "in_touch", "Called", "member", of_c)}],\"rests\":[]}"), ("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")])
 }
 
@@ -124,7 +124,9 @@ test "a new one is made with what the list asks for, and opens" {
     p.press("New company")
     p.types("New company", "Kustfrys")
     p.press("Save")
-    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\",\"customer\":\"desired\"}") }) && p.address().starts_with("/customers/") && p.shows("Kustfrys")
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Kustfrys\",\"customer\":\"desired\"}") })
+    p.settles()
+    assert p.address().starts_with("/customers/") && p.shows("Kustfrys")
 }
 
 // ── What two readers found before this was given out ──
@@ -507,6 +509,17 @@ test "what is told of a change has the name and the number in it" {
     p.press("Save")
     p.settles()
     assert p.shows("Kustfrys is there now.") && !p.shows("{}")
+}
+
+test "a deal is begun from a customer, with nothing but its name" {
+    let p = a_list("/customers?view=all")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+    p.press("New deal")
+    p.types("New deal", "Two consultants")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"kind\":\"deal\"") && one.contains("\"set\":{\"name\":\"Two consultants\",\"company\":\"$B\"}") })
+    p.settles()
+    assert p.address().starts_with("/deal/")
 }
 
 test "both conditions on the same collection can be read, changed and removed separately" {

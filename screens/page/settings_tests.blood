@@ -9,7 +9,7 @@ fn settings_kinds(may: str) -> str {
 fn setting_row(n: u64, name: str, holds: str, value: str, secret: str = "null") -> str { "{\"id\":\"00000000-0000-4000-8000-00000000010$n\",\"name\":\"$name\",\"words\":\"What $name is\",\"type\":\"$holds\",\"value\":$value,\"secret\":$secret}" }
 fn in_settings(address: str, may: str = "\"see\"", narrow: bool = false) -> web.Trial {
     let site = web.Site { around: part.site, pages: [web.page<Settings, SettingsAt, str>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
-    let all = "[${setting_row(1, "company", "text", "\"Aspvik\"")},${setting_row(2, "mail", "text", "null", "true")},${setting_row(3, "kleer.member", "link", "\"$SARA\"")},${setting_row(4, "signin.second", "flag", "false")},${setting_row(5, "new.one", "text", "null")},${setting_row(6, "kleer.makes_tasks", "flag", "true")},${setting_row(7, "form.key.website", "text", "null", "true")},${setting_row(8, "their.own", "text", "null", "true")}]"
+    let all = "[${setting_row(1, "company", "text", "\"Aspvik\"")},${setting_row(2, "mail", "text", "null", "true")},${setting_row(3, "kleer.member", "link", "\"$SARA\"")},${setting_row(4, "signin.second", "flag", "false")},${setting_row(5, "new.one", "text", "null", "false")},${setting_row(6, "kleer.makes_tasks", "flag", "true")},${setting_row(7, "form.key.website", "text", "null", "true")},${setting_row(8, "their.own", "text", "null", "true")}]"
     web.trial(site, address, [("member", "[{\"id\":\"$SARA\",\"given\":\"Sara\",\"family\":\"Lind\",\"name\":\"Sara Lind\",\"title\":null,\"email\":\"sara@aspvik.example\",\"zone\":null}]"), ("setting", all)], kinds: settings_kinds(may), begins: web.Begins { wide: if narrow { 390 } else { 1_440 } })
 }
 
@@ -128,6 +128,11 @@ test "a secret is taken away by a press, and never by leaving its field empty" {
     let last = std.json.decode<OneId>(p.sent[sent]) ?? OneId { id: "none" }
     p.hits("Mod+z")
     assert p.sent[p.sent.len() - 1].contains("{\"do\":\"undo\",\"with\":{\"call\":\"${last.id}\"}}")
+}
+
+test "an address that nobody knows shows the profile, and does not wait for ever" {
+    let p = in_settings("/settings/whatever")
+    assert p.shows("Your profile") && p.shows("What colleagues see") && !p.shows("Fetching")
 }
 
 test "whoever looks for Kleer comes to its number, on the page of the bookkeeping" {

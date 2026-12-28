@@ -8,16 +8,18 @@ const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Strong),
 /// Where there is no room for it, it is its sign alone, and lies over all of the head once somebody writes in it.
 pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
 /// How wide a list is, beside the pages and what is open.
-pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_wide(mut v).0 } else { 0 }) }
+pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_px(mut v).0 } else { 0 }) }
 fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 { 76 } else { 232i64 }) * v.tongue.likes.scale() / 100 } }
 /// How wide what is open is beside its list, and the most that it may be: as somebody has made it in this browser, or as wide as usual. A list keeps room for its names.
-fn panel_wide(mut v: web.View) -> (i64, i64) {
+fn panel_px(mut v: web.View) -> (i64, i64) {
     let own = v.kept("panel", "")
     let most = std.num.max(LEAST, v.wide.to_i64() - side_wide(v) - LEAST)
     let px = std.num.parse_i64(own.now) ?? 0
     (if px == 0 { (if v.wide < 1_200 { 340 } else { 420i64 }) * v.tongue.likes.scale() / 100 } else { std.num.max(LEAST, std.num.min(most, px)) }, most)
 }
 const LEAST: i64 = 300
+/// How wide what is open beside a list is within, and a page on a phone.
+pub fn panel_wide(mut v: web.View) -> i64 { if v.narrow { v.wide.to_i64() - 40 } else { panel_px(mut v).0 - 41 } }
 const PANEL: web.Look = web.look("panel", [.Wide(.Waits), .Keep, .Stack(.S5), .Pad(.S5, .S6), .Scrolls, .Edge(.Left, .Line), .Back(.Sheet), .Broad([.Wide(.Panel)]), .Is("reading", [.Grow]), .Narrow([.Over(.All), .Wide(.Whole)])])
 const BAR: web.Look = web.look("bar", [.Row(.S2), .Along(.Between), .Keep])
 const FACTS: web.Look = web.look("facts", [.Row(.S5), .Wrap, .Keep, .Ink(.Soft)])
@@ -59,7 +61,7 @@ const EDGE_AT: web.Look = web.look("panel-edge", [.Holds, .Keep, .Above, .Narrow
 const EDGE_IN: web.Look = web.look("panel-edge-in", [.Over(.Right), .Beyond(.S3), .Pad(.S3, .S3), .High(.Whole), .Widens, .StillUnderFinger, .NoMarking, .Hover([.Back(.Edge)]), .Focus([.Back(.Act)])])
 fn panel_edge(mut v: web.View) -> str {
     if v.narrow { return "" }
-    let ((now, most), own) = (panel_wide(mut v), v.kept("panel", ""))
+    let ((now, most), own) = (panel_px(mut v), v.kept("panel", ""))
     v.el("div", EDGE_AT, [.Key("edge")]) { v => v.leaf("div", EDGE_IN, [web.widens(web.Widen { list: "panel", key: "open", now: now.to_u64(), least: LEAST.to_u64(), most: most.to_u64(), called: v.tongue.says(t"Width of what is open"), done: own.set(web.TYPED) })]) }
     if own.now is "" | "0" { "" } else { "width:${now}px" }
 }
