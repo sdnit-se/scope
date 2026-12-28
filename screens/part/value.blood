@@ -58,6 +58,8 @@ struct Change { what: str, now: str, writes: web.Act, wrong: Option<web.Wrong> =
     /// What was given is on its way, and nothing more is taken until it is known what came of it.
     waits: bool = false,
 }
+/// Sends what was written for it. The answers about something new are kept together until it is made, so the last one is not lent out by itself.
+fn Change.sends(c: Change, text: Begun, act: web.Act) -> web.Act { if c.is_new { act.clone().and(text.clears()) } else { text.goes(act) } }
 fn Change.begins(c: Change) -> Vec<Item> { if c.was_there { [Item { words: t"Begin again", act: c.anew.clone(), apart: true }] } else { [] } }
 fn Change.puts(c: Change, put: str, shown: str) -> web.Act { c.writes.with_value(put, shown).and(c.done.clone()) }
 
@@ -137,7 +139,7 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
             // What is secret is kept nowhere.
             let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} ${v.path}" }, written(v.tongue, f, now), v.open_text)
-            let (sorry_, saves) = match read(f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { text.goes(c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
+            let (sorry_, saves) = match read(f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
             v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
             if !text.text.is_empty() { sorry(mut v, if !sorry_.is_empty() { sorry_.clone() } else if !c.sorry.is_empty() { c.sorry.clone() } else { text.sorry.clone() }) }
             if text.was_there && now != "null" { let there = said(v.tongue, f, now); v.el("p", web.PLAIN, []) { v => v.say(t"Now it says $there") } }
@@ -435,7 +437,7 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less
             if place == .Among { v.el("div", UNDERNEATH, [.Aria("hidden", "true")]) { v => v.text(text.text) } }
             v.leaf("input", TYPED_IN, [
                 .Name("types ${c.what}"), .Called(v.tongue.word(f.words)), .Value(text.text.clone()), .Type(text.types().and(sorry.set(""))), .Keys("Enter", saves.clone()), .Keys("Escape", let_be.clone()),
-                if place == .Cell && !v.next.is_empty() { .Keys("Tab", if taken is .Not(_) { saves.clone() } else { saves.clone().and(web.focus(v.next)) }) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title), .IsIf("less", place == .Title && less), .IsIf("over", place == .Among),
+                if place == .Cell && !v.next.is_empty() { .Keys("Tab", if text.was_there && text.text == first { web.shuts().and(web.focus(v.next)) } else if taken is .Not(_) { saves.clone() } else { saves.clone().and(web.focus(v.next)) }) } else { .None }, if v.open_text.is_empty() { .First } else { .Last }, .IsIf("wrong", !sorry.now.is_empty() || moved), .IsIf("title", place == .Title), .IsIf("less", place == .Title && less), .IsIf("over", place == .Among),
                 .Attr("type", if f.holds is .Secret { "password" } else { "text" }), .Attr("inputmode", match f.holds { .Number | .Money => "decimal", .Email => "email", .Phone => "tel", .Web => "url", _ => "text" }), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
                 if !sorry.now.is_empty() { .Aria("invalid", "true") } else { .None },
             ])
@@ -474,7 +476,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
     let lets = c.done.clone().and(text.clears())
     // Whoever finds what they had written once and only looks at it writes nothing over what stands there now.
     let looks = text.was_there && text.text == v.own("first", text.text.clone()).now
-    let saves = match read(f, text.text, c.now) { .Is(put) => if put != c.now { text.goes(c.puts(put, put)) } else { lets.clone() }, .Not(_) => c.done.clone() }
+    let saves = match read(f, text.text, c.now) { .Is(put) => if put != c.now { c.sends(text, c.puts(put, put)) } else { lets.clone() }, .Not(_) => c.done.clone() }
     // Whoever only looks at what was refused writes nothing over a colleague's by closing it.
     popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if looks || c.wrong.is_some() && text.text == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
         v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])
