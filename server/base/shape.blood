@@ -186,6 +186,8 @@ pub struct Field {
     /// something may stand in for: what the caller is told.
     @std.Json(omit_empty) pub called: str = "",
     @std.Json(omit_empty) pub open: str = "",
+    /// For a link, what gives the picture of the record `o` that it leads to, in SQL. Empty where nothing that it can lead to has one that the caller may see.
+    @std.Json(omit_empty) pub face: str = "",
     /// Whether two records may not share it.
     pub one: bool,
     pub needed: bool,
@@ -567,7 +569,7 @@ priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sig
             name: field.name.clone(), words: in_english(field.words), icon: field.icon.clone(), description: field.description.clone(), holds: field.holds, links: field.links.clone(), choices: choices_in_english(field.choices), shown: field.shown.clone(),
             formula: if field.beside.is_empty() { field.formula.clone() } else { .Some("SELECT x.\"${field.name}\" FROM \"${field.beside}\" x WHERE x.id = t.id") },
             reads: if field.formula.is_some() { .Some(field.sources()) } else { .None }, country: if phone && !country.is_empty() { .Some(country.clone()) } else { .None },
-            called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
+            face: pictured_in_sql(s, c, field), called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
         })
     }
     for (name, words, holds) in IN_EVERY_KIND {
@@ -629,6 +631,21 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
     ("coalesce(${if named.is_empty() { "o.name" } else { "CASE o.kind ${std.text.join(named, " ")} ELSE o.name END" }}, '')", open)
 }
 
+/// The picture of the record `o` that a link leads to: of a company its logo. Colleagues are left out, since the screens have all of those at once.
+priv fn pictured_in_sql(s: Shape, c: Caller, field: AFieldHere) -> str {
+    if !(field.holds is .Link | .Any) || !c.sights.any({ one => one.kind == "file" }) { return "" }
+    let ways: Vec<str> = []
+    for sight in c.sights {
+        if sight.kind == "member" || field.links is .Some(to) && to != sight.kind { continue }
+        let .Some(there) = s.kind(sight.kind) else { continue }
+        for one in s.of(there) { if one.holds is .Link && one.links == .Some("file") && one.formula.is_none() && sight.sees.contains(one.name) {
+            ways.push("WHEN '${sight.kind}' THEN (SELECT p.uid FROM \"${sight.kind}_all\" t JOIN record p ON p.id = t.\"${one.name}\" WHERE t.id = o.id AND NOT p.trashed)")
+            break
+        } }
+    }
+    if ways.is_empty() { "" } else { "CASE o.kind ${std.text.join(ways, " ")} END" }
+}
+
 pub fn Kind.needs(k: Kind, right: str) fails { Refusal } {
     if !k.may.contains(right) { fail Refusal.new(.Forbidden, "Your role may not $right ${k.words}.") }
 }
@@ -661,12 +678,13 @@ pub fn Field.stands_in(f: Field) -> Option<str> {
 pub fn Field.currency(f: Field) -> sql.Query { if f.formula is .Some(text) { sql"(${sql.frag(text.replace("\"${f.name}\"", "\"${f.name}_in\""))})" } else { sql"t.${sql.ident("${f.name}_in")}" } }
 
 /// The value as JSON, as an answer carries it: a link with the name of what it leads to, if the caller may see that and it is not in the trash.
-pub fn Field.told(f: Field) -> sql.Query {
+pub fn Field.told(f: Field, faces: bool = false) -> sql.Query {
+    let face = if faces && !f.face.is_empty() { sql", 'face', ${sql.frag(f.face)}" } else { sql"" }
     match f.holds {
         .Secret => sql"iif(${f.at()} IS NULL, 'false', 'true')",
         .Link | .Any | .Links if f.open.is_empty() => sql"'null'",
-        .Link => sql"coalesce((SELECT json_object('id', o.uid, 'name', ${sql.frag(f.called)}) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
-        .Any => sql"coalesce((SELECT json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)}) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        .Link => sql"coalesce((SELECT json_object('id', o.uid, 'name', ${sql.frag(f.called)}$face) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        .Any => sql"coalesce((SELECT json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)}$face) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
         // CROSS, so that SQLite goes from what leads here to its records. It would rather read all people, since `open` names their kind, to find the four of a company.
         .Links => sql"""
             (SELECT json_object('count', count(*), 'first', json(coalesce(json_group_array(json(one)) FILTER (WHERE nr <= 10), '[]'))) FROM (
