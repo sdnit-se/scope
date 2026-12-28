@@ -107,7 +107,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact), .IsIf("unowned", unowned && !open),
+        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact && !(f.holds is .Web)), if f.holds is .Web && !text.is_empty() { .Attr("title", text.clone()) } else { .None }, .IsIf("unowned", unowned && !open),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: ${if f.holds is .Money && c.wrong.is_none() { seen_sum(v.tongue, f, now) } else { text.clone() }}${if late { ", ${v.tongue.says(t"late")}" } else { "" }}" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
@@ -293,7 +293,7 @@ pub fn told(mut v: web.View, kind: str, name: str, r: web.Record, mine: bool = f
         // How one reaches somebody is known by its sign, so that stands for the name of the first of each sort. Another number that a company has made a field for is told by its name.
         let text = if f.holds is .Phone | .Email | .Web { (try std.json.decode<str>(r.field(name))).ok() ?? "" } else { "" }
         let by_sign = !text.is_empty() && !(f.holds is .Web) && is_first_of_its_sort(v, kind, f)
-        let is_long = !by_sign && !(f.holds is .Prose) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
+        let is_long = !by_sign && !(f.holds is .Prose | .Web) && (if signed(f, r.field(name)) is .Some(it) { it.0 } else { said(v.tongue, f, r.field(name)) }).char_count() > LONG
         // The value has one place whether or not there is any, so that the keyboard stays in it when it is emptied.
         v.el("div", TOLD_IN, [.IsIf("long", is_long)]) { v =>
             if by_sign { v.el("div", ITS_SIGN, [.Key("name")]) { v => reached_by(mut v, kind, name, f, r, text, writes) } } else { v.el("span", FACT_KEY, [.Key("name")]) { v => v.text(v.tongue.word(if words.is_empty() { f.words.clone() } else { words.clone() })) } }

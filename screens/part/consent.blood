@@ -40,7 +40,6 @@ pub fn consents(mut v: web.View, r: web.Record) {
         let address: Option<web.Record> = if to is .Some(it) { only_row(mut v, "address", it.id) } else { .None }
         // By the server's own rule for a mailbox, since either of two records can have the last word.
         let (_, holds) = v.looks<scope.audience.AskHolds, scope.audience.Holding>("consent.holds", scope.audience.AskHolds { person })
-        let asked = v.own("asked", false)
         let kind: Option<scope.Kind> = if v.kind("person") is .Some(k) { .Some(k.to_owned()) } else { .None }
         let may = kind is .Some(k) && k.may.contains("change")
         // What nobody lifts by a yes comes first, since then nothing else matters.
@@ -52,60 +51,92 @@ pub fn consents(mut v: web.View, r: web.Record) {
             let why = r.text("blocked_why")
             v.say(if why.is_empty() { t"Mailings stopped $when" } else { t"Mailings stopped $when: $why" })
         } }
-        if email.is_empty() { v.says("p", QUIET, t"No mail address") } else if holds is .None { waits(mut v) } else if !asked.now && is_silent(holds) { v.el("div", CONSENT_LINE, [.Key("nothing")]) { v =>
-            // Of most people nothing is known, and that is said once.
-            v.says("span", QUIET, t"Nothing said")
-            v.leaf("span", GAP, [])
-            if may { button(mut v, t"Write down a yes or a no", asked.set(true), kind: .Bare) }
-        } } else { for about in ABOUTS {
-            let said_: str = if holds is .Some(it) { web.or_empty(match about { "newsletters" => it.newsletters.clone(), "measuring" => it.measuring.clone(), _ => it.personal.clone() }) } else { "" }
-            v.el("div", CONSENT_LINE, [.Key(about.clone())]) { v =>
-                v.el("div", CONSENT_OF, [.Attr("title", v.tongue.says(about_words(about)))]) { v => v.say(about_short(about)) }
-                let (words, of) = match said_ { "yes" => (t"Yes", Sign.Done), "no" => (t"No", Sign.Close), _ => (t"Nothing said", Sign.None) }
-                if may { writes_down(mut v, person, email, about, words, of) } else { sign(mut v, of); v.says("span", if of == .None { QUIET } else { web.PLAIN }, words) }
-            }
-        } }
+        if email.is_empty() { v.says("p", QUIET, t"No mail address") } else if holds is .Some(it) {
+            let told = said_before(mut v, it.addresses)
+            what_they_say(mut v, person, email, it, told, may)
+        } else { waits(mut v) }
         if may && r.field("blocked_at") != "null" {
             // What they have said themselves, and mail that bounces, stay as they are.
             let why = scope.Field { needed: true, ..scope.Field.plain("why", "Reason", .Text) }
             actions(mut v, "consent", [Item { words: t"Allow mailings again", act: web.nothing(), sign: .Lock, body: .Value { field: why, now: "null", writes: web.does(Do.Unmute { kind: "person", id: r.id.clone(), why: web.TYPED, was: r.field("blocked_at") }) } }])
         } else if may && kind is .Some(k) && can_one("mute", k, On { r: r.clone(), opens: "" }) is .Some(it) { actions(mut v, "consent", [it]) }
-        if holds is .Some(it) && !it.addresses.is_empty() { told_before(mut v, it.addresses) }
     }
 }
-fn is_silent(holds: Option<scope.audience.Holding>) -> bool { if holds is .Some(it) { it.newsletters.is_none() && it.measuring.is_none() && it.personal.is_none() } else { false } }
 @inline
 fn stands_in_way(mut v: web.View, of: Sign, body: (mut web.View) -> ()) { v.el("div", CONSENT_WAY, [.Role("status")]) { v => sign(mut v, of); v.el("span", PROSE, []) { v => body(mut v) } } }
 
-/// Written down with where it comes from and when it was said. Nobody can take that back, and a mistake is mended by writing down another.
-fn writes_down(mut v: web.View, person: scope.Id, email: str, about: str, now: web.Words, of: Sign) {
-    v.el("div", AROUND, []) { v =>
-        let what = "consent $person $about"
-        let open = v.open == what
-        button(mut v, now, if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: of, opens: .Some(open))
-        if !open { return }
-        popup(mut v, about_words(about), "dialog", web.shuts()) { v => v.el("div", CONSENT_FORM, []) { v =>
-            // Nothing is chosen for them: a yes that nobody gave is the one mistake that this must not invite.
-            let (yes, source) = (v.own("yes", ""), v.kept("consent $person $about", ""))
-            // The day goes along with the source, or what somebody said long ago would be written down as said today.
-            let day = v.along("consent day $person $about", source, "")
-            v.says("h3", web.PLAIN, about_words(about))
-            v.texts("span", QUIET, email)
-            v.el("div", CONSENT_LINE, [.Role("group"), .Label(t"What they said")]) { v =>
-                button(mut v, t"They say yes", yes.set("yes"), on: yes.now == "yes")
-                button(mut v, t"They say no", yes.set("no"), on: yes.now == "no")
-            }
-            text(mut v, t"Source", source, web.nothing(), name: "source")
-            // Today, unless somebody says another day, and never one that is to come.
-            let (typed, today) = (day.now.trim().clone(), v.tongue.today())
-            let when: Option<std.time.Date> = if typed.is_empty() { .Some(today) } else { day_said(typed, today) }
-            let wrong = if when is .Some(it) { std.time.days_from_civil(it) > std.time.days_from_civil(today) } else { true }
-            field(mut v, t"Day", day.now, day.set(web.TYPED), sign: .Date, wrong: wrong, says: if when is .Some(it) { .Some(t"$it") } else { .None })
-            let ready = !wrong && !yes.now.is_empty() && !source.now.trim().is_empty()
-            let said_ = web.does(Do.Consent { person, email: email.clone(), about: about.clone(), yes: yes.now == "yes", source: source.now.trim(), at: if when is .Some(it) && it != today { said_at(v.tongue, it, yes.now == "yes") } else { "" } })
-            let writes = if ready { web.sends(source, "", said_).and(web.shuts()) } else { web.nothing() }
-            button(mut v, t"Write it down", writes, kind: .Main, off: !ready)
+/// The last that was said about something, which can be on its way still: yes or no, and the day.
+fn said_last(v: web.View, person: scope.Id, about: str, holds: Option<str>, told: Vec<Consent_>) -> (str, Option<std.time.Date>) {
+    if v.held_as("consent $person $about") is .Some(now) { let two = now.split(" "); return (two[0].clone(), if web.moment(two[1]) is .Some(when) { .Some(v.tongue.clock(when).0) } else { .None }) }
+    let last = web.or_empty(holds)
+    if last.is_empty() { return ("", .None) }
+    for one in told { if one.about == .Some(about.clone()) && one.said == .Some(last.clone()) { return (last, if web.moment(web.or_empty(one.happened)) is .Some(when) { .Some(v.tongue.clock(when).0) } else { .None }) } }
+    (last, .None)
+}
+fn yes_or_no(v: web.View, said: str, day: Option<std.time.Date>) -> (web.Words, Sign) {
+    match said {
+        "yes" => (if day is .Some(it) { let when = v.tongue.date(it); t"Yes, $when" } else { t"Yes" }, .Done),
+        "no" => (if day is .Some(it) { let when = v.tongue.date(it); t"No, $when" } else { t"No" }, .Close),
+        _ => (t"Not asked", .None),
+    }
+}
+/// What holds for newsletters in one line, where a press writes down what they say today. The line itself opens the rest: how and when it was said, what else can be asked, and all that was written down.
+fn what_they_say(mut v: web.View, person: scope.Id, email: str, holds: scope.audience.Holding, told: Vec<Consent_>, may: bool) {
+    let details = v.own("details", false)
+    let (now, day) = said_last(v, person, "newsletters", holds.newsletters, told)
+    let (words, of) = yes_or_no(v, now, day)
+    v.el("div", CONSENT_LINE, [.Key("newsletters")]) { v =>
+        v.el("button", HOLDS, [.Attr("type", "button"), .Press(details.set(!details.now)), .Aria("expanded", "${details.now}"), .Name("consent"), .IsIf("open", details.now)]) { v =>
+            sign(mut v, of)
+            v.say(words)
+            sign(mut v, if details.now { .Up } else { .Down })
+        }
+        v.leaf("span", GAP, [])
+        if may && now.is_empty() && !details.now { for yes in [true, false] {
+            let source = v.tongue.says(t"Told us")
+            button(mut v, if yes { t"Yes" } else { t"No" }, web.does(Do.Consent { person, email: email.clone(), about: "newsletters", yes, source, at: "" }).and(web.focus("consent")))
         } }
+    }
+    // Nobody is asked for these every day, so they stand here only once something has been said.
+    for (about, its) in [("measuring", holds.measuring.clone()), ("personal", holds.personal.clone())] {
+        let (last, when) = said_last(v, person, about, its, told)
+        if last.is_empty() { continue }
+        let (words, of) = yes_or_no(v, last, when)
+        v.el("div", CONSENT_LINE, [.Key(about.clone())]) { v => v.el("div", CONSENT_OF, [.Attr("title", v.tongue.says(about_words(about)))]) { v => v.say(about_short(about)) }; sign(mut v, of); v.say(words) }
+    }
+    if !details.now { return }
+    if may { writes_down(mut v, person, email, details) }
+    told_before(mut v, told)
+}
+const HOLDS: web.Look = web.look("consent-says", [.Row(.S3), .Keep, .LowAtLeast(.Button), .Pad(.S2, .S3), .Beyond(.S3), .Round(.Corner), .Hand, .Catch, .Weight(.Firm), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("open", [.Back(.Chosen)])])
+const HOWS: web.Look = web.look("consent-hows", [.Row(.S2), .Wrap])
+
+/// Written down with where it comes from and when it was said. Nobody can take that back once it is written, and a mistake is mended by writing down another.
+fn writes_down(mut v: web.View, person: scope.Id, email: str, details: web.Own<bool>) {
+    v.el("div", CONSENT_FORM, [.Key("form"), .Role("group"), .Label(t"Write down a yes or a no")]) { v =>
+        let asks = v.own("about", "newsletters")
+        let about = asks.now.clone()
+        // Nothing is chosen for them: a yes that nobody gave is the one mistake that this must not invite.
+        let (yes, source) = (v.own("yes $about", ""), v.kept("consent $person $about", ""))
+        // The day goes along with the source, or what somebody said long ago would be written down as said today.
+        let day = v.along("consent day $person $about", source, "")
+        v.el("div", HOWS, [.Role("group"), .Label(t"About")]) { v => for one in ABOUTS { button(mut v, about_short(one), asks.set(one.clone()), kind: .Bare, on: about == one) } }
+        v.el("div", HOWS, [.Role("group"), .Label(t"What they said")]) { v =>
+            button(mut v, t"They say yes", yes.set("yes"), on: yes.now == "yes")
+            button(mut v, t"They say no", yes.set("no"), on: yes.now == "no")
+        }
+        v.el("div", HOWS, [.Role("group"), .Label(t"How")]) { v => for one in [t"At a fair", t"By phone", t"On a form", t"On paper"] { let how = v.tongue.says(one); button(mut v, one, source.set(how.clone()), on: source.now == how) } }
+        text(mut v, t"Source", source, web.nothing(), name: "source")
+        // Today, unless somebody says another day, and never one that is to come.
+        let (typed, today) = (day.now.trim().clone(), v.tongue.today())
+        let when: Option<std.time.Date> = if typed.is_empty() { .Some(today) } else { day_said(typed, today) }
+        let wrong = if when is .Some(it) { std.time.days_from_civil(it) > std.time.days_from_civil(today) } else { true }
+        field(mut v, t"Day", day.now, day.set(web.TYPED), sign: .Date, wrong: wrong, says: if when is .Some(it) { .Some(t"$it") } else { .None })
+        let ready = !wrong && !yes.now.is_empty()
+        let how = if source.now.trim().is_empty() { v.tongue.says(t"Told us") } else { source.now.trim().clone() }
+        let said_ = web.does(Do.Consent { person, email: email.clone(), about: about.clone(), yes: yes.now == "yes", source: how, at: if when is .Some(it) && it != today { said_at(v.tongue, it, yes.now == "yes") } else { "" } })
+        let writes = if ready { web.sends(source, "", said_).and(details.set(false)).and(web.focus("consent")) } else { web.nothing() }
+        button(mut v, t"Write it down", writes, kind: .Main, off: !ready)
     }
 }
 
@@ -120,16 +151,16 @@ struct Consents { rows: Vec<Consent_> = [] }
 @derive(std.Json)
 struct Consent_ { id: scope.Id, about: Option<str>, said: Option<str>, source: Option<str>, told_by: Option<str>, happened: Option<str>, made_by: Option<web.Link> }
 /// All of it that was written down, the latest first.
-fn told_before(mut v: web.View, addresses: Vec<scope.Id>) {
+fn said_before(mut v: web.View, addresses: Vec<scope.Id>) -> Vec<Consent_> {
+    if addresses.is_empty() { return [] }
     let ask = scope.Find { kind: "consent", fields: .Some(["about", "said", "source", "told_by", "happened", "made_by"]), order: .Some(["-happened"]), limit: .Some(100), fits: .Some(scope.Where { any: .Some([web.is("address", one) for one in addresses]) }) }
-    let .Some(all) = v.looks<scope.Find, Consents>("find", ask).1 else { return }
-    if all.rows.is_empty() { return }
+    if v.looks<scope.Find, Consents>("find", ask).1 is .Some(all) { all.rows } else { [] }
+}
+fn told_before(mut v: web.View, told: Vec<Consent_>) {
+    if told.is_empty() { return }
     v.el("div", web.PLAIN, [.Key("before")]) { v =>
-        let n = all.rows.len()
-        let open = v.own("open", n <= 3)
-        button(mut v, t"History", open.set(!open.now), kind: .Bare, sign: if open.now { .Up } else { .Down }, count: .Some(n), opens: .Some(open.now))
-        if !open.now { return }
-        for one in all.rows { v.el("div", SAID, [.Key("${one.id}")]) { v =>
+        v.says("h3", web.PLAIN, t"History")
+        for one in told { v.el("div", SAID, [.Key("${one.id}")]) { v =>
             v.el("div", CONSENT_LINE, []) { v =>
                 sign(mut v, if one.said == .Some("yes") { .Done } else { .Close })
                 v.says("span", STRONG, if one.said == .Some("yes") { t"Yes" } else { t"No" })
