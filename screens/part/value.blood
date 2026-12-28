@@ -139,7 +139,7 @@ fn asks(mut v: web.View, f: scope.Field, c: Change, label: web.Words) {
         .Types | .Never => popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, [.Key(c.what.clone())]) { v =>
             // What is secret is kept nowhere.
             let text = begun(mut v, if f.holds is .Secret { "" } else { "${c.what}${if now == "null" { "" } else { " again" }} ${v.path}" }, written(v.tongue, f, now), v.open_text)
-            let (sorry_, saves) = match read(f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
+            let (sorry_, saves) = match read(v.tongue, f, text.text, now) { .Is(put) => ("", if c.waits { web.nothing() } else { c.sends(text, c.puts(put, put)) }), .Not(why) => (v.tongue.says(why), web.nothing()) }
             v.leaf("input", TYPED_IN, [.Label(label.clone()), .Hint(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Enter", saves.clone()), .First, .Attr("autocomplete", "off")])
             if !text.text.is_empty() { sorry(mut v, if !sorry_.is_empty() { sorry_.clone() } else if !c.sorry.is_empty() { c.sorry.clone() } else { text.sorry.clone() }) }
             if text.was_there && now != "null" { let there = said(v.tongue, f, now); v.el("p", web.PLAIN, []) { v => v.say(t"Now it says $there") } }
@@ -415,9 +415,11 @@ fn written(by: web.Tongue, f: scope.Field, now: str) -> str {
         _ => (try std.json.decode<str>(now)).ok() ?? now.clone(),
     }
 }
+/// What a number or a sum is at least, as a list is filtered by it.
+pub fn at_least(f: scope.Field) -> scope.Field { scope.Field { shown: if f.holds is .Money { std.json.decode<Option<std.json.Value>>("{\"as\":\"sum\"}") ?? .None } else { f.shown.clone() }, ..scope.Field.plain(f.name, f.words, .Number) } }
 /// The value that a text stands for, as JSON, or why it is none. What only the server can tell it tells.
 enum Read { Is(str), Not(web.Words) }
-fn read(f: scope.Field, text: str, before: str) -> Read {
+fn read(by: web.Tongue, f: scope.Field, text: str, before: str) -> Read {
     let bare = text.trim()
     if bare.is_empty() { return if f.needed { .Not(t"This cannot be empty.") } else { .Is("null") } }
     match f.holds {
@@ -425,10 +427,12 @@ fn read(f: scope.Field, text: str, before: str) -> Read {
             let said: Option<str> = if number_said(bare) is .Some(n) { .Some(n) } else { digits_said(bare) }
             if said is .Some(n) { .Is(scaled(n, 0.01)) } else { .Not(t"This has to be a percentage, such as 35 or 12.5.") }
         },
+        // What a sum is at least is a number to the server, and written as any other sum.
+        .Number if shown_as(f, "sum") => if sum_said(bare, "SEK", by.signs()) is .Some(sum) && sum.1 == "SEK" { .Is(sum.0) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Number => if number_said(bare) is .Some(n) { .Is(n) } else { .Not(t"This has to be a number, such as 1 250 or 0.5.") },
         .Money => {
             let was = if (try std.json.decode<scope.Money>(before)).ok() is .Some(sum) { sum.currency.clone() } else { "SEK" }
-            if sum_said(bare, was) is .Some(sum) { .Is("{\"amount\":${sum.0},\"currency\":\"${sum.1}\"}") } else { .Not(t"This has to be a sum, such as 12 500 kr or 40 EUR.") }
+            if sum_said(bare, was, by.signs()) is .Some(sum) { .Is("{\"amount\":${sum.0},\"currency\":\"${sum.1}\"}") } else { .Not(t"This has to be a sum, such as 12 500 kr or 40 EUR.") }
         },
         .Emails | .Phones | .Choices => .Is(std.json.encode([one.trim().clone() for one in bare.replace(",", "\n").replace(";", "\n").split("\n") if !one.trim().is_empty()])),
         .Prose | .Secret => .Is(std.json.encode(text)),
@@ -447,7 +451,7 @@ fn types(mut v: web.View, f: scope.Field, c: Change, id: str, place: Place, less
         let sorry = v.own("sorry", if c.wrong is .Some(w) { w.sentence.clone() } else { "" })
         let moved = from.now != c.now || c.wrong is .Some(w) && w.moved
         let let_be = web.lets_be(id, f.name).and(text.clears()).and(c.done.clone())
-        let taken = read(f, text.text, c.now)
+        let taken = read(v.tongue, f, text.text, c.now)
         let saves = match taken {
             .Is(put) => if put == c.now || f.holds is .Secret && put == "null" { let_be.clone() } else { text.goes(c.puts(put, if is_secret { "true" } else { put.clone() })) },
             .Not(why) => sorry.set(v.tongue.says(why)),
@@ -501,7 +505,7 @@ fn lines(mut v: web.View, f: scope.Field, c: Change, label: web.Words, let_be: w
     let lets = c.done.clone().and(text.clears())
     // Whoever finds what they had written once and only looks at it writes nothing over what stands there now.
     let looks = text.was_there && text.text == v.own("first", text.text.clone()).now
-    let saves = match read(f, text.text, c.now) { .Is(put) => if put != c.now { c.sends(text, c.puts(put, put)) } else { lets.clone() }, .Not(_) => c.done.clone() }
+    let saves = match read(v.tongue, f, text.text, c.now) { .Is(put) => if put != c.now { c.sends(text, c.puts(put, put)) } else { lets.clone() }, .Not(_) => c.done.clone() }
     // Whoever only looks at what was refused writes nothing over a colleague's by closing it.
     popup(mut v, label, "dialog", if c.is_new { web.shuts() } else if looks || c.wrong.is_some() && text.text == first { c.done.clone() } else { saves.clone() }) { v => v.el("div", PAGE_OF, []) { v =>
         v.leaf("textarea", WRITER, [.Label(label.clone()), .Value(text.text.clone()), .Type(text.types()), .Keys("Mod+Enter", saves.clone()), .Last, .Attr("rows", if f.holds is .Prose { "6" } else { "3" })])

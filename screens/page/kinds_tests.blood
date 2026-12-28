@@ -22,15 +22,15 @@ test "the list says how many fields each kind has" {
 test "a name that was brought here in Swedish is said in English, and stands there as it is where it is changed" {
     let p = shapes_at("/kinds/$OWN")
     p.becomes("field", "[{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"amount\",\"words\":\"Belopp\",\"type\":\"money\"}]")
-    assert p.shows("In English it is called Amount") && p.shows("Name Belopp") && !p.shows("Turn Belopp off")
+    assert p.shows("English name – Amount") && p.shows("Name Belopp") && !p.shows("Turn Belopp off")
 }
 
 test "a kind shows its fields, and says which of them are hardly used" {
     let p = shapes_at("/kinds/$KIND")
-    assert p.shows("200 records of this kind") && p.shows("Colour Text, mostly empty") && p.shows("Stage One of several")
+    assert p.shows("200 records") && p.shows("Colour Text, mostly empty") && p.shows("Stage One of several")
     p.press("Stage One of several")
     p.settles()
-    assert p.address() == "/kinds/$A_STAGE" && p.shows("My deals") && p.shows("And 1 of somebody's own") && p.shows("Offer 12") && p.shows("Meeting New ones get it")
+    assert p.address() == "/kinds/$A_STAGE" && p.shows("My deals") && p.shows("1 private") && p.shows("Offer 12") && p.shows("Meeting Default")
     // And there is a way back to its kind.
     assert p.has_attr("href", "/kinds/$KIND")
 }
@@ -49,11 +49,11 @@ test "choices are moved, called something else, added and no longer offered, eac
     assert last_of(p).contains("{\"is\":\"offer_2\",\"words\":\"Offer\"}")
     p.settles()
     p.press("More for Offer")
-    p.press("Do not offer it any more")
+    p.press("Hide choice")
     assert last_of(p).contains("\"retired\":true") && p.shows("Not offered, 12")
     p.settles()
     p.press("More for Won")
-    p.press("Give it to new ones")
+    p.press("Set as default")
     assert !last_of(p).contains("\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true}],") && last_of(p).contains("\"is\":\"won\",\"words\":\"Won\",\"usual\":true")
 }
 
@@ -61,11 +61,11 @@ test "before a choice goes somebody says what the records that have it are to be
     let p = shapes_at("/kinds/$A_STAGE")
     p.press("More for Offer")
     // A colleague gave it to two more since this page was opened. The server is asked when the question comes, and nothing is offered before it has answered.
-    p.press("Remove it")
-    assert p.shows("Counting those that have it") && !p.shows("Make them Won") && last_of(p).contains("\"preview\":true")
+    p.press("Remove choice")
+    assert p.shows("Counting records") && !p.shows("Make them Won") && last_of(p).contains("\"preview\":true")
     p.settles()
     // Nobody can leave a field empty that has to have something.
-    assert p.shows("3,000 records have it, with those in the trash. What are they to be instead?") && !p.shows("Leave it empty")
+    assert p.shows("Replace this choice in 3,000 records, including trash?") && !p.shows("Clear 3,000 values")
     p.press("Make them Won")
     assert last_of(p).contains("{\"do\":\"choice.drop\",\"with\":{\"kind\":\"deal\",\"field\":\"stage\",\"is\":\"offer\",\"becomes\":\"won\"}}")
 }
@@ -74,48 +74,48 @@ test "a choice that Scope goes by says why it stays, and offers nothing" {
     let p = shapes_at("/kinds/$A_STAGE")
     p.press("More for Won")
     p.refuses("Sales stage needs the choice Won. A deal that is won makes its company a customer.")
-    p.press("Remove it")
+    p.press("Remove choice")
     p.settles()
     assert p.shows("Sales stage needs the choice Won.") && !p.shows("Counting") && !p.shows("Make them Offer")
 }
 
 test "a field of one's own is made, and a kind is there for whoever sees customers" {
     let p = shapes_at("/kinds/new-$KIND")
-    p.types("What it is called", "Win chance")
+    p.types("Field name", "Win chance")
     p.press("Percentage 35 %")
-    p.press("Make it")
+    p.press("Create field")
     let sent = std.text.join(p.sent, "")
     assert sent.contains("\"kind\":\"deal\",\"name\":\"c_win_chance\",\"words\":\"Win chance\",\"type\":\"number\",\"closed\":false,\"searched\":false,\"shown\":{\"as\":\"percent\"}")
     let q = shapes_at("/kinds/new")
-    q.types("What many are called, such as Contracts", "Avtal")
-    q.types("What one is called, such as Contract", "Avtal")
-    q.press("Make it")
+    q.types("Plural name", "Avtal")
+    q.types("Singular name", "Avtal")
+    q.press("Create kind")
     let made = std.text.join(q.sent, "")
     assert made.contains("\"name\":\"c_avtal\",\"words\":\"Avtal\",\"single\":\"Avtal\",\"label\":\"c_name\"") && made.contains("\"role\":\"seller\",\"kind\":\"c_avtal\",\"may\":[\"see\",\"make\"]")
 }
 
 test "a name that something has already, also what is off, becomes another permanent name" {
     let p = shapes_at("/kinds/new-$KIND")
-    p.types("What it is called", "Colour")
-    p.press("Make it")
+    p.types("Field name", "Colour")
+    p.press("Create field")
     assert std.text.join(p.sent, "").contains("\"name\":\"c_colour_2\",\"words\":\"Colour\"")
     p.refuses("There is no room for more fields.")
     p.settles()
     // It is refused, and what somebody wrote is there still.
     let q = shapes_at("/kinds/new-$KIND")
-    q.types("What it is called", "Something that takes far more letters than fifty to say")
-    q.press("Make it")
+    q.types("Field name", "Something that takes far more letters than fifty to say")
+    q.press("Create field")
     assert std.text.join(q.sent, "").contains("\"name\":\"c_something_that_takes_far_more_letters_th\"")
     q.refuses("There is no room for more fields.")
     q.settles()
     q.happens(web.Happened { what: "go", text: "/kinds/new-$KIND" })
     q.settles()
-    assert q.holds("What it is called") == "Something that takes far more letters than fifty to say"
+    assert q.holds("Field name") == "Something that takes far more letters than fifty to say"
 }
 
 test "what is on is turned off first, and only then can it go for good" {
     let p = shapes_at("/kinds/$OWN")
-    assert !p.shows("Erase") && p.shows("Turned off, Colour is nowhere to be seen, and what is in it stays.")
+    assert !p.shows("Erase") && p.shows("Turn Colour off")
     p.press("Turn Colour off")
     assert last_of(p).contains("\"trash\":true") && last_of(p).contains("\"id\":\"$OWN\"")
 }
@@ -177,31 +177,31 @@ test "a list that is pasted is known by its words in either language, and nothin
 
 test "a list that is written is there until the server has it, and over nobody else's" {
     let p = shapes_at("/kinds/$A_STAGE")
-    p.press("Write them as a list")
+    p.press("Edit as list")
     p.types("One on each line", "Meeting\nOffer\nWon\nSigned")
-    assert p.shows("New: Signed") && !p.shows("Not offered any more")
+    assert p.shows("New: Signed") && !p.shows("Hidden choices")
     // Escape shuts it, and nothing is lost.
     p.shuts()
-    p.press("Go on with your list")
+    p.press("Resume editing")
     assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned"
     p.refuses("Scope goes by Won.")
     p.press("Save")
     assert last_of(p).contains("{\"is\":\"signed\",\"words\":\"Signed\"}") && last_of(p).contains("\"from\":{\"choices\":[{\"is\":\"meeting\"")
     p.settles()
     assert p.shows("Scope goes by Won.")
-    p.press("Go on with your list")
+    p.press("Resume editing")
     // The caret stands at its end. Were it all marked, the first letter would take its place.
     assert p.holds("One on each line") == "Meeting\nOffer\nWon\nSigned" && p.has_attr("autofocus", "end")
     p.press("Cancel")
     p.waits(60_000)
     p.waits(1_000)
     // Neither in the list nor under it: the notice in passing is over by now.
-    assert p.shows("Write them as a list") && !p.shows("Scope goes by Won.")
-    p.press("Write them as a list")
+    assert p.shows("Edit as list") && !p.shows("Scope goes by Won.")
+    p.press("Edit as list")
     p.types("One on each line", "Meeting\nOffer\nWon\nSigned")
     p.press("Save")
     p.settles()
-    assert p.shows("Write them as a list") && !p.shows("Go on with your list")
+    assert p.shows("Edit as list") && !p.shows("Resume editing")
 }
 
 test "a field that is off says nothing of the one that was open before it" {

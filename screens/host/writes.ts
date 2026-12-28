@@ -71,7 +71,7 @@ const made = ([text, looks, to, thing]: Letters) => {
 export const writes = (root: HTMLElement, number: (node: Node) => number, tell: Tell, way: (to: string) => string | undefined) => {
   const wanted = new WeakMap<HTMLElement, Letters[]>(), marks = new WeakMap<HTMLElement, string>(), copies = new WeakMap<HTMLElement, string[]>()
   /** The line in which a word is being composed, which nobody touches until it is there. */
-  let composing: HTMLElement | undefined, asked: Asked | undefined, told = ''
+  let composing: HTMLElement | undefined, asked: Asked | undefined, told = '', before = false
 
   const draws = (line: HTMLElement) => {
     if (line === composing) return
@@ -133,6 +133,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   }
   const asks = (here: HTMLElement, what: Asked) => tell({ what: 'writes', node: number(here), text: JSON.stringify({ Said: { it: what } }) })
 
+  /** What a browser did without asking first is asked for where one stood. */
+  const unasked = (how: string): Asked => { const [line = 0, at = 0] = told.split(' ').map(Number); return { how, text: '', own: '', was: told, from: { line, at }, to: { line, at }, when: Date.now() } }
   /** What the browser has done by itself. When it has done more than put letters into a line, as some do while a word is composed, all of that is taken back, and Blood does what was asked. */
   const heard = (all: MutationRecord[], how = '') => {
     const lines = new Set<HTMLElement>()
@@ -146,8 +148,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
         for (const node of one.removedNodes) one.target.insertBefore(node, one.nextSibling)
       }
       watching.takeRecords(); composing = undefined
-      // Safari takes the line of an empty text away and asks nothing first. Then it is asked for where one stood.
-      const [line = 0, at = 0] = told.split(' ').map(Number), mine = asked ?? (how && told ? { how, text: '', own: '', was: told, from: { line, at }, to: { line, at }, when: Date.now() } : undefined)
+      // Safari takes the line of an empty text away and asks nothing first.
+      const mine = asked ?? (how && told ? unasked(how) : undefined)
       asked = undefined
       if (here && mine) asks(here, mine); else settles()
       return
@@ -167,6 +169,8 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
   root.addEventListener('beforeinput', (event) => {
     const here = text_of(event.target as Node)
     if (!here) return
+    // What a browser has asked first it does at once or not at all.
+    before = true; setTimeout(() => { before = false })
     const how = event.inputType, it = ends(), range = event.getTargetRanges()[0]
     const from = (range && place(range.startContainer, range.startOffset)) ?? it?.[0], to = (range && place(range.endContainer, range.endOffset)) ?? it?.[1]
     if (how === 'historyUndo' || how === 'historyRedo') { event.preventDefault(); tell({ what: 'writes', node: number(here), text: how === 'historyUndo' ? '"Undo"' : '"Redo"' }); return }
@@ -182,7 +186,15 @@ export const writes = (root: HTMLElement, number: (node: Node) => number, tell: 
     event.preventDefault(); asked = undefined
     asks(here, mine)
   })
-  root.addEventListener('input', (event) => { if (text_of(event.target as Node)) { const all = watching.takeRecords(); if (all.length) heard(all, (event as InputEvent).inputType) } })
+  root.addEventListener('input', (event) => {
+    const here = text_of(event.target as Node), how = (event as InputEvent).inputType ?? ''
+    if (!here) return
+    const all = watching.takeRecords()
+    // Nor does it ask when nothing is left to be taken away, and so nobody would come out of an empty heading or list at the top of a text.
+    const nothing = how.startsWith('delete') && !before && !(event as InputEvent).isComposing && told && all.every((one) => line_of(one.target))
+    if (all.length) heard(all, how)
+    if (nothing) asks(here, unasked(how))
+  })
   // What is marked across lines goes before a word is composed there, since a browser would take the lines apart while nobody can stop it.
   root.addEventListener('keydown', (event) => {
     const here = event.keyCode === 229 && !event.isComposing ? text_of(event.target as Node) : undefined, it = here && ends()

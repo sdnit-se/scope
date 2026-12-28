@@ -14,7 +14,7 @@ fn doors_lay(at: ListAt) -> Lay {
     let (lasts, over) = (scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: "now" }) }, scope.Where { field: .Some("ends_at"), before: .Some(.Str { value: "now" }) })
     Lay {
         page: "keys", kind: "pass", own: true, usual: ["name", "role", "used_at", "ends_at"], with: ["role", "ends_at"], extra: [part.Column { key: "role", words: t"Role", px: 120, sorts: false, still: true, spot: .Below }],
-        tabs: [Tab { key: "", words: t"Keys", fits: .Some(scope.Where { all: .Some([ours.clone(), empty_field("why", true), scope.Where { any: .Some([empty_field("ends_at", true), lasts]) }]) }) }, Tab { key: "ended", words: t"Ended", fits: .Some(scope.Where { all: .Some([ours, scope.Where { any: .Some([empty_field("why", false), over]) }]) }) }], makes: .Some(part.Item { words: t"New key", act: web.go("/keys/new"), sign: .New }), also: .Some(part.Item { words: t"Connect an agent", act: web.go("/keys/agents"), sign: .Agent }),
+        tabs: [Tab { key: "", words: t"API keys", fits: .Some(scope.Where { all: .Some([ours.clone(), empty_field("why", true), scope.Where { any: .Some([empty_field("ends_at", true), lasts]) }]) }) }, Tab { key: "ended", words: t"Ended", fits: .Some(scope.Where { all: .Some([ours, scope.Where { any: .Some([empty_field("why", false), over]) }]) }) }], makes: .Some(part.Item { words: t"New key", act: web.go("/keys/new"), sign: .New }), also: .Some(part.Item { words: t"Connect an agent", act: web.go("/keys/agents"), sign: .Agent }),
     }
 }
 
@@ -72,16 +72,13 @@ fn key_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
     let ends = web.moment(text_in(r, "ends_at"))
     let over = r.field("why") != "null" && !(ends is .None) || ends is .Some(at) && at.ms <= v.tongue.now
     v.el("p", part.PROSE, []) { v =>
-        if over { if ends is .Some(at) { v.say(t"It opens nothing any more, since $at.") } else { v.say(t"It opens nothing any more.") } } else if ends is .Some(at) { v.say(t"It lasts until $at.") } else { v.say(t"It lasts until somebody ends it.") }
+        if over { if ends is .Some(at) { v.say(t"Inactive since $at.") } else { v.say(t"Inactive.") } } else if ends is .Some(at) { v.say(t"Expires $at.") } else { v.say(t"No expiry date.") }
         v.text(" ")
-        if web.moment(text_in(r, "used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"It has never been used.") }
+        if web.moment(text_in(r, "used_at")) is .Some(at) { v.say(t"Last used $at.") } else { v.say(t"Never used.") }
     }
     if over { return }
     section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, text_in(r, "role"), runs(.KeyRole { key: r.id.clone(), role: web.TYPED })) } }
-    section_of(mut v, t"End it") { v =>
-        v.el("p", part.PROSE, []) { v => v.say(t"The program that has it is shut out at once.") }
-        part.bar(mut v) { v => part.surely(mut v, "end ${r.id}", t"End the key", t"$name opens nothing from then on, and nobody can bring it back. The program needs a new key.", runs(.KeyEnd { key: r.id.clone() }), false, .Some(t"End it for good")) }
-    }
+    part.bar(mut v) { v => part.surely(mut v, "end ${r.id}", t"Revoke key", t"Revoke $name immediately? This can't be undone.", runs(.KeyEnd { key: r.id.clone() }), false, .Some(t"Revoke")) }
 }
 
 const SHOWN_ONCE: web.Look = web.look("shown-once", [.Stack(.S4), .Keep, .Back(.Point), .Round(.Large), .Pad(.S5, .S5)])
@@ -97,13 +94,12 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
         let (secret, name, role, lasts, asked) = (v.own("secret", ""), part.begun(mut v, "key"), v.own("role", "seller"), v.own("lasts", 365i64), v.own("asked", ""))
         if !secret.now.is_empty() && s.list.rows.at(part.key_id(secret.now)).is_some() {
             v.el("div", SHOWN_ONCE, [.Key("made"), .Role("status")]) { v =>
-                v.el("p", web.PLAIN, []) { v => v.say(t"This is the key. Copy it now: it is not shown again, and nobody can find it.") }
+                v.el("p", web.PLAIN, []) { v => v.say(t"Copy it now. It is not shown again.") }
                 to_copy(mut v, t"Copy the key", part.key_of(secret.now))
             }
             return
         }
-        v.el("p", part.PROSE, []) { v => v.say(t"For a program of the company's own. What it does stands in the history under its name.") }
-        v.el("div", ASKED, []) { v => part.field(mut v, t"What it is for", name.text, name.types(), first: true); part.sorry(mut v, name.sorry) }
+        v.el("div", ASKED, []) { v => part.field(mut v, t"Key name", name.text, name.types(), first: true); part.sorry(mut v, name.sorry) }
         section_of(mut v, t"May do") { v => if s.roles.now is .Some(all) { roles_offered(mut v, all.roles, role.now, role.set(web.TYPED)) } }
         section_of(mut v, t"Lasts") { v => part.either(mut v, t"Lasts", [part.Item { words: one.1.clone(), act: lasts.set(one.0), on: lasts.now == one.0 } for one in [(30i64, t"30 days"), (90i64, t"90 days"), (365i64, t"A year"), (0i64, t"Always")]]) }
         // Pressed twice it is made once, or one of the two would open Scope for a year without anybody having it.
@@ -111,7 +107,7 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
         let ends = if lasts.now == 0 { "" } else { std.time.format_rfc3339(std.time.Timestamp { ns: (v.tongue.now + lasts.now * 86_400_000) * 1_000_000 }) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Make it", web.chance(secret.set(web.TYPED).and(name.goes(runs(.Key { secret: web.TYPED, name: name.text.clone(), role: role.now.clone(), ends: ends.clone() }))).and(asked.set(this))), kind: .Main, off: name.text.trim().is_empty() || asked.now == this)
+            part.button(mut v, t"Create key", web.chance(secret.set(web.TYPED).and(name.goes(runs(.Key { secret: web.TYPED, name: name.text.clone(), role: role.now.clone(), ends: ends.clone() }))).and(asked.set(this))), kind: .Main, off: name.text.trim().is_empty() || asked.now == this)
         }
     }
 }
@@ -119,12 +115,10 @@ fn new_key(mut v: web.View, s: Doors, shuts: str) {
 fn agents(mut v: web.View, shuts: str) {
     part.panel(mut v, "agents", v.tongue.says(t"Connect an agent"), shuts) { v =>
         shape_top(mut v, v.tongue.says(t"Connect an agent"), shuts, .None)
-        v.el("p", part.PROSE, []) { v => v.say(t"An agent such as Claude or ChatGPT needs no key. Give it this address, and it asks you to let it in. It then does what you may do, or only looks, and history says that it was the agent.") }
         let at = "${v.home}/mcp"
         v.el("div", SHOWN_ONCE, []) { v => to_copy(mut v, t"Copy the address", at) }
-        section_of(mut v, t"For a program that is set up by a file") { v => to_copy(mut v, t"Copy it", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
-        section_of(mut v, t"For a program that calls Scope itself") { v =>
-            v.el("p", part.PROSE, []) { v => v.say(t"It sends its key to /do. All that can be done, with its types, is a file.") }
+        section_of(mut v, t"MCP configuration") { v => to_copy(mut v, t"Copy configuration", "{\n  \"mcpServers\": {\n    \"scope\": { \"type\": \"http\", \"url\": \"$at\" }\n  }\n}") }
+        section_of(mut v, t"TypeScript API") { v =>
             part.bar(mut v) { v => v.el("a", part.BUTTON, [.Is("edged"), .To("${v.home}/scope.ts"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.text("scope.ts") } }
         }
     }
@@ -135,20 +129,15 @@ fn agents(mut v: web.View, shuts: str) {
 fn mailbox_open(mut v: web.View, s: Doors, r: web.Record, name: str) {
     v.el("div", web.PLAIN, [.Key("facts")]) { v => part.told(mut v, "mailbox", "name", r) }
     let to = text_in(r, "forwards_to")
-    section_of(mut v, t"Forwarding") { v =>
-        v.el("p", part.PROSE, []) { v => v.say(t"Have all mail to $name forwarded to this address, where the mail of the company is set up. Then it comes to Today, for everybody who answers there.") }
+    section_of(mut v, t"Forward $name to") { v =>
         to_copy(mut v, t"Copy the address", to)
     }
-    if s.roles.now is .Some(all) { section_of(mut v, t"Who sees it") { v =>
+    if s.roles.now is .Some(all) { section_of(mut v, t"Access to all shared mailboxes") { v =>
         let who = [role_said(v.tongue, one.words) for one in all.roles if one.all || part.role_may(one, "mailbox", "see") && part.role_may(one, "thread", "see")]
         v.el("p", part.PROSE, []) { v => v.text(std.text.join(who, ", ")) }
-        v.el("p", part.QUIET_LINES, []) { v => v.say(t"All shared mailboxes go together: a role that sees conversations sees them all.") }
         part.bar(mut v) { v => part.button(mut v, t"Roles", web.go("/roles")) }
     } }
-    if v.kind("mailbox") is .Some(k) && k.may.contains("trash") { section_of(mut v, t"Remove it") { v =>
-        v.el("p", part.PROSE, []) { v => v.say(t"Mail to $name does not come here any more. The conversations that are here stay.") }
-        part.bar(mut v) { v => part.button(mut v, t"Remove the mailbox", web.does(part.Do.Trash { kind: "mailbox", ids: [r.id.clone()] }).and(web.go("/mailboxes")), sign: .Trash, wrong: true) }
-    } }
+    if v.kind("mailbox") is .Some(k) && k.may.contains("trash") { part.bar(mut v) { v => part.button(mut v, t"Remove $name", web.does(part.Do.Trash { kind: "mailbox", ids: [r.id.clone()] }).and(web.go("/mailboxes")), sign: .Trash, wrong: true) } }
 }
 fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
     part.panel(mut v, "new", v.tongue.says(t"New mailbox"), shuts) { v =>
@@ -156,15 +145,15 @@ fn new_mailbox(mut v: web.View, s: Doors, shuts: str) {
         let domain = if s.filled.len() > 0 { text_in(s.filled.row(0), "value") } else { "" }
         if domain.is_empty() {
             if s.filled.state() is .Waits { part.empty(mut v, t"Fetching ..."); return }
-            v.el("p", part.PROSE, []) { v => v.say(t"Resend is not set up yet, which fetches what comes to the shared addresses.") }
-            part.bar(mut v) { v => part.button(mut v, t"Set it up", web.go("/settings/connections?at=resend.domain")) }
+            v.el("p", part.PROSE, []) { v => v.say(t"Resend isn't configured.") }
+            part.bar(mut v) { v => part.button(mut v, t"Set up Resend", web.go("/settings/connections?at=resend.domain")) }
             return
         }
         let address = part.begun(mut v, "mailbox")
-        v.el("div", ASKED, []) { v => part.field(mut v, t"Address that customers write to", address.text, address.types(), first: true); part.sorry(mut v, address.sorry) }
+        v.el("div", ASKED, []) { v => part.field(mut v, t"Mailbox address", address.text, address.types(), first: true); part.sorry(mut v, address.sorry) }
         part.bar(mut v) { v =>
             v.leaf("span", part.GAP, [])
-            part.button(mut v, t"Make it", web.chance(address.goes(runs(.Mailbox { address: address.text.clone(), domain: domain.clone(), chance: web.TYPED }))).and(web.go("/mailboxes")), kind: .Main, off: !address.text.contains("@"))
+            part.button(mut v, t"Create mailbox", web.chance(address.goes(runs(.Mailbox { address: address.text.clone(), domain: domain.clone(), chance: web.TYPED }))).and(web.go("/mailboxes")), kind: .Main, off: !address.text.contains("@"))
         }
     }
 }

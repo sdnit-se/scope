@@ -66,15 +66,9 @@ pub enum MailingsSaid {
 pub struct Lines { pub all: Vec<OneLine_> = [], pub folded: u64 = 0, pub groups: Vec<Grouped> = [], pub stamp: str = "" }
 pub struct OneLine_ { pub id: str, pub draft: bool, pub at: u64, pub head: u64, pub by: str, pub text: str }
 impl std.Json for Lines {
-    fn to_json(x: Self, mut out: [u8], mut at: u64) {
-        let _ = x
-        std.Json.to_json(false, mut out, mut at)
-    }
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
-        let _ = std.Json.from_json_at<bool>(bytes, mut at, depth)?
-        Lines {}
-    }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Lines {} }
     fn absent() -> Self fails { std.json.Bad } { Lines {} }
 }
 
@@ -413,10 +407,10 @@ fn all_of_them(mut v: web.View, s: Mailings, at: MailingsAt) {
             name: "mailings", words: at.words.clone(), label: t"Mailings", columns, count: s.lines.all.len(), groups: [part.Group { at: g.at, words: heads[std.num.parse_u64(g.key) ?? 0].clone(), count: g.count, does: if g.key == "5" && at.words.is_empty() { .Some(part.Item { words: if s.lines.folded > 0 { t"Show them" } else { t"Fold them" }, act: web.say(MailingsSaid.Unfold), sign: if s.lines.folded > 0 { .Down } else { .Up } }) } else { .None } } for g in s.lines.groups],
             state: if waits { .Waits } else { s.went.state() }, start: if first { [part.Item { words: t"Lists", act: web.go("/list"), sign: .List }] } else { [] },
             nothing: if first { t"Start with a list of the people you want to write to." } else if at.words.is_empty() { t"No mail to many has been written yet." } else { t"Nothing here fits." }, chosen: s.place_of(at.open),
-            sort: if at.sort.is_empty() { "-when" } else { at.sort.clone() }, sorts: web.go(web.to("mailings", MailingsAt { sort: web.TYPED, ..at.clone() })), leads: web.to("mailings", MailingsAt { open: web.TYPED, ..at.clone() }), menu: true,
+            sort: if at.sort.is_empty() { "-when" } else { at.sort.clone() }, sorts: web.go(web.to("mailings", MailingsAt { sort: web.TYPED, ..at.clone() })), presses: part.Presses { leads: web.to("mailings", MailingsAt { open: web.TYPED, ..at.clone() }) }, menu: true,
         }
         part.table(mut v, list, { i => s.lines.all[i].id.clone() }, { which =>
-            let place: Option<u64> = match which { .Now { id, at: i } => .Some(s.place_of(id) ?? i), .Of(id) => s.place_of(id), .At(i) => .Some(i) }
+            let place = which.place({ id => s.place_of(id) })
             if place is .Some(i) && i < s.lines.all.len() { (place, s.lines.all[i].id.clone(), if which is .At(_) { [] } else { can_with(kinds, s, at, i) }) } else { (place, "", []) }
         }) { v, i, key => stands_in_it(mut v, s, i, key) }
     }
@@ -496,7 +490,7 @@ const CONSENT_LIKE: web.Look = web.look("mailing-switch-said", [.Ink(.Soft), .Ty
 fn mail_tabs(mut v: web.View, here: str, count: Option<u64>) {
     let all: Vec<part.Tab> = [part.Tab { words: t"Mailings", to: "/mailings", on: here == "mailings", count: if here == "mailings" { count } else { .None }, counts: here == "mailings" }]
     if v.kind("list").is_some() { all.push(part.Tab { words: t"Lists", to: "/lists", on: here == "lists", count: if here == "lists" { count } else { .None }, counts: here == "lists" }) }
-    if v.kind("design").is_some() { all.push(part.Tab { words: t"Designs", to: "/designs", on: here == "designs" }) }
+    if v.kind("design").is_some() { all.push(part.Tab { words: t"Designs", to: "/designs", on: here == "designs", count: if here == "designs" { count } else { .None }, counts: here == "designs" }) }
     if v.kind("brand").is_some() { all.push(part.Tab { words: t"Brand", to: "/designs?show=brand", on: here == "brand" }) }
     part.tabs(mut v, t"Mailings", all)
 }
