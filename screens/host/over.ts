@@ -13,7 +13,7 @@ export const over_words = (root: HTMLElement) => {
       const stays = bar.contains(at) || !!bar.querySelector(':popover-open'), shows = box.contains(at) && (finger || stays || !!words.length && !down)
       if (bar.matches(':popover-open') !== shows) { if (shows) bar.showPopover(); else bar.hidePopover() }
       if (!shows || stays) continue
-      bar.style.width = finger ? '100%' : ''; bar.style.borderRadius = finger ? '0' : ''
+      bar.style.width = finger ? '100%' : ''; bar.style.borderRadius = finger ? '0' : ''; bar.toggleAttribute('data-low', finger)
       const { width, height } = bar.getBoundingClientRect(), view = visualViewport!, first = words[0], last = words.at(-1)
       if (finger) { bar.style.left = '0'; bar.style.top = `${view.offsetTop + view.height - height}px`; continue }
       bar.style.left = `${Math.max(4, Math.min(first!.left - 8, innerWidth - width - 4))}px`
