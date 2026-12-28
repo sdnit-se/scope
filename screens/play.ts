@@ -1203,7 +1203,8 @@ const narrow = async () => {
     await reads(page, 'what a list can be, on a phone')
     const tall = page.viewportSize()!.height; await page.setViewportSize({ width: 390, height: 240 })
     is('and leaves room over it to press, however low the window is', (await page.locator('[data-sheet]').boundingBox())!.y > 30); await page.setViewportSize({ width: 390, height: tall })
-    await page.getByRole('menuitem', { name: 'Sort by' }).tap(); await page.getByRole('option', { name: 'Title' }).tap(); await page.waitForURL(/sort=/); await page.keyboard.press('Escape'); await gone(page, '[data-sheet]')
+    // Two presses at once on one place are one, and the first field comes up right where this one was.
+    await page.getByRole('menuitem', { name: 'Sort by' }).tap(); await page.waitForTimeout(460); await page.getByRole('option', { name: 'Title' }).tap(); await page.waitForURL(/sort=/); await page.keyboard.press('Escape'); await gone(page, '[data-sheet]')
     await page.getByRole('button', { name: 'How it is shown' }).tap(); await page.getByRole('menuitem', { name: 'Keep this list' }).tap(); await page.getByRole('textbox', { name: 'Keep this list' }).fill('From a phone'); await page.keyboard.press('Enter')
     const kept = page.getByRole('navigation', { name: 'Lists' }).getByRole('button', { name: 'From a phone' }); await kept.waitFor(); is('a list is kept on a phone', /view=[0-9a-f-]{36}/.test(page.url()))
     await kept.tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).tap(); await kept.waitFor({ state: 'detached' })
@@ -1499,7 +1500,7 @@ const ids = async () => {
         it.screens_said(app, out, size); const text = new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size)); it.blood_free(out, size)
         return (JSON.parse(text) as { then: { do: string; id: string; body: string }[] }).then.filter((one) => one.do === 'Fetch' && one.body.includes('"change"'))
       }
-      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ One: { said: { Write: { text: `Note ${n}`, day: '' } } } }) }, {})) {
+      for (let n = 0; n < 1_500; n++) for (const one of tell({ what: 'say', text: JSON.stringify({ One: { said: { Write: { text: `Note ${n}`, sort: 'note', at: '', with: [] } } } }) }, {})) {
         const [note, link] = (JSON.parse(one.body) as { steps: { with: { changes: { id: string; set: Record<string, string> }[] } }[] }).steps[0]!.with.changes
         if (link!.set.target !== about || link!.set.item !== note!.id || note!.set.body !== `Note ${n}`) wrong.push(one.body.slice(0, 400))
         for (const id of [one.id, note!.id, link!.id]) { seen.set(id, (seen.get(id) ?? 0) + 1); if (/0{8}$|^0{8}/.test(id)) wrong.push(id) }
