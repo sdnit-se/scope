@@ -11,7 +11,7 @@ const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) f
 try {
   await it.ask("/graphql")
   const { cookie } = await filled(it), mine = { cookie, origin: it.at }, on = "0a0b0c0d-0000-4000-800c-000000000007", id = crypto.randomUUID()
-  const call = async (name: string, input: unknown) => { const got = await fetch(`${it.at}/do`, { method: "POST", headers: { ...mine, "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: name, with: input }] }) }); return { status: got.status, said: await got.text() } }
+  const call = async (name: string, input: unknown, signal?: AbortSignal) => { const got = await fetch(`${it.at}/do`, { method: "POST", signal, headers: { ...mine, "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: name, with: input }] }) }); return { status: got.status, said: await got.text() } }
   const send = (n: number, bytes: Uint8Array, headers: Record<string, string> = mine) => fetch(`${it.at}/file/${id}/${n}`, { method: "POST", headers, body: bytes })
   const get = (headers: Record<string, string> = {}, method = "GET", query = "") => fetch(`${it.at}/file/${id}${query}`, { method, headers: { cookie, ...headers } })
   const seeds = crypto.getRandomValues(new Uint8Array(65_536)), whole = new Uint8Array(3 * PART + 12_345).map((_, i) => seeds[(i * 7 + (i >> 16)) & 65_535]!)
@@ -75,6 +75,38 @@ try {
   is("the beginning is decoded and the rest stays in storage", answers.every(a => a.text?.includes("€") && a.download && Buffer.byteLength(a.text) <= 64_000))
   console.log("CSV reader peak in bytes", peak)
   is("the reader grows by at most 16 MiB", peak.growth <= 16 * PART, peak)
+
+  // Stall before the headers, then after the first bytes. Only real readers may queue.
+  const waitFor = async (count: number) => {
+    for (let n = 0; n < 100; n++) {
+      const now = JSON.parse(await it.ask("/bill?waitingForFiles", { method: "POST", body: "null" }))
+      if (now.reading && now.queued === count) return
+      await Bun.sleep(20)
+    }
+    throw Error(`expected ${count} waiting readers`)
+  }
+  for (const where of ["headers", "body"]) {
+    await it.bill()
+    await it.ask("/bill?stall", { method: "POST", body: JSON.stringify(where) })
+    const stuck = call("file.read", { id: csv })
+    await waitFor(0)
+    const link = await one("file.read", { id: csv, link: true })
+    is(`a link bypasses a stalled read (${where})`, !!link.download)
+    const gone = new AbortController()
+    const abandoned = call("file.read", { id: csv }, gone.signal).catch(() => undefined)
+    await waitFor(1)
+    gone.abort()
+    await abandoned
+    await waitFor(0)
+    const others = Array.from({ length: 14 }, () => call("file.read", { id: csv }))
+    const first = await Promise.race(others)
+    is("full queue tells the next caller to try later", first.status === 503 && JSON.parse(first.said).code === "busy", first.status)
+    is("a stalled read times out", (await stuck).status === 503)
+    const finished = await Promise.all(others)
+    const counts = await it.bill()
+    const ok = finished.filter(x => x.status === 200).length
+    is("only live readers reached storage and the next succeeded", ok > 0 && ok <= 12 && counts.files.b === 1 + ok && counts.readers!.active === 0, [ok, counts.files.b])
+  }
 
   const officeFile = (name: string) => {
     const made = Bun.spawnSync(["python3", "-I", "-c", `

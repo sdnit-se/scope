@@ -21,11 +21,23 @@ for (const how of ["log", "warn", "error"]) {
 }
 
 /** R2 counts what writes and lists as one class, and what reads as another. */
-const poured = (bucket) => bucket && new Proxy(bucket, { get: (it, name) => (...all) => { if (["put", "list", "createMultipartUpload"].includes(name)) files.a++; else if (["get", "head"].includes(name)) files.b++; return it[name](...all) } })
+const poured = (bucket, trial) => bucket && new Proxy(bucket, { get: (it, name) => (...all) => {
+  if (["put", "list", "createMultipartUpload"].includes(name)) files.a++
+  else if (["get", "head"].includes(name)) files.b++
+  if (name === "get" && trial?.stall) {
+    const where = trial.stall
+    trial.stall = undefined
+    if (where === "body") return { body: new ReadableStream({ start(c) { c.enqueue(Uint8Array.of(65)) } }) }
+    return scheduler.wait(30_000).then(() => null)
+  }
+  return it[name](...all)
+} })
 
 export class Company extends real.Company {
   constructor(ctx, env) {
-    super(ctx, { ...env, FILES: poured(env.FILES), COPIES: poured(env.COPIES) })
+    const trial = {}
+    super(ctx, { ...env, FILES: poured(env.FILES, trial), COPIES: poured(env.COPIES) })
+    this.trial = trial
     begun++
     // WASM linear memory grows in pages and never shrinks. Its final size is its high-water mark.
     let reader, start
@@ -71,6 +83,8 @@ export class Company extends real.Company {
   }
   // Simulate losing the answer after a file transfer committed.
   lose(step) { this.loseNext = step }
+  stall(where) { this.trial.stall = where }
+  waitingForFiles() { return { reading: !!this.reader, queued: this.waiting ?? 0 } }
   async fetch(request) {
     requests++
     const answer = await super.fetch(request)

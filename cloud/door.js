@@ -84,7 +84,7 @@ const met = async (request, env, ctx) => {
   if (body === false) return no(413, "invalid", "That is more than Scope takes at once.")
   // A file link can already be spent if its answer is lost.
   const again = !url.searchParams.has("once") && (["GET", "HEAD"].includes(request.method) || ["/do", "/mcp"].includes(url.pathname))
-  const answer = await asked(env, ctx, { ...ask, body }, again)
+  const answer = await asked(env, ctx, { ...ask, body, signal: request.signal }, again)
   await heard(who, place, answer, env, next || url.pathname.startsWith("/file/"))
   if (next) {
     const file = answer.headers.get("x-scope-next")
@@ -232,7 +232,7 @@ const asked = async (env, ctx, { url, ...ask }, again) => {
       return await company(env, ctx).fetch(new Request(url, { ...ask, redirect: "manual" }))
     } catch (e) {
       console.error(JSON.stringify({ msg: "the object did not answer", path: url.pathname, why: e.message, again: again && wait > 0 && !e.overloaded }))
-      if (!again || wait === 0 || e.overloaded) return late()
+      if (!again || wait === 0 || e.overloaded || ask.signal?.aborted) return late()
       await scheduler.wait(wait)
     }
   }
