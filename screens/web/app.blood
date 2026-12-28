@@ -425,8 +425,8 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .Open { what, text } => {
-                // A form that is shut or opened begins anew.
-                if a.v.open != what { a.d.making = Making {} }
+                // A form that is shut is left as it is, and opened again it has what was given in it.
+                if a.v.open != what { a.d.making = a.d.made_before(what) }
                 a.v.open = what.clone()
                 a.opened = a.d.turn
                 a.v.open_text = text.clone()
@@ -490,7 +490,8 @@ priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: 
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     // It may come back when nothing of the part is left, and then stands nowhere unless this browser keeps it.
     assert !a.v.strict || !s.kept.is_empty()
-    if call.is_empty() { return }
+    // What a small form gives to the page alone, such as one of several answers, is there from now on.
+    if call.is_empty() { if s.kept.starts_with("form ") { s.value = empty.clone(); a.keeps(slot, s) }; return }
     let checked: Option<scope.Step> = .None
     if !expected.is_empty() {
         let n = a.d.flights.find_index({ f => f.id == expected }) ?? return

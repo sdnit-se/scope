@@ -21,6 +21,29 @@ pub fn field(mut v: web.View, label: web.Words, value: str, typed: web.Act, more
     }
 }
 
+/// What somebody writes in a small form that they have opened. This browser keeps it, so it is there again when they open the same one after a press beside it or after having looked at another page. It
+/// goes with what is sent, and comes back with the reason when the server says no.
+pub struct Begun { own: web.Own<Option<str>>, pub text: str, pub sorry: str, was_there: bool, secret: bool = false }
+/// Without a name it is kept nowhere, as a secret has to be. `first` is what stands there before anybody has written, and `now` what they have written just before they opened it.
+pub fn begun(mut v: web.View, name: str, first: str = "", now: str = "") -> Begun {
+    let own = if name.is_empty() { v.own<Option<str>>("text", .None) } else { v.kept<Option<str>>("form $name", .None) }
+    let was_there = v.own<Option<bool>>("was there $name", .None)
+    if was_there.now.is_none() {
+        // One that was emptied is as if nobody had written in it.
+        if !now.is_empty() { own.now = .Some(now.clone()); v.becomes(own, own.now) } else if own.now == .Some("") { own.now = .None; v.becomes(own, own.now) }
+        was_there.now = .Some(now.is_empty() && own.now.is_some())
+        v.becomes(was_there, was_there.now)
+    }
+    let there = own.now.is_some()
+    Begun { text: (own.now ?? first).clone(), sorry: own.sorry.clone(), was_there: was_there.now == .Some(true) && there, secret: name.is_empty(), own: own.clone() }
+}
+pub fn Begun.types(b: Begun) -> web.Act { b.own.set(.Some(web.TYPED)) }
+pub fn Begun.puts(b: Begun, text: str) -> web.Act { b.own.set(.Some(text.clone())) }
+pub fn Begun.clears(b: Begun) -> web.Act { b.own.set(.None) }
+pub fn Begun.goes(b: Begun, act: web.Act) -> web.Act { if b.secret { act.clone() } else { web.sends(b.own, Option<str>.None, act.clone()) } }
+/// What was there from before goes with a press, and says so.
+pub fn begins_again(mut v: web.View, was_there: bool, act: web.Act) { if was_there { button(mut v, t"Begin again", act, kind: .Bare) } }
+
 const SORRY: web.Look = web.look("sorry", [.Row(.S3), .Ink(.Late), .Type(.Small)])
 /// Why something was not taken, under what it is about.
 pub fn sorry(mut v: web.View, english: str) {
