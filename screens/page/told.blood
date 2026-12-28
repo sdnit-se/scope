@@ -112,7 +112,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
     if person_mail && w.told == "mail" && s.whole.at(w.id) is .Some(r) { address_outcome(mut v, r) }
     if all.is_empty() && files_of(s).is_empty() {
         if person_mail && w.told == "mail" && s.told.sorry.is_empty() { return }
-        if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing has been written here yet.") }
+        if !s.told.sorry.is_empty() { part.empty(mut v, web.Words { key: s.told.sorry.clone() }) } else if s.told.now.is_none() { part.empty(mut v, t"Fetching ...") } else { part.empty(mut v, t"Nothing here yet.") }
         return
     }
     if w.told == "files" { cards(mut v, files_of(s)); return }
@@ -149,7 +149,7 @@ fn timeline(mut v: web.View, s: Open, w: Way, k: scope.Kind) {
         }
     }
     let more = s.told.now is .Some(it) && it.more.is_some()
-    if i < shown.len() || s.notes.len() >= s.many && (w.told.is_empty() || w.told is "mail" | "notes") { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"What is older than this is not shown here.") } }
+    if i < shown.len() || s.notes.len() >= s.many && (w.told.is_empty() || w.told is "mail" | "notes") { part.button(mut v, t"Show older", one(.Older), sign: .Down) } else if more { v.el("p", part.QUIET, []) { v => v.say(t"Older entries aren’t shown") } }
 }
 
 /// The year over the first thing in it, when that is another than the one before.
@@ -254,7 +254,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 let went = n.went ?? (if line.entry is .Some(e) { web.or_empty(e.went) } else { "" })
                 if went is "sending" | "unsure" | "not_sent" {
                     v.el("p", part.STRONG, []) { v => v.say(match went {
-                        "sending" => t"Sending", "unsure" => t"Nobody knows whether it went", _ => t"Not sent",
+                        "sending" => t"Sending", "unsure" => t"May not have been sent", _ => t"Not sent",
                     }) }
                 }
             }
@@ -274,7 +274,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note) {
                 }
             }
             part.written_text(mut v, read.lines)
-            if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"Came with ${read.files}, which is still in ${read.box}") } else { v.say(t"Came with ${read.files}, which was not kept") } } }
+            if !read.files.is_empty() { v.el("p", part.QUIET, []) { v => if read.box.contains("@") { v.say(t"${read.files}, still in ${read.box}") } else { v.say(t"${read.files}, not kept") } } }
             if first.is_cut { part.unfold(mut v, t"All of it", t"Less", whole) }
             if mail { reply_to_note(mut v, w, n) }
             cards(mut v, [s.enclosed.row(i).to_owned() for i in 0..s.enclosed.len() if s.enclosed.row(i).on is .Some(on) && on.id == n.id && !web.or_empty(n.body).contains("/file/${s.enclosed.row(i).id}")])
@@ -339,7 +339,7 @@ fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entr
         let leads = !more && (e.kind is "message" | "reply" || e.logged == .Some(true))
         let press = if more { open.set(!open.now) } else if leads { web.go(part.address_of(e.kind, "${e.id}")) } else { web.nothing() }
         v.el("div", QUIET_LINE, [.IsIf("may", more || leads), if more { .Role("button") } else if leads { .Role("link") } else { .None }, if more || leads { .Attr("tabindex", "0") } else { .None }, if more { .Aria("expanded", "${open.now}") } else { .None }, .Press(press.clone()), .Keys("Enter Space", press.clone())]) { v =>
-            v.el("span", part.LEVEL, []) { v => part.sign(mut v, sign_for(e)) }
+            v.el("span", part.LEVEL, []) { v => let its = sign_for(v, e); part.sign(mut v, its) }
             v.el("span", WHAT, []) { v => v.say(sentence(v, k, e, w.id)) }
             if web.moment(e.at) is .Some(when) { v.el("time", part.QUIET, []) { v => v.say(t"$when") } }
         }
@@ -351,22 +351,21 @@ fn quiet(mut v: web.View, s: Open, w: Way, k: scope.Kind, e: scope.activity.Entr
             // The server says no when somebody has written there since, and who.
             if !e.calls.is_empty() && !(e.did is .Made) {
                 let n: u64 = if s.back == e.calls && s.goes_back.now is .Some(all) { all.records } else { 0 }
-                if n > 1 { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(t"This was done to $n records at once, and all of them go back.") } }
                 v.el("div", PILLS, []) { v =>
                     if n > 1 {
                         part.button(mut v, t"Take back all $n", one(.TakeBack { calls: e.calls.clone(), sure: true }), sign: .Undo)
-                        part.button(mut v, t"Let it be", one(.TakeBack { calls: [], sure: false }), kind: .Bare)
+                        part.button(mut v, t"Cancel", one(.TakeBack { calls: [], sure: false }), kind: .Bare)
                     } else { part.button(mut v, t"Take this back", one(.TakeBack { calls: e.calls.clone(), sure: false }), sign: .Undo, waits: s.back == e.calls) }
                 }
             }
         } }
     }
 }
-fn sign_for(e: scope.activity.Entry) -> part.Sign {
+fn sign_for(v: web.View, e: scope.activity.Entry) -> part.Sign {
     if e.did is .Trashed { return .Trash }
     if e.did is .Clicked { return .Link }
     if e.logged == .Some(true) { return .Time }
-    match e.kind { "file" => .Attach, "reply" => .Reply, kind => part.sign_of(kind) }
+    match e.kind { "file" => .Attach, "reply" => .Reply, kind => part.sign_in(v, kind) }
 }
 /// Who did what to what, in a sentence. Who is left out where nobody is known.
 fn sentence(v: web.View, k: scope.Kind, e: scope.activity.Entry, record: str) -> web.Words {
