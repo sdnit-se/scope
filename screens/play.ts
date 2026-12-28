@@ -2136,6 +2136,21 @@ const rollout = async () => {
   if (await page.evaluate(() => !!document.documentElement.dataset.files)) {
     const old = await page.request.get(at + '/next/today.wasm')
     is('a tab from before the first hashes can still fetch its program', old.ok() && old.headers()['content-type'] === 'application/wasm')
+    const slow = await colleague(browser, { width: 390 }), list = seen(await slow.newPage()), font = Promise.withResolvers<void>()
+    await list.route('**/*.scope.woff2', async (route) => { await font.promise; await route.continue().catch(() => {}) })
+    await tells(list, 'the letters come after the first rows', async () => {
+      await list.goto(at + '/customers', { waitUntil: 'commit' })
+      const link = list.locator('[role=row][tabindex] a').first()
+      const family = () => link.evaluate((a) => getComputedStyle(a).fontFamily)
+      await link.waitFor()
+      const before = await family()
+      const arrived = list.waitForResponse((response) => response.url().endsWith('.scope.woff2'))
+      font.resolve()
+      await (await arrived).finished()
+      await letters(list)
+      is('a late font leaves the rows in the letters they started with', before.startsWith('system-ui') && await family() === before)
+    })
+    await close(slow)
     for (const width of [390, 950, 1440]) {
       const mine = await colleague(browser, { width }), tab = seen(await mine.newPage())
       const release = Promise.withResolvers<void>()
