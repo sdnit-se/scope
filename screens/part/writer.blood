@@ -102,7 +102,8 @@ fn fields_of(k: prose.Kept) -> Vec<web.Pair> { [web.Pair { name: "body", value: 
 /// The text, and the row of tools under it, for whoever holds the text themselves: `let own = v.part<prose.Writing, prose.Did>("text", false, ..)`, and `h` is `web.Own { now: true, slot: own.slot }`.
 /// Only what `w` may hold has a tool. One that saves itself `says` how far it is, and `unsaved` counts what is not saved. `puts` is what a page of its own lets one put in, with `prose.Did.Puts`. `steps` is of a page
 /// that takes back what is written here together with all else on it, so that there is one order in which things were done.
-pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None, steps: Option<Steps> = .None) {
+/// `fields` are offered after `@` where nobody can be named, and `enters` is what Enter does at the end of a text that is one line.
+pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.Writing, sends: web.Act, more: Field = Field {}, says: Option<web.Words> = .None, unsaved: u64 = 0, puts: Vec<Item> = [], on: Option<scope.Id> = .None, foot: Foot = .None, steps: Option<Steps> = .None, fields: Vec<Item> = [], enters: web.Act = web.nothing()) {
     let (rests, over) = (foot is .Rests(_), foot is .Over)
     let name = if more.name.is_empty() { "writer" } else { more.name.clone() }
     let (whole, in_list) = (w.marked_whole() != 0, w.sort() is "bulletList" | "orderedList" | "taskList")
@@ -113,7 +114,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
     let takes = v.kind("file") is .Some(files) && files.may.contains("make") && w.may("file") && on.is_some()
     v.el("div", WRITES, [.Attr("data-text", ""), .IsIf("bare", says.is_some()), .IsIf("rests", rests), .IsIf("over", over), if on is .Some(id) && takes { .Files(web.encloses(h.slot, id).and(web.shuts()).and(web.focus(name))) } else { .None }]) { v =>
         let lines = lines_for(h, web.focus(name), w)
-        let (found, waits__) = sought(mut v, h, w, lines, web.focus(name))
+        let (found, waits__) = sought(mut v, h, w, lines, web.focus(name), fields)
         let at = v.own("found", 0u64)
         let (n, now) = (found.len(), if at.now < found.len() { at.now } else { 0 })
         let picks = if n > 0 { at.set(0).and(found[now].act.clone()) } else { web.nothing() }
@@ -126,7 +127,7 @@ pub fn written_in(mut v: web.View, label: web.Words, h: web.Own<bool>, w: prose.
             .Keys("Alt+ArrowUp", does_block(h, "up")), .Keys("Alt+ArrowDown", does_block(h, "down")),
             .Keys("Mod+Alt+4", turns(h, "heading 4")), .Keys("Mod+Alt+5", turns(h, "heading 5")), .Keys("Mod+Alt+6", turns(h, "heading 6")),
             // While somebody looks for something the arrows go through what is found.
-            if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter Tab", picks) } else { .None },
+            if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 { .Keys("Enter Tab", picks) } else if !enters.is_nothing() && w.at_end() { .Keys("Enter", enters.clone()) } else { .None },
             if n > 0 && v.narrow { .Keys("Escape", h.tell(prose.Did.NotNow)) } else { .None },
             if n > 0 { .Aria("activedescendant", "sought-$now") } else { .None }, if n > 0 { .Aria("controls", "sought") } else { .None },
             // Only a list takes Tab, and lets go of it after Escape.
@@ -281,9 +282,13 @@ struct Phrases { rows: Vec<Phrase_> = [] }
 @derive(std.Json)
 struct Phrase_ { id: scope.Id, name: Option<str> = .None, text: Option<str> = .None }
 /// What is found for what somebody looks for in the middle of their text: colleagues and records after `@`, and what the line can be after `/`. The second is `true` while more is on its way.
-fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>, back: web.Act) -> (Vec<Item>, bool) {
+fn sought(mut v: web.View, h: web.Own<bool>, w: prose.Writing, lines: Vec<Item>, back: web.Act, fields: Vec<Item>) -> (Vec<Item>, bool) {
     let .Some(it) = w.seeks() else { return ([], false) }
     let (words, out, waits_): (str, Vec<Item>, bool) = (sorts_as(it.words.trim()), [], false)
+    if it.sign == "@" && !w.may("mention") {
+        for one in fields { if sorts_as(v.tongue.says(one.words)).contains(words) { out.push(Item { act: h.tell(prose.Did.Sought).and(one.act.clone()), level: true, ..one.clone() }) } }
+        return (out, false)
+    }
     if it.sign == "/" {
         // What a line can be, and the texts that are saved for this. Until the answer to these letters is there the one before stands, of which only what is called so is offered, since Enter takes it.
         for one in lines { if sorts_as(v.tongue.says(one.words)).contains(words) { out.push(Item { act: h.tell(prose.Did.Sought).and(one.act.clone()), marks: .None, on: false, apart: false, ..one.clone() }) } }

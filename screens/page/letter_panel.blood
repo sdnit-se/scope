@@ -14,7 +14,8 @@ const LETTER_SIDE: web.Look = web.look("letter-side", [.Wide(.Beside), .Keep, .S
 const DESK_UNDER: web.Look = web.look("desk-under", [.Keep, .Wide(.Whole), .Stack(.S4), .Pad(.S3, .S5), .Scrolls, .Edge(.Top, .Edge), .Back(.Sheet), .Float])
 const TILES: web.Look = web.look("tiles", [.Row(.S3), .Wrap])
 const PALETTE: web.Look = web.look("palette", [.Grid(.S2), .Keep])
-const TILE: web.Look = web.look("panel-tile", [.Row(.None), .Centered, .High(.Catch), .Round(.Corner), .Hand, .NoMarking, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
+const RECENT: web.Look = web.look("letter-recent", [.High(.Catch), .Wide(.Whole), .Round(.Corner), .Edge(.All, .Edge), .Hand, .Hover([.Ring(.ActInk)])])
+const TILE: web.Look = web.look("panel-tile", [.Row(.None), .Wide(.Whole), .Centered, .High(.Catch), .Round(.Corner), .Hand, .NoMarking, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
 const LAYOUT: web.Look = web.look("layout", [.Row(.S1), .Wide(.Rail), .High(.Field), .Pad(.S3, .S2), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Press)]), .Is("on", [.Ring(.ActInk)])])
 const LAYOUT_BAR: web.Look = web.look("layout-bar", [.High(.Whole), .Round(.Small), .Back(.Edge), .Shrink])
 const PICTURED: web.Look = web.look("pictured", [.Row(.S3), .Keep])
@@ -138,16 +139,32 @@ fn columns(mut v: web.View, one: letter.Section) {
 }
 
 /// What can be put in, each with one press or dragged to where it goes.
-fn part_tiles(mut v: web.View, to: str) {
-    part.dials(mut v, t"Blocks", false) { v => v.el("div", PALETTE, [.Attr("style", "--tracks:repeat(6,1fr)")]) { v => for sort in letter.SORTS {
-        let called = v.tongue.says(letter.called(sort))
-        v.el("button", TILE, [.Key(sort.clone()), .Attr("type", "button"), .Called(called.clone()), .Attr("title", called.clone()), .Press(web.shuts().and(puts("new $sort", to)))]) { v => part.sign(mut v, sign_of(sort), same: true) }
-    } } }
+fn part_tiles(mut v: web.View, l: letter.Letter, to: str) {
+    part.dials(mut v, t"Blocks", false) { v =>
+        v.el("div", PALETTE, [.Attr("style", "--tracks:repeat(6,1fr)")]) { v => for sort in letter.SORTS {
+            let called = v.tongue.says(letter.called(sort))
+            // A picture is asked for at once.
+            let picks = sort == "image" && !l.is_design
+            v.el("div", web.PLAIN, [.Key(sort.clone()), if picks { .Files(sets(said, to, "", .File).and(web.shuts())) } else { .None }]) { v =>
+                v.el("button", TILE, [.Attr("type", "button"), .Called(called.clone()), .Attr("title", called), if picks { .Chooses } else { .Press(web.shuts().and(puts("new $sort", to))) }]) { v => part.sign(mut v, sign_of(sort), same: true) }
+            }
+        } }
+        if l.is_design { return }
+        let (_, all) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "picture", fields: .Some(["sha", "name"]), order: .Some(["-made_at"]), limit: .Some(6), fits: .Some(scope.Where { all: .Some([scope.Where { field: .Some("name"), empty: .Some(false) }, scope.Where { field: .Some("size"), empty: .Some(false) }]) }) })
+        if all is .Some(it) && !it.rows.is_empty() { v.el("div", PALETTE, [.Key("recent"), .Role("group"), .Label(t"Latest pictures"), .Attr("style", "--tracks:repeat(6,1fr)")]) { v =>
+            for i in 0..std.num.min(it.rows.len(), 5) { let one = it.rows[i]
+            let (name, sha) = (part.text_in(one, "name"), part.text_in(one, "sha"))
+            v.leaf("button", RECENT, [.Key(sha.clone()), .Attr("type", "button"), .Called(name.clone()), .Attr("title", name), .Attr("style", "background:#fff url(${scope.designer.PICTURES}/$sha) center/cover"), .Press(web.shuts().and(puts("new image $sha", to)))])
+            }
+            // The rest of them are offered where it stands then.
+            if it.rows.len() > 5 { v.el("button", TILE, [.Key("all"), .Attr("type", "button"), .Label(t"All pictures"), .Attr("title", v.tongue.says(t"All pictures")), .Press(puts("new image", to).and(web.opens("pictures")))]) { v => part.sign(mut v, .More, same: true) } }
+        } }
+    }
 }
 
 /// The parts, a section in so many columns, and the sections that somebody has kept. A part comes in at `to`.
 fn inserts(mut v: web.View, l: letter.Letter, to: str) {
-    part_tiles(mut v, to)
+    part_tiles(mut v, l, to)
     part.dials(mut v, t"A new section", false) { v =>
         v.el("div", TILES, []) { v => for (shares, words) in layouts() { layout(mut v, shares, words, false, web.shuts().and(said(.Share { id: "", shares: shares.clone() }))) } }
         if l.is_design && l.header.is_none() { v.el("div", web.PLAIN, []) { v => part.button(mut v, t"A header with the logo", web.shuts().and(presses(.Header)), sign: .New) } }
@@ -170,9 +187,38 @@ fn inserts_menu(mut v: web.View, l: letter.Letter, on: str) {
     v.el("div", part.AROUND, []) { v =>
         let open = v.open == "insert"
         part.button(mut v, t"Add a block", if open { web.shuts() } else { web.opens("insert") }, kind: .Bare, sign: .New, alone: true, opens: .Some(open))
-        if open { part.popup(mut v, t"Add a block", "dialog", web.shuts()) { v => v.el("div", INSERTS, []) { v => inserts(mut v, l, below(l, on)) } } }
+        if open { insert_choice(mut v, l, below(l, on)) }
     }
 }
+fn insert_choice(mut v: web.View, l: letter.Letter, to: str) { part.popup(mut v, t"Add a block", "dialog", web.shuts()) { v => v.el("div", INSERTS, []) { v => inserts(mut v, l, to) } } }
+/// Between two blocks one press opens the choice, for a new one right there. A finger is wider than that, and has the plus.
+const GAP_AT: web.Look = web.look("letter-gap", [.Over(.Bottom), .Solid, .Row(.None), .Centered, .Hand, .Touch([.Gone])])
+const GAP_CHOICE: web.Look = web.look("letter-gap-choice", [.Over(.Bottom), .Solid])
+const GAP_SEEN: web.Look = web.look("letter-gap-seen", [.Row(.None), .Centered, .Square(.SignPlace), .Round(.Full), .Back(.Act), .Ink(.OnAct), .WhenNear])
+fn gap_below(mut v: web.View, l: letter.Letter, id: str) {
+    let what = "insert $id"
+    v.el("div", GAP_AT, [.Aria("hidden", "true"), .Attr("style", "height:12px;bottom:-6px"), .Press(web.opens(what))]) { v => v.el("span", GAP_SEEN, []) { v => part.sign(mut v, .New, same: true) } }
+    // What it hangs in lets every press through, and this does not.
+    if v.open == what { v.el("div", GAP_CHOICE, []) { v => insert_choice(mut v, l, below(l, id)) } }
+}
+
+/// The lists that it can go to. One that is chosen is kept, and then this is done.
+fn Writes.lists_for(s: Writes, mut v: web.View, then: web.Act) -> Vec<part.Item> {
+    if s.sending.len() == 0 { return [] }
+    let r = s.sending.row(0)
+    let (now, writes) = (r.link("list"), web.writes("draft", s.id, "list", r.field("list")))
+    let (_, all) = v.looks<scope.Find, part.Rows_>("find", scope.Find { kind: "list", fields: .Some(["name", "view", "people"]), order: .Some(["name"]), limit: .Some(MOST) })
+    let out: Vec<part.Item> = []
+    if all is .Some(it) { for one in it.rows {
+        let id = scope.Id.parse(one.id) catch { std.Malformed { .. } => continue }
+        let link = web.Link { id, name: .Some(part.text_in(one, "name")) }
+        let many = (try std.json.decode<HowMany>(one.field("people"))).ok() ?? HowMany {}
+        out.push(part.Item { words: t"${web.or_empty(link.name)}", more: if one.field("view") != "null" { v.tongue.says(t"follows a view") } else { "${many.count}" }, act: web.shuts().and(writes.with_value(std.json.encode(id), std.json.encode(link))).and(then.clone()), on: now is .Some(to) && to.id == id, marks: .One })
+    } }
+    out
+}
+/// Whether the list is chosen here.
+fn Writes.picks_lists(s: Writes, v: web.View, locked: bool) -> bool { s.here && !locked && s.sending.len() > 0 && v.kind("list").is_some() }
 /// What holds for all of it, and on a phone what can be put in.
 fn Writes.of_all(s: Writes, mut v: web.View, l: letter.Letter) {
     if s.what == "draft" { s.design_of(mut v) }
@@ -204,7 +250,7 @@ const DESIGN_ROW: web.Look = web.look("design-row", [.Holds, .Row(.S3), .Keep])
 
 /// `says` is how the page that it stands on hears it.
 /// How a page takes back what is typed in it, and whether what comes in by itself is in English.
-struct Here { steps: Option<part.Steps> = .None, english: bool = false }
+struct Here { steps: Option<part.Steps> = .None, english: bool = false, enters: web.Act = web.Act {} }
 fn Writes.here_now(s: Writes) -> Here { Here { steps: .Some(part.Steps { back: presses(.Back), on: presses(.Redo), at: s.caret.clone() }), english: s.letter().lang == "en" } }
 fn Writes.group(s: Writes, mut v: web.View, g: letter.Dials, id: str, bag: letter.Bag) { group_of(mut v, g, "${s.id} $id", id, bag, s.paints(), said, s.here_now()) }
 fn group_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: letter.Bag, paints: Vec<part.Paint>, says: fn(LetterSaid) -> web.Act, here: Here) {
@@ -217,9 +263,20 @@ fn dial_rows_of(mut v: web.View, g: letter.Dials, whose: str, id: str, bag: lett
         let to = i + 1
         while to < g.all.len() && g.all[to].joins { to += 1 }
         let (from, alone) = (i, g.all[i].how is .Line { .. } | .Prose { .. } | .Link { .. } | .Cut | .Nets)
-        if alone { change(mut v, from == written, g.all[from], whose, id, bag, paints, says, here) } else { part.dial_row(mut v, g.all[from].name) { v => for k in from..to { change(mut v, k == written, g.all[k], whose, id, bag, paints, says, here) } } }
+        if alone { change(mut v, from == written, g.all[from], whose, id, bag, paints, says, Here { enters: enters_from(g, from, written, id, bag), ..here.clone() }) } else { part.dial_row(mut v, g.all[from].name) { v => for k in from..to { change(mut v, k == written, g.all[k], whose, id, bag, paints, says, here) } } }
         i = to
     }
+}
+/// What one fills in of each, in that order. Enter leads from one to the next of these, and from the last one on under the block.
+fn filled_in(sort: str) -> Vec<str> { match sort { "image" => ["alt"], "button" => ["label", "link"], "video" => ["link", "alt"], "event" => ["when", "where", "seats"], "consultant" => ["role", "skills", "when"], "quote" => ["who"], _ => [] } }
+fn enters_from(g: letter.Dials, from: u64, written: u64, id: str, bag: letter.Bag) -> web.Act {
+    let all = filled_in(bag.sort())
+    if all.is_empty() { return web.nothing() }
+    if all.find_index({ one => one == g.all[from].name }) is .Some(i) && i + 1 < all.len() {
+        let next = all[i + 1].clone()
+        return web.focus(if g.all[written].name == next { "panel first" } else { next })
+    }
+    presses(.Next, id)
 }
 fn sets(says: fn(LetterSaid) -> web.Act, id: str, name: str, as_: As) -> web.Act { says(.Set { id: id.clone(), name: name.clone(), as_, text: web.TYPED }) }
 /// `first` is whether Enter on what is chosen leads here, and `here` is what holds for the page.
@@ -227,10 +284,10 @@ fn change(mut v: web.View, first: bool, d: letter.Dial, whose: str, id: str, bag
     let (now, name) = (bag.deep(d.name), d.name.clone())
     let text = web.text_in(now)
     match d.how {
-        .Line { hint } => part.lined(mut v, d.words, d.of, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { "" }, here.steps),
+        .Line { hint } => part.lined(mut v, d.words, d.of, text, sets(says, id, d.name, .Text), hint, if first { "panel first" } else { d.name.clone() }, here.steps, .None, here.enters),
         .Prose { .. } if !v.narrow && v.has("letter") => fallbacks(mut v, id, now, says),
         .Prose { lines } => prose_of(mut v, d.words, id, now, lines, says, here),
-        .Link { books } => link_of(mut v, d.words, d.of, whose, name, text, sets(says, id, d.name, .Link), books, letter.leads_nowhere(bag)),
+        .Link { books } => link_of(mut v, d.words, d.of, whose, name, text, sets(says, id, d.name, .Link), books, letter.leads_nowhere(bag), here.enters),
         .Number { least, most, usual, step } => { let n = std.num.parse_u64(now) ?? usual; part.slide(mut v, d.words, if d.of is .Corner(_) { .Corner(n) } else { d.of.clone() }, n, least, most, sets(says, id, d.name, .Number { least, most }), step) },
         .Turn(usual) => part.toggle(mut v, d.words, d.of, if now == "null" { usual } else { now == "true" }, sets(says, id, d.name, .Json)),
         .One { usual, all } => part.pictures(mut v, d.words, if now == "null" { usual.clone() } else { now }, all, sets(says, id, d.name, .Json)),
@@ -279,6 +336,8 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
             // Each step as large as it was here, so that one step back is what whoever wrote it takes for one.
             let act = web.nothing()
             for i in 0..went.len() { act = act.and(sets(says, id, "text", .Words).with(std.json.encode(Worded { text: if i + 1 == went.len() { text.clone() } else { letter.text_of(went[i].lines, lines) }, from: went[i].from.clone(), to: went[i].to.clone(), joins: went[i].joins }))) }
+            // Signs that begin a heading or a quote in a note do so here, where that is a block of its own.
+            if lines { for one in w.lines { if one.within.is_empty() { let sort = letter.sign_in(prose.text_of(one.runs)); if !sort.is_empty() { act = act.and(puts("new $sort", "at $id")); break } } } }
             if !act.is_nothing() { v.then(act) }
         }
         let back = web.focus("panel first")
@@ -286,12 +345,12 @@ fn prose_of(mut v: web.View, label: web.Words, id: str, now: str, lines: bool, s
         // Only words that are there lead somewhere.
         if w.copied().is_some() || w.link().is_some() { items.push(part.Item { words: t"Link to booking", act: own.tell(prose.Did.Link { to: letter.BOOKING }).and(back.clone()), sign: .Date, apart: true }) }
         if bar is .Some(it) {
-            v.el("div", WORDS_AT, [.Attr("data-writes", it.sort.clone())]) { v => part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, [], .None, .Over, here.steps) }
+            v.el("div", WORDS_AT, [.Attr("data-writes", it.sort.clone())]) { v => part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, [], .None, .Over, here.steps, items, if lines { web.nothing() } else if it.sort == "quote" { web.focus("who") } else { presses(.Next, id) }) }
             block_bar(mut v, it, items)
             if agreed.now.astray { v.el("div", WORDS_SORRY, []) { v => part.sorry(mut v, "Links go to a web page or an email address.") } }
             return
         }
-        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items, .None, .None, here.steps)
+        part.written_in(mut v, label, web.Own { now: true, slot: own.slot }, w, web.nothing(), part.Field { name: "panel first" }, .None, 0, items, .None, .None, here.steps, items, if lines { web.nothing() } else { presses(.Next, id) })
         if agreed.now.astray { part.sorry(mut v, "Links go to a web page or an email address.") }
         fallbacks(mut v, id, now, says)
     }
@@ -322,7 +381,7 @@ fn block_bar(mut v: web.View, b: BlockBar, fields: Vec<part.Item>) {
 /// What is known of whoever gets the letter: its name, what stands there for whoever has none, and what it is called.
 fn fields(english: bool) -> Vec<(str, str, web.Words)> { [("firstName", if english { "there" } else { "du" }, t"First name"), ("company", if english { "your company" } else { "ert företag" }, t"Company"), ("title", "", t"Title"), ("ownerName", "", t"Account owner"), ("month", "", t"Month")] }
 
-fn link_of(mut v: web.View, label: web.Words, of: part.Glyph, whose: str, name: str, now: str, puts: web.Act, books: bool, lacks: bool = false) {
+fn link_of(mut v: web.View, label: web.Words, of: part.Glyph, whose: str, name: str, now: str, puts: web.Act, books: bool, lacks: bool = false, enters: web.Act = web.nothing()) {
     v.el("div", part.LINED, [.Key(name.clone())]) { v =>
         let typed = part.begun(mut v, "link $whose $name")
         let good = letter.link_of(typed.text)
@@ -331,7 +390,7 @@ fn link_of(mut v: web.View, label: web.Words, of: part.Glyph, whose: str, name: 
         let act = typed.types().and(puts.clone())
         v.el("label", part.FIELD, [.IsIf("wrong", bad || lacks), .Attr("title", v.tongue.says(label))]) { v =>
             part.field_begins(mut v, label, of)
-            v.leaf("input", part.INNER, [.Name(name.clone()), .Label(label.clone()), .Attr("placeholder", "example.se/page"), .Aria("invalid", "${bad || lacks}"), .Attr("inputmode", "url"), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"), .Value(text), .Type(act.clone()), .Leave(if bad { web.nothing() } else { typed.clears() })])
+            v.leaf("input", part.INNER, [.Name(name.clone()), .Label(label.clone()), .Attr("placeholder", "example.se/page"), .Aria("invalid", "${bad || lacks}"), .Attr("inputmode", "url"), .Attr("autocomplete", "off"), .Attr("spellcheck", "false"), .Value(text), .Type(act.clone()), .Leave(if bad { web.nothing() } else { typed.clears() }), if enters.is_nothing() || bad { .None } else { .Keys("Enter", enters.clone()) }])
             if books && now != "{{bookingLink}}" { part.button(mut v, t"Booking link", act.with("{{bookingLink}}"), kind: .Bare, sign: .Date, alone: true) }
         }
         if bad { part.sorry(mut v, "Not a valid address.") }
