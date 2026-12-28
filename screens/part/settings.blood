@@ -16,10 +16,10 @@ pub fn settings() -> Vec<Settings> {
             Setting { words: t"Look and language", to: "/settings/look", sign: .Settings, finds: [Finds { words: t"Language, English or Swedish", at: "language" }, Finds { words: t"Light or dark mode", at: "look" }, Finds { words: t"Open records beside list", at: "opens" }, Finds { words: t"Character shortcuts", at: "shortcuts" }, Finds { words: t"Text size", at: "size" }, Finds { words: t"Date format", at: "dates" }, Finds { words: t"Time format", at: "times" }, Finds { words: t"Number format", at: "numbers" }, Finds { words: t"Week starts on", at: "week" }] },
             Setting { words: t"Signing in", to: "/settings/signing-in", sign: .Lock, finds: [Finds { words: t"Change sign-in email", at: "email" }, Finds { words: t"Second factor, 2FA", at: "second" }, Finds { words: t"Sign out of devices", at: "" }, Finds { words: t"Revoke agent access", at: "" }] },
             Setting { words: t"Your Gmail", to: "/settings/mail", sign: .Mail, needs: "connection see", finds: [Finds { words: t"Send from personal Gmail", at: "send" }, Finds { words: t"Sorting, labels and rules", at: "sort", needs: "sort.on do" }, Finds { words: t"Undo sorting", at: "sorted", needs: "sort.on do" }] },
-            Setting { words: t"Something is wrong", to: "/settings/wrong", sign: .Warning, finds: [Finds { words: t"Report a problem", at: "" }] },
+            Setting { words: t"Report a problem", to: "/settings/wrong", sign: .Warning, finds: [Finds { words: t"Something is wrong", at: "" }] },
         ] },
         Settings { head: t"Company", all: [
-            Setting { words: t"About the company", to: "/settings/company", sign: .Customers, needs: "setting change", finds: [Finds { words: t"Company name", at: "company" }, Finds { words: t"Company logo", at: "logo" }, Finds { words: t"Company time zone", at: "zone" }, Finds { words: t"Country, for phone numbers", at: "country" }, Finds { words: t"Privacy policy", at: "privacy" }, Finds { words: t"Application retention", at: "recruitment.months" }] },
+            Setting { words: t"Company", to: "/settings/company", sign: .Customers, needs: "setting change", finds: [Finds { words: t"Company name", at: "company" }, Finds { words: t"Company logo", at: "logo" }, Finds { words: t"Company time zone", at: "zone" }, Finds { words: t"Country, for phone numbers", at: "country" }, Finds { words: t"Privacy policy", at: "privacy" }, Finds { words: t"Application retention", at: "recruitment.months" }] },
             Setting { words: t"Colleagues", to: "/colleagues", sign: .People, needs: "member see", finds: [Finds { words: t"Invite somebody", at: "invite", needs: "invitation make" }, Finds { words: t"Give somebody a role", at: "role", needs: "holds make" }, Finds { words: t"Somebody leaves", at: "leave", needs: "member change" }] },
             Setting { words: t"Roles", to: "/roles", sign: .Key, needs: "rights change", finds: [Finds { words: t"Role permissions", at: "rights" }] },
             Setting { words: t"Sign-in rules", to: "/settings/entry", sign: .Lock, needs: "setting change", finds: [Finds { words: t"Require two-factor authentication", at: "signin.second" }, Finds { words: t"Allowed domains", at: "" }] },
@@ -49,17 +49,17 @@ fn theirs(v: web.View) -> Vec<Settings> {
     out
 }
 
-const SETTINGS: web.Look = web.look("settings", [.Wide(.Settings), .Keep, .Stack(.S1), .Scrolls, .Pad(.None, .S4), .PadSide(.Bottom, .S5), .Edge(.Right, .Line), .Is("alone", [.Wide(.Whole), .Edge(.Right, .None)]), .Broad([.Wide(.Side)])])
+const SETTINGS: web.Look = web.look("settings", [.Wide(.Settings), .Is("room", [.Wide(.Side)]), .Keep, .Stack(.S1), .Scrolls, .Pad(.None, .S4), .PadSide(.Bottom, .S5), .Edge(.Right, .Line), .Is("alone", [.Wide(.Whole), .Edge(.Right, .None)]), .Broad([.Wide(.Side)])])
 const SET_HEAD: web.Look = web.look("set-head", [.Pad(.S4, .S4), .PadSide(.Bottom, .S2), .Ink(.Faint), .Type(.Small), .Weight(.Firm)])
 const SET_PLACE: web.Look = web.look("set-place", [
     .Row(.S4), .LowAtLeast(.Field), .Keep, .Pad(.S2, .S4), .Round(.Full), .Hand, .NoMarking, .Ink(.Soft), .Weight(.Firm), .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("here", [.Back(.Chosen), .Ink(.ActInk), .Hover([.Back(.Chosen), .Ink(.ActInk)])]), .Touch([.LowAtLeast(.Catch)]),
 ])
-const SET_WORDS: web.Look = web.look("set-words", [.Stack(.None), .Shrink])
+const SET_WORDS: web.Look = web.look("set-words", [.OneLine])
 const SET_GAP: web.Look = web.look("set-gap", [.Keep, .Row(.None), .LowAtLeast(.Bar)])
 
 /// Where one goes among the settings, and a field that finds one by what it does. It stands beside each of their pages, and on a phone it is a page itself.
 pub fn settings_places(mut v: web.View, here: str, alone: bool = false) {
-    v.el("nav", SETTINGS, [.Label(t"Settings"), .IsIf("alone", alone)]) { v =>
+    v.el("nav", SETTINGS, [.Label(t"Settings"), .IsIf("alone", alone), .IsIf("room", !alone && v.wide >= 900)]) { v =>
         let typed = v.own("finds", "")
         let words = sorts_as(typed.now.trim())
         let groups = theirs(v)
@@ -72,9 +72,9 @@ pub fn settings_places(mut v: web.View, here: str, alone: bool = false) {
         if !words.is_empty() {
             for one in found { v.el("a", SET_PLACE, [.Key("${one.2} ${if one.1 is .Some(it) { it.key.clone() } else { "" }}"), .To(one.2.clone())]) { v =>
                 sign(mut v, one.0.sign)
-                v.el("span", SET_WORDS, []) { v =>
-                    v.el("span", web.PLAIN, []) { v => v.say(if one.1 is .Some(it) { it.clone() } else { one.0.words.clone() }) }
-                    if one.1.is_some() { v.el("span", HINT, []) { v => v.say(one.0.words) } }
+                v.el("span", SET_WORDS, [.Attr("title", v.tongue.says(if one.1 is .Some(it) { it.clone() } else { one.0.words.clone() }))]) { v =>
+                    v.el("span", TAB_NAME, []) { v => v.say(if one.1 is .Some(it) { it.clone() } else { one.0.words.clone() }) }
+                    if one.1.is_some() { v.el("span", ONLY_SAID, []) { v => v.say(one.0.words) } }
                 }
             } }
             if found.is_empty() { v.el("p", SET_HEAD, [.Role("status")]) { v => v.say(t"No matching settings") } }
@@ -86,7 +86,8 @@ pub fn settings_places(mut v: web.View, here: str, alone: bool = false) {
                 let on = !alone && one.to == here
                 v.el("a", SET_PLACE, [.Key(one.to.clone()), .To(one.to.clone()), .IsIf("here", on), if on { .Aria("current", "page") } else { .None }]) { v =>
                     sign(mut v, one.sign, meets: on)
-                    v.say(one.words)
+                    let label = if one.to == "/settings/company" { t"Details" } else { one.words.clone() }
+                    v.el("span", TAB_NAME, [.Attr("title", v.tongue.says(label))]) { v => v.say(label) }
                 }
             }
         }
@@ -113,7 +114,7 @@ pub fn settings_page(mut v: web.View, here: str, name: web.Words, body: (mut web
     }
 }
 /// How much of the page the places take beside a list.
-pub fn places_wide(v: web.View) -> i64 { if v.narrow { 0 } else if v.wide < 1_200 { 184 } else { 224 } }
+pub fn places_wide(v: web.View) -> i64 { if v.narrow { 0 } else if v.wide < 900 { 184 } else { 224 } }
 const SET_LIST: web.Look = web.look("set-list", [.Grow, .Stack(.None)])
 /// A list that stands among the settings, with the places beside it. What it draws beside its rows it draws in `body` too.
 @inline
@@ -137,7 +138,7 @@ pub fn to_settings(mut v: web.View) {
     }
 }
 
-const SET_GROUP: web.Look = web.look("set-group", [.Stack(.None), .Keep])
+pub const SET_GROUP: web.Look = web.look("set-group", [.Stack(.None), .Keep])
 /// Settings that belong together.
 @inline
 pub fn settings_group(mut v: web.View, name: web.Words, body: (mut web.View) -> ()) {
@@ -147,19 +148,74 @@ pub fn settings_group(mut v: web.View, name: web.Words, body: (mut web.View) -> 
     }
 }
 
-const SET_ROW: web.Look = web.look("set-row", [.Row(.S6), .Wrap, .Keep, .LowAtLeast(.Bar), .Pad(.S4, .None), .Edge(.Top, .Line), .Ring(.None), .Is("found", [.Back(.Chosen)]), .Narrow([.Stack(.S2)])])
-const SET_SAID: web.Look = web.look("set-said", [.Stack(.None), .Wide(.SettingLabel), .Keep, .Narrow([.Wide(.Whole)])])
-const SET_VALUE: web.Look = web.look("set-value", [.Grow, .AtLeast(.Beside), .Stack(.S2), .Across(.Start), .Narrow([.Keep, .AtLeast(.Who), .Wide(.Whole), .LowAtLeast(.Who)])])
-/// One thing that is set: what it is called, a related fact such as the account, and the value. `found` is that somebody has looked for it: it has the keyboard, so that it is seen and said.
+const SET_ROW: web.Look = web.look("set-row", [.Row(.S4), .Keep, .LowAtLeast(.Catch), .Edge(.Bottom, .Line), .Ring(.None), .Is("found", [.Back(.Chosen)]), .Is("edit", [.Hand, .Hover([.Back(.Point)])])])
+const SET_SAID: web.Look = web.look("set-said", [.Wide(.SettingLabel), .Keep, .OneLine, .Ink(.Soft), .Narrow([.Wide(.Name)])])
+const SET_VALUE: web.Look = web.look("set-value", [.Grow, .Row(.S4)])
+const SET_STATE: web.Look = web.look("set-state", [.Row(.S3), .Keep, .Type(.Small), .Ink(.Soft), .Is("check", [.Ink(.Late)])])
+const SET_FACT: web.Look = web.look("set-fact", [.OneLine, .Type(.Small), .Ink(.Soft)])
+pub const SET_FOLD: web.Look = web.look("set-fold", [.Row(.S4), .Wide(.Whole), .LowAtLeast(.Row), .Narrow([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hand, .Hover([.Back(.Point)]), .Is("open", [.Ink(.ActInk), .Weight(.Firm)])])
+pub const SET_TOPIC: web.Look = web.look("set-topic", [.Grow, .OneLine, .AtStart])
+const SET_INSIDE: web.Look = web.look("set-inside", [.Stack(.None), .Keep, .PadSide(.Left, .S6), .Narrow([.PadSide(.Left, .None)])])
+
+pub enum Status { Ready, Empty, Check, Plain, Info }
+pub fn state_of_setting(mut v: web.View, state: Status, value: web.Words) {
+    if state is .Plain { return }
+    v.el("span", SET_STATE, [.IsIf("check", state is .Check), .Attr("title", v.tongue.says(value)), .Role("img"), .Label(value.clone())]) { v =>
+        hue_dot(mut v, match state { .Ready => "green", .Info => "blue", .Empty | .Plain => "gray", .Check => "red" })
+        if !(state is .Ready) { v.say(value) }
+    }
+}
+
+@inline
+pub fn folded_settings(mut v: web.View, key: str, words: web.Words, state: Status, value: web.Words, found: bool, body: (mut web.View) -> ()) {
+    v.el("section", SET_GROUP, [.Key("fold $key"), .Label(words.clone())]) { v =>
+        let open = v.own("open $found", found)
+        v.el("button", SET_FOLD, [.Attr("type", "button"), .Label(words.clone()), .Aria("description", v.tongue.says(value)), .Aria("expanded", "${open.now}"), .IsIf("open", open.now), .Press(open.set(!open.now))]) { v =>
+            v.el("span", SET_TOPIC, []) { v => v.say(words) }
+            state_of_setting(mut v, state, value)
+            sign(mut v, if open.now { .Down } else { .Right })
+        }
+        if open.now { v.el("div", SET_INSIDE, [], body) }
+    }
+}
+
+@inline
+pub fn settings_section(mut v: web.View, key: str, name: web.Words, body: (mut web.View) -> ()) {
+    folded_settings(mut v, key, name, .Plain, t"", false, body)
+}
+
 @inline
 pub fn setting(mut v: web.View, key: str, words: web.Words, fact: Option<web.Words>, found: bool, body: (mut web.View) -> ()) {
-    v.el("div", SET_ROW, [.Key("set $key"), .IsIf("found", found), .Role("group"), .Label(words.clone()), .Attr("tabindex", "-1"), if found { .First } else { .None }]) { v =>
-        v.el("div", SET_SAID, []) { v =>
-            v.el("span", web.PLAIN, []) { v => v.say(words) }
-            if fact is .Some(it) { v.el("span", QUIET_LINES, []) { v => v.say(it) } }
+    setting_row(mut v, key, words, fact, found, "", body)
+}
+
+@inline
+pub fn setting_row(mut v: web.View, key: str, words: web.Words, fact: Option<web.Words>, found: bool, opens: str, body: (mut web.View) -> ()) {
+    let edit = !opens.is_empty() && opens != v.open
+    v.el("div", SET_ROW, [.Key("set $key"), .IsIf("found", found), .Role("group"), .Label(words.clone()), .Attr("tabindex", "-1"), if found { .First } else { .None }, .IsIf("edit", edit), if edit { .Press(web.opens(opens)) } else { .None }]) { v =>
+        v.el("span", SET_SAID, [.Attr("title", v.tongue.says(words))]) { v => v.say(words) }
+        v.el("div", SET_VALUE, []) { v =>
+            body(mut v)
+            if fact is .Some(it) { v.el("span", SET_FACT, [.Attr("title", v.tongue.says(it))]) { v => v.say(it) } }
         }
-        v.el("div", SET_VALUE, []) { v => body(mut v) }
     }
+}
+
+const PREFERENCE: web.Look = web.look("set-preference", [.Row(.S3), .Pad(.None, .S4), .High(.Button), .Round(.Full), .Hand, .Weight(.Firm), .AtMost(.Whole), .Hover([.Back(.Point)]), .Catch])
+pub fn preference(mut v: web.View, label: web.Words, all: Vec<Item>) {
+    if v.wide < 1040 && (all.len() >= 3 || label.key == "Records open" && v.wide < 820) {
+        let current = if all.find_index({ it => it.on }) is .Some(i) { all[i].words.clone() } else { t"—" }
+        let what = "preference ${v.tongue.says(label)}"
+        v.el("div", AROUND, []) { v =>
+            v.el("button", PREFERENCE, [.Attr("type", "button"), .Aria("expanded", "${v.open == what}"), .Aria("haspopup", "menu"), .Press(web.opens(what))]) { v =>
+                v.el("span", TAB_NAME, []) { v => v.say(current) }
+                sign(mut v, .Down)
+            }
+            menu_of(mut v, what, label, [Item { marks: .One, ..it.clone() } for it in all])
+        }
+        return
+    }
+    either(mut v, label, all)
 }
 
 /// One of a few, side by side: what is pressed holds at once.
@@ -177,21 +233,11 @@ pub fn either(mut v: web.View, label: web.Words, all: Vec<Item>) {
 }
 fn either_shown(mut v: web.View) { either(mut v, t"Look", [Item { words: t"As the computer", act: web.nothing(), on: true }, Item { words: t"Light", act: web.nothing() }, Item { words: t"Dark", act: web.nothing() }]) }
 
-const SET_BESIDE: web.Look = web.look("set-beside", [.Row(.S4), .AtMost(.Whole)])
-/// What goes with a value and is called something itself, such as the secret of a key.
-@inline
-pub fn setting_more(mut v: web.View, words: web.Words, body: (mut web.View) -> ()) {
-    v.el("div", SET_BESIDE, []) { v =>
-        v.el("span", QUIET_LINES, []) { v => v.say(words) }
-        body(mut v)
-    }
-}
-
 /// What cannot be taken back says what happens, and is pressed once more. `what` names it among all that can be open.
-pub fn surely(mut v: web.View, what: str, words: web.Words, sentence: web.Words, act: web.Act, alone: bool = false, confirm: Option<web.Words> = .None) {
+pub fn surely(mut v: web.View, what: str, words: web.Words, sentence: web.Words, act: web.Act, alone: bool = false, confirm: Option<web.Words> = .None, icon: Sign = .Close) {
     v.el("div", AROUND, [.Key("surely $what")]) { v =>
         let open = v.open == what
-        button(mut v, words, if open { web.shuts() } else { web.opens(what) }, kind: if alone { .Bare } else { .Edged }, sign: if alone { .Close } else if confirm.is_some() { .None } else { .Trash }, alone: alone, wrong: !alone && confirm.is_none(), opens: .Some(open))
+        button(mut v, words, if open { web.shuts() } else { web.opens(what) }, kind: if alone { .Bare } else { .Edged }, sign: if alone { icon } else if confirm.is_some() { .None } else { .Trash }, alone: alone, wrong: !alone && confirm.is_none(), opens: .Some(open))
         if open { popup(mut v, words, "dialog", web.shuts()) { v => sure(mut v, sentence, t"Keep it", confirm ?? t"Remove it for good", act, confirm.is_none()) } }
     }
 }
