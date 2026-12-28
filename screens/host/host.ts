@@ -10,7 +10,7 @@ type Errand =
   | { do: 'OnClose'; name: string; warn: boolean; value: string }
   | { do: 'Read'; key: string } | { do: 'Download'; name: string; type: string; body: string }
   | { do: 'Fetch'; id: string; body: string } | { do: 'Pour'; id: string; key: string } | { do: 'Picture'; call: string; key: string; of: string; name: string; cut?: Cut | null } | { do: 'Line'; to: string } | { do: 'Ping' } | { do: 'Hang' } | { do: 'Go'; to: string; push: boolean }
-  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Leave'; to: string }
+  | { do: 'Focus'; node: number; back: boolean } | { do: 'Again'; node: number } | { do: 'Scroll'; node: number; top: number } | { do: 'Keep'; name: string; value: string; checking: string } | { do: 'Language'; is: string } | { do: 'Copy'; text: string } | { do: 'Chance' } | { do: 'Leave'; to: string }
 type Said = { page: (number | string)[]; css: string; then: Errand[]; wake: number }
 /** `again` is what a program has fallen on once already. */
 type Happened = { what: string; node?: number; text?: string; key?: string; top?: number; high?: number; status?: number; again?: boolean }
@@ -155,11 +155,14 @@ const forget = (node: Node) => { nodes.delete(numbers.get(node) ?? -1); for (con
 
 /** A menu or a calendar beside what opened it, where there is room for it. */
 const shows = (it: HTMLElement) => {
-  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
+  const by = pointed && performance.now() - pointed.at < 500 ? { left: pointed.x, right: pointed.x, top: pointed.y - 4, bottom: pointed.y - 4 } : (it.previousElementSibling ?? it.parentElement)!.getBoundingClientRect()
   it.showPopover()
   // One that lies in the middle of the page, or comes from below on a phone, has its place from its look.
   if (it.dataset.middle !== undefined || it.dataset.sheet !== undefined) return
-  const { width, height } = it.getBoundingClientRect(), under = by.bottom + 4 + height <= innerHeight || by.top < height
+  const { width, height } = it.getBoundingClientRect()
+  // One of the rail's stands beside it. From the lower half it goes upwards, since more may come into it.
+  if (it.dataset.beside !== undefined) { it.style.left = `${by.right + 8}px`; if (by.top > innerHeight / 2) it.style.bottom = '8px'; else it.style.top = `${by.top}px`; return }
+  const under = by.bottom + 4 + height <= innerHeight || by.top < height
   it.style.left = `${Math.max(4, Math.min(by.left, innerWidth - width - 4))}px`
   it.style.top = `${Math.max(4, under ? Math.min(by.bottom + 4, innerHeight - height - 4) : by.top - height - 4)}px`
 }
@@ -179,6 +182,13 @@ const call = opening && `{"id":"${crypto.randomUUID()}"${opening}`
 let answered = none
 let early = call && asks(call).then((reply) => { if (!program && reply.status === 200) answered = reply.body; return reply })
 
+/** 43 letters and digits, each as likely as the others: what would favour the first of them is thrown again. */
+const chance = () => {
+  const all = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
+  let out = ''
+  while (out.length < 43) for (const one of crypto.getRandomValues(new Uint8Array(64))) if (one < 248 && out.length < 43) out += all[one % 62]
+  return out
+}
 /** What somebody has picked or dropped, by the key that the program knows it by, and how many are on their way. */
 const picked = new Map<string, File>()
 let under = 0
@@ -273,6 +283,7 @@ const errand = (one: Errand) => {
   }
   else if (one.do === 'Leave') { const to = href(mount, one.to); if (to) location.href = to }
   else if (one.do === 'Copy') void navigator.clipboard.writeText(one.text)
+  else if (one.do === 'Chance') setTimeout(() => tell({ what: 'chance', text: chance() }))
   else void words(one.is).then((text) => { localStorage.setItem(kept + 'language', one.is); document.documentElement.lang = one.is; tell({ what: 'words', key: one.is }, encoder.encode(text)) }).catch(() => tell({ what: 'away' }))
 }
 
@@ -499,8 +510,9 @@ const files: Record<string, string> = JSON.parse(document.documentElement.datase
 const file = (name: string) => files[name] ?? name
 /** How wide the page is, in steps, so that the program hears of it now and then while a window is drawn wider. */
 const wide = () => Math.floor(document.documentElement.clientWidth / 50) * 50
-let was_wide = wide()
-addEventListener('resize', () => { if (wide() !== was_wide) tell({ what: 'wide', text: `${was_wide = wide()}` }) })
+const size = () => `${wide()} ${Math.floor(innerHeight / 50)}`
+let was_size = size()
+addEventListener('resize', () => { if (size() !== was_size) { was_size = size(); tell({ what: 'wide', text: `${wide()}`, high: innerHeight }) } })
 const spoken = localStorage.getItem(kept + 'language') ?? 'en'
 let swedish: Promise<string> | undefined
 const words = async (language: string) => language === 'sv' ? swedish ??= fetch(file('sv.txt')).then((r) => {
@@ -522,7 +534,7 @@ const begins = (next: WebAssembly.Instance, text: string, address: string, was?:
   const before = localStorage.getItem('scope-lately')
   if (before) all['lately before'] = before
   const checking = Object.keys(all).flatMap((key) => sessionStorage.getItem('checking.' + key) ?? [])
-  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, kept: all, fell })
+  const first = JSON.stringify({ address, language, checking, first: body[1] ? call : undefined, words: text, ahead: -new Date().getTimezoneOffset() * 60, touch: matchMedia('(any-pointer:coarse)').matches, programs: programs(), wide: wide(), high: innerHeight, builds: document.documentElement.dataset.writes !== undefined, home: location.origin, kept: all, fell })
   // These are larger than the numbers of JSON.parse.
   const head = lent(it, encoder.encode(`${first.slice(0, -1)},"dice":{"one":${dice[0]},"two":${dice[1]}}${was ? `,"returns":${document.activeElement === document.body ? 0n : returns},"again":${about},"was":${was}` : ''}}`))
   const mine = it.screens_begin(...head, Date.now(), ...body)

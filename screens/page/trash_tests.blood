@@ -1,0 +1,109 @@
+namespace page
+
+/// `is_live`: the same ones are among those that are not in the trash.
+fn trash_at(address: str, is_live: bool = true) -> web.Trial {
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Trash, TrashAt, str>("trash"), web.page<Any, ListAt, ListSaid>("*")] }
+    let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")]
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    web.trial(site, address, [("company", if is_live { companies() } else { "[]" }), ("company trashed", companies())], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3,\"least_trashed_at\":\"2026-11-02T09:00:00.000000Z\"}],\"rests\":[]}")])
+}
+
+/// The one that has just opened is the last of those that are called so.
+fn last_called(p: web.Trial, name: str) -> u32 {
+    let last: u32 = 0
+    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { last = p.app.drawn.nodes[i].dom } }
+    last
+}
+fn press_last(mut p: web.Trial, name: str) { let node = last_called(p, name); p.happens(web.Happened { what: "press", node }) }
+
+test "the trash says what lies there, and leads to a list of it" {
+    let p = trash_at("/trash")
+    assert p.shows("Companies 3 the oldest since Mon 2 Nov")
+    p.press("Companies 3 the oldest since Mon 2 Nov")
+    p.settles()
+    assert p.address() == "/customers?view=all&trashed=yes" && p.shows("Trash 3") && !p.shows("New company") && p.sent.any({ one => one.contains("\"do\":\"find\"") && one.contains("\"kind\":\"company\"") && one.contains("\"trashed\":true") })
+}
+
+test "what lies there is put back, and that can be taken back" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+    assert !p.shows("Move to trash") && !p.shows("Write a note") && in_order(p, ["Name", "Thrown away", "City"])
+    press_last(mut p, "Restore")
+    assert p.sent[p.sent.len() - 1].contains("{\"kind\":\"company\",\"id\":\"$B\",\"make\":false,\"trash\":false}") && !p.shows("Stenvik Energi")
+    p.settles()
+    assert p.shows("It is back where it was. Undo")
+}
+
+test "erasing says that nobody can bring it back before it is done, and offers no way back after" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.press("Erase for good")
+    assert p.shows("2 records will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    p.press("Keep it")
+    assert !p.shows("gone for good") && p.shows("2 picked")
+    p.press("Erase for good")
+    press_last(mut p, "Erase for good")
+    assert p.sent[p.sent.len() - 1].contains("{\"do\":\"erase\",\"with\":{\"id\":\"$A\",\"also\":[\"$B\"]}}") && !p.shows("Stenvik Energi")
+    p.settles()
+    assert p.shows("Erased for good.") && !p.shows("Undo")
+    // Ctrl+Z after it does not try either.
+    let sent = p.sent.len()
+    p.hits("Mod+z")
+    assert p.sent.len() == sent
+}
+
+test "one that is erased is called by its name" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+    press_last(mut p, "Erase for good")
+    assert p.shows("Stenvik Energi will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+}
+
+test "what is not in the trash is never offered to be erased" {
+    let p = trash_at("/customers?view=all")
+    p.happens(web.Happened { what: "menu", node: p.node_of("grid"), text: B })
+    assert p.shows("Move to trash") && !p.shows("Erase for good") && !p.shows("Restore")
+}
+
+// ── What a second reader found before this was given out ──
+
+test "Ctrl+Z after something is erased takes back nothing that was done before it" {
+    let p = trash_at("/customers?view=all&trashed=yes")
+    p.happens(web.Happened { what: "do", text: "{\"Restore\":{\"kind\":\"company\",\"ids\":[\"$C\"]}}" })
+    p.settles()
+    p.happens(web.Happened { what: "do", text: "{\"EraseTrashed\":{\"kind\":\"company\",\"ids\":[\"$B\"]}}" })
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    p.hits("Mod+z")
+    p.settles()
+    assert !p.sent.any({ one => one.contains("\"do\":\"undo\"") }) && !p.shows("Undone.")
+}
+
+test "a list of what lies in the trash cannot be kept, since a kept list has what does not" {
+    let p = trash_at("/customers?view=all&trashed=yes&sort=name")
+    let kept = trash_at("/customers?view=all&sort=name")
+    assert kept.has_attr("aria-label", "Keep this list") && !p.has_attr("aria-label", "Keep this list")
+}
+
+test "what the menu of an open record promises it does, also when it has to ask first" {
+    let p = trash_at("/customers/$B?view=all&trashed=yes", false)
+    p.settles()
+    // The menu of the record, and not of its row.
+    press_last(mut p, "More")
+    press_last(mut p, "Erase for good")
+    assert p.shows("Stenvik Energi will be gone for good") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
+    press_last(mut p, "Erase for good")
+    assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\"") }) && p.address() == "/customers?view=all&trashed=yes"
+}
+
+test "one that is taken back while it is open is a record like any other, and is not offered to be erased" {
+    // It is among the live ones again, and the list that it was opened from is still the trash.
+    let p = trash_at("/customers/$B?view=all&trashed=yes")
+    p.settles()
+    press_last(mut p, "More")
+    assert p.shows("Move to trash") && !p.shows("Erase for good")
+}
+
+test "mail to many that was thrown away is reached too" {
+    assert lies_in("draft") == "/draft?view=all" && lies_in("mailing") == "/mailing?view=all" && lies_in("person") == "/people?view=all"
+}

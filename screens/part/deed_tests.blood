@@ -5,7 +5,7 @@ fn kind(name: str, may: Vec<str>, fields: Vec<scope.Field> = []) -> scope.Kind {
 fn on(raw: str, ids: Vec<str> = []) -> On { On { r: web.Record { id: A, raw: raw.clone() }, ids: ids.clone(), opens: "/x/$A" } }
 fn names(k: scope.Kind, o: On) -> str {
     let out: Vec<str> = []
-    for one in deeds() { let how = one.how; if how(k, o).is_some() { out.push(one.name.clone()) } }
+    for one in deeds() { let how = one.how; if one.fits(o) && how(k, o).is_some() { out.push(one.name.clone()) } }
     std.text.join(out, " ")
 }
 
@@ -19,16 +19,16 @@ test "no two deeds have the same name or key, and each says what becomes of it" 
 
 test "a deed is there only when it can be done" {
     let owner = scope.Field { sets: true, ..scope.Field.plain("owner", "Owner", .Link) }
-    assert names(kind("company", ["see", "change", "trash"], [owner.clone()]), on("{\"name\":\"Stenvik\"}")) == "note call date assign open trash"
+    assert names(kind("company", ["see", "change", "trash"], [owner.clone()]), on("{\"name\":\"Stenvik\"}")) == "note call date assign open favorite trash"
     // Who may only look puts nothing on it, which the server would refuse. Somebody has no number.
-    assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":null}")) == "open"
-    assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":\"+46701234567\"}")) == "call open"
-    assert names(kind("task", ["see", "change", "trash"]), on("{}")) == "open trash"
+    assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":null}")) == "open favorite"
+    assert names(kind("person", ["see"]), on("{\"name\":\"Kim\",\"phone\":\"+46701234567\"}")) == "call open favorite"
+    assert names(kind("task", ["see", "change", "trash"]), on("{}")) == "open favorite trash"
     // A deal is begun with somebody or a company, by whoever may make one.
     let sells = On { makes: ["deal"], ..on("{}") }
-    assert names(kind("person", ["see"]), sells) == "deal open" && names(kind("company", ["see"]), sells) == "call deal open" && names(kind("task", ["see"]), sells) == "open"
+    assert names(kind("person", ["see"]), sells) == "deal open favorite" && names(kind("company", ["see"]), sells) == "call deal open favorite" && names(kind("task", ["see"]), sells) == "open favorite"
     // With several there is only what is done with all of them at once.
-    assert names(kind("company", ["see", "change", "trash"], [owner]), on("{}", [A, "b"])) == "trash"
+    assert names(kind("company", ["see", "change", "trash", "merge"], [owner]), on("{}", [A, "b"])) == "merge trash"
 }
 
 fn key(k: scope.Kind, o: On) -> str { if can_one("call", k, o) is .Some(it) { it.key.clone() } else { "none" } }

@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 // Plays through the screens that `dev.ts` has standing, as people do, and says what did not go as it should: `./start company -- screens/play.ts`, about a minute.
+import { by_hand } from '../stand/day/scope.ts'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { existsSync, readFileSync } from 'node:fs'
 import { at, colleague, crowd, ends_by, engine, pictures, starts, wrote, type How, type Page } from './stage.ts'
@@ -790,6 +791,27 @@ const line = async () => {
   await close(held.context())
 }
 
+/** Thrown away, put back, and erased for good, of a customer made for it. */
+const trash = async () => {
+  const page = await opens('/customers?view=all'), name = `Slängd ${Date.now()}`, row = page.locator('[role=row][tabindex]', { hasText: name })
+  const opens_menu = async () => { await row.waitFor(); await row.click({ button: 'right', position: { x: 300, y: 18 } }) }, does = async (what: string) => { await opens_menu(); await page.getByRole('menuitem', { name: what }).click() }
+  await tells(page, 'the trash', async () => {
+    const said = await page.context().request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: 'change', with: { changes: [{ kind: 'company', id: crypto.randomUUID(), make: true, set: { name } }] } }] } }); if (!said.ok()) throw new Error(await said.text())
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await does('Move to trash'); await row.waitFor({ state: 'detached' }); await page.getByText('Moved to the trash.').waitFor()
+    await page.goto(`${at}/trash`); await page.locator('main').getByRole('link', { name: /^Companies/ }).waitFor(); await reads(page, 'the trash')
+    await page.locator('main').getByRole('link', { name: /^Companies/ }).click(); await row.waitFor(); is('what was thrown away lies there', true); await reads(page, 'a list of what lies there')
+    await does('Restore'); await row.waitFor({ state: 'detached' }); await page.getByText('It is back where it was.').waitFor()
+    await page.goto(`${at}/customers?view=all&words=${encodeURIComponent(name)}`); await row.waitFor(); is('and is back in its list once it is restored', true)
+    await does('Move to trash'); await page.getByText('Moved to the trash.').waitFor(); await page.goto(`${at}/customers?view=all&trashed=yes&words=${encodeURIComponent(name)}`); await does('Erase for good')
+    const sure = page.getByRole('dialog', { name: 'Erase for good' }); await sure.waitFor(); await reads(page, 'the question before something is erased')
+    is('it is asked by name, with the keyboard on what does nothing', (await sure.innerText()).includes(name) && (await page.evaluate(() => document.activeElement?.textContent)) === 'Keep it')
+    await page.keyboard.press('Escape'); await page.waitForTimeout(100); is('Escape erases nothing', await row.count() === 1)
+    await does('Erase for good'); await sure.getByRole('button', { name: 'Erase for good' }).click(); await page.getByText('Erased for good.').waitFor()
+    is('no way back is offered', !(await page.getByRole('button', { name: 'Undo' }).count())); await page.reload(); await page.waitForTimeout(500); is('and it is gone', await row.count() === 0)
+  })
+  await page.context().close()
+}
+
 /** The keys that people had in their fingers before these screens: `G` and a letter, `/`, and those of a record that is open beside its list. */
 const keys = async () => {
   const page = await opens('/customers?view=all'), at_ = () => { const to = new URL(page.url()); return to.pathname + to.search }, press = (key: string) => page.keyboard.press(key), row = () => page.locator('[role=row][tabindex="0"]').first()
@@ -921,6 +943,46 @@ const saved = async () => {
     }
   })
   await close(page.context())
+}
+
+/** The menu at the side: places in one's own order, favorites that are dragged, and all of it by finger on the rail. */
+const side = async () => {
+  const page = await opens('/people', { as: 'colleague' }), nav = page.locator('nav').first(), names = (of: string) => nav.locator(`[data-rides^="${of} "]`).evaluateAll((all) => all.map((one) => one.textContent!.trim()).join())
+  const drags = async (from: { x: number; y: number }, to: { x: number; y: number }) => { await page.mouse.move(from.x, from.y); await page.mouse.down(); await page.mouse.move(from.x, from.y - 8, { steps: 3 }); await page.mouse.move(to.x, to.y, { steps: 8 }); await page.mouse.up() }
+  await tells(page, 'the menu at the side', async () => {
+    const kept = nav.locator('[data-rides^="kept "]')
+    for (const n of [0, 1, 2]) { await page.locator('[role=row][tabindex]').nth(n).focus(); await page.keyboard.press('f'); await kept.nth(n).waitFor() }
+    const before = (await names('kept')).split(','), [low, high] = [(await kept.nth(2).boundingBox())!, (await kept.nth(0).boundingBox())!]
+    await drags({ x: low.x + 60, y: low.y + 14 }, { x: high.x + 60, y: high.y + 4 }); await page.waitForFunction((first) => document.querySelector('[data-rides^="kept "]')!.textContent!.trim() === first, before[2])
+    is(`a favorite is dragged over the others (${await names('kept')})`, (await names('kept')) === [before[2], before[0], before[1]].join() && new URL(page.url()).pathname === '/people')
+    await nav.getByRole('link', { name: 'Deals' }).focus(); const saves = page.waitForResponse((one) => !!one.request().postData()?.includes('profile.change')); await page.keyboard.press('Alt+ArrowUp'); await saves; await page.waitForFunction(() => [...document.querySelectorAll('[data-rides^="pages "]')].map((one) => one.textContent).join().includes('Deals,People'))
+    is('and a place by the keyboard', (await names('pages')).includes('Deals,People'))
+    await page.reload(); await page.waitForSelector('[role=row][tabindex]'); await kept.nth(2).waitFor()
+    is('all of it is so when they come back', (await names('pages')).includes('Deals,People') && (await names('kept')).startsWith(before[2]!))
+    await reads(page, 'the menu at the side')
+    is('the settings stay below, and what is above them scrolls', await page.evaluate(() => { const box = document.querySelector('nav a[href$="/settings"]')!.getBoundingClientRect(); return box.bottom <= innerHeight && box.bottom > innerHeight - 40 }))
+  })
+  await close(page.context())
+  const rail = await opens('/customers', { as: 'colleague', width: 950, touch: true }), cdp = await rail.context().newCDPSession(rail)
+  const touch = (type: string, x?: number, y?: number) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: x === undefined ? [] : [{ x, y: y! }] })
+  await tells(rail, 'the rail', async () => {
+    const nav = rail.locator('nav').first(), kept = nav.locator('[data-rides^="kept "]'); await kept.nth(2).waitFor()
+    is('one\'s own stand on the rail and nothing of it is outside', await rail.evaluate(() => { const nav = document.querySelector('nav')!; return nav.scrollHeight <= nav.clientHeight + 1 && nav.getBoundingClientRect().width === 76 }))
+    await reads(rail, 'the rail')
+    const box = (await kept.nth(0).boundingBox())!
+    // Held still and let go it is asked what can be done with it. Held and moved it goes along.
+    await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd')
+    await rail.getByRole('menuitem', { name: 'Take it away from the side' }).waitFor(); is('what is held and let go opens its menu', true)
+    await rail.keyboard.press('Escape'); await gone(rail, '[role=menu]')
+    await nav.getByRole('button', { name: 'All', exact: true }).tap(); const all = rail.getByRole('dialog', { name: 'All that is kept at the side' }); await all.waitFor()
+    const beside = await all.evaluate((one) => { const box = one.getBoundingClientRect(); return [box.left, box.top, box.bottom, innerHeight].map(Math.round) })
+    is(`all of it stands beside the rail (${beside})`, beside[0]! >= 76 && beside[1]! >= 0 && beside[2]! <= beside[3]!)
+    await reads(rail, 'all of it beside the rail')
+    await all.getByRole('link').first().tap(); await rail.waitForSelector('aside'); await all.waitFor({ state: 'detached' }); is('a press on one leads there, and the rest goes', true)
+    for (let n = await kept.count(); n; n--) { const box = (await kept.nth(0).boundingBox())!; await touch('touchStart', box.x + 30, box.y + 20); await rail.waitForTimeout(420); await touch('touchEnd'); await rail.getByRole('menuitem', { name: 'Take it away from the side' }).tap(); await kept.nth(n - 1).waitFor({ state: 'detached' }) }
+    is('without any the rail is as it was', !(await nav.getByRole('button', { name: 'All', exact: true }).count()))
+  })
+  await close(rail.context())
 }
 
 const drawings = (page: Page) => page.waitForFunction(() => [...document.querySelectorAll('use')].every((one) => document.getElementById(one.getAttribute('href')!.slice(1))))
@@ -1118,6 +1180,35 @@ const figures = async () => {
   }
 }
 
+/** Whoever has come in and has no role yet reads that at any address, is offered nothing that they may not open, and is let in without loading the page again. */
+const waiting = async () => {
+  const mine = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, ...(engine !== 'firefox' && { isMobile: true }) }), admin = await colleague(browser, { as: 'admin' })
+  const does = async (name: string, input: object) => { const said = await admin.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: name, with: input }] } }); if (!said.ok()) throw new Error(await said.text()) }
+  const id = crypto.randomUUID(), email = `waits${Date.now()}@scope.example.test`
+  await does('change', { changes: [{ kind: 'member', id, make: true, set: { given: 'Sara', family: 'Lnd', email } }] })
+  await mine.request.get(`${process.env.CONTROL}/in?pass=${await by_hand('in', email)}&to=/`, { maxRedirects: 0 })
+  const page = seen(await mine.newPage()), refused: string[] = []
+  let known = false
+  page.setDefaultTimeout(engine === 'chromium' ? 6_000 : 20_000)
+  // The first question goes out with the page, before it is known who sits there.
+  page.on('response', async (one) => { if (one.url().endsWith('/do') && one.status() === 404 && known) refused.push((await one.text().catch(() => '')).slice(0, 160)) })
+  await tells(page, 'whoever waits for a role', async () => {
+    for (const address of ['/people', '/settings/you', '/customers']) {
+      known = false; await page.goto(at + address); await page.getByRole('heading', { name: 'You are in, and wait for a role' }).waitFor(); await page.getByText(email).waitFor(); known = true
+      is(`nothing else is offered at ${address}`, !(await page.locator('nav[aria-label=Pages]').count()) && !(await page.getByRole('button', { name: 'Search Scope' }).count()))
+    }
+    await reads(page, 'the page of whoever waits for a role')
+    await page.screenshot({ path: `${pictures}/waits-390.png` })
+    await page.getByRole('textbox', { name: 'Last name' }).fill('Lund'); await page.getByRole('button', { name: 'Save' }).click(); await page.getByText('Your name is saved.').waitFor()
+    known = false; await page.reload(); await page.getByText(email).waitFor(); known = true; is('their name is theirs to put right', await page.getByRole('textbox', { name: 'Last name' }).inputValue() === 'Lund')
+    await does('change', { changes: [{ kind: 'holds', id: crypto.randomUUID(), make: true, set: { member: id, role: 'seller' } }] })
+    await page.locator('[role=row][tabindex]').first().waitFor()
+    is('the page that they came for opens by itself once they have a role', new URL(page.url()).pathname.endsWith('/customers') && await page.locator('nav[aria-label=Pages]').count() === 1)
+  })
+  is(`nothing is said to be missing (${refused.join(' | ')})`, !refused.length)
+  await Promise.all([mine.close(), admin.close()])
+}
+
 /** One of every kind that a role may make, through the form that its list has. What has no "New" needs a page of its own, or a program. */
 const makes = async () => {
   const without = { seller: 'about hold note design draft section file mark unlike entry label view', recruiter: 'about hold design draft section file mark entry label view' }
@@ -1135,7 +1226,9 @@ const makes = async () => {
       for (let n = 0; n < 6 && !/[0-9a-f-]{36}/.test(page.url()); n++) {
         const box = page.locator('[popover]:popover-open'), finder = box.getByRole('combobox')
         if (await finder.count()) await box.getByRole('option').nth(n).click(); else { await box.getByRole('textbox').first().fill(`Tried ${name} ${as}`); await page.keyboard.press('Enter') }
-        await page.waitForTimeout(500)
+        // It opens when the server has it, or the next thing is asked for.
+        await page.waitForTimeout(300); for (const from = performance.now(); performance.now() - from < 5_000 && !/[0-9a-f-]{36}/.test(page.url()) && await page.locator('[popover]:popover-open').evaluate((one) => one.textContent!.includes('Fetching')).catch(() => true); ) await page.waitForTimeout(100)
+        await page.waitForTimeout(200)
       }
       is(`a new ${name} opens, as ${as}`, /[0-9a-f-]{36}/.test(page.url()) && !(await page.locator('[popover]:popover-open').count()))
     })
@@ -1510,6 +1603,30 @@ const settings = async () => {
     await admin.getByText('It is erased for good.').waitFor()
     is('what is off can go for good', true)
   })
+  await tells(admin, 'keys, mailboxes and how Scope stands', async () => {
+    const beside = admin.locator('aside'), name = `Website ${Date.now() % 100_000}`
+    await admin.goto(`${at}/keys/new`); await admin.getByRole('textbox', { name: 'What it is for' }).fill(name); await beside.getByRole('radio', { name: /^Recruiter/ }).click(); await admin.getByRole('radio', { name: '30 days' }).click()
+    await reads(admin, 'a new key')
+    await admin.getByRole('button', { name: 'Make it' }).click()
+    const key = (await beside.getByText(/^scope_\w{43}$/).textContent())!
+    const opens_it = async () => { const said = await fetch(`${process.env.SCOPE_SERVER}/do`, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: 'me', with: {} }] }) }); return said.ok ? JSON.stringify((await said.json()).answers[0]) : `${said.status}` }
+    const said = await opens_it()
+    is(`the key that is shown opens Scope with its role (${said})`, said.includes('"recruiter"') && said.includes(name))
+    await admin.reload(); await admin.getByRole('textbox', { name: 'What it is for' }).waitFor()
+    is('and it is not shown again', !(await admin.innerText('body')).includes(key))
+    await admin.getByRole('gridcell', { name }).click(); await beside.getByRole('button', { name: 'End the key' }).click(); await admin.getByRole('button', { name: 'End it for good' }).click()
+    await admin.getByText('The key has ended.').waitFor()
+    is('one that has ended opens nothing', (await opens_it()) === '401')
+    await admin.goto(`${at}/mailboxes/new`); await admin.getByRole('textbox', { name: 'Address that customers write to' }).fill(`post.${Date.now()}@scope.example.test`); await admin.getByRole('button', { name: 'Make it' }).click()
+    await admin.getByText('The mailbox is there now.').waitFor(); await admin.getByRole('gridcell', { name: /^post\./ }).first().click(); await beside.getByText(/^ch_\w{12}@/).waitFor()
+    await reads(admin, 'a shared mailbox')
+    await admin.goto(`${at}/settings/health`); await admin.getByText('How much there is').waitFor()
+    await reads(admin, 'how Scope stands')
+    await seller.goto(`${at}/settings/wrong`); await seller.getByRole('textbox', { name: 'What happened?' }).fill('The list is empty'); await seller.getByRole('button', { name: 'Send it' }).click(); await seller.getByText('Whoever runs Scope sees it now.', { exact: false }).last().waitFor()
+    await admin.getByText('The list is empty').first().waitFor(); const many = await admin.getByRole('button', { name: 'I have looked' }).count()
+    await admin.getByRole('button', { name: 'I have looked' }).first().click(); await admin.waitForFunction((many) => [...document.querySelectorAll('button')].filter((one) => one.textContent === 'I have looked').length === many - 1, many)
+    is('what a colleague says is wrong is there at once, and goes when somebody has looked', true)
+  })
   await Promise.all([close(seller.context()), close(admin.context())])
 }
 
@@ -1580,6 +1697,7 @@ const named = Object.entries({
   desk,
   lists,
   line,
+  trash,
   keys,
   record,
   whole,
@@ -1593,6 +1711,7 @@ const named = Object.entries({
   rollout,
   roles,
   makes,
+  waiting,
   areas,
   ids,
   fallen,
@@ -1604,8 +1723,9 @@ const named = Object.entries({
   letter,
   finger,
   saved,
+  side,
 }), only = process.argv.slice(2)
-const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
+const all = only.length ? only.map((name) => named.find(([one]) => one === name)!) : named.filter(([name]) => !['finger', 'saved', 'side'].includes(name) || engine === 'chromium')
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
   const part = current.getStore()!
   try { await one() }

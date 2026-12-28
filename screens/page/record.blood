@@ -333,7 +333,7 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 // One that somebody has made by hand without a person has a name that is written there.
                 if k.name == "application" && (r.field("person") != "null" || part.unknown(text_in(r, "name")).is_some()) { v.el("span", APPLIED, [.IsIf("less", !w.alone)]) { v => v.text(name) } } else if r.raw != "{}" { part.title(mut v, k.name, k.label, r, !w.alone) }
             }
-            if w.alone { under(mut v, w, k, r) }
+            if w.alone { under(mut v, w, k, r, name, does) }
         }
         if has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", OWNED, []) { v =>
             v.el("span", PLACED, []) { v => v.text(v.tongue.word(f.words)) }
@@ -346,16 +346,22 @@ fn head(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: 
                 part.button(mut v, t"The next one", goes_to(w.after), kind: .Bare, sign: .Down, alone: true, off: w.after.is_empty())
             }
             if has_two(v, w) { part.actions(mut v, "head", w.calls, true) }
-            let more = behind(does)
+            if w.alone { star(mut v, w, k, r, name, does) }
+            let more = [it.clone() for it in behind(does) if it.key != "F"]
             if !more.is_empty() { part.menu(mut v, "record", t"More", more) }
             if !v.narrow { part.button(mut v, if w.alone { t"Beside the list" } else { t"By itself" }, goes_to(w.turns), kind: .Bare, sign: .Beside, alone: true, on: false) }
             part.button(mut v, t"Close", web.go(w.shuts), kind: .Bare, sign: .Close, alone: true)
         }
     }
-    if !w.alone { under(mut v, w, k, r) }
+    if !w.alone { under(mut v, w, k, r, name, does) }
+}
+const STARRED: web.Look = web.look("starred", [.Keep, .Away])
+/// Keeps it at the side with a press, or no more.
+fn star(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
+    if r.raw != "{}" && does.any({ it => it.key == "F" }) { part.button(mut v, t"Favorite", part.keeps_it(k.name, w.id, name), kind: .Bare, sign: .Favorite, alone: true, on: part.is_kept(mut v, w.id)) }
 }
 /// What it is, and whose. Beside a list it has a line of its own, so that the name has the room to the left of the signs.
-fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
+fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record, name: str, does: Vec<part.Item>) {
     v.el("div", UNDER, []) { v =>
                 if !has_two(v, w) && r.raw != "{}" { if owner_of(k) is .Some(f) { v.el("div", AS_WIDE, [.Key("owner")]) { v => part.value(mut v, k.name, f, r, short: true) } } }
                 if k.name == "application" && r.raw != "{}" && r.field("person") == "null" { if part.field_of(v, k.name, "person") is .Some(f) { v.el("div", AS_WIDE, [.Key("person")]) { v => part.value(mut v, k.name, f, r, place: .Among, instead: .Some(t"Who is it?")) } } }
@@ -369,6 +375,8 @@ fn under(mut v: web.View, w: Way, k: scope.Kind, r: web.Record) {
                     v.el("span", part.QUIET, []) { v => v.text(it.why) }
                     if it.is_new && k.may.contains("change") && part.may(v, "person make") { part.button(mut v, t"Make them a person", one(.IsNew { name: part.applicant_name(r), email: it.email.clone() }), sign: .New) }
                 } }
+        // Beside a list the name needs the room over it.
+        if !w.alone { v.el("div", STARRED, []) { v => star(mut v, w, k, r, name, does) } }
     }
 }
 
