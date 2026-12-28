@@ -64,6 +64,7 @@ class Program {
         const opens = node.createDecipheriv("aes-256-gcm", at(k, kn), at(n, nn)).setAAD(at(a, an)).setAuthTag(at(d + dn - 16, 16))
         try { at(to, room).set(opens.update(at(d, dn - 16))); opens.final(); return 0 } catch { return NOTHING }
       },
+      rim_same: (a, an, b, bn) => (an === bn && node.timingSafeEqual(at(a, an), at(b, bn)) ? 1 : 0),
       rim_alarm: (moment) => { this.alarm = moment },
       rim_kept: () => this.kept ?? BOX,
       rim_keep: (box) => { this.kept = box },
