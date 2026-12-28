@@ -47,20 +47,21 @@ impl web.Page<DesignsAt, DesignsSaid> for Designs {
         match what {
             .Filter(words) => at.words = words.clone(),
             .New => {
-                d.change([web.make("design", new, [web.put("name", "New design"), web.put("content", std.json.decode<std.json.Value>(scope.designer.BLANK) ?? .Null)])], t"Design created.")
+                d.change([web.make("design", new, [web.put("name", "New design"), web.put("content", content_of(letter.in_lang(scope.designer.BLANK, letter.lang_of(s.kit))))])], t"Design created.")
                 d.go(web.to("designer", LetterAt { open: "$new", what: "design" }))
             },
             .Letter { design } => {
                 let puts: Vec<web.Put> = [web.put("name", "New letter")]
-                let sections: str = "[]"
+                let (sections, lang): (str, str) = ("[]", letter.lang_of(s.kit))
                 if s.designs.at(design) is .Some(one) {
                     let ids = letter.Ids { from: "n${"$new".replace("-", "")[..11]}-" }
                     let all: Vec<str> = []
+                    lang = letter.lang_of(one.field("content"))
                     for section in letter.Letter.read(true, one.field("content"), "").body { all.push(letter.fresh(section, mut ids).raw()) }
                     sections = "[${std.text.join(all, ",")}]"
                     puts.push(web.put("design", scope.Id.parse(one.id) ?? return))
                 }
-                puts.push(web.put("content", std.json.decode<std.json.Value>("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$sections}") ?? .Null))
+                puts.push(web.put("content", content_of(letter.in_lang("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$sections}", lang))))
                 d.change([web.make("draft", new, puts)], t"Letter created.")
                 d.go(web.to("designer", LetterAt { open: "$new" }))
             },
@@ -225,6 +226,6 @@ fn Designs.brand(s: Designs, at: DesignsAt, mut v: web.View) {
             let ask = if s.designs.at(here) is .Some(one) { drawn_design(one, s.kit) } else { letter.Letter.read(true, scope.designer.BLANK, "").shown().asked(s.kit, scope.designer.Values.sample(), false, false) }
             sheet(mut v, ask, 640, t"Preview")
         } }
-        v.el("aside", part.PANEL, [.Label(t"Brand"), .IsIf("reading", v.narrow)]) { v => for group in letter.brand_dials() { group_of(mut v, group, "brand", "brand", letter.Bag.read(s.kit), [], brand_said, .None) } }
+        v.el("aside", part.PANEL, [.Label(t"Brand"), .IsIf("reading", v.narrow)]) { v => for group in letter.brand_dials() { group_of(mut v, group, "brand", "brand", letter.Bag.read(s.kit), [], brand_said, Here {}) } }
     }
 }

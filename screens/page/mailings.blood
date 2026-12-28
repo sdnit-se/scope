@@ -189,12 +189,13 @@ impl web.Page<MailingsAt, MailingsSaid> for Mailings {
             },
             .New { name, design } => {
                 let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [web.put("name", name), web.shows_as("state", "draft")])
-                let begins: str = "[]"
+                let (begins, lang): (str, str) = ("[]", letter.lang_of(if s.brand.len() > 0 { s.brand.row(0).field("kit") } else { "{}" }))
                 if design is .Some(of) && s.designs.by(of) is .Some(it) {
                     puts.push(web.put_link("design", web.Link { id: of, name: .Some(read_in(it, "name")) }))
+                    lang = letter.lang_of(it.field("content"))
                     begins = mail_new_ids(part_of_json(it.field("content"), "starter"), "$id")
                 }
-                puts.push(web.put("content", std.json.decode<std.json.Value>("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$begins}") ?? .Null))
+                puts.push(web.put("content", content_of(letter.in_lang("{\"subject\":\"\",\"preheader\":\"\",\"sections\":$begins}", lang))))
                 d.change([web.make("draft", id, puts)], t"$name added.")
                 // It is written first, and is called by its subject until somebody calls it something else.
                 d.go(web.to("designer", LetterAt { open: "$id" }))
