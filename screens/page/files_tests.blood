@@ -35,7 +35,7 @@ test "documents, pictures and one's own are lists beside each other" {
 test "which names say nothing" {
     for (name, drawn) in [("178342995511.png", true), ("178342995511 (1).png", true), ("image.png", true), ("image001.png", true), ("image (3).png", true), ("", false), ("178342995511.pdf", false), ("5f2c1d3e-9a7b-4c21-8d10-0aa0be11f7c2.pdf", false)] { assert is_nameless(name, drawn) }
     // What a phone calls a photo by its day and time says something, and so does a number that somebody has given it.
-    for (name, drawn) in [("Rack.png", true), ("IMG_2041.jpg", true), ("20261214_101500.jpg", true), ("2026-12-14-10-15-00.png", true), ("1.jpg", true), ("4711.png", true), ("20417.pdf", false), ("2026-12.xlsx", false), ("Image of the rack.png", true), ("defaced.pdf", false)] { assert !is_nameless(name, drawn) }
+    for (name, drawn) in [("Rack.png", true), ("IMG_2041.jpg", true), ("20261214_101500.jpg", true), ("2026-12-14-10-15-00.png", true), ("1.jpg", true), ("4711.png", true), ("20417.pdf", false), ("5560360793.pdf", false), ("2026-12.xlsx", false), ("Image of the rack.png", true), ("defaced.pdf", false)] { assert !is_nameless(name, drawn) }
 }
 
 fn plain_list(address: str, kind: str, fields: Vec<str>, rows: str, wide: u64 = 1_440) -> web.Trial {
@@ -82,4 +82,14 @@ test "whoever filters notes by what they are asks all of them, and not only the 
     let p = plain_list("/note?only=$calls", "note", fields, "[{\"id\":\"$A\",\"title\":\"Rang them\",\"sort\":\"call\"}]")
     let asked = [q.clone() for q in p.sent if q.contains("\"do\":\"find\"") && q.contains("\"kind\":\"note\"")]
     assert !asked.is_empty() && asked[asked.len() - 1].contains("call") && !asked[asked.len() - 1].contains("\"field\":\"said\"")
+}
+
+test "a new task is to do, also when it is made among those that are done" {
+    let fields: Vec<str> = [field("title", "Title", "text"), field("state", "Status", "choice", ",\"choices\":[{\"is\":\"todo\",\"words\":\"To do\"},{\"is\":\"done\",\"words\":\"Done\"}]"), field("due", "Due date", "time"), field("finished_at", "Finished at", "time")]
+    let p = plain_list("/task?view=done", "task", fields, "[]")
+    p.press("New this")
+    p.types("New this", "Call Anna")
+    p.keys("New this", "Enter")
+    let made = p.sent.filter({ q => q.contains("\"make\":true") })
+    assert made.len() == 1 && made[0].contains("Call Anna") && !made[0].contains("done")
 }
