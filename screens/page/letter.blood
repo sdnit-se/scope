@@ -31,8 +31,8 @@ pub struct Writes {
     name: str = "", known_as: str = "", text: str = "", look: str = "{}", design: str = "", design_name: str = "", used_by: u64 = 0, brand: str = "",
     /// Which kind of mailing it is. Business contacts are told in its foot why they get it.
     ground: str = "",
-    /// The version of the server that this builds on, whether it is about to be another because of what was done here, and the call that does that.
-    base: u64 = 0, rebases: bool = false, turns: str = "",
+    /// The version of the server that this builds on, whether it is about to be another because of what was done here, the call that does that, and what stood here then.
+    base: u64 = 0, rebases: bool = false, turns: str = "", stood: str = "",
     /// This window, how many times it has saved, the call of the last one, and whether something is not in any.
     editor: str = "", sequence: u64 = 0, call: str = "", dirty: bool = false, first: i64 = 0,
     /// Why it was not saved, and what a colleague has saved instead.
@@ -141,8 +141,17 @@ fn Writes.hears(mut s: Writes, it: scope.designer.Opened, mut d: web.Data) {
     s.ground = web.or_empty(it.ground)
     s.used_by = if s.what == "design" { it.followers.len() } else { it.used_by }
     if it.look is .Some(look) { s.look = std.json.encode(look) }
-    // When that call has ended, also with a no, this is the version to go on from.
-    if s.rebases && !(d.fate(s.turns) is .Goes | .Late) { s.rebases = false; s.base = it.revision; if s.dirty { s.saves(0, mut d) } }
+    // When that call has ended, also with a no, what was written meanwhile goes on from this version. Where nothing was, this is taken as any other below.
+    if s.rebases && !(d.fate(s.turns) is .Goes | .Late) {
+        s.rebases = false
+        if s.dirty {
+            // A colleague has written in it at the same time, and is not written over without a word.
+            s.moved = !s.turns.is_empty() && plain_json(content) != plain_json(s.stood)
+            if !s.moved { s.base = it.revision }
+            s.saves(0, mut d)
+        }
+        s.stood = ""
+    }
     if !s.here || !s.dirty && !s.moved && it.revision > s.base {
         if s.here && plain_json(content) != plain_json(s.text) { s.done = []; s.undone = [] }
         if !s.here || plain_json(content) != plain_json(s.text) { s.text = content.clone() }
@@ -231,6 +240,7 @@ fn Writes.turned(mut s: Writes, mut d: web.Data, move writes: Vec<web.Write>, sa
     d.change(move writes, says)
     s.rebases = true
     s.turns = d.latest() ?? ""
+    s.stood = s.text.clone()
 }
 fn Writes.saving(s: Writes) -> Option<scope.designer.SaveMail> {
     let (id, editor) = (scope.Id.parse(s.id) catch { std.Malformed { .. } => return .None }, scope.Id.parse(s.editor) catch { std.Malformed { .. } => return .None })
@@ -347,6 +357,8 @@ fn coming(l: letter.Letter, id: str, name: str, as_: As, text: str, mut d: web.D
 }
 /// What was picked or cut last counts, whichever comes first. A new part in a column takes nobody's place.
 fn Writes.expects_none(mut s: Writes, id: str, name: str) { if !name.is_empty() { s.coming.retain({ one => one.id != id || one.name.is_empty() }) } }
+/// Whether another picture is on its way to where this one stands.
+fn Writes.expects(s: Writes, id: str) -> bool { s.coming.any({ one => one.id == id && !one.name.is_empty() && one.cut.is_none() }) }
 /// Those that have come, with what they are. Of one that has not it is told why.
 fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
     let (out, rest): (Vec<(Coming, Brought)>, Vec<Coming>) = ([], [])
@@ -416,6 +428,8 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
     match what {
+        // What is cut is what stands there, so it waits for a picture that is about to.
+        .Set { id, as_, .. } if as_ is .Cut && s.expects(id) => return,
         .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) { s.expects_none(id, name); s.coming.push(one) }; return },
         .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
         .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { if name is "src" | "img" { s.expects_none(id, name) }; s.puts(id, name, json, mut d) }; return },
