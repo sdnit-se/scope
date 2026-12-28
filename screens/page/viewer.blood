@@ -1,0 +1,271 @@
+/// An address for the file over the page that led to it. Only this file's
+/// contents are kept, independently of the records underneath.
+namespace page
+
+@derive(std.Json)
+struct FileView {
+    id: str = "", trashed: bool = false, info: web.Asked<Filed> = web.Asked.none(),
+    reading: bool = false, asked: bool = false, failed: bool = false, large: bool = false, unavailable: bool = false,
+    partial: bool = false,
+    sheets: Vec<part.Sheet> = [], widths: Vec<Vec<u64>> = [], passages: Vec<part.Passage> = [],
+}
+
+fn FileView.asks(mut s: FileView, id: str, trashed: bool, mut d: web.Data) {
+    if id != s.id || trashed != s.trashed { s = FileView { id: id.clone(), trashed } }
+    let key = scope.Id.parse(id) ?? return
+    d.find(mut s.info, scope.Find { kind: "file", trashed, fits: .Some(web.is("id", key)) })
+    let .Some(file) = s.info.by(key) else { return }
+    let name = web.or_empty(file.name)
+    let low = name.lower()
+    let book = low.ends_with(".xlsx")
+    let word = low.ends_with(".docx")
+    if !book && !word && !low.ends_with(".csv") && !low.ends_with(".tsv") { return }
+    let path = "/file/$id"
+    if !s.asked {
+        s.asked = true
+        if (file.size ?? 0.0) > 8_000_000.0 { s.large = true; s.failed = true; return }
+        s.reading = true
+        d.now_here.local_files.push(.Read { key: path })
+        return
+    }
+    if !s.reading || !(d.now_here.read is .Some(it) && it.key == path) { return }
+    let file_read = std.mem.take(mut d.now_here.read) ?? return
+    s.reading = false
+    s.failed = true
+    if file_read.status != 200 { s.unavailable = true; return }
+    if file_read.bytes.len() > 8_000_000 { s.large = true; return }
+    if word { s.passages = part.document_preview(file_read.bytes, mut s.partial) ?? [] }
+    else if book { s.sheets = part.read_workbook(file_read.bytes, true, mut s.large) ?? [] }
+    else if part.read_sheet(name, file_read.bytes, true, mut s.large) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+    for sheet in s.sheets { s.widths.push(column_widths(sheet)) }
+    s.failed = s.sheets.is_empty() && s.passages.is_empty()
+    if s.failed && s.partial { s.large = true }
+}
+
+/// Allow for the sides of each cell and for wider letters. Measure once,
+/// across all rows, so scrolling never changes a column's width.
+fn column_widths(sheet: part.Sheet) -> Vec<u64> {
+    let widths: Vec<u64> = [64]
+    for row in sheet.rows {
+        for i in 0..row.cells.len() {
+            if widths.len() == i + 1 { widths.push(64) }
+            let n = 20u64
+            for b in std.bytes.of_str(row.cells[i]) {
+                if b >= 128 && b < 192 { continue }
+                n += if b is 'i' | 'j' | 'l' | '.' | ',' | ' ' { 5 } else if b is 'm' | 'M' | 'W' || b >= 224 { 15 } else { 9 }
+                if n >= 320 { break }
+            }
+            widths[i + 1] = std.num.max(widths[i + 1], std.num.min(320u64, n))
+        }
+    }
+    widths
+}
+
+const VIEW_FILE: web.Look = web.look("view-file", [.Over(.All), .Above, .Back(.Ground), .Stack(.None), .Pad(.S5, .S5), .Narrow([.Pad(.None, .None)]), .Ring(.None)])
+const FILE_WINDOW: web.Look = web.look("file-window", [.Grow, .Stack(.None), .Clips, .Round(.Large), .Back(.Sheet), .Narrow([.Round(.None)])])
+const FILE_TOP: web.Look = web.look("file-top", [.Row(.S3), .Keep, .Pad(.S3, .S4), .Narrow([.Pad(.S2, .S2), .PadSide(.Left, .Line), .Row(.None)]), .Back(.Sheet), .Edge(.Bottom, .Line)])
+const FILE_NAME: web.Look = web.look("file-name", [.Weight(.Firm), .OneLine, .Grow])
+const FILE_BODY: web.Look = web.look("file-body", [.Grow, .Stack(.None), .Holds, .Back(.Sheet), .Clips])
+const FILE_CENTER: web.Look = web.look("file-center", [.Grow, .Stack(.S4), .Across(.Middle), .Along(.Middle), .Back(.Well)])
+const FILE_FIT: web.Look = web.look("file-fit", [.AtMost(.Whole), .LowAtMost(.Whole)])
+const FILE_FRAME: web.Look = web.look("file-frame", [.Grow, .Wide(.Whole)])
+const FILE_READ: web.Look = web.look("file-read", [.Grow, .Scrolls, .Stack(.None), .Across(.Middle), .Pad(.S6, .S5)])
+const FILE_WORDS: web.Look = web.look("file-words", [.Keep, .Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
+const FILE_SECTION: web.Look = web.look("file-section", [.Weight(.Strong), .Type(.Large)])
+const FILE_LINE: web.Look = web.look("file-line", [.Over(.Top), .High(.Row), .Grid(.None), .Across(.Stretch)])
+const FILE_HEAD: web.Look = web.look("file-head", [.Sticks(.Top), .High(.Row), .Grid(.None), .Across(.Stretch), .Weight(.Firm), .Back(.Well)])
+const FILE_CELL: web.Look = web.look("file-cell", [.Cell, .Pad(.None, .S4), .OneLine, .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("number", [.AtEnd]), .Is("index", [.Back(.Well), .Ink(.Soft), .AtEnd])])
+const FILE_TABS: web.Look = web.look("file-tabs", [.Row(.S3), .Scrolls, .Keep, .Edge(.Bottom, .Line), .Pad(.S2, .S4)])
+const FILE_ROWS: web.Look = web.look("file-rows", [.Grow, .Scrolls, .Holds])
+const FILE_WORD_TABLE: web.Look = web.look("file-word-table", [.Wide(.Whole), .Edge(.Left, .Line), .Edge(.Top, .Line)])
+const FILE_WORD_CELL: web.Look = web.look("file-word-cell", [.Pad(.S3, .S4), .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("head", [.Weight(.Strong)])])
+
+fn FileView.draws(s: FileView, under: str, mut v: web.View) {
+    let suffix = if s.trashed { "&trashed=yes" } else { "" }
+    let i = v.gallery.find_index({ it => it == s.id })
+    let back = if i is .Some(at) && at > 0 { web.go("${part.address_of("file", v.gallery[at - 1])}$suffix") } else { web.nothing() }
+    let next = if i is .Some(at) && at + 1 < v.gallery.len() { web.go("${part.address_of("file", v.gallery[at + 1])}$suffix") } else { web.nothing() }
+    let close = web.go(under)
+    let file = s.info.at(s.id)
+    let name = if file is .Some(f) { web.or_empty(f.name) } else { v.tongue.says(t"File") }
+    let src = "/file/${s.id}"
+    let details = v.own("details ${s.id}", false)
+    v.el("section", VIEW_FILE, [.Key(s.id.clone()), .Role("dialog"), .Aria("modal", "true"), .Called(name.clone()), .First, .Attr("tabindex", "-1"),
+        .Keys("Escape", close.clone()), .Keys("ArrowLeft", back.clone()), .Keys("ArrowRight", next.clone())]) { v =>
+        v.el("div", FILE_WINDOW, []) { v =>
+            v.el("div", FILE_TOP, [.Attr("data-swipe", "")]) { v =>
+                v.el("div", FILE_NAME, [.Attr("title", name.clone()), .Role("heading"), .Aria("level", "2")]) { v =>
+                    if !s.trashed && file is .Some(f) && part.field_of(v, "file", "name").is_some() {
+                        part.title(mut v, "file", "name", web.Record { id: s.id.clone(), raw: std.json.encode(f.to_owned()) }, true)
+                    } else { v.text(name) }
+                }
+                if i.is_some() && v.gallery.len() > 1 {
+                    part.button(mut v, t"Previous file", back, sign: .Left, alone: true, kind: .Bare, off: back.is_nothing())
+                    if i is .Some(at) { v.el("span", PLACED, []) { v => v.say(t"${at + 1} of ${v.gallery.len()}") } }
+                    part.button(mut v, t"Next file", next, sign: .Right, alone: true, kind: .Bare, off: next.is_nothing())
+                }
+                if file.is_some() {
+                    if file is .Some(f) && (web.or_empty(f.type) is "application/pdf" | "text/plain") { open_tab(mut v, src, true) }
+                    v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) }
+                    part.menu(mut v, "file menu", t"More for $name", [
+                        part.Item { words: t"Details", act: details.set(!details.now), sign: .Beside, on: details.now },
+                        part.Item { words: t"Copy file name", act: web.copies(name), sign: .Files },
+                        part.Item { words: t"Copy link", act: web.Act { steps: [.CopyLink] }, sign: .Link },
+                    ])
+                }
+                part.button(mut v, t"Close", close, sign: .Close, alone: true, kind: .Bare)
+            }
+            if s.trashed && file.is_some() {
+                v.el("div", TRASHED, [.Role("status")]) { v =>
+                    part.sign(mut v, .Trash)
+                    v.el("span", part.STRONG, []) { v => v.say(t"This lies in the trash.") }
+                    if part.may(v, "file trash") {
+                        let restore = web.does(part.Do.Restore { kind: "file", ids: [s.id.clone()] })
+                        part.button(mut v, t"Restore", restore.and(close.clone()), sign: .Reply)
+                    }
+                }
+            }
+            if details.now && file is .Some(f) {
+                v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+                    v.el("span", part.QUIET, []) { v => v.text(what_and_how_large(v.tongue, f)) }
+                    if f.on is .Some(on) && on.kind is .Some(kind) {
+                        v.el("span", web.PLAIN, []) { v => v.say(t"Is on") }
+                        let who = web.or_empty(on.name)
+                        v.el("a", part.BUTTON, [.Is("bare"), .To(part.address_of(kind, "${on.id}"))]) { v =>
+                            v.text(if who.is_empty() { "${on.id}" } else { who })
+                        }
+                    }
+                }
+            }
+            v.el("div", FILE_BODY, [.Key(s.id.clone()), if s.sheets.is_empty() { .Attr("data-swipe", "") } else { .None }]) { v =>
+                let .Some(one) = file else { part.stands(mut v, s.info.state(), 0, t"This record is no longer available."); return }
+                if s.reading { part.waits(mut v); return }
+                if s.failed {
+                    v.el("div", FILE_CENTER, []) { v =>
+                        let size = size_of(v.tongue, one.size ?? 0.0)
+                        if s.large { v.say(t"This file is larger than what can be shown here ($size).") }
+                        else if s.unavailable { v.say(t"This file could not be read. Download it to open it.") }
+                        else if name.lower().ends_with(".docx") { v.say(t"This file is damaged, so it can't be shown. It may open in Word.") }
+                        else { v.say(t"This file is damaged, so it can't be shown. It may open in Excel.") }
+                        download_file(mut v, src)
+                    }
+                    return
+                }
+                if !s.sheets.is_empty() { s.table(mut v); return }
+                if !s.passages.is_empty() { s.document(mut v); return }
+                let holds = web.or_empty(one.type)
+                if holds is "application/pdf" | "text/plain" {
+                    if holds == "application/pdf" && (v.narrow || !v.pdf) {
+                        v.el("div", FILE_CENTER, []) { v => open_tab(mut v, src, false) }
+                        return
+                    }
+                    v.leaf("iframe", FILE_FRAME, [.Attr("src", src), .Attr("title", name.clone())])
+                    return
+                }
+                v.el("div", FILE_CENTER, []) { v =>
+                    if is_drawn(holds) { v.leaf("img", FILE_FIT, [.Attr("src", src), .Called(name)]) }
+                    else if holds is "video/mp4" | "video/webm" { v.leaf("video", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) }
+                    else if holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" { v.leaf("audio", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name)]) }
+                    else {
+                        part.sign(mut v, .Files)
+                        v.text(what_and_how_large(v.tongue, one))
+                        if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"Download the presentation to see its slides.") }
+                        else { v.say(t"Download this file to open it.") }
+                        download_file(mut v, src)
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn open_tab(mut v: web.View, src: str, compact: bool) {
+    v.el("a", part.BUTTON, [.Is(if compact { "bare" } else { "edged" }), .IsIf("alone", compact), .Label(t"Open in a tab"), .Attr("title", v.tongue.says(t"Open in a tab")), .To(src.clone()), .Attr("target", "_blank"), .Attr("rel", "noopener noreferrer")]) { v =>
+        part.sign(mut v, .Beside)
+        if !compact { v.say(t"Open in a tab") }
+    }
+}
+
+fn download_file(mut v: web.View, src: str) {
+    v.el("a", part.BUTTON, [.Is("edged"), .To("$src?save=1"), .Attr("download", "")]) { v =>
+        part.sign(mut v, .Download)
+        v.say(t"Download")
+    }
+}
+
+fn FileView.table(s: FileView, mut v: web.View) {
+    let page = v.own("sheet ${s.id}", 0u64)
+    let which = if page.now < s.sheets.len() { page.now } else { 0 }
+    if s.sheets.len() > 1 { v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+        for i in 0..s.sheets.len() {
+            part.button(mut v, t"${s.sheets[i].name}", page.set(i), kind: .Bare, on: which == i)
+        }
+    } }
+    let sheet = s.sheets[which]
+    if sheet.more_rows || sheet.more_columns || s.large {
+        v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+            if sheet.more_rows { v.el("span", web.PLAIN, []) { v => v.say(t"Only the first ${sheet.rows.len()} rows are shown.") } }
+            if sheet.more_columns { v.el("span", web.PLAIN, []) { v => v.say(t"Only the first 128 columns are shown.") } }
+            if s.large { v.el("span", web.PLAIN, []) { v => v.say(t"Only part of this workbook is shown.") } }
+            download_file(mut v, "/file/${s.id}")
+        }
+    }
+    v.el("div", FILE_ROWS, [.Attr("data-scroll-keys", ""), .Role("table"), .Called(sheet.name.clone()), .Scroll { list: "file ${s.id}", words: "$which" }]) { v =>
+        // Even a short row keeps the width of the sheet as longer rows scroll away.
+        let widths = s.widths[which]
+        let frozen = sheet.frozen && !sheet.rows.is_empty() && sheet.rows[0].nr == 1
+        let first = if frozen { 1u64 } else { 0u64 }
+        v.el("div", web.PLAIN, [.Least(widths.fold(0u64, { total, n => total + n })), .Tracks([web.Track.Px(n) for n in widths])]) { v =>
+            if frozen { v.el("div", FILE_HEAD, [.Role("row")]) { v => sheet_cells(mut v, sheet.rows[0]) } }
+            v.many(sheet.rows.len() - first, .None) { v, i =>
+                v.el("div", FILE_LINE, [.Role("row"), .At(i, "$i")]) { v => sheet_cells(mut v, sheet.rows[i + first]) }
+            }
+        }
+    }
+}
+
+fn sheet_cells(mut v: web.View, row: part.SheetRow) {
+    v.el("div", FILE_CELL, [.Role("rowheader"), .Is("index")]) { v => v.text("${row.nr}") }
+    for i in 0..row.cells.len() {
+        let value = row.cells[i]
+        v.el("div", FILE_CELL, [.Role("cell"), .IsIf("number", row.numbers.contains(i)), .Attr("title", value.clone())]) { v => v.text(value) }
+    }
+}
+
+fn FileView.document(s: FileView, mut v: web.View) {
+    if s.partial {
+        v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+            let count = 0u64
+            for line in s.passages { if !line.picture.is_empty() { count += 1 } }
+            if count == 16 { v.say(t"Only the first 16 pictures are shown.") }
+            else { v.say(t"Only part of this document is shown.") }
+            download_file(mut v, "/file/${s.id}")
+        }
+    }
+    v.el("div", FILE_READ, [.Attr("data-scroll-keys", ""), .Attr("tabindex", "-1")]) { v =>
+        v.el("article", FILE_WORDS, []) { v =>
+            let i = 0u64
+            while i < s.passages.len() {
+                let line = s.passages[i]
+                if !line.cells.is_empty() {
+                    let end = i + 1
+                    while end < s.passages.len() && s.passages[end].table == line.table && !s.passages[end].cells.is_empty() { end += 1 }
+                    v.el("table", FILE_WORD_TABLE, []) { v => for j in i..end {
+                        let row = s.passages[j]
+                        v.el("tr", web.PLAIN, []) { v => for cell in row.cells {
+                            v.el(if row.heading { "th" } else { "td" }, FILE_WORD_CELL, [.IsIf("head", row.heading)]) { v => v.text(cell) }
+                        } }
+                    } }
+                    i = end
+                    continue
+                }
+                if !line.picture.is_empty() { v.leaf("img", FILE_FIT, [.Attr("src", line.picture.clone()), .Attr("alt", "")]) }
+                else if line.heading { v.el("h3", FILE_SECTION, []) { v => v.text(line.text) } }
+                else if line.point { v.el("ul", WORD_POINTS, []) { v => v.el("li", web.PLAIN, []) { v => v.text(line.text) } } }
+                else { v.el("p", web.PLAIN, []) { v => v.text(line.text) } }
+                i += 1
+            }
+        }
+    }
+}
+const WORD_POINTS: web.Look = web.look("word-points", [.Points])

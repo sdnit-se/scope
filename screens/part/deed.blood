@@ -189,6 +189,8 @@ pub enum Do {
     Unmute { id: str, why: str, was: str },
     /// One's own name, also for whoever may see no colleague yet.
     Called { given: str, family: str },
+    /// The picture of a person, a colleague or a company, or our own logo: another, none, or not the one that is on its way.
+    Picture { of: scope.Id, picked: str }, Unpicture { of: scope.Id }, StopFile { id: scope.Id },
 }
 
 /// Each is one change and can be taken back, all but erasing.
@@ -207,6 +209,9 @@ pub fn does(what: str, mut d: web.Data) {
             d.change([change.only_if("blocked_at", before)], t"The block on mailings is lifted.")
         },
         .Called { given, family } => d.does("profile.change", scope.signin.ProfileChange { given: .Some(given.clone()), family: .Some(family.clone()) }, t"Your name is saved.", true),
+        .Picture { of, picked } => d.sends_files(picked, of, true),
+        .Unpicture(of) => d.does("picture.drop", scope.files.DropPicture { of }, t"The picture is taken away.", true),
+        .StopFile(id) => d.stops_file(id),
         .Trash { kind, ids } => {
             let writes = [web.trash(kind, id) for id in ids_of(ids)]
             let n = writes.len()
