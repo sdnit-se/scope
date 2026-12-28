@@ -25,7 +25,7 @@ pub struct Valued {
 
 const VALUE: web.Look = web.look("value", [
     .Wide(.Fit), .AtMostBeyond(.S2), .LowAtLeast(.Who), .Middle, .OneLine, .Pad(.S1, .S2), .Beyond(.S2), .Round(.Small), .Is("may", [.Hand, .Hover([.Back(.Press)]), .Pressed([.Back(.Press)])]), .Is("open", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
-    .Is("setting", [.AtMost(.Whole)]), .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late), .Weight(.Strong)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]),
+    .Is("setting", [.AtMost(.Whole)]), .Is("wrong", [.Ink(.Late), .Ring(.Late)]), .Is("late", [.Ink(.Late), .Weight(.Strong)]), .Is("empty", [.Ink(.Faint), .AtLeast(.Catch)]), .Is("title", [.Type(.Large), .Weight(.Strong), .Lines]), .Is("less", [.Type(.Read)]), .Is("lines", [.Lines]), .Is("unowned", [.WhenNear]),
 ])
 
 /// How a sort of field is changed.
@@ -76,9 +76,10 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let (now, what, how) = (r.field(of.name), "${r.id} ${of.name}${if small { " cell" } else { "" }}", way(of))
     let called = if more.place == .Cell && !v.cell.is_empty() { v.cell.clone() } else { "value $what" }
     let wrong: Option<web.Wrong> = if v.why(r.id, of.name) is .Some(w) { .Some(w.to_owned()) } else { .None }
-    // On a phone a row opens its record, and what is in it is changed there. By finger that goes everywhere for one that is nobody's, since nothing is seen there.
-    let unowned = now == "null" && of.links == .Some("member")
-    let may = of.sets && changes && how != .Never && !(small && (v.narrow || v.touch && unowned))
+    // On a phone a row opens its record, and what is in it is changed there.
+    let may = of.sets && changes && how != .Never && !(small && v.narrow)
+    // Whom nobody owns has a ring once a pointer or the keyboard is in its cell. The browser says who has only a finger: nothing is there then, and a tap is for the row.
+    let unowned = small && may && now == "null" && of.links == .Some("member") && more.instead.is_none()
     let block = (kind is "person" | "company") && of.name == "blocked_at" && now != "null"
     let why = block && v.open == "allow $what"
     let (open, has) = (may && (v.open == what || why), !small || more.now || v.has == called)
@@ -87,7 +88,8 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     if !open && !has && wrong.is_none() && how != .Turns {
         let set: Vec<web.Set> = [.Name(called), .Attr("tabindex", "-1")]
         if may { set.push(.Is("may")); set.push(.Press(web.opens(what))) }
-        if now == "null" && (unowned || !(small && more.short)) && more.instead.is_none() { set.push(.Is("empty")) }
+        if unowned { set.push(.Is("unowned")) }
+        if now == "null" && !(small && more.short) && more.instead.is_none() { set.push(.Is("empty")) }
         if late { set.push(.Is("late")) }
         v.el("div", VALUE, set) { v => if now == "null" { nothing(mut v, of, more, may) } else { shows(mut v, of, now, more.short) }; if late { v.el("span", LATE, []) { v => v.say(t"late") } } }
         return
@@ -104,7 +106,7 @@ pub fn value(mut v: web.View, kind: str, of: scope.Field, r: web.Record, more: V
     let does = if !may { web.tells(v.tongue.says(why_not(v, kind, f))) } else if how == .Turns { c.writes.with_value(if now == "true" { "false" } else { "true" }, if now == "true" { "false" } else { "true" }) } else if open { web.nothing() } else { web.opens(what) }
     let begins = if may && how != .Turns { web.opens(what, web.TYPED) } else { does.clone() }
     v.el("div", VALUE, [
-        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact),
+        .Name(called.clone()), .IsIf("setting", more.setting), .IsIf("may", may), .IsIf("open", open), .IsIf("wrong", c.wrong.is_some()), .IsIf("late", late), .IsIf("empty", text.is_empty() && !(small && more.short) && more.instead.is_none()), .IsIf("title", more.place == .Title), .IsIf("less", more.place == .Title && more.short), .IsIf("lines", !more.setting && more.place == .Fact), .IsIf("unowned", unowned && !open),
         .Attr("tabindex", if small && !(more.now && may) { "-1" } else { "0" }), .Press(if may || !small { does.clone() } else { web.nothing() }),
         if has { .Role(if how == .Turns { "switch" } else { "button" }) } else { .None }, if has { .Called(if !text.is_empty() { "$label: ${if f.holds is .Money && c.wrong.is_none() { seen_sum(v.tongue, f, now) } else { text.clone() }}${if late { ", ${v.tongue.says(t"late")}" } else { "" }}" } else if more.instead is .Some(words) { "$label: ${v.tongue.says(words)}" } else { label.clone() }) } else { .None },
         if has && how == .Turns { .Aria("checked", "${now == "true"}") } else { .None }, if has && !may { .Aria("disabled", "true") } else { .None }, if has && may && how != .Turns { .Aria("expanded", "$open") } else { .None },
@@ -186,11 +188,10 @@ fn refused(mut v: web.View, f: scope.Field, c: Change, w: web.Wrong, label: web.
         }
     } }
 }
-const UNTIL_NEAR: web.Look = web.look("until-near", [.WhenNear])
-/// Nothing stands in a row where nothing is known, and on a record a word that leads to it. In a row the ring for whom it belongs to is there once the pointer or the keyboard is.
+/// Nothing stands in a row where nothing is known, and on a record a word that leads to it. Only whom something belongs to is asked for everywhere.
 fn nothing(mut v: web.View, f: scope.Field, more: Valued, may: bool) {
     if more.setting { v.text("—"); return }
-    if more.instead is .Some(words) { v.say(words) } else if f.links is .Some(to) && to == "member" && may { if more.place is .Cell | .Card { v.el("span", UNTIL_NEAR, []) { v => nobody(mut v, more.place == .Card) } } else { nobody(mut v) } } else if more.place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if more.place != .Cell && may { v.say(t"Add") }
+    if more.instead is .Some(words) { v.say(words) } else if f.links is .Some(to) && to == "member" && may { nobody(mut v, more.place == .Card) } else if more.place == .Card && may { v.say(t"Add ${v.tongue.word(f.words).lower()}") } else if more.place != .Cell && may { v.say(t"Add") }
 }
 
 fn why_not(v: web.View, kind: str, f: scope.Field) -> web.Words {

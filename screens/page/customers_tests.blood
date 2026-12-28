@@ -494,10 +494,14 @@ test "on a phone a customer of whom nothing was heard says who works there, or w
     assert in_order(p, ["Stenvik Energi", "Dan Lund", "Öberg Data", "Umeå"])
 }
 
-test "for a pointer there is a ring where nobody owns it, and by finger nothing that would open instead of the row" {
+/// Where nobody owns it the browser shows a ring once a pointer is in the cell, and nothing to a finger. A touchscreen alone says nothing, since the same machine may have a mouse.
+test "where nobody owns it a ring waits for the pointer, also on a machine with a touchscreen, and a press opens it" {
     let kind = "{\"name\":\"boat\",\"words\":\"Boats\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},${field("owner", "Owner", "link", ",\"links\":\"member\"")}]}"
     for touch in [false, true] {
-        let p = web.trial(a_site([web.page<Any, ListAt, ListSaid>("*")]), "/boat?columns=name,owner", [("boat", "[{\"id\":\"$A\",\"name\":\"Gamla ekan\",\"owner\":null}]")], kinds: "[$kind]", begins: web.Begins { touch })
-        assert p.shows("Gamla ekan") && p.has_attr("aria-label", "Nobody") == !touch
+        let p = web.trial(a_site([web.page<Any, ListAt, ListSaid>("*")]), "/boat?columns=name,owner", [("boat", "[{\"id\":\"$A\",\"name\":\"Gamla ekan\",\"owner\":null}]"), ("member", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[$kind]", begins: web.Begins { touch })
+        assert p.app.drawn.attrs.any({ one => one.name == "data-is" && one.value.split(" ").contains("unowned") })
+        p.press("Nobody")
+        p.settles()
+        assert p.address() == "/boat?columns=name,owner" && p.shows("Kim Lind")
     }
 }
