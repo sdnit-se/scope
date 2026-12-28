@@ -135,7 +135,7 @@ priv fn answers(one: Sorting) needs { scope.Records, scope.Vault } fails { scope
     if form.had { return }
     if scope.mailbox.is_shared(email)? { return unanswered(one, "It came from one of our own shared addresses.", false)? }
     if form.today > 0 { return unanswered(one, "They have had an answer like this within a day.", false)? }
-    if scope.mailbox.unreachable([email.clone()])? is .Some(why) { return unanswered(one, why, false)? }
+    if !scope.letters.reaches(email) || scope.mailbox.unreachable([email.clone()])?.is_some() { return unanswered(one, NOT_REACHED, false)? }
     if form.lately >= MOST_IN_AN_HOUR { return unanswered(one, "More than 100 answers in an hour would go, so none goes until there are fewer.", true)? }
     let went = try sent_at_once(one, form, email, letter)
     if went is .Err(e) {
@@ -200,6 +200,9 @@ priv struct Goes { recipient: str, old: bool }
 
 // ── When it does not ──
 
+/// It names no address, since all who sell may read the reason, also of an application.
+priv const NOT_REACHED: str = "Nothing arrives at the address that they gave: a mail came back from there, or somebody complained of one."
+
 /// Says on what they sent why no answer went. When something has to be mended, whoever answers for the form has a task, one in a day for each form.
 priv fn unanswered(one: Sorting, why: str, mend: bool) needs { scope.Records } fails { scope.Refusal } {
     no_answer(one.id, one.came.form, why, mend)?
@@ -239,5 +242,5 @@ priv fn did_not_leave(letters: Vec<scope.Done>) needs { scope.Records } fails { 
         SELECT s.id, s.form, l.held FROM submission_all s JOIN letter_all l ON l.id = s.answer
         WHERE s.answer IN ${scope.these([one.record for one in letters])} AND l.held IS NOT NULL
         """)?
-    for one in held { no_answer(one.id, one.form, one.held, one.held == scope.mailbox.TOO_LATE)? }
+    for one in held { no_answer(one.id, one.form, if one.held.contains("@") { NOT_REACHED } else { one.held.clone() }, one.held == scope.mailbox.TOO_LATE)? }
 }

@@ -15,6 +15,11 @@ priv fn answering_website(sort: str = "contact") -> (Actor, Id, Id) needs { Db, 
 /// The letters that have gone to somebody outside.
 priv fn gone_to(address: str) -> Vec<str> needs { Posted } { [one.clone() for one in Posted.posted() if one.starts_with("mail to") && one.split(":")[0].contains(address)] }
 
+/// A mail has come back from there.
+priv fn stopped_at(address: str) -> Change needs { Db, Vault } fails { Refusal } {
+    Change.make("address", new_id(), [to("key", address_key(address)), to("stopped_at", Db.now()), to("stopped_why", "bounce")])
+}
+
 /// All that a letter says in plain words, which is packed on its way.
 priv fn words_in(raw: str) -> str {
     let parts = raw.split("Content-Type: text/plain")
@@ -110,7 +115,7 @@ test "nobody gets two in a day, nor one for what is junk, came long ago, or wher
             let _ = tried(sven, "consent.record", scope.audience.RecordConsent { person: no, email: "no@kund.test", yes: false, source: "Rang", happened: "2026-03-01T10:00:00Z" })?
             form_sent("visit-0004", "site:contact", r#"{"email":"bounced@kund.test"}"#)?
             form_sent("visit-0005", "site:contact", r#"{"email":"no@kund.test"}"#)?
-            assert gone_to("bounced@kund.test").is_empty() && of_submission(sven, "visit-0004", "unanswered")?.starts_with("bounced@kund.test cannot be reached")
+            assert gone_to("bounced@kund.test").is_empty() && of_submission(sven, "visit-0004", "unanswered")?.starts_with("Nothing arrives at the address that they gave")
                 && gone_to("no@kund.test").len() == 1
             // One of our own shared addresses would write to itself.
             form_sent("visit-0006", "site:contact", r#"{"email":"info@boats.test"}"#)?
@@ -157,7 +162,19 @@ test "an applicant is answered when the form says so, and nobody who sells hears
             assert count(sql"SELECT 1 FROM application")? == "1" && count(sql"SELECT 1 FROM thread")? == "0"
                 && !std.json.encode(tried(sven, "find", asking("submission", "{}"))?).contains("I want to work")
             assert finds(hired("Rut", ["recruiter"])?, "submission", r#"{"fields":["answer_state"]}"#, "rows.0.answer_state")? == "sent"
-            let told = tried(hired("Greta", ["recruiter", "confidential"])?, "application.answers", scope.recruitment.ThisCase { application: the_only("application")? })?
+            let first = the_only("application")?
+            // Nor does the reason name an applicant who cannot be reached, when it is known at once and when it is heard of as the letter leaves.
+            let _ = as_scope([stopped_at("gone@fjall.test")?])?
+            form_sent("visit-0002", "site:contact", r#"{"email":"gone@fjall.test","name":"Bo Dal"}"#)?
+            form_sent("visit-0003", "site:contact", r#"{"email":"åsa@fjall.test","name":"Bo Dal"}"#)?
+            Posted.next(.Refused)
+            form_sent("visit-0004", "site:contact", r#"{"email":"soon@fjall.test","name":"Bo Dal"}"#)?
+            let _ = as_scope([stopped_at("soon@fjall.test")?])?
+            due_now()?
+            let _ = worked_off()?
+            for visit in ["visit-0002", "visit-0003", "visit-0004"] { std.test.assert_msg(of_submission(sven, visit, "unanswered")?.starts_with("Nothing arrives at the address"), visit) }
+            assert gone_to("gone@fjall.test").is_empty() && gone_to("soon@fjall.test").is_empty() && count(sql"SELECT 1 FROM task WHERE body LIKE '%@%'")? == "0"
+            let told = tried(hired("Greta", ["recruiter", "confidential"])?, "application.answers", scope.recruitment.ThisCase { application: first })?
             assert at(told, "answers.answer_state") == "sent"
         }
     }
