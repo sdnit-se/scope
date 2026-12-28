@@ -415,7 +415,7 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 a.v.slots.insert(slot, s)
             } },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
-            .Focus(name) => a.focus = name.clone(),
+            .Focus(name) => a.focus = a.meant(name),
             .Insert { name, text } => {
                 for node in a.drawn.nodes {
                     if node.name == name && node.tag == "textarea" { a.out.push(.Insert { node: node.dom, text: text.clone() }); break }
@@ -446,9 +446,14 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
     }
     a.follows(site)
 }
+priv fn App.meant(a: App, name: str) -> str {
+    if name != NOW { return name.clone() }
+    for i in 0..a.drawn.nodes.len() { if a.drawn.attr(i.to_u32(), "data-now").is_some() { return a.drawn.nodes[i].name.clone() } }
+    ""
+}
 priv fn App.follows(mut a: App, site: Site) {
     for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = name.clone(), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Copy(text) => a.out.push(.Copy { text: text.clone() }),
         .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
         // Whoever has gone on to something else is not taken from there.
         .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
@@ -468,6 +473,7 @@ priv fn App.kept_elsewhere(mut a: App, name: str, value: str) {
     let slot = mixed(7, name)
     let s = a.v.slots.lookup(slot) ?? Slot { value: "", kept: name.clone(), turn: a.v.turn }
     if s.stored() == value { return }
+    if name == "likes" && (try std.json.decode<Likes>(value)).ok() is .Some(likes) { a.likes_it(likes) }
     // A different tab clearing or changing its own draft cannot withdraw
     // this tab's request or its copy of the text while the result is unknown.
     if s.sent.any({ one => one.checked.is_some() }) { return }
@@ -582,6 +588,12 @@ priv fn App.knows(mut a: App, at_door: bool) {
 @derive(std.Json)
 struct Liked { rows: Vec<Record> = [] }
 priv fn liked_in(r: Record, name: str) -> str { (try std.json.decode<str>(r.field(name))).ok() ?? "" }
+/// All is drawn as they want it from now on, with rows as high as that takes.
+priv fn App.likes_it(mut a: App, likes: Likes) {
+    a.v.tongue.likes = likes.clone()
+    a.d.likes = likes.clone()
+    a.v.fits()
+}
 /// How whoever sits here wants dates, numbers and the like. It is asked for once the server has said that a colleague has such, and what this browser has of it is good until then.
 priv fn App.likes(mut a: App) {
     let .Some(me) = a.d.member else { return }
@@ -596,9 +608,7 @@ priv fn App.likes(mut a: App) {
     if all.rows.is_empty() { return }
     let likes = Likes { dates: liked_in(all.rows[0], "dates"), times: liked_in(all.rows[0], "times"), numbers: liked_in(all.rows[0], "numbers"), week: liked_in(all.rows[0], "week"), size: liked_in(all.rows[0], "size") }
     if likes == a.v.tongue.likes { return }
-    a.v.tongue.likes = likes.clone()
-    a.d.likes = likes.clone()
-    a.v.fits()
+    a.likes_it(likes)
     a.out.push(.Keep { name: "likes", value: std.json.encode(likes), checking: "" })
 }
 /// Whoever was here has been signed out. What the server has told goes, and what they have written stays as it does for a program that begins anew: here until they are back, and what is kept in this
