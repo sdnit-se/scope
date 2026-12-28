@@ -33,3 +33,16 @@ test "a confirmed delivery needs access to the recipient and the time of arrival
     p.becomes("letter", "[]")
     assert p.shows("No delivery reports to show.") && !p.shows("Last confirmed delivery")
 }
+
+test "partial access shows the readable stop and report without asking for hidden fields" {
+    let nora = nora_mail(",\"address\":{\"id\":\"$C\"}")
+    let address = "[{\"id\":\"$C\",\"stopped_at\":\"2026-12-24T11:00:00Z\"}]"
+    let reports = "[{\"id\":\"$A\",\"what\":\"delayed\"}]"
+    let rows: Vec<(str, str)> = [("person", nora), ("address", address), ("report", reports)]
+    let p = a_record("/people/$P1?full=yes&told=mail", nothing_told(), rows.clone(), false, ["stopped_why", "happened", "words"])
+    assert p.shows("Mailings and replies from shared inboxes blocked") && p.shows("Delayed")
+    assert p.sent.any({ q => q.contains("\"kind\":\"address\"") && q.contains("stopped_at") && !q.contains("stopped_why") })
+    assert p.sent.any({ q => q.contains("\"kind\":\"report\"") && q.contains("\"fields\":[\"what\"]") && !q.contains("happened") })
+    let other = a_record("/people/$P1?full=yes&told=mail", nothing_told(), rows, false, ["address"])
+    assert !other.shows("Delayed") && !other.sent.any({ q => q.contains("\"kind\":\"report\"") })
+}
