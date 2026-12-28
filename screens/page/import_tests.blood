@@ -400,3 +400,16 @@ test "on return the import checks links again and protects the new values it has
     assert sent.contains("\"others\":[\"via@example.test\",\"new@example.test\"]") && sent.contains("\"company\":\"$K\"")
     assert sent.contains("\"from\":{") && sent.contains("\"company\":\"$C\"") && sent.contains("\"others\":[\"via@example.test\"]")
 }
+
+test "a sheet in Swedish is read by whoever has Scope in English, its headings and its choices" {
+    let fields: Vec<str> = [field("name", "Name", "text"), field("note", "Contact person", "text"), field("sort", "Type", "choices", ",\"choices\":[{\"is\":\"c\",\"words\":\"Customer\"},{\"is\":\"p\",\"words\":\"Partner\"}]")]
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let site = web.Site { around: part.site, does: .Some(part.does), pages: [web.page<Import, ImportAt, ImportSaid>("import")] }
+    let p = web.trial(site, "/import/company", [], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Namn,Kontaktperson,Type\nHalden,Eva,Kund")
+    p.settles()
+    p.press("Import 1 company")
+    let write = p.sent[p.sent.len() - 1]
+    assert write.contains("\"note\":\"Eva\"") && write.contains("\"sort\":[\"c\"]")
+}
