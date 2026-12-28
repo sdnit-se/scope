@@ -363,18 +363,21 @@ fn in_span(w: scope.Where, p: Period) -> scope.Where {
     if w.none is .Some(tests) { next.none = .Some([in_span(one, p) for one in tests]) }
     next
 }
-fn in_period(q: part.Question, period: str) -> part.Question {
-    if period.is_empty() || q.compares_quarters() { return q.clone() }
+fn in_period(q: part.Question, period: str, by: web.Tongue = web.Tongue {}) -> part.Question {
+    if period.is_empty() { return q.clone() }
     let copy = q.clone()
     for p in periods() {
         if p.key != period { continue }
+        if p.key != "this_quarter" && q.title == by.says(t"Won this quarter") && q.compares_quarters() {
+            copy.title = "${by.says(t"Won")} · ${by.says(p.name)}"
+        }
         if q.ask.fits is .Some(rule) { copy.ask.fits = .Some(in_span(rule, p)) }
         if q.share is .Some(rule) { copy.share = .Some(in_span(rule, p)) }
     }
     copy
 }
 fn period_menu(mut v: web.View, blocks: Vec<Piece>, at: FiguresAt) {
-    if !blocks.any({ block => block.text("type") == "chart" && (try std.json.decode<part.Question>(std.json.encode(block.whole))).ok() is .Some(q) && !q.compares_quarters() && (q.ask.fits is .Some(w) && has_span(w) || q.share is .Some(rule) && has_span(rule)) }) { return }
+    if !blocks.any({ block => block.text("type") == "chart" && (try std.json.decode<part.Question>(std.json.encode(block.whole))).ok() is .Some(q) && (q.ask.fits is .Some(w) && has_span(w) || q.share is .Some(rule) && has_span(rule)) }) { return }
     let items: Vec<part.Item> = [part.Item { words: t"Saved period", act: web.go(web.to("figures", FiguresAt { period: "", ..at.clone() })), marks: .One, on: at.period.is_empty() }]
     let words = t"Period"
     for p in periods() {
