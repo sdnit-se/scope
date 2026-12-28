@@ -16,7 +16,7 @@ const drawn = (address: string, wide: number) => {
   return JSON.parse(new TextDecoder().decode(new Uint8Array(it.memory.buffer, out, size))) as Drawing
 }
 const first: Record<string, string> = {}, frames: Record<string, string> = {}
-const firstSigns = new Set('find filter columns list new down note call date assign more mail files'.split(' '))
+const firstSigns = new Set('find filter columns list new down note call date assign more mail files tasks'.split(' '))
 const home = '/' + entries[0]![1]
 for (const [, name] of entries) {
   if (name === '*' || name === 'parts') continue
