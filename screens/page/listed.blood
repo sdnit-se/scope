@@ -224,7 +224,7 @@ pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: 
     let mine = mine_tab(mut v, at, tab, lay, k)
     let press = if !mine.to.is_empty() { mine.does.clone().and(web.go(mine.to)) } else if mine.on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "me" } }) }
     if has_owners(v, lay, k) { keys.push(.Keys("m", press.clone())) }
-    if !lay.own { keys.append_move(keys_between(before, after)) }
+    keys.append_move(s.steps(at, lay))
     let all: web.Set = if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }
     let copies: web.Set = if s.picked.is_empty() { .None } else { .Keys("Mod+c", web.say(ListSaid.Copy { id: "", columns: names.clone() })) }
     // With one open beside it the keyboard may be in that, where these are not meant.
@@ -292,6 +292,12 @@ fn day_and_time(by: web.Tongue, text: str) -> str { if web.moment(text) is .Some
 /// What a list hears wherever the keyboard is in it, and when it is nowhere. Escape lets go of what is picked first, and then closes what is open.
 fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
     [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
+}
+/// The next one and the one before: from the open one to another, and into the list by J when nothing is open and nothing has the keyboard. On a row the row hears them itself.
+fn List.steps(s: List, at: ListAt, lay: Lay) -> Vec<web.Set> {
+    if at.open.is_empty() { return if s.order.is_empty() { [] } else { [.Keys("j", web.focus("row ${s.row(0).id}"))] } }
+    let (before, after) = around(s, at, lay)
+    keys_between(before, after)
 }
 /// Where the records before and after the open one are, or nothing.
 fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
