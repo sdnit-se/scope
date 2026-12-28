@@ -10,6 +10,8 @@ pub struct Item {
     pub words: web.Words, pub act: web.Act,
     /// What becomes of it, where there is room to say so.
     pub says: Option<web.Words> = .None,
+    /// A short explanation below the menu, for example how its file is written.
+    pub foot: Option<web.Words> = .None,
     pub sign: Sign = .None, pub sign_last: bool = false, pub key: str = "", pub bad: bool = false, pub on: bool = false,
     /// Whom or what it leads to, which is drawn before it, and something small at its end.
     pub to: Option<web.Link> = .None, pub more: str = "",
@@ -21,8 +23,8 @@ pub struct Item {
     pub apart: bool = false, pub quick: bool = false,
     /// It leads out of Scope, such as to a call.
     pub out: str = "",
-    /// It opens something further instead of doing it at once.
-    pub body: Body = .None,
+    /// It opens something further instead of doing it at once, and a calendar where this day is.
+    pub body: Body = .None, pub day: Option<std.time.Date> = .None,
     /// More to pick from, which stay there meanwhile.
     pub lines: Vec<Item> = [],
     /// What it is called among those that are put in order by dragging, and what comes of that.
@@ -55,7 +57,7 @@ pub fn bodied(mut v: web.View, what: str, one: Item) {
     }
     match one.body {
         .None | .Lines => (),
-        .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, .None, web.shuts().and(act.clone()), .None, true) },
+        .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, one.day, web.shuts().and(act.clone()), .None, true) },
         .Plan { id, likely } => plans(mut v, id, likely, one.words),
         .Value { field, now, writes, makes } => changes(mut v, field, now, writes, one.words, makes),
         .Calls { company, writes } => calls(mut v, company, writes, one.words),
@@ -137,7 +139,7 @@ pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false
     } }
 }
 
-const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2)])
+const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2), .Is("more", [.Wide(.Beside)])])
 const ITEM: web.Look = web.look("item", [
     .Row(.S4), .High(.Field), .Keep, .Pad(.None, .S4), .Round(.Corner), .Wide(.Whole), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Back(.Point), .Ring(.None)]), .Is("on", [.Back(.Chosen)]), .Is("bad", [.Ink(.Late)]), .Touch([.High(.Catch)]),
 ])
@@ -160,6 +162,7 @@ fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot:
     if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
         items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list)
         if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
+        for item in items { if item.foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } } }
     } }
     for one in items { bodied(mut v, what, one) }
 }
@@ -175,7 +178,8 @@ fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "") {
     // It begins at the one that is on. Which one the keyboard is at.
     let first = items.find_index({ one => one.on && one.marks != .Any }) ?? 0
     let at = v.own("at", first)
-    v.el("div", ITEMS, [.Role("presentation"), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
+    // A name and a number need more room than a name.
+    v.el("div", ITEMS, [.Role("presentation"), .IsIf("more", items.any({ one => one.to.is_some() && !one.more.is_empty() })), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
         let one = items[i]
         if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
         if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
