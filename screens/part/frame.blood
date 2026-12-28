@@ -123,7 +123,8 @@ pub fn site(a: web.Around, mut v: web.View) {
     if a.covered { keys.clear() }
     v.el("div", SITE, keys) { v =>
         v.el("nav", SIDE, [behind.clone(), .IsIf("report", a.page == "figures"), .Label(t"Pages")]) { v =>
-            let all = places(v)
+            let own = own_places(mut v)
+            let all = menu_places(v, own)
             if v.builds { all.push(("parts", t"Parts", .Board)) }
             let own_ = v.own("arranges", false)
             let (arranging, arranges, done) = (own_.now, web.shuts().and(own_.set(true)).and(web.focus("arranged")), own_.set(false))
@@ -135,13 +136,13 @@ pub fn site(a: web.Around, mut v: web.View) {
                 if v.wide >= 1_200 { v.leaf("div", GAP, []); if arranging { arranged_done(mut v, done) } else { menu(mut v, "the menu", t"The menu", [Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip }, new_folder(false)]) } }
             }
             // Each has them in an order of their own, and leaves out what they never use.
-            let (own, s) = (own_places(mut v), side_of(mut v, all))
+            let s = side_of(mut v, all)
             let places = in_own_order(all, own)
             let here = s.here(a.address)
             if !v.narrow { finder(mut v) }
             if v.narrow {
                 // A phone has room for three beside Search, and the rest is behind the fifth.
-                for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2) }
+                for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2, [], false, places.any({ one => one.0 == "list" })) }
                 finder(mut v)
                 behind_more(mut v, a, places, s, here, all, own, arranging, own_.set(true), done)
             } else if v.wide >= 1_200 {
@@ -150,6 +151,7 @@ pub fn site(a: web.Around, mut v: web.View) {
                     placed(mut v, a, places, own, !here.is_empty(), arranges)
                     side_lists(mut v, s, a.address, here, web.nothing())
                 } }
+                place(mut v, a, "settings/wrong", t"Something is wrong", .Warning)
                 place(mut v, a, "settings", t"Settings", .Settings)
             } else {
                 placed(mut v, a, places, own, !here.is_empty(), arranges)
@@ -191,6 +193,25 @@ pub fn shut(mut v: web.View, page: str) {
 }
 /// The places at the side, in their order, without those where one may see nothing.
 pub fn places(v: web.View) -> Vec<(str, web.Words, Sign)> { [one.clone() for one in all_places() if !v.bars(kind_at(one.0))] }
+/// A first order costs no writes. A saved order wins, including the places someone hid.
+/// List names come from the kinds the server lets this colleague see.
+fn menu_places(v: web.View, own: Vec<str>) -> Vec<(str, web.Words, Sign)> {
+    let all = places(v)
+    let first: Vec<str> = []
+    if own.is_empty() && v.knows && !v.me.roles.contains("owner") && !v.me.roles.contains("admin") {
+        if v.kind("deal").is_some() { first = ["today", "customers", "people", "deal", "note"] }
+        else if v.letters.contains("mailing.write") && v.kind("mailing").is_some() { first = ["today", "mailings", "list", "people"] }
+        else if v.kind("application").is_some() { first = ["today", "application", "opening"] }
+    }
+    for key in (if own.is_empty() { first.clone() } else { own.clone() }) {
+        let page = if key.starts_with("-") { key[1..].clone() } else { key.clone() }
+        if all.any({ one => one.0 == page }) { continue }
+        if v.kind(page) is .Some(k) && list_of(page).split("?")[0] == "/$page" {
+            all.push((page.clone(), web.Words { key: k.words.clone() }, match page { "opening" => .Board, "list" => .List, _ => sign_of(page) }))
+        }
+    }
+    in_own_order(all, first)
+}
 fn all_places() -> Vec<(str, web.Words, Sign)> {
     [("today", t"Today", .Today), ("customers", t"Companies", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailings", t"Mailings", .Mailings), ("figures", t"Figures", .Figures)]
 }
@@ -238,12 +259,12 @@ fn paused(mut v: web.View) {
     }
 }
 /// `beaten` is when something that is kept is what one is at. Then that has the ground, and the place only its colour.
-fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false) {
-    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && first_of(a) is "designer" | "designs" | "list"
+fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false, has_lists: bool = false) {
+    let here = first_of(a) == page || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && (first_of(a) is "designer" | "designs" || first_of(a) == "list" && !has_lists)
     let set: Vec<web.Set> = [.To("/$page"), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
     set.append_move(more)
     v.el("a", PLACE, set) { v =>
-        sign(mut v, of, place: true, meets: here)
+        sign(mut v, of, place: big_place(of), meets: here)
         v.say(words)
     }
 }

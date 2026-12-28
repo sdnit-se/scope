@@ -1,0 +1,255 @@
+/// A suggestion belongs to the current account owner. A refusal belongs to the address.
+namespace scope.inbox
+
+@derive(std.Json, scope.Row)
+priv struct Employer { id: scope.Id, name: str, domain: str, mine: bool }
+
+@derive(std.Json, scope.Row)
+priv struct Writer {
+    email: str, name: str, at: str, companies: Vec<scope.Id>, shared: u64, answered: bool,
+}
+
+priv const NOT_PEOPLE: Vec<str> = scope.words_of(
+    "noreply donotreply noresponse mailerdaemon postmaster bounce bounces notifications notification info contact hello sales support help office admin jobs careers billing team marketing news newsletter press service reception"
+)
+
+priv fn personal(email: str) -> bool {
+    let local = email.split("@")[0].split("+")[0].replace("-", "").replace("_", "").replace(".", "")
+    !NOT_PEOPLE.contains(local)
+}
+
+/// Keep only the domain and date of an unknown writer. Their name and address stay with the
+/// original mail, under its permissions. A new owner or a new conversation link takes effect at once.
+priv const WRITERS: str = """
+    CREATE TABLE new_writer (/* Mail from a possible contact. */ id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE,
+      source TEXT NOT NULL, domain TEXT NOT NULL, at TEXT NOT NULL) STRICT;
+    CREATE INDEX new_writer_domain ON new_writer (source, domain, at);
+    """
+
+fn writers_book(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    b.once("works out new_writer", WRITERS)
+    b.index("message", "at", "recent incoming shared mail", only: "direction = 'received'")
+    b.rule("who-wrote-to-us", ["message", "note"], ["sender", "answer_to", "direction", "machine", "mailed_at", "at"], writers_kept, checks: true, keeps: true)?
+    b.once("look for recent writers", "writers.recover", job: true)
+    b.writes("writers.recover", "Finds possible contacts in recent mail.", recent, open: .Inside)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Incoming { id: i64, email: Option<str>, at: Option<str> }
+
+priv fn keep_writers(source: str, mail: Vec<Incoming>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if mail.is_empty() { return }
+    let rows: Vec<Vec<sql.Val>> = []
+    for one in mail {
+        let index = rows.len()
+        rows.push([sql.int(one.id)])
+        let .Some(at) = one.at else { continue }
+        let .Some(email) = scope.mail_address(one.email ?? "") else { continue }
+        let domain = scope.customers.work_domain(email)
+        if domain.is_empty() || !personal(email) { continue }
+        let known: Vec<Position> = scope.known(sql"SELECT 1 AS n FROM person_email WHERE hash IN ${scope.listed(scope.address_keys(email))} LIMIT 1")?
+        if !known.is_empty() { continue }
+        rows[index] = [sql.int(one.id), sql.text(source), sql.text(domain), sql.text(at)]
+    }
+    scope.Records.keep("new_writer", ["id", "source", "domain", "at"], rows)?
+}
+
+priv fn incoming(shared: bool) -> sql.Query {
+    if shared {
+        sql"SELECT id, CASE WHEN direction = 'received' AND NOT coalesce(machine, false) THEN coalesce(answer_to, sender) END AS email, at FROM message_all"
+    } else {
+        sql"SELECT id, CASE WHEN direction = 'received' THEN sender END AS email, mailed_at AS at FROM note_mail"
+    }
+}
+
+priv fn writers_kept(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    for source in ["message", "note"] {
+        let ids = [line.record for line in lines if line.kind == source && !line.touched("erased")]
+        if ids.is_empty() { continue }
+        keep_writers(source, scope.known<Incoming>(sql"${incoming(source == "message")} WHERE id IN ${scope.these(ids)}")?)?
+    }
+}
+
+@derive(std.Json, scope.Ts)
+priv struct Since { notes: bool = false, at: str = "", id: u64 = 0 }
+
+priv fn recent(ask: Since) -> scope.Nothing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    scope.Records.acting("recent-writers")?
+    let source = if ask.notes { "note" } else { "message" }
+    let time = if ask.notes { sql"mailed_at" } else { sql"at" }
+    let start = if ask.at.is_empty() { scope.moment_after(scope.moment(), "-90 days") } else { ask.at.clone() }
+    let mail: Vec<Incoming> = scope.known(sql"""
+        ${incoming(!ask.notes)} WHERE direction = 'received' AND ($time, id) > ($start, ${ask.id})
+        ORDER BY $time, id LIMIT 40
+        """)?
+    keep_writers(source, mail)?
+    if mail.len() == 40 {
+        let next = Since { notes: ask.notes, at: mail[39].at.clone() ?? fail scope.Refusal.broken(), id: mail[39].id.to_u64() }
+        scope.later("writers.recover", next, "writers.recover $source ${next.id}")?
+    } else if !ask.notes {
+        scope.later("writers.recover", Since { notes: true }, "writers.recover notes")?
+    }
+    scope.Nothing {}
+}
+
+@derive(std.Json, scope.Row)
+priv struct Domain { domain: str }
+
+fn owned(c: scope.Kind, owner: Option<scope.Id>) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+    let mine: Vec<Domain> = scope.known_unseen(SEEN, sql"""
+        SELECT t.domain FROM ${c.rows()} WHERE t.owner = ${scope.it(owner)} AND NOT t.trashed AND t.domain IS NOT NULL AND ${c.guard()}
+        """)?
+    let domains = [scope.customers.work_domain(scope.mail_spellings("a@${row.domain}")[0]) for row in mine]
+    domains.retain({ name => !name.is_empty() })
+    domains
+}
+
+/// A shared conversation can be on more than one company. Count letters, not the links to those companies.
+priv fn shared_writers(m: scope.Kind, domains: Vec<str>, since: str) -> Vec<Writer> needs { scope.Records } fails { scope.Refusal } {
+    scope.known_unseen(SEEN, sql"""
+        SELECT lower(coalesce(t.answer_to, t.sender)) AS email,
+          coalesce(t.answer_name, CASE WHEN t.answer_to IS NULL OR t.answer_to = t.sender THEN t.sender_name END, '') AS name,
+          max(t.at) AS at, json_group_array(DISTINCT r.id) FILTER (WHERE r.id IS NOT NULL) AS companies,
+          count(DISTINCT t.id) AS shared,
+          sum(r.id IS NOT NULL AND (
+            EXISTS (SELECT 1 FROM message s WHERE s.thread = t.thread AND s.direction = 'sent' AND s.at < t.at)
+            OR EXISTS (SELECT 1 FROM reply p JOIN letter_all l ON l.id = p.letter WHERE p.thread = t.thread AND l.sent_at < t.at)
+          )) > 0 AS answered
+        FROM new_writer w CROSS JOIN message t CROSS JOIN thread h LEFT JOIN about b ON b.item = h.id
+          LEFT JOIN record r ON r.id = b.target AND r.kind = 'company'
+        WHERE w.source = 'message' AND w.domain IN ${scope.listed(domains)} AND w.at >= $since AND t.id = w.id AND h.id = t.thread
+          AND ${m.guard()}
+        GROUP BY lower(coalesce(t.answer_to, t.sender)) HAVING shared >= 2 OR answered OR instr(email, 'xn--') OR length(email) <> length(cast(email AS blob))
+        """)?
+}
+
+/// Logged mail keeps the name in the first header of the note. Only read that line, and only after a sent mail
+/// in the same conversation that stands on a company.
+priv fn replies_to_us(n: scope.Kind, domains: Vec<str>, since: str) -> Vec<Writer> needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Writer> = scope.known_unseen(SEEN, sql"""
+        SELECT lower(x.sender) AS email, coalesce(substr(body.body, 1, instr(body.body, char(10)) - 1), '') AS name,
+          max(x.mailed_at) AS at, json_group_array(DISTINCT c.id) AS companies, 0 AS shared, true AS answered
+        FROM new_writer w CROSS JOIN note_mail x CROSS JOIN note t LEFT JOIN note_text body ON body.id = t.id
+          CROSS JOIN note_mail s
+          CROSS JOIN note sent CROSS JOIN about b CROSS JOIN record c
+        WHERE w.source = 'note' AND w.domain IN ${scope.listed(domains)} AND w.at >= $since AND x.id = w.id AND t.id = x.id
+          AND s.thread_id = x.thread_id AND s.mailed_at < x.mailed_at AND s.direction = 'sent'
+          AND sent.id = s.id AND b.item = sent.id AND c.id = b.target
+          AND (s.went IS NULL OR s.went = 'sent') AND c.kind = 'company' AND ${n.guard()}
+        GROUP BY lower(x.sender)
+        """)?
+    for row in mut rows {
+        let header = row.name.strip_prefix("**From:** ") ?? ""
+        row.name = if (try header.split_once(" \\<")).ok() is .Some(parts) { parts.before.replace("\\", "").trim() } else { "" }
+    }
+    rows
+}
+
+/// Match by the domain only when it is unambiguous. A company on the conversation breaks a tie.
+priv fn employer(all: Vec<Employer>, linked: Vec<scope.Id>) -> Option<Employer> {
+    if all.len() == 1 { return all.get_cloned(0) }
+    let named = all.filter { one => linked.contains(one.id) }
+    if named.len() == 1 { named.get_cloned(0) } else { .None }
+}
+
+priv fn proposals(c: scope.Kind, owner: Option<scope.Id>, move writers: Vec<Writer>) -> Vec<Item> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if writers.is_empty() { return [] }
+    let names: Vec<str> = []
+    for writer in writers {
+        for email in scope.mail_spellings(writer.email) {
+            let domain = scope.customers.work_domain(email)
+            names.push(domain.clone())
+            names.push("www.$domain")
+        }
+    }
+    let companies: Vec<Employer> = scope.known_unseen(SEEN, sql"""
+        SELECT t.id AS id, coalesce(t.name, '') AS name, t.domain, t.owner IS ${scope.it(owner)} AS mine
+        FROM ${c.rows()} WHERE NOT t.trashed AND lower(t.domain) IN ${scope.listed(scope.once_each(names))} AND ${c.guard()}
+        """)?
+    if !companies.any({ one => one.mine }) { return [] }
+    let domains: Map<str, Vec<Employer>> = Map.new()
+    for company in companies {
+        let key = scope.customers.work_domain(scope.mail_spellings("a@${company.domain}")[0])
+        if key.is_empty() { continue }
+        let all = domains.lookup(key) ?? []
+        all.push(company.clone())
+        domains.insert(key, all)
+    }
+    writers.sort_by { one, other => other.at.cmp(one.at) }
+    let (out, keys): (Vec<Item>, Vec<Vec<str>>) = ([], [])
+    let by_address: Map<str, Writer> = Map.new()
+    let order: Vec<str> = []
+    for one in writers {
+        let .Some(email) = scope.mail_address(one.email) else { continue }
+        if !personal(email) { continue }
+        if by_address.lookup(email) is .Some(earlier) {
+            let combined = earlier.clone()
+            combined.answered = combined.answered || one.answered
+            combined.shared += one.shared
+            combined.companies.append_cloned(one.companies)
+            by_address.insert(email.clone(), combined)
+        } else {
+            order.push(email.clone())
+            by_address.insert(email.clone(), one.clone())
+        }
+    }
+    for email in order {
+        let .Some(one) = by_address.lookup(email) else { continue }
+        let .Some(all) = domains.lookup(scope.customers.work_domain(email)) else { continue }
+        let .Some(company) = employer(all, one.companies) else { continue }
+        if !company.mine || one.shared < 2 && !(one.answered && one.companies.contains(company.id)) { continue }
+        let title = if one.name.is_empty() || one.name.contains("@") { email.clone() } else { one.name.clone() }
+        let id = scope.Records.id_for("contact:${company.id}:$email:$title")?
+        keys.push(scope.address_keys(email))
+        out.push(Item {
+            about: company.name.clone(), at: .Some(one.at.clone()), email: .Some(email.clone()), company: .Some(company.id),
+            ..item("contact", "$id", .Some(title))?
+        })
+    }
+    if out.is_empty() { return [] }
+    let keep: Vec<Position> = scope.known_unseen("An address already known or declined is never proposed.", sql"""
+        SELECT k.key AS n FROM json_each(${std.json.encode(keys)}) k
+        WHERE NOT EXISTS (SELECT 1 FROM json_each(k.value) h CROSS JOIN person_email e WHERE e.hash = h.value)
+          AND NOT EXISTS (SELECT 1 FROM json_each(k.value) h CROSS JOIN address_all d
+            WHERE lower(d.key) = lower(h.value) AND d.not_suggested)
+        ORDER BY k.key
+        """)?
+    [out[i.n].clone() for i in keep]
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Position { n: u64 }
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AnswerContact { pub proposal: scope.Id, pub add: bool, @std.Json(omit_empty) pub undo: Option<scope.Id> = .None }
+
+priv fn answer_contact(ask: AnswerContact) -> scope.Touched needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if ask.undo is .Some(call) {
+        let own: Vec<scope.One> = scope.known_unseen(MINE, sql"""
+            SELECT d.id FROM act c CROSS JOIN act a CROSS JOIN change h CROSS JOIN address_all d
+            WHERE c.uid = ${"$call"} AND c.by = ${scope.it(scope.Records.by().member)}
+              AND a.call = c.id AND a.why = ${"contact-declined-${ask.proposal}"}
+              AND h.id BETWEEN a.id * ${scope.ROOM} AND (a.id + 1) * ${scope.ROOM} - 1
+              AND d.id = h.record AND d.not_suggested AND json_type(h.was, '$$.not_suggested') IS NOT NULL
+              AND NOT EXISTS (SELECT 1 FROM change later WHERE later.record = h.record AND later.id > h.id
+                AND json_type(later.was, '$$.not_suggested') IS NOT NULL)
+            """)?
+        if own.len() != 1 { fail scope.Refusal.new(.Moved, "This contact is no longer proposed to you.") }
+        scope.Records.acting("contact-reconsidered")?
+        return scope.Touched { touched: scope.Records.put([scope.Change.to("address", own[0].id, [scope.to("not_suggested", false)])])? }
+    }
+    let a = Asked { by: scope.Records.by(), together: true, now: scope.moment(), open: scope.Records.kinds()?, marks: [] }
+    let all = contacts(mut a)?
+    let .Some(one) = all.find({ one => one.id == ask.proposal }) else {
+        fail scope.Refusal.new(.Moved, "This contact is no longer proposed to you.")
+    }
+    let email = one.email ?? fail scope.Refusal.broken()
+    if ask.add {
+        let (given, family) = scope.forms.name_parts(if one.title == email { "" } else { one.title.clone() })
+        return scope.customers.introduce(scope.customers.Introduction { email, given, family, company: one.company })?
+    }
+    scope.Records.acting("contact-declined-${ask.proposal}")?
+    let address = scope.audience.address_of([email])?[0]
+    scope.Touched { touched: scope.Records.put([scope.Change.to("address", address, [scope.to("not_suggested", true)])])? }
+}

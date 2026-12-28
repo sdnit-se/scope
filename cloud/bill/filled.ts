@@ -19,6 +19,8 @@ export const KINDS = (id: (kind: string, i: string) => string): Record<string, K
   list: { n: 90, code: "012", name: "'Lista ' || i", set: { name: "'Lista ' || i" } },
   listed: { n: 12050, code: "1ed", set: { list: id("list", "1 + i % 90"), person: id("person", "1 + (i / 90 + i * 11) % 1270") } },
   application: { n: 20, code: "011", name: "'Ansökan ' || i", set: { name: "'Ansökan ' || i", person: id("person", "9 * i"), stage: "'application'", owner: id("member", "1 + i % 9") } },
+  thread: { n: 200, code: "710", set: { subject: "'Question ' || i" } },
+  message: { n: 500, code: "711", set: { thread: id("thread", "1 + (i - 1) % 200"), direction: "'received'", at: at("i / 4"), sender: "'writer' || ((i - 1) / 2) || '@bolag' || (1 + (i - 1) / 2 % 380) || '.example'" } },
   submission: { n: 30, code: "5b0", name: "'Besökare ' || i", set: { source: "'website'", state: "CASE WHEN i < 5 THEN 'open' ELSE 'done' END", received: at("i") } },
 })
 const TEXTS: Record<string, [table: string, set: string]> = { note: ["note_text", `(id, body) SELECT ID, ${word(3)} || ' om ' || ${word(5)} || ' med kunden, och sedan ' || ${word(2)} || ' nummer ' || i || replace(printf('%0200d', i), '0', ' ord') FROM n`] }
@@ -64,6 +66,13 @@ export const filled = async (it: Office, { times = 1, lines: LINES = 15_000 } = 
   if (has.has("search_long")) texts.push("INSERT INTO search_long (rowid, text, marked) SELECT id, lower(body), 'note' FROM note_text")
   if (has.has("person_email")) texts.push("INSERT OR IGNORE INTO person_email (email, person, hash) SELECT email, id, hex(email) FROM person_all WHERE email IS NOT NULL")
   if (has.has("latest")) texts.push("INSERT OR IGNORE INTO latest (id, at, candidate) SELECT a.target, max(n.happened), 0 FROM about_all a JOIN note_all n ON n.id = a.item GROUP BY a.target")
+  if (has.has("new_writer")) {
+    texts.push("INSERT INTO new_writer (id, source, domain, at) SELECT id, 'message', substr(sender, instr(sender, '@') + 1), at FROM message_all")
+    // Some have written back on a logged conversation, most of them long ago.
+    texts.push(`${n(6450 * times)} INSERT INTO note_mail (id, direction, thread_id, sender, mailed_at)
+      SELECT ${id("note", "i")}, iif(i % 2, 'received', 'sent'), 'thread' || ((i + 1) / 2), 'writer' || i || '@bolag' || (1 + i % 380) || '.example', ${at("(i + 1) / 6 + (1 - i % 2)")} FROM n`)
+    texts.push("INSERT INTO new_writer (id, source, domain, at) SELECT id, 'note', substr(sender, instr(sender, '@') + 1), mailed_at FROM note_mail WHERE direction = 'received'")
+  }
   // What stood there before: of a company, a person or a deal, some hundred thousand lines in a real one of which these are left since a record that is made has none.
   const line = `(((${lines} + i / ${PER}) << ${BITS}) | (i % ${PER} + 1))`, old = `CASE i % 3 WHEN 0 THEN ${id("company", "1 + i % 380")} WHEN 1 THEN ${id("person", "1 + i % 1270")} ELSE ${id("deal", "1 + i % 152")} END`, before = larger(old)
   if (has.has("change")) texts.push(`${n(LINES)} INSERT INTO change (id, record, was) SELECT ${line}, ${before}, json_object('city', 'Stad ' || i) FROM n`)

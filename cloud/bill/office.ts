@@ -53,6 +53,9 @@ try {
   }
   const day = await it.bill()
 
+  for (let n = 0; n < 10; n++) await does({ do: "inbox", with: { contacts: true } })
+  day.bill["proposed contacts"] = (await it.bill()).bill.inbox!
+
   // What a colleague writes, each ten times, so that one sees what one of them costs.
   const written: Record<string, () => Promise<unknown>> = {
     "a field of a company": () => set("company", id("00c", 7), { city: `Stad ${Math.random()}` }),

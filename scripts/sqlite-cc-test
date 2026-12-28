@@ -1,0 +1,27 @@
+#!/bin/bash
+# Two checkouts share just the object. A change to the C, its flag or its header must be compiled and give a different answer.
+set -euo pipefail
+export SCOPE_CLANG; SCOPE_CLANG=$(command -v clang)
+wrapper=$(realpath "$(dirname "$0")/sqlite-cc")
+dir=$(mktemp -d); trap 'rm -rf "$dir"' EXIT
+export CCACHE_DIR=$dir/cache
+build() (
+  mkdir -p "$dir/$1/sqlite"; cd "$dir/$1"
+  echo "#define EXTRA $2" >sqlite/policy.h
+  echo "int answer(void) { return VALUE + EXTRA + $3; }" >sqlite/sqlite3.c
+  printf '%s\n' '#include "policy.h"' '#include "sqlite3.c"' >sqlite/kept.c
+  touch sqlite/package.blood
+  "$wrapper" -c -MD -MF "$PWD/$1.d" --target=x86_64-unknown-linux-gnu -O2 "-DVALUE=$4" -I"$PWD/sqlite" -march=x86-64-v3 \
+    -Xclang -header-include-file -Xclang "$PWD/$1.inc" -Xclang -header-include-filtering=none -Xclang -header-include-format=textual \
+    -o "$PWD/$1.o" -- "$PWD/sqlite/kept.c"
+  grep -qF "$PWD/sqlite/policy.h" "$1.inc"; grep -qF "$PWD/sqlite/sqlite3.c" "$1.d"
+  echo "int answer(void); int main(void) { return answer() != $5; }" | "$SCOPE_CLANG" "$1.o" -x c - -o check
+  ./check
+)
+build first  0 0 42 42
+build second 0 0 42 42
+cmp "$dir/first/first.o" "$dir/second/second.o"
+build source 0 1 42 43
+build flag   0 0 45 45
+build header 7 0 42 49
+ccache --print-stats | awk '$1 == "cache_miss" { misses=$2 } $1 ~ /_cache_hit$/ { hits+=$2 } END { print hits " hit, " misses " misses"; exit !(hits == 1 && misses == 4) }'
