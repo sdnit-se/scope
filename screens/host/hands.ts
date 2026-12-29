@@ -193,13 +193,13 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     const way = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : 0, target = event.target as HTMLElement
     if (!way) return
     // A grip is there for nothing else, so the arrows alone move what it is on.
-    const grip = target.closest('[data-grip]'), drag = grip ? grip.closest<HTMLElement>('[data-drag]') : target.dataset.drag !== undefined ? target : undefined
+    const grip = target.closest('[data-grip]'), drag = grip ? grip.closest<HTMLElement>('[data-drag]') : target.closest<HTMLElement>('[data-drag]') ?? undefined
     if (beside(target)) {
       tell({ what: 'widened', node: number(target), text: within(target, beside(target)!.getBoundingClientRect().width - way * (event.shiftKey ? 64 : 16)) })
     } else if (target.dataset.widen !== undefined) {
       const grid = gridWidth(target, named(target, 'widen').name)
       tell({ what: 'widened', node: number(target), text: within(target, grid ? grid.from + way : wide(target) + way * (event.shiftKey ? 64 : 16)) })
-    } else if (drag && (grip || event.altKey)) {
+    } else if (drag && (grip || event.altKey && !drag.contains(target.closest('input,textarea,select,[contenteditable=true],[popover]')))) {
       const { name, key, list } = named(drag, 'drag'), destinations = places(drag, list, name)
       if (destinations) {
         const text = destinations.move(way, event.key === 'ArrowLeft' || event.key === 'ArrowRight')

@@ -1603,6 +1603,8 @@ const phone_menu = async () => {
     const places = await order('pages'), squares = sheet.locator('[data-list=pages] [data-rides]'), [fx, fy] = await centre(squares.nth(0)), [tx, ty] = await centre(squares.nth(2))
     await touch('touchStart', [1, fx, fy]); await page.locator('[data-lifted]').first().waitFor(); for (let i = 1; i <= 8; i++) await touch('touchMove', [1, fx + (tx + 30 - fx) * i / 8, fy + (ty - fy) * i / 8]); await touch('touchEnd'); await moved('pages', places)
     is('a place that is held goes along too', (await order('pages'))[2] === places[0])
+    const first = await order('kept'); await sheet.locator('[data-list=kept] [data-rides] a').first().focus(); await page.keyboard.press('Alt+ArrowDown'); await moved('kept', first)
+    is('Alt and an arrow move the one that has the keyboard', (await order('kept'))[1] === first[0])
     await grips.first().tap(); await page.getByRole('menuitem').first().waitFor(); is('a grip that is only pressed opens what can be done', await page.getByRole('menuitem').count())
   })
   await close(page.context())
