@@ -54,7 +54,7 @@ const LONG = "Vi gick igenom leveranserna för hösten och vad som återstår in
 /** A mail from somebody outside comes to the shared inbox, and gives its conversation when Scope has fetched it. */
 const arrives = async (mark: string) => {
   const raw = `From: Kim Lund <kim.${mark.toLowerCase()}@kund.example.test>\r\nTo: info@scope.example.test\r\nSubject: Offert ${mark}\r\nMessage-ID: <${mark}@kund.example.test>\r\nDate: ${new Date().toUTCString()}\r\nContent-Type: text/plain; charset=utf-8\r\n\r\nHej! När kan ni ringa om offerten ${mark}?\r\n`
-  await fetch(`${control}/resend/arrive`, { method: "POST", body: JSON.stringify({ raw, to: ["ch_0123456789ab@in.example.test"] }) })
+  await fetch(`${control}/resend/arrive`, { method: "POST", body: JSON.stringify({ raw, to: ["scope-0123456789abcdefghijklmnop@in.example.test"] }) })
   for (let n = 0; n < 60; n++, await wait(500)) { const [thread] = await find("thread", ["subject"], { field: "subject", has: mark }); if (thread) return thread.id as string }
   throw new Error("The mail never came to the shared inbox.")
 }

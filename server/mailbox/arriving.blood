@@ -197,7 +197,7 @@ priv fn fetch_mail(ask: Asked) -> Option<Fetched> needs { scope.Outside, scope.V
         let told: Outline = std.json.decode(text) catch { _ => fail busy("Resend gave no mail that can be read.") }
         let left_out = [file.filename.clone() ?? "unnamed" for file in told.attachments ?? []]
         if left_out.is_empty() { left_out.push("unnamed") }
-        let mail = read(scope.mail.part_of(told.written()))?
+        let mail = read(scope.mail.part_of(told.written()), false)?
         return .Some(Fetched { came: one.created_at.clone(), mail, files: [], left_out })
     }
     let parts = scope.mail.part_of(whole)
@@ -298,7 +298,7 @@ priv fn Read.writers(r: Read) -> Vec<str> {
 /// Whoever writes a mail may write as much as they like in its head, and nobody reads more of a line than this.
 priv fn short(text: str) -> str { scope.at_most(text, 1_000) }
 
-priv fn read(whole: scope.mail.Part) -> Read fails { scope.Refusal } {
+priv fn read(whole: scope.mail.Part, ordered: bool = true) -> Read fails { scope.Refusal } {
     let none = scope.Refusal.new(.Invalid, "A mail came that is neither from anybody nor has an id.")
     let mail = scope.mail.message_of(whole) ?? fail none
     // A page that shows a list reads the texts of all in it, so none may be as long as somebody likes.
@@ -310,7 +310,7 @@ priv fn read(whole: scope.mail.Part) -> Read fails { scope.Refusal } {
     to.append_move(few(mail.cc, MOST_OTHERS + 100 - to.len()))
     let marks = short(scope.mail.head_in(whole.heads, REPLY_MARK).trim())
     let (from, made) = (named_in(whole.heads, "from"), scope.mail.id_from(mail.from, mail.at, mail.subject, mail.text))
-    let spam = is_spam(whole.heads)
+    let spam = ordered && is_spam(whole.heads)
     Read {
         spam, machine: if spam { .None } else { is_from_a_program(whole.heads) }, id: mail.id.clone(), made, refers: refers_in(whole.heads), at: mail.at.clone(),
         subject: short(mail.subject), from: from.get_cloned(0), to, reply_to: named_in(whole.heads, "reply-to"),
@@ -328,25 +328,156 @@ priv fn named_in(heads: Vec<scope.Header>, name: str) -> Vec<scope.mail.Person> 
     few(scope.mail.people_in(scope.mail.head_in(heads, name)), 20)
 }
 
-/// The ids of the mails before it. A conversation may be long. How it began and how it went on lately is enough to know
-/// it by.
+priv const MOST_REFERENCES: u64 = 16
+
+/// Leave room for the mail itself in a reply, keeping the first and the latest as in https://www.rfc-editor.org/rfc/rfc5537#section-3.4.4.
 priv fn refers_in(heads: Vec<scope.Header>) -> Vec<str> {
-    let all = "${scope.mail.head_in(heads, "references")} ${scope.mail.head_in(heads, "in-reply-to")}"
-    let (said, out): (Vec<str>, Vec<str>) = (all.replace(">", "> ").split_whitespace(), [])
-    for i in 0..said.len() {
-        let id = if (i == 0 || i + 30 > said.len()) && said[i].contains("<") { scope.mail.bare_id(said[i]) } else { "" }
-        if !id.is_empty() && !out.contains(id) { out.push(id) }
+    let length = "References:".len()
+    for head in heads {
+        if head.name == "message-id" { length += std.num.min(head.value.len(), 500) + 3; break }
     }
-    while out.len() > 20 { let _ = out.remove(1) ?? "" }
-    out
+    let kept: Vec<str> = []
+    for name in ["references", "in-reply-to"] {
+        for head in heads {
+            if head.name != name { continue }
+            let at: u64 = 0
+            while next_reference(head.value, mut at) is .Some(inside) {
+                let id = reference_id(inside)
+                if id.is_empty() { continue }
+                if kept.find_index({ old => old.eq_ignore_ascii_case(id) }) is .Some(i) {
+                    if i == 0 || i + 1 == kept.len() { continue }
+                    let earlier = kept.remove(i) ?? continue
+                    kept.push(earlier)
+                    continue
+                }
+                length += id.len() + 3
+                kept.push(id)
+                while kept.len() > MOST_REFERENCES || (length > 998 && kept.len() > 2) {
+                    let dropped = kept.remove(1) ?? break
+                    length -= dropped.len() + 3
+                }
+            }
+        }
+    }
+    kept
 }
 
-/// Whether a mail server on the way has said so. The first line of a name is from the last server, whose word counts.
+priv fn next_reference(line: str, mut at: u64) -> Option<view str> from { line } {
+    let begin: u64 = 0
+    while at < line.len() {
+        let c = line.byte(at)
+        at += 1
+        if c == '(' && begin == 0 { at = after_comment(line, at - 1) }
+        else if c == '<' { begin = at }
+        else if c == '>' && begin > 0 { return .Some(line[begin..at - 1]) }
+    }
+    .None
+}
+
+priv fn reference_id(inside: str) -> str {
+    let id = ""
+    for c in inside.chars() {
+        if c is ' ' | '\t' { continue }
+        if c < 32 || (c >= 127 && c <= 159) { return "" }
+        if std.text.is_whitespace(c) { continue }
+        id.push_char(c)
+        if id.len() > 500 { return "" }
+    }
+    id
+}
+
+/// Only the first filter speaks, as everything below the receiving server's lines could be the sender's (https://www.rfc-editor.org/rfc/rfc5321#section-4.4).
 priv fn is_spam(heads: Vec<scope.Header>) -> bool {
-    let words = scope.mail.head_in(heads, "x-forefront-antispam-report").lower().split(";")
-    if words.any({ one => one.trim() is "sfv:spm" | "sfv:sks" }) { return true }
-    let said = "${scope.mail.head_in(heads, "x-spam-flag")};${scope.mail.head_in(heads, "x-spam")}".split(";")
-    said.any { one => one.trim().lower() == "yes" }
+    for i in 0..heads.len() {
+        let value = heads[i].value.trim_view()
+        match heads[i].name.ascii_lower_str() {
+            "received" => return amazon_spam(heads, i),
+            "x-ses-spam-verdict" => return value.eq_ignore_ascii_case("fail"),
+            "x-gm-spam" => return value == "1",
+            "x-spam-flag" | "x-spam" => return value.eq_ignore_ascii_case("yes"),
+            "x-spam-status" => return spam_status(value),
+            "x-forefront-antispam-report" => return microsoft_spam(value),
+            _ => (),
+        }
+    }
+    false
+}
+
+priv fn amazon_spam(heads: Vec<scope.Header>, at: u64) -> bool {
+    at + 2 < heads.len() && heads[at + 1].name.eq_ignore_ascii_case("x-ses-spam-verdict")
+        && heads[at + 2].name.eq_ignore_ascii_case("x-ses-virus-verdict") && amazon_received(heads[at].value)
+        && heads[at + 1].value.trim_view().eq_ignore_ascii_case("fail")
+}
+
+priv fn after_comment(line: str, open: u64) -> u64 {
+    let (at, depth): (u64, u64) = (open + 1, 1)
+    while at < line.len() && depth > 0 {
+        let c = line.byte(at)
+        at += 1
+        if c == '\\' && at < line.len() { at += 1 }
+        else if c == '(' { depth += 1 }
+        else if c == ')' { depth -= 1 }
+    }
+    at
+}
+
+priv fn amazon_received(trace: str) -> bool {
+    let (at, by): (u64, bool) = (0, false)
+    while at < trace.len() {
+        let c = trace.byte(at)
+        if c is ' ' | '\t' { at += 1; continue }
+        if c == '(' { at = after_comment(trace, at); continue }
+        if c == ';' { return false }
+        let end = trace.skip_bytes(at, { b => !(b is ' ' | '\t' | '(' | ';') })
+        let word: view str = trace[at..end]
+        if word.contains("\"") || word.contains(")") { return false }
+        if by { return amazon_host(word) }
+        by = word.eq_ignore_ascii_case("by")
+        at = end
+    }
+    false
+}
+
+priv fn amazon_host(host: str) -> bool {
+    let prefix = "inbound-smtp."
+    let suffix = ".amazonaws.com"
+    if host.len() <= prefix.len() + suffix.len() || !host.is_ascii() { return false }
+    let zone = host.len() - suffix.len()
+    host[..prefix.len()].eq_ignore_ascii_case(prefix) && host[zone..].eq_ignore_ascii_case(suffix)
+        && host.skip_bytes(prefix.len(), { c => c == '-' || std.text.is_ascii_alnum(c) }) == zone
+}
+
+priv fn spam_status(value: str) -> bool {
+    let comma = value.find_byte_in(0, value.len(), ',')
+    if !value[..comma].trim_view().eq_ignore_ascii_case("yes") { return false }
+    if comma == value.len() { return true }
+    let fields = value[comma + 1..].trim_view()
+    let equal = fields.find_byte_in(0, fields.len(), '=')
+    if equal == fields.len() || !fields[..equal].eq_ignore_ascii_case("score") { return false }
+    let end = fields.find_byte_from(equal + 1, std.text.is_ascii_space) ?? fields.len()
+    let score = std.num.parse_f64(fields[equal + 1..end]) ?? return false
+    score.is_finite()
+}
+
+priv fn microsoft_spam(report: str) -> bool {
+    let (at, spam): (u64, bool) = (0, false)
+    while at < report.len() {
+        let end = report.find_byte_in(at, report.len(), ';')
+        let colon = report.find_byte_in(at, end, ':')
+        let name = report[at..colon].trim_view()
+        if colon == end && !name.is_empty() { return false }
+        if colon < end {
+            let value = report[colon + 1..end].trim_view()
+            let category = name.eq_ignore_ascii_case("cat")
+            if category || name.eq_ignore_ascii_case("sfv") {
+                if !value.eq_ignore_ascii_case("spm") && !(category && value.eq_ignore_ascii_case("hspm")) { return false }
+                spam = true
+            }
+            if name.eq_ignore_ascii_case("dir") && !value.eq_ignore_ascii_case("inb") { return false }
+        }
+        at = end + 1
+    }
+    spam
 }
 
 /// Whether a program sent it by itself: that somebody is away, or what a website or a list of matters sends. A mail list says that it is one, and people write
