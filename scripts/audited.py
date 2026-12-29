@@ -136,7 +136,7 @@ def found(path, text, helpers=frozenset()):
     []
     >>> [it[1] for it in found("a.blood", "provide { http.tls.Live, http.Client.Live } {}\\nstd.hash.blake3(x)\\ntls.connect(x)")]
     ['http.tls.Live', 'http.Client.Live', 'std.hash.blake3', 'tls.connect']
-    >>> len(found("server/package.blood", 'Dep { name: "jwt", source: .Blood }')), len(found("front/package.json", '"crypto-js": "4"'))
+    >>> len(found("server/package.blood", 'Dep { name: "jwt", source: .Blood }')), len(found("screens/package.json", '"crypto-js": "4"'))
     (1, 1)
     """
     if path.endswith("_tests.blood"):

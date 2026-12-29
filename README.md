@@ -33,8 +33,8 @@ The last line gives a link that holds for an hour, and whoever opens it first ow
 `caddy reverse-proxy --from crm.example.com --to 127.0.0.1:8791`. To see it on this machine alone, take `http://localhost:8791` for the address, and nothing
 stands before it.
 
-To try the [new screens](screens/README.md), sign in first, add your own sign-in address to the `screens.for` setting and open `/next/`.
-Until you add an address, that page is closed.
+The [screens](screens/README.md) are at `/next/`, and every other page leads there. When other screens stand beside them (`SCOPE_FRONT`, a folder
+of pages), only the colleagues that the setting `screens.for` names can open `/next/`.
 
 - **Keep `scope.word`** somewhere else too. What is secret in the database is sealed with it, and nobody can open that without it.
 - What is encrypted, with what, and what is not: [docs/cryptography.md](docs/cryptography.md).
@@ -77,18 +77,18 @@ adapt the statement to your service. It is also available [in Swedish](docs/till
 
 ## Changing it
 
-The server is in [server/](server), written in Blood, and the screens are in [front/](front), written in React. Each area, such as mail or
-recruitment, is a folder in both. New screens in Blood are on their way in [screens/](screens), and nobody gets them yet.
+The server is in [server/](server) and the screens in [screens/](screens), both written in Blood.
 
-- `./try server/mail` tries one area of the server, and `./try` all that has changed. `front/check.sh` tries the screens.
-- `./start company -- front/look.ts /objects/companies` shows a page and leaves pictures in `.look/`. With `--wide 390` it is a phone.
+- `./try server/mail` tries one area of the server, and `./try` all that has changed. `screens/try` tries the screens.
+- `SCREENS_PORT=18777 ./start company -- screens/dev.ts` has the screens stand, with the invented company behind them.
 - `./start company object` is the same company in Cloudflare's own runtime.
 - `./start company -- at '2027-01-04 08:00'` takes a Scope that stands to another time, and `./try at '2026-12-31 23:50' server` the tests.
 
 ## Where it comes from
 
-Scope began as a fork of [Twenty](https://github.com/twentyhq/twenty), the open-source CRM, at its version 2.54.0. The server is written anew. The
-screens in `front/` still hold much of Twenty's code, changed since November 2026. All of that history, up to December 2026, is in
+Scope began as a fork of [Twenty](https://github.com/twentyhq/twenty), the open-source CRM, at its version 2.54.0. The server and
+the screens here are written anew. The screens from before, which still hold much of Twenty's code, are a program of their own:
+[scope-old-screens](https://github.com/sdnit-se/scope-old-screens). The history up to December 2026 is in
 [scope-fork](https://github.com/sdnit-se/scope-fork).
 
 Scope is offered to everybody under Twenty's licence, [AGPLv3 with the exceptions it lists](LICENSE). It holds none of the files that Twenty sells under

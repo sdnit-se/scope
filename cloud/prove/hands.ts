@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readdirSync, rmSync } from "node:fs"
 import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { laid } from "../config.ts"
@@ -9,8 +9,7 @@ import { database_with, started } from "../local.ts"
 const here = import.meta.dir, dir = mkdtempSync(`${tmpdir()}/hands-`), port = 20_000 + Math.floor(Math.random() * 9_000), at = `http://127.0.0.1:${port}`, WORD = "a word"
 let failed = 0, said = ""
 const is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) failed++; console.log(holds ? "ok  " : "FAIL", what, holds ? "" : JSON.stringify(more)) }
-mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "<title>Scope</title>")
-laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company" }, "one", `${dir}/front`, Object.fromEntries(["main.js", "door.js", "paths.js", "near.js", "run.js", "rim.js"].map((one) => [one, one === "rim.js" ? `${here}/company.js` : `${here}/../${one}`])))
+laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company" }, "one", Object.fromEntries(["main.js", "door.js", "paths.js", "near.js", "run.js", "rim.js"].map((one) => [one, one === "rim.js" ? `${here}/company.js` : `${here}/../${one}`])))
 const begins = (word = WORD) => started(dir, { port, keeps: `${dir}/kept`, secrets: { SCOPE_SECRET: word }, says: (line) => (said += line) })
 let it = await begins()
 try {

@@ -1,7 +1,7 @@
 // Tries the one alarm: on this machine, `bun cloud/prove/timers.ts`, or at Cloudflare, where `./deploy scope-trial --program cloud/prove` has been, with the
 // company's name behind it. There it takes minutes, since a waiting job waits for real.
 import { createServer } from "node:http"
-import { mkdtempSync, readFileSync, rmSync, mkdirSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { laid, MODULES } from "../config.ts"
 import { started } from "../local.ts"
@@ -13,8 +13,7 @@ if (name) {
   const it = JSON.parse(readFileSync(`${process.env.XDG_CONFIG_HOME ?? `${process.env.HOME}/.config`}/scope/${name}.json`, "utf8"))
   address = it.address; headers = { "x-gate": it.secrets.GATE ?? "" }; slow = (seconds) => `https://httpbin.org/delay/${Math.min(seconds, 10)}`
 } else {
-  mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "")
-  laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company" }, "one", `${dir}/front`, Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${cloud}/build/${one}` : `${cloud}/${one}`])))
+    laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company" }, "one", Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${cloud}/build/${one}` : `${cloud}/${one}`])))
   const it = await started(dir, { says: (line) => (said += line) }), world = createServer((asks, answers) => setTimeout(() => answers.end("late"), Number(asks.url!.slice(1)) * 1000)).listen(0, "127.0.0.1")
   await new Promise((go) => world.on("listening", go))
   address = it.address; slow = (seconds) => `http://127.0.0.1:${(world.address() as { port: number }).port}/${seconds}`

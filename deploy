@@ -8,6 +8,7 @@
 //     ./deploy crm                  a new version. --address gives it another address of its own, and --also one more that leads there. When it does not answer, the one before comes back by itself
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
+//     ./deploy crm pages WORKER     has another Worker of the account give the pages outside /next/, from the next version on. Without WORKER none does
 //     ./deploy crm front            writes down the word with which a server of ours that stands before it says who asks: it sends that in x-scope-front, and the address last in
 //                                   x-forwarded-for
 //     ./deploy crm --held           stands there and lets nobody in, until --open. While it is held it takes the word that is given as SCOPE_SECRET for its own, so that
@@ -29,7 +30,7 @@
 //     ./deploy crm do WORDS         what `scope WORDS` does on a server of one's own, such as: do key Kim owner, and do key end Kim
 //     ./deploy crm --here 8800      the same thing on this machine, with nobody's account, at http://localhost:8800
 //     ./deploy build                only builds, which another machine may do. What has not changed is not built again.
-//                                   With --worker only the Worker, with --screens both front ends and with --quick a program for looking at here, in a seventh of the time and three times as large
+//                                   With --worker only the Worker, with --screens the screens and with --quick a program for looking at here, in a seventh of the time and three times as large
 //
 // With --gated it is a trial: nobody comes in without the address that is printed at the end or a link by `in`, which holds for as long as it says, and nothing leaves it unless it was
 // made with --world.
@@ -46,12 +47,9 @@ import { createDecipheriv, createHash, createHmac, randomBytes } from "node:cryp
 import { laid, MODULES } from "./cloud/config.ts"
 import { asks_by_hand } from "./cloud/hands.ts"
 
-type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; held?: boolean; world?: boolean; free?: boolean; object?: string; /** Chosen beforehand, and not used yet. */ place?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
-type Release = { until: string; files: string[] }
+type Company = { name: string; account: string; accountName: string; address: string; /** Where it always answers, whatever its address is. */ here?: string; also?: string[]; jurisdiction?: "eu" | "us"; files: boolean; gated: boolean; held?: boolean; world?: boolean; free?: boolean; object?: string; /** Chosen beforehand, and not used yet. */ place?: string; pages?: string; left?: string[]; abroad?: string; profile?: string; secrets: Record<string, string>; made: boolean; /** What was shut to somebody before it went back in time, until that is shut again. */ shut?: string }
 
-const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`, DAYS = 86_400_000
-/** For so long a window may stay open and still find the files of its own version. */
-const KEPT_FOR = 30 * DAYS, MOST_FILES = 15_000
+const root = import.meta.dir, cloud = `${root}/cloud`, built = `${cloud}/build`
 
 const args = process.argv.slice(2), told = (name: string) => { const i = args.indexOf(`--${name}`); return i < 0 ? undefined : args.splice(i, 2)[1] }, has = (name: string) => { const i = args.indexOf(`--${name}`); return i >= 0 && !!args.splice(i, 1) }
 const workerOnly = args[0] === "build" && has("worker")
@@ -61,7 +59,7 @@ process.on("uncaughtException", (e) => stop(e.message)); process.on("unhandledRe
 /** Neither an account's id nor anything that opens something is printed. */
 const hidden = (text: string) => text.replace(/\b[0-9a-f]{32,}\b/g, "…").replace(/[\w-]{44,}/g, "…")
 const say = (line: string) => console.log(hidden(line))
-if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "place", "look", "sums", "restore", "undo", "bring", "out", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
+if (!/^[a-z][a-z0-9-]{1,40}$/.test(name) || name !== "home" && !["", "back", "in", "shut", "copy", "copies", "abroad", "name", "front", "pages", "place", "look", "sums", "restore", "undo", "bring", "out", "anew", "do"].includes(what)) stop(readFileSync(import.meta.path, "utf8").split("\n").filter((line) => line.startsWith("//     ")).map((line) => line.slice(7)).join("\n"))
 
 const run = async (command: string[], more: { cwd?: string; env?: Record<string, string> } = {}) => {
   const it = Bun.spawn(command, { cwd: more.cwd ?? root, env: { ...process.env, ...more.env }, stdout: "pipe", stderr: "pipe" })
@@ -92,8 +90,6 @@ const by = () => `${built}/${quick ? "quick" : "program"}.by`, made_by = () => (
 const build = async () => {
   // screens depends on the server. Neither cloud/scope nor the client it describes depends on screens.
   const [made, types, rim] = await Promise.all([made_of("*.blood", "sqlite", "package.lock", "cloud/ready.mjs", ":!screens"), made_of("server/*.blood"), made_of("cloud/*.js", "cloud/config.ts")])
-  // The screens are written against what the server says it does, which most changes to it leave as it was.
-  const said = `${root}/server/client/scope.ts`, screens = async () => (await made_of("front", "server/client")) + createHash("sha256").update(existsSync(said) ? readFileSync(said) : "").digest("hex").slice(0, 12)
   const next = await made_of("screens", "server/*.blood", "package.lock")
   // A program of which nobody wrote down what made it is made again.
   if (!screensOnly && !existsSync(by())) rmSync(`${built}/${quick ? "quick" : "program"}.made`, { force: true })
@@ -110,55 +106,13 @@ const build = async () => {
       // What it needs whoever will ask is made now, and not by the first who asks after a pause. It does the same without.
       await run(["node", `${cloud}/ready.mjs`, file]).catch((e) => say(`it will take a little longer to wake: ${e.message.split("\n").pop()}`))
     }),
-    !workerOnly && part("types", types, () => run(["./try", "types"])).catch((e) => {
-      // While the server comes over to its new ground it cannot always say what it does, and the screens stand as they stood.
-      if (!existsSync(said)) throw e
-      say("the server cannot say what it does just now, so the screens are built against what it said last")
-    }).then(async () => part("front", await screens(), async () => {
-      await run(["bun", "install", "--silent", "--frozen-lockfile"], { cwd: `${root}/front` })
-      await run(["bun", "run", "build", "--outDir", `${built}/front`, "--emptyOutDir"], { cwd: `${root}/front` })
-      writeFileSync(`${built}/front.list`, JSON.stringify(files_in(`${built}/front`)))
-    }).catch((e) => {
-      // A trial of the program goes on with the screens that there were, and nothing else does.
-      if (!tries || !existsSync(`${built}/front/index.html`)) throw e
-      say("the screens cannot be built just now, so those of before go along")
-    })),
+    !workerOnly && part("types", types, () => run(["./try", "types"])),
   ])
   if (workerOnly) return made + program
-  // Where another machine has built it, files of an earlier time may still lie beside the new ones.
-  const list = existsSync(`${built}/front.list`) && new Set<string>(JSON.parse(readFileSync(`${built}/front.list`, "utf8")))
-  if (list) for (const file of files_in(`${built}/front`)) if (!list.has(file)) rmSync(`${built}/front${file}`)
-  return createHash("sha256").update(made + program + (await screens()) + next + rim + [main, beside].map((one) => (one ? readFileSync(`${root}/${one}`) : "")).join("")).digest("hex").slice(0, 12)
+  return createHash("sha256").update(made + program + next + rim + [main, beside].map((one) => (one ? readFileSync(`${root}/${one}`) : "")).join("")).digest("hex").slice(0, 12)
 }
 
 const files_in = (dir: string, at = ""): string[] => readdirSync(`${dir}${at}`, { withFileTypes: true }).flatMap((one) => (one.isDirectory() ? files_in(dir, `${at}/${one.name}`) : [`${at}/${one.name}`]))
-
-/** Puts the files of earlier versions beside the new ones, so that a window which has been open since then finds what it has not loaded yet. */
-const with_older = async (assets: string, older: string, address: string, headers: Record<string, string> = {}) => {
-  const now = files_in(assets, "/assets"), there = new Set(now), at = new Date().toISOString()
-  const live: { now: string[]; before: Release[] } | undefined = await fetch(`${address}/releases.json`, { headers, signal: AbortSignal.timeout(20_000) }).then((r) => (r.ok && r.headers.get("content-type")?.includes("json") ? r.json() : undefined), () => undefined) as any
-  const before: Release[] = []
-  let count = now.length
-  for (const one of live ? [{ until: at, files: live.now }, ...live.before] : []) {
-    const files = one.files.filter((file) => !there.has(file))
-    if (files.length === 0 || Date.parse(one.until) < Date.now() - KEPT_FOR || (count += files.length) > MOST_FILES) continue
-    before.push({ until: one.until, files })
-  }
-  const wanted = [...new Set(before.flatMap((one) => one.files))]
-  await Promise.all(Array.from({ length: 16 }, async () => {
-    for (let file; (file = wanted.pop()); ) {
-      if (!existsSync(older + file)) {
-        const got = await fetch(address + file, { headers: { ...headers, "x-scope-again": "1" } })
-        // One that is gone from there already cannot be kept.
-        if (!got.ok) continue
-        await Bun.write(older + file, await got.arrayBuffer())
-      }
-      await Bun.write(assets + file, Bun.file(older + file))
-    }
-  }))
-  writeFileSync(`${assets}/releases.json`, JSON.stringify({ now, before }))
-  return before.length
-}
 
 const modules = { ...Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${built}/${one}` : `${cloud}/${one}`])), ...(main && { "main.js": `${root}/${main}` }), ...(beside && { [beside.split("/").pop()!]: `${root}/${beside}` }) }
 const shelf = `${cloud}/.deployed/${name}`
@@ -168,8 +122,7 @@ if (name === "build") { say(`${await build()} is built, its program by ${made_by
 
 if (port) {
   const { started } = await import("./cloud/local.ts"), revision = await build()
-  const one = laid(shelf, { name, address: `http://localhost:${port}`, object: "company", gated }, revision, `${built}/front`, modules, `${built}/next`)
-  await with_older(one + "/assets", `${shelf}/older`, `http://localhost:${port}`)
+  const one = laid(shelf, { name, address: `http://localhost:${port}`, object: "company", gated }, revision, modules, `${built}/next`)
   const secrets = { SCOPE_SECRET: "a word that keeps nothing secret here", ...(gated && { GATE: "open" }) }
   const it = await started(shelf, { port: Number(port), keeps: `${shelf}/kept`, secrets, says: (line) => process.stdout.write(line) })
   say(`${name} stands at http://localhost:${port}${gated ? "/gate/open" : ""}`)
@@ -329,6 +282,7 @@ if (what === "back") {
 }
 if (what === "do") { console.log(await by_hand(words, process.stdin.isTTY ? {} : { comes: await Bun.stdin.text() })); process.exit() }
 if (what === "place") { company.place = await nearest(); keep(company); process.exit() }
+if (what === "pages") { if (words[0]) company.pages = words[0]; else delete company.pages; keep(company); process.exit() }
 if (what === "front") { writeFileSync(`${kept}/${name}.front`, signed("front"), { mode: 0o600 }); say(`It is in ${kept}/${name}.front.`); process.exit() }
 if (what === "look") {
   const ill: string[] = [], since = performance.now(), hours = (ms: number) => (Date.now() - ms) / 3_600_000, HOUR = 3_600_000
@@ -400,13 +354,11 @@ if (!buckets) say(`R2 is not switched on in ${company.accountName}, so nobody ca
 else for (const bucket of ["files", "copies"].map((one) => `${name}-${one}`)) if (!buckets.some((one) => one.name === bucket)) { await cf("r2", "buckets", "create", "--name", bucket, ...where); say(`made the bucket ${bucket}`) }
 const before = company.made ? (await versions())[0]?.versions[0]?.version_id : undefined
 const secrets = `${shelf}/secrets.json`
-let older = 0
 /** Puts this version there and has everybody go to it. With `held` nobody gets in and nothing leaves until the next one. */
 const goes = async (held = !!company.held) => {
   // Until its first version is there nobody knows what address Cloudflare gives it.
   const also = [...new Set([...(company.here ? [company.here] : []), ...(company.also ?? [])])].filter((one) => one !== company.address)
-  const one = laid(shelf, { ...company, held, vars: { BLOOD: made_by() }, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, `${built}/front`, modules, `${built}/next`)
-  if (company.made && company.address) older = await with_older(`${one}/assets`, `${shelf}/older`, at_home(), { "x-gate": company.secrets.GATE ?? "" })
+  const one = laid(shelf, { ...company, held, vars: { BLOOD: made_by() }, address: company.address || "https://unknown.workers.dev", also, ...(home && { through: { zone: home.zone, names: [company.address, ...also].map((one) => new URL(one).hostname).filter(lies_elsewhere) } }) }, revision, modules, `${built}/next`)
   writeFileSync(secrets, JSON.stringify(company.secrets), { mode: 0o600 })
   try { await cf("deploy", "--prebuilt", "--secrets-file", secrets, "--tag", revision, "--message", `Scope ${revision} by ${made_by()}${held ? ", held still" : ""}`) } finally { rmSync(secrets, { force: true }) }
   if (company.object) await live((await versions())[0]!.versions[0]!.version_id)
@@ -475,9 +427,9 @@ if (what === "bring") {
   // of it as it does each night. It is held still, so nothing that is due leaves from here. SCOPE_OUTSIDE stays empty, since a program that is told `nowhere` takes a file
   // that was sealed with another word than it was given, and what was sealed would be lost.
   const { started, database_with } = await import("./cloud/local.ts"), said: string[] = []
-  rmSync(one, { recursive: true, force: true }); mkdirSync(`${one}/front`, { recursive: true }); writeFileSync(`${one}/front/index.html`, "")
+  rmSync(one, { recursive: true, force: true }); mkdirSync(one, { recursive: true })
   // Its own address is this machine's, or its door would send whoever comes by to the real one.
-  laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "" } }, revision, `${one}/front`, modules)
+  laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "" } }, revision, modules)
   const begins = () => started(one, { keeps: `${one}/kept`, secrets: { ...company.secrets, GATE: "", ...(before && before !== company.secrets.SCOPE_SECRET && { SCOPE_SECRET_BEFORE: before }) }, says: (line) => said.push(line) })
   let here = await begins(), copy = ""
   try {
@@ -510,8 +462,8 @@ if (what === "out") {
   if (!file || existsSync(file)) stop("Say which file it is to go into, one that is not there yet.")
   // A copy is of one moment. It is put back into an object on this machine, whose database is the file.
   const { started, database_with } = await import("./cloud/local.ts"), said: string[] = [], copy = await by_hand(["copy", "here"])
-  rmSync(one, { recursive: true, force: true }); mkdirSync(`${one}/front`, { recursive: true }); writeFileSync(`${one}/front/index.html`, "")
-  laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "nowhere" } }, revision, `${one}/front`, modules)
+  rmSync(one, { recursive: true, force: true }); mkdirSync(one, { recursive: true })
+  laid(one, { name, address: "http://127.0.0.1", object: "company", held: true, vars: { SCOPE_OUTSIDE: "nowhere" } }, revision, modules)
   const here = await started(one, { keeps: `${one}/kept`, secrets: { ...company.secrets, GATE: "" }, says: (line) => said.push(line) })
   try {
     const pages = (await listed("COPIES")).map((one) => one.key).filter((key) => key.startsWith(`db/${copy}/`)), had = new Map(folder && existsSync(folder) ? files_in(folder).map((one) => [one.slice(1), Bun.file(`${folder}${one}`).size]) : [])
@@ -565,6 +517,6 @@ if (!(await answers(revision, 30))) {
   stop(`${revision} does not answer at ${at_home()}: ${last}.${before ? " The version before is back." : ""}`)
 }
 if (company.files) say(`R2 has ${megabytes(await listed("FILES"))} of files and ${megabytes(await listed("COPIES"))} of copies. 10 GB cost nothing, for the whole account.`)
-say(`${name} is ${revision}, made by ${made_by()}, after ${Math.round((performance.now() - start) / 1000)} s, with the files of ${older} earlier versions beside its own.`)
+say(`${name} is ${revision}, made by ${made_by()}, after ${Math.round((performance.now() - start) / 1000)} s.`)
 console.log(company.gated ? `${company.address}/gate/${company.secrets.GATE}` : company.address)
 if (!before) console.log(`Keep ${file}: nothing that is sealed can be opened without it.`)

@@ -1,6 +1,6 @@
 // What stands before the company's object: the Worker that everybody meets first, in whichever city they are. It keeps nothing and knows nobody. It takes a
 // body whole before the object hears of it, so that a slow line costs the object nothing, it pours files between a browser and R2, which the object
-// has said yes to but never holds, and it turns away whoever asks for too much. Files of the front end do not come this way at all.
+// has said yes to but never holds, and it turns away whoever asks for too much.
 import { createHash, createHmac, timingSafeEqual } from "node:crypto"
 import { listed } from "./near.js"
 import PATHS from "./paths.js"
@@ -54,10 +54,7 @@ const met = async (request, env, ctx) => {
   if (!env.OBJECT || env.HELD) return url.pathname === "/version" ? Response.json({ revision: env.REVISION, blood: env.BLOOD, object: env.OBJECT ? (await company(env, ctx).stands()).object : "" }) : waits(request)
   const next = (request.method === "GET" || request.method === "HEAD") && url.pathname.startsWith("/next/")
   const ours = next || PATHS.some((one) => (one.endsWith("*") ? url.pathname.startsWith(one.slice(0, -1)) : url.pathname === one))
-  // An address of the screens has no dot in its last part, and the page finds out what to show.
-  if (!ours && !url.pathname.split("/").pop().includes(".")) return env.ASSETS.fetch(new Request(new URL("/", url), request))
-  // In a trial the files of the front end come this way too, or anybody would get them.
-  if (!ours && env.GATE) { const file = await env.ASSETS.fetch(request); if (file.status !== 404) return file }
+  if (!ours) { const page = await paged(url, request, env); if (page) return page }
 
   // Nobody shuts the others out: strangers have a limit of their own, each by where they come from.
   const who = carried(request, url), place = from(address), known = who !== undefined && (taken_lately.has(who) || !(refused.get(place) > Date.now()))
@@ -105,10 +102,20 @@ const met = async (request, env, ctx) => {
       }
       return missing(url, request, env, /^[a-f0-9]{20}\./.test(file))
     }
-    if (answer.status === 404) return url.pathname.split("/").pop().includes(".") ? missing(url, request, env) : env.ASSETS.fetch(new Request(new URL("/", url), request))
+    if (answer.status === 404) return (await paged(url, request, env)) ?? missing(url, request, env)
   }
   if (env.GATE && answer.status === 404 && url.pathname === "/do") return not_yet(answer)
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
+}
+
+const HEARD = ["accept", "accept-encoding", "accept-language", "if-none-match", "if-modified-since", "range"]
+/** What another program gives there, which never sees who asks. An address without a dot is a page. Without such a program the screens here are all there is. */
+const paged = async (url, request, env) => {
+  const page = !url.pathname.split("/").pop().includes(".")
+  if (!["GET", "HEAD"].includes(request.method)) return page ? new Response(null, { status: 405, headers: { allow: "GET, HEAD" } }) : undefined
+  if (!env.PAGES) return page ? new Response(null, { status: 302, headers: { location: `/next${url.pathname}${url.search}`, "cache-control": "no-store" } }) : undefined
+  const there = await env.PAGES.fetch(new URL(page ? "/" : url.pathname, url).href, { method: request.method, headers: Object.fromEntries(HEARD.filter((one) => request.headers.has(one)).map((one) => [one, request.headers.get(one)])) })
+  return there.status === 404 ? undefined : there
 }
 
 /** The sessions and keys that the object has let in lately, and until when an address is a stranger's that has come with too many that it has not. */

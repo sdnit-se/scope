@@ -37,7 +37,7 @@ export const stood = async (program: string, stand: string) => {
   // ── Scope, which may die ──
 
   const settings = { SCOPE_OUTSIDE: doors.http }
-  let office_now: Office = await office(program, undefined, { port, keeps, settings }), deaths = 0
+  let office_now: Office = await office(program, { port, keeps, settings }), deaths = 0
   const dies = async () => {
     deaths++
     const all = Bun.spawnSync(["pgrep", "-f", "workerd"]).stdout.toString().trim().split("\n")
@@ -45,7 +45,7 @@ export const stood = async (program: string, stand: string) => {
     if (!mine.length) throw new Error("there is no runtime to end")
     for (const pid of mine) process.kill(Number(pid), "SIGKILL")
     await Promise.race([office_now.ends().catch(() => {}), Bun.sleep(2_000)])
-    office_now = await office(program, undefined, { port, keeps, settings })
+    office_now = await office(program, { port, keeps, settings })
   }
   /** Asks as somebody who does not give up: the same call with the same id, until there is an answer. */
   const does = async (who: Who, step: Step, id: string = crypto.randomUUID()): Promise<any> => {

@@ -1,6 +1,6 @@
 // Tries the nightly copy: on this machine, `bun cloud/prove/copies.ts`, or at Cloudflare, where `./deploy scope-trial-around --program cloud/prove` has been,
 // with the company's name behind it and, if one wants, how many rows there shall be.
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { laid, MODULES } from "../config.ts"
 import { started } from "../local.ts"
@@ -8,7 +8,7 @@ import { started } from "../local.ts"
 const [name, many = "40000"] = process.argv.slice(2), cloud = `${import.meta.dir}/..`, dir = mkdtempSync(`${tmpdir()}/copies-`)
 let failed = 0, said = "", address: string, headers: Record<string, string> = {}, ends = async () => {}
 const begins = async (free: boolean) => {
-  laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company", free }, "one", `${dir}/front`, Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${cloud}/build/${one}` : `${cloud}/${one}`])))
+  laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company", free }, "one", Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? `${cloud}/build/${one}` : `${cloud}/${one}`])))
   const it = await started(dir, { secrets: { SCOPE_SECRET: "a word for trials that is long enough" }, says: (line) => (said += line) })
   address = it.address; ends = it.ends
 }
@@ -17,8 +17,7 @@ if (name) {
   const it = JSON.parse(readFileSync(`${process.env.XDG_CONFIG_HOME ?? `${process.env.HOME}/.config`}/scope/${name}.json`, "utf8"))
   address = it.address; headers = { "x-gate": it.secrets.GATE ?? "" }
 } else {
-  mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "")
-  await begins(false)
+    await begins(false)
 }
 type Copy = { name: string; begun: number; ended: number | null; pages: number; bytes: number; files: number; tried: number | null; trouble: string | null }
 const ask = async <T>(path: string, body = ""): Promise<T> => { const got = await fetch(`${address}/s/${path}`, { method: "POST", body, headers }), text = await got.text(); try { return JSON.parse(text) } catch { throw new Error(`${path}: ${got.status} ${text}`) } }

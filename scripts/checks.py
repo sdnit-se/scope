@@ -3,12 +3,11 @@ import json
 import os
 import subprocess
 
-# The cloud release, both halves of the server, front, and the screens with the native server.
+# The cloud release, both halves of the server, and the screens with the native server.
 # Keep the longer jobs first. A full entry can run beside three others on twenty machines.
 checks = [
     dict(part="cloud", keeps=True),
     dict(part="server", of="others", keeps=True),
-    dict(part="front", keeps=True),
     dict(part="screens", own=True, keeps=True),
     dict(part="server", of="closed"),
 ]
@@ -21,13 +20,9 @@ def reached(paths):
     True
     >>> reached(["screens/page/list.blood"]) == {"screens", "cloud"}
     True
-    >>> reached(["screens/part/written.json", "screens/part/new.json"]) == {"screens", "front", "cloud"}
+    >>> reached(["server/base/rights_tests.blood"]) == {"server", "cloud"}
     True
-    >>> reached(["front/src/areas/tasks/index.ts"]) == {"front", "screens", "cloud"}
-    True
-    >>> reached(["server/base/rights_tests.blood"]) == {"server", "icons", "cloud"}
-    True
-    >>> all("front" in reached([p]) for p in ["server/mail/rights.txt", "server/designer/room.json", "server/client/live.ts"])
+    >>> all("screens" in reached([p]) for p in ["server/mail/rights.txt", "server/designer/room.json"])
     True
     >>> all(matrix("merge_group", [p]) == checks for p in ["server/base/phone.blood", "server/a/a.blood", "try", "package.lock", "unknown"])
     True
@@ -36,24 +31,19 @@ def reached(paths):
     for path in paths:
         if path.endswith("/package.blood"):
             return None
-        if path.startswith("front/") or path == "screens/part/written.json":
-            # The editor checks written.json. The new screens read menu labels from front and use its TypeScript.
-            parts.update(("front", "screens"))
-        elif path == "screens/hand/company.json":
+        if path == "screens/hand/company.json":
             parts.update(("screens", "server"))
         elif path.startswith("screens/"):
             parts.add("screens")
         elif path.startswith("server/client/") and not path.endswith((".blood", "/rights.txt")):
-            parts.update(("front", "own"))
+            parts.add("own")
         elif path.startswith("server/") and path.endswith("_tests.blood"):
-            # UsualIcons.test.ts scans even the test files. The Swedish and screens checks exclude them.
-            parts.update(("server", "icons"))
+            parts.add("server")
         elif path.startswith("server/") and (path.endswith("/rights.txt") or path == "server/designer/room.json"):
-            parts.update(("server", "screens", "front"))
+            parts.update(("server", "screens"))
         elif path.startswith("stand/") or path in ("server/layout.sql", "server/kleer/nights.json"):
             parts.add("server")
         else:
-            # In particular, what can change the generated client reaches all of front, including Jest.
             return None
     return parts
 
@@ -61,27 +51,26 @@ def reached(paths):
 def matrix(event, paths, *, refresh=False):
     """
     >>> [(j["part"], j.get("of")) for j in matrix("schedule", [], refresh=True)]
-    [('cloud', None), ('server', 'others'), ('front', 'others'), ('screens', None)]
+    [('cloud', None), ('server', 'others'), ('screens', None)]
     >>> all(matrix(event, []) == checks for event in ("push", "schedule", "workflow_dispatch", "merge_group"))
     True
     >>> def plan(*paths):
     ...     return [(job["part"], job.get("of"), job.get("own", False)) for job in matrix("merge_group", paths)]
     >>> plan("screens/main.blood")
     [('cloud', None, False), ('screens', None, False)]
-    >>> plan("server/client/live.ts")
-    [('cloud', None, False), ('front', None, False), ('own', None, False)]
-    >>> plan("screens/part/written.json", "server/client/live.ts")
-    [('cloud', None, False), ('front', None, False), ('screens', None, True)]
+    >>> plan("server/client/package.json")
+    [('cloud', None, False), ('own', None, False)]
+    >>> plan("screens/part/written.json", "server/client/package.json")
+    [('cloud', None, False), ('screens', None, True)]
     >>> plan("server/a/a_tests.blood")
-    [('cloud', None, False), ('server', 'others', False), ('front', 'others', False), ('server', 'closed', False)]
+    [('cloud', None, False), ('server', 'others', False), ('server', 'closed', False)]
     >>> [p for p in (["screens/main.blood"], ["screens/part/written.json"], ["screens/package.blood"], ["screens/main.blood", "stand/day"], []) if any(j.get("screens") for j in matrix("merge_group", p))]
     [['screens/main.blood'], ['screens/part/written.json']]
     >>> matrix("merge_group", ["unknown"], refresh=True) == checks
     True
     """
     if event == "schedule" and refresh:
-        return [dict(job, of="others") if job["part"] == "front" else job
-                for job in checks if job.get("keeps")]
+        return [job for job in checks if job.get("keeps")]
     if event != "merge_group" or not paths:
         return checks
     parts = reached(paths)
@@ -95,10 +84,8 @@ def matrix(event, paths, *, refresh=False):
                 selected.append(dict(job, own="own" in parts))
             elif "own" in parts:
                 selected.append(dict(part="own"))
-        elif part == "front" and "front" not in parts and "icons" in parts:
-            selected.append(dict(job, of="others"))
         elif part == "cloud" and all(path.startswith("screens/") for path in paths):
-            # The Worker and its bill use their own fixtures. Front tests written.json, but the release does not read it.
+            # The Worker and its bill use their own fixtures.
             selected.append(dict(job, screens=True))
         elif part in parts:
             selected.append(job)

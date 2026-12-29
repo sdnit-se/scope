@@ -6,14 +6,14 @@ cd "$(dirname "$0")/.."
 # What can go side by side does, since most of it is waiting. Each says what it found when it is done, and one that does not hold ends this.
 said=$(mktemp -d); trap 'kill $(jobs -p) 2> /dev/null || true; cat "$said"/* 2> /dev/null; rm -rf "$said"' EXIT; trap 'exit 1' INT TERM
 beside() { local name=$1; shift; "$@" > "$said/$name" 2>&1 & }
-# Only an exact copy from main can stand in for the Worker and front. The release screens are always built here.
+# Only an exact copy from main can stand in for the Worker. The release screens are always built here.
 held() {
-  find server/client/scope.ts cloud/build/{scope.wasm,program.by,program.made,counted.json,types.made,front,front.list,front.made} -type f -print0 |
+  find server/client/scope.ts cloud/build/{scope.wasm,program.by,program.made,counted.json,types.made} -type f -print0 |
     sort -z | xargs -0 sha256sum
 }
 if [[ ${PROVED:-} == true ]]; then
   held | cmp - .look/proved
-  echo "The Worker, bill and front are those checked on main."
+  echo "The Worker and the bill are those checked on main."
 fi
 beside install npm install --silent --no-audit --no-fund --prefix cloud; install=$!
 if [[ ${PROVED:-} != true ]]; then

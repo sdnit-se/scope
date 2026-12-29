@@ -155,8 +155,12 @@ priv fn as_response(answer: host.Answer) -> http.Response {
 /// A file of the front end. An address without a file is a page of the front end itself, which finds out what to show.
 priv fn page(front: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
     let path = std.text.from_utf8_lossy(req.path())
-    if front.is_empty() || path.contains("/.") || path.contains("%") { return http.Response.empty(404) }
     let parts = path.split("/")
+    if front.is_empty() && !parts[parts.len() - 1].contains(".") {
+        let asks = std.text.from_utf8_lossy(req.query())
+        return http.Response.empty(302).with_header("location", if asks.is_empty() { "/next$path" } else { "/next$path?$asks" }).with_header("cache-control", "no-store")
+    }
+    if front.is_empty() || path.contains("/.") || path.contains("%") { return http.Response.empty(404) }
     // A built file has its contents in its name, so it never changes, and lies there packed as well.
     let built = path.starts_with("/assets/")
     let (root, options) = (std.path.OsPath.from_str(front), http.FileOptions { cache_control: .Some(if built { "public, max-age=31536000, immutable" } else { "no-cache" }) })

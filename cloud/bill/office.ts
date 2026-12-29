@@ -15,7 +15,7 @@ const AT_REST = "UPDATE job SET due = '2099-01-01T00:00:00.000000Z' WHERE every 
 const id = (code: string, n: number) => `0a0b0c0d-0000-4000-8${code}-${String(n).padStart(12, "0")}`
 /** What each round costs. Nothing leaves here, or that would hang on whoever answers outside: one that asks others shows only what it takes to begin. */
 const rounds = async () => {
-  const own = await office(program!, undefined, { settings: { SCOPE_OUTSIDE: "nowhere" } })
+  const own = await office(program!, { settings: { SCOPE_OUTSIDE: "nowhere" } })
   try {
     await own.ask("/graphql"); const { cookie } = await filled(own)
     const wakes = (city: string) => fetch(`${own.at}/do`, { method: "POST", headers: { cookie, origin: own.at, "content-type": "application/json" }, body: JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "company", id: id("00c", 8), set: { city } }] } }] }) }).then((got) => got.text())

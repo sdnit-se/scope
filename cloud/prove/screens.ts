@@ -11,7 +11,7 @@ modules["rim.js"] = `${import.meta.dir}/company.js`
 try {
   const seat = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response() }), port = seat.port!, address = `http://127.0.0.1:${port}`
   seat.stop(true)
-  laid(dir, { name: "scope-trial", address, object: "company" }, "one", `${build}/front`, modules, next)
+  laid(dir, { name: "scope-trial", address, object: "company" }, "one", modules, next)
   const it = await started(dir, { port, secrets: { SCOPE_SECRET: "a word" } })
   try {
     const page = readFileSync(`${next}/customers.first`, "utf8")
