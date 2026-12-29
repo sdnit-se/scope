@@ -1212,6 +1212,15 @@ CREATE TABLE "letter_delivered" (
   at TEXT NOT NULL
 ) STRICT;
 
+-- Letters to people outside, for as long as they count: a mark of the mailbox, and who had it sent.
+CREATE TABLE letter_outside (
+  letter TEXT PRIMARY KEY,
+  mark TEXT NOT NULL,
+  at TEXT NOT NULL,
+  why TEXT NOT NULL,
+  by TEXT NOT NULL
+) STRICT, WITHOUT ROWID;
+
 -- What a mail is found by: who is in it, and the ids of those before it.
 CREATE TABLE mail_mark (
   id INTEGER NOT NULL REFERENCES message_all ON DELETE CASCADE,

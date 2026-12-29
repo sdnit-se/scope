@@ -141,7 +141,7 @@ const not_yet = async (answer) => {
   return dressed(answer, /^There is (nothing|no kind of record) called/.test(it.sentence) ? JSON.stringify({ ...it, sentence: "Den här delen är inte klar i provet än." }) : said)
 }
 
-const YEAR = 31_536_000, HANDS_LAST = 60_000
+const YEAR = 31_536_000, SESSION_DAYS = 90, HANDS_LAST = 60_000
 /** Kept by a browser for this address alone. No other site can set it, and no script can read it. */
 const cookie = (env, name, value, seconds) => `${env.SCOPE_ADDRESS?.startsWith("http:") ? "" : "__Host-"}${name}=${value}; Path=/; Max-Age=${seconds}; HttpOnly; SameSite=Lax${env.SCOPE_ADDRESS?.startsWith("http:") ? "" : "; Secure"}`
 const goes_to_the_page = (...cookies) => new Response(null, { status: 303, headers: [["location", "/"], ["cache-control", "no-store"], ["referrer-policy", "no-referrer"], ...cookies.map((one) => ["set-cookie", one])] })
@@ -177,8 +177,8 @@ const comes_in = async (url, env, ctx) => {
   if (!env.OBJECT || !signs(env, `in ${who} ${until} ${env.GATE ?? ""}`, proof) || !(Date.now() < Number(until))) return no(403, "forbidden", "This link holds no longer. Ask whoever gave it to you for a new one.")
   const { status, said } = await company(env, ctx).commanded(["in", who])
   if (status !== 200) return new Response(said, { status, headers: { "content-type": "application/json", "cache-control": "no-store" } })
-  const seconds = env.GATE ? Math.ceil((Number(until) - Date.now()) / 1000) : YEAR / 2
-  return goes_to_the_page(cookie(env, "twenty-session", said.trim(), seconds), ...(env.GATE ? [cookie(env, "gate", env.GATE, seconds)] : []))
+  const lasts = SESSION_DAYS * 86_400, opens = Math.ceil((Number(until) - Date.now()) / 1000)
+  return goes_to_the_page(cookie(env, "twenty-session", said.trim(), env.GATE ? Math.min(opens, lasts) : lasts), ...(env.GATE ? [cookie(env, "gate", env.GATE, opens)] : []))
 }
 
 const objects = ({ JURISDICTION: where }, { exports: { Company } }) => (where ? Company.jurisdiction(where) : Company)

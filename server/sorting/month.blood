@@ -67,10 +67,22 @@ priv fn reserved(plan: Collect) -> Collect needs { scope.Records } fails { scope
 
 priv fn release_month(r: scope.mail.Reader) needs { scope.Records } fails { scope.Refusal } {
     if !r.current()? { fail scope.Refusal.new(.Forbidden, "Automatic mail has stopped.") }
+    set_free(r)?
+}
+
+priv fn set_free(r: scope.mail.Reader) needs { scope.Records } fails { scope.Refusal } {
     let all = scope.mail.readers(sql"c.id = ${r.id}")?
     let ready = scope.mail.Reader { busy: "", asked: "", ..r.clone() }
     ready.save()?
     if all.any({ now => !now.asked.is_empty() }) { look_later(r.id)? }
+}
+
+@derive(std.Json)
+priv struct Held { plan: Option<Collect> = .None }
+
+/// Nothing came of the look back, so somebody can look again, and new mail is looked for.
+pub fn not_read(taken: str) needs { scope.Records } {
+    if (try std.json.decode<Held>(taken)).ok() is .Some(one) && one.plan is .Some(plan) && (plan.reader.stands() ?? false) { let _ = try set_free(plan.reader) }
 }
 
 priv fn bound_to(r: scope.mail.Reader, what: str) -> str { "mail.$what ${r.id} ${r.choice} ${r.account}" }

@@ -4,8 +4,6 @@ namespace own
 
 /// For so many milliseconds.
 priv const HOLDS: i64 = 3_600_000
-/// How long a session lasts, in seconds, as when somebody has signed in.
-priv const LASTS: u64 = 15_768_000
 
 priv fn proof(who: str, until: str) -> Option<str> needs { host.Crypto, host.Settings } {
     let word = host.Settings.setting("SCOPE_SECRET") ?? ""
@@ -45,7 +43,7 @@ priv fn comes_in(query: str) -> http.Response
     let answer = carried_out(host.Errand { what: .Commanded { words: ["in", who], comes: "" } })
     if answer.status != 200 { return as_response(answer).with_content_type("application/json") }
     let (before, after) = if address().starts_with("https://") { ("__Host-", "; Secure") } else { ("", "") }
-    let session = "$before${scope.SESSION}=${std.text.from_utf8_lossy(answer.body)}; Path=/; Max-Age=$LASTS; HttpOnly; SameSite=Lax$after"
+    let session = "$before${scope.SESSION}=${std.text.from_utf8_lossy(answer.body)}; Path=/; Max-Age=${scope.SESSION_DAYS * 86_400}; HttpOnly; SameSite=Lax$after"
     let page = http.Response.empty(303).with_added_header("location", "/").with_added_header("set-cookie", session)
     page.with_added_header("cache-control", "no-store").with_added_header("referrer-policy", "no-referrer")
 }

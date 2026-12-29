@@ -51,7 +51,7 @@ priv fn door(_visit: scope.Visit) -> scope.Page needs { scope.Records } {
     let home = scope.Records.address()
     scope.Page { content: """
         {"resource":"$home/mcp","resource_name":"Scope","authorization_servers":["$home"],
-        "scopes_supported":["api","profile"],"bearer_methods_supported":["header"]}
+        "scopes_supported":${std.json.encode(scope.AGENT_SCOPES)},"bearer_methods_supported":["header"]}
         """, ..scope.Page.json(200, "") }
 }
 
@@ -60,7 +60,7 @@ priv fn way(_visit: scope.Visit) -> scope.Page needs { scope.Records } {
     scope.Page { content: """
         {"issuer":"$home","authorization_endpoint":"$home/authorize","token_endpoint":"$home/oauth/token",
         "registration_endpoint":"$home/oauth/register","revocation_endpoint":"$home/oauth/revoke",
-        "scopes_supported":["api","profile"],
+        "scopes_supported":${std.json.encode(scope.AGENT_SCOPES)},
         "response_types_supported":["code"],"grant_types_supported":["authorization_code"],
         "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
         "authorization_response_iss_parameter_supported":true,"client_id_metadata_document_supported":true}
@@ -168,7 +168,7 @@ priv fn is_plain_host(host: str) -> bool {
 }
 
 /// Where somebody is sent, as they are told it. What is not the web says how it is spoken to, since any program can answer to a name of its own choosing there, and
-/// `evilapp://claude.ai` is not claude.ai.
+/// `notthebank://bank.example` is not bank.example.
 priv fn shown_host(address: str) -> str {
     let kind = (address.split_once("://") catch { NotFound => return "" }).before
     if kind is "https" | "http" { host_of(address) } else { "$kind://${host_of(address)}" }
@@ -268,7 +268,7 @@ priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Records, 
             .Invalid, "What stands at the agent's address does not say who it is: its own address as client_id, a name, and where it wants its answer."
         )
     }
-    let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone(), until: .Some(now() + 600) }
+    let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone(), until: .Some(now() + scope.AGENT_READ_MINUTES.to_i64() * 60) }
     let id = sealed(agent, "agent")
     let _ = known_agent(id, ask.redirect_uri)?
     AgentSays { name, host: shown_host(ask.redirect_uri), client_id: id }
@@ -302,6 +302,8 @@ pub struct GoThere { pub to: str }
 @derive(std.Json)
 priv struct Yes {
     until: i64, member: scope.Id, name: str, looks: bool, client: str, back: str, challenge: str, chance: str,
+    /// The session that it was said in.
+    pass: Option<str> = .None,
 }
 
 /// Seconds since 1970.
@@ -313,11 +315,11 @@ priv fn agent_let(ask: AgentLet) -> GoThere needs { scope.Records, scope.Vault }
         fail scope.Refusal.on("code_challenge", "The agent has to ask with PKCE and S256.")
     }
     let code = sealed(Yes {
-        until: now() + 300, member: scope.Records.by().member ?? fail scope.Refusal.broken(), name: agent.client_name ?? "",
+        until: now() + scope.AGENT_CODE_SECONDS.to_i64(), member: scope.Records.by().member ?? fail scope.Refusal.broken(), name: agent.client_name ?? "",
         // It comes for its token as what it calls itself.
         looks: ask.looks, client: agent.client_id ?? ask.client_id.clone(), back: ask.redirect_uri.clone(),
         challenge: ask.code_challenge.clone(),
-        chance: std.enc.hex_str(scope.Vault.random(16)),
+        chance: std.enc.hex_str(scope.Vault.random(16)), pass: scope.Records.by().pass,
     }, "yes")
     let state = if ask.state is .Some(one) { "&state=${scope.escaped(one)}" } else { "" }
     let with = if ask.redirect_uri.contains("?") { "&" } else { "?" }
@@ -342,31 +344,47 @@ priv struct Token { access_token: str, token_type: str, scope: str }
 
 priv fn token(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let said = said_in(visit)
+    let found: Option<Yes> = unsealed(said.asked("code") ?? "", "yes")
+    // Who comes with a code that was used has it from somebody else, or somebody else has it. Neither goes on, whatever else they say.
+    let used = if found is .Some(yes) { ended_if_used(gives(yes)?)? } else { false }
     if said.asked("grant_type") != .Some("authorization_code") {
         return wrong(
-            "unsupported_grant_type", "Ask with the code that you were given. The token lasts until somebody ends it."
+            "unsupported_grant_type", "Ask with the code that you were given. The token lasts until somebody ends it, or nobody has used it for ${scope.AGENT_UNUSED_DAYS} days."
         )
     }
     if !is_here(said.asked("resource")) { return wrong("invalid_target", "A token from here is good for ${scope.Records.address()}/mcp and nothing else.") }
-    let found: Option<Yes> = unsealed(said.asked("code") ?? "", "yes")
+    if used { return wrong("invalid_grant", "That code has been used.") }
     let .Some(yes) = found else { return wrong("invalid_grant", "That code is wrong or too old.") }
-    if !answers_to(yes, said) { return wrong("invalid_grant", "That code is wrong or too old.") }
+    if !answers_to(yes, said) || !still_in(yes)? { return wrong("invalid_grant", "That code is wrong or too old.") }
     scope.Records.acting("agent-let-in")?
-    // By what is sealed in it, since the same code can be written in more ways than one.
-    let id = scope.Records.id_for("yes:${yes.chance}")?
-    // Who comes with a code that was used has it from somebody else, or somebody else has it. Neither goes on.
-    if !scope.known<scope.One>(sql"SELECT id FROM pass_all WHERE id = $id")?.is_empty() {
-        end(id)?
-        return wrong("invalid_grant", "That code has been used.")
-    }
+    let id = gives(yes)?
     let secret = "scope_${std.enc.base64_str(scope.Vault.random(32), .UrlNoPad)}"
     let role: Option<str> = if yes.looks { .Some("looks") } else { .None }
     let _ = scope.Records.put([scope.Change.make("pass", id, [
         scope.to("name", yes.name), scope.to("member", yes.member), scope.to("role", role),
         scope.to("hash", scope.hashed(secret)),
     ])])?
-    let given = Token { access_token: secret, token_type: "Bearer", scope: "api profile" }
+    let good_for = if yes.looks { scope.AGENT_LOOKS } else { scope.AGENT_ACTS }
+    let given = Token { access_token: secret, token_type: "Bearer", scope: good_for.clone() }
     scope.Page { head: [scope.Header { name: "cache-control", value: "no-store" }], ..scope.Page.json(200, given) }
+}
+
+/// The way in that a yes gives, by what is sealed in it, since the same code can be written in more ways than one.
+priv fn gives(yes: Yes) -> scope.Id needs { scope.Records } fails { scope.Refusal } { scope.Records.id_for("yes:${yes.chance}")? }
+
+/// Whether whoever said yes is here still, in the session that they said it in.
+priv fn still_in(yes: Yes) -> bool needs { scope.Records } fails { scope.Refusal } {
+    !scope.known<scope.One>(sql"""
+        SELECT m.id FROM member m WHERE m.id = ${yes.member} AND m.left_at IS NULL AND (${yes.pass} IS NULL
+          OR EXISTS (SELECT 1 FROM pass p WHERE lower(p.hash) = ${yes.pass} AND p.member = m.id AND ${scope.opens_at(scope.moment())}))
+        """)?.is_empty()
+}
+
+priv fn ended_if_used(id: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if scope.known<scope.One>(sql"SELECT id FROM pass_all WHERE id = $id")?.is_empty() { return false }
+    scope.Records.acting("agent-let-in")?
+    end(id)?
+    true
 }
 
 /// The way in `p` with this id, while it has not ended.

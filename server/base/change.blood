@@ -465,7 +465,7 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
     }
     // What leads to others goes before what it leads to.
     all.reverse()
-    let (touched_shape, gone): (bool, Vec<i64>) = (false, [])
+    let (touched_shape, gone, silent): (bool, Vec<i64>, Vec<i64>) = (false, [], [])
     for id in all {
         let kind = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
         if kind.is_empty() { continue }
@@ -481,7 +481,8 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         if whole.label != "id" {
             let _ = Db.ask(sql"UPDATE act SET gone = json_insert(coalesce(gone, '[]'), '$$[#]', json_array((SELECT id FROM erased WHERE uid = ${"$id"}), (SELECT made FROM record WHERE id = $id))) WHERE id IN (SELECT act FROM change WHERE record = $id)")?
         }
-        gone.push(decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?)
+        let number: i64 = decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?
+        if on_shape({ s => searched_in(s, kind).is_empty() })? { silent.push(number) } else { gone.push(number) }
         names_changed(kind)
         Working.wrote(Done { n: n.to_u64(), kind, record: id, was: .Some(was), now: .Some(is_erased()), rule: w.rule.clone() })
     }
@@ -491,6 +492,7 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
     for one in columns { columns_go(one)? }
     for name in tables { table_goes(name)? }
     if touched_shape { shape_changed()? }
+    gone.append_cloned(with_words(silent)?)
     if !gone.is_empty() { words_gone(gone)? }
     stays_done(act, "erased")?
 }
@@ -505,7 +507,7 @@ priv fn kept_where_shown(w: Work, act: Act, mut all: Vec<Id>, named: Vec<Id>) ne
     if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'file_all'")?.is_empty() { return }
     let (going, moved): (sql.Query, Vec<Id>) = (these(all), [])
     for name in ["note", "task"] {
-        let on_them = sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f JOIN record r ON r.id = f.id JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name AND f.id NOT IN ${these(named)}"
+        let on_them = sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f CROSS JOIN record r ON r.id = f.id CROSS JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name AND f.id NOT IN ${these(named)}"
         // Most often there is none, and then no text is read.
         if Db.ask(sql"SELECT 1 FROM ($on_them) LIMIT 1")?.is_empty() { continue }
         let kind = shape_of(name)?

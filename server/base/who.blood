@@ -43,9 +43,10 @@ pub const LAST_USED: str = """
     coalesce((SELECT u.at FROM pass_used u WHERE u.id = p.id), (SELECT a.at FROM record r JOIN act a ON a.id = r.made WHERE r.id = p.id))
     """
 
-/// Whether a way in `p` of a colleague opens something at this moment. One that has not been used for a month does not, and neither does an agent's after two.
+/// Whether a way in `p` of a colleague opens something at this moment: its end has not come, and it has not lain unused for too long.
 pub fn opens_at(moment: str) -> sql.Query {
-    sql"(p.ends_at IS NULL OR p.ends_at > $moment) AND ${sql.frag(LAST_USED)} > iif(p.name IS NULL, ${sooner(moment, 30)}, ${sooner(moment, 60)})"
+    let (browser, agent) = (sooner(moment, SESSION_UNUSED_DAYS), sooner(moment, AGENT_UNUSED_DAYS))
+    sql"coalesce(p.ends_at > $moment, true) AND ${sql.frag(LAST_USED)} > CASE WHEN p.name IS NULL THEN $browser ELSE $agent END"
 }
 
 /// A session is only its hash here, so a copy of the database lets nobody in.
@@ -53,8 +54,11 @@ pub fn hashed(token: str) -> str needs { Vault } { std.enc.hex_str(Vault.hash(to
 
 priv fn admitted(token: str) -> Actor needs { Db, Vault } fails { Refusal } {
     let by = let_in(hashed(token))?
-    // One of a colleague that has not been used for a month opens nothing any more, so that is written down, though not at each call.
-    let _ = Db.ask(sql"INSERT INTO pass_used (id, at) SELECT p.id, :now FROM pass p WHERE lower(p.hash) = ${by.pass} ON CONFLICT (id) DO UPDATE SET at = excluded.at WHERE at < ${start_of("UTC", Db.now(), "now", "-5 minutes")}")?
+    let lately = moment_after(Db.now(), "-$USED_MINUTES minutes")
+    let _ = Db.ask(sql"""
+        INSERT INTO pass_used (id, at) SELECT p.id, :now FROM pass p WHERE lower(p.hash) = ${by.pass}
+          ON CONFLICT (id) DO UPDATE SET at = excluded.at WHERE at < $lately
+        """)?
     by
 }
 
@@ -71,6 +75,18 @@ priv fn let_in(hash: str) -> Actor needs { Db } fails { Refusal } {
         WHERE lower(p.hash) = $hash AND iif(p.member IS NULL, p.ends_at IS NULL OR p.ends_at > $now, m.id IS NOT NULL AND m.left_at IS NULL AND ${opens_at(now)})
         """)?
     Actor.from(found ?? fail Refusal.new(.SignedOut, "You are signed out. Sign in to Scope again."))
+}
+
+/// The same for whoever was in a moment ago. Who has signed in again in the same browser meanwhile is in by the session that took the place of that one.
+priv fn still_let_in(hash: str) -> Actor needs { Db } fails { Refusal } {
+    let_in(hash) catch { e => {
+        let next = Db.ask(sql"""
+            SELECT lower(n.hash) FROM pass_all p JOIN change c ON c.record = p.id JOIN pass n ON n.member = p.member AND n.name IS NULL AND n.id > p.id AND n.id / $ROOM = c.id / $ROOM
+            WHERE lower(p.hash) = $hash AND p.name IS NULL AND p.why = 'replaced'
+            """)?
+        if next.is_empty() { fail e }
+        still_let_in(next)?
+    } }
 }
 
 /// The colleague a job acts for, with the rights they have now and not when they left it.

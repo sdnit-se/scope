@@ -18,6 +18,18 @@ test "the sixth digit sends the code, a wrong one can be written anew, and a rig
     assert p.left == "/next/customers"
 }
 
+test "whoever has to wait after wrong codes reads in both languages that they begin again with Google" {
+    provide { std.sys.Host } {
+        for (language, words, shown) in [(web.Language.English, "", "Wait 10 minutes, and then begin again with Google."), (.Swedish, all_words()?, "Vänta 10 minuter och börja sedan om med Google.")] {
+            let site = web.Site { around: part.site, does: .Some(part.does), door: "welcome", pages: [web.page<Welcome, WelcomeAt, WelcomeSaid>("welcome")] }
+            let p = web.trial(site, "/welcome?step=second", [], me: "null", begins: web.Begins { language: language.clone(), words: words.clone() })
+            p.answers.insert("/auth/second", "{\"code\":\"busy\",\"sentence\":\"${scope.signin.too_many_wrong(true)}\"}")
+            p.types(if language is .Swedish { "Kod" } else { "Code" }, "123456")
+            assert p.shows(shown)
+        }
+    }
+}
+
 test "whoever has lost their phone writes another code, which is sent when they say so" {
     let p = door_at("/welcome?step=second")
     p.press("Lost your phone?")
@@ -35,6 +47,28 @@ test "a new second factor is made once, and goes along with the first code" {
     p.waits(120_000)
     p.types("Code", "111222")
     assert p.knocked[p.knocked.len() - 1] == "/auth/enrol {\"code\":\"111222\",\"kept\":\"sealed\"}"
+}
+
+test "whoever took too long for the square on their way in gets a new one right there, and goes on to where they were going" {
+    let p = door_at("/welcome?step=enrol", [("/auth/enrol", "{\"secret\":\"ABCDEFGH\",\"link\":\"otpauth://totp/x\",\"kept\":\"sealed\"}")])
+    assert p.shows("ABCD EFGH") && !p.shows("Begin again")
+    p.answers.insert("/auth/enrol", "{\"code\":\"invalid\",\"sentence\":\"It took too long. Begin again.\"}")
+    p.types("Code", "111222")
+    assert p.shows("It took too long") && !p.has_attr("href", "/auth/google")
+    p.answers.insert("/auth/enrol", "{\"secret\":\"QRSTUVWX\",\"link\":\"otpauth://totp/y\",\"kept\":\"sealed-too\"}")
+    p.press("Begin again")
+    assert p.knocked[p.knocked.len() - 1] == "/auth/enrol {}" && p.shows("QRST UVWX") && !p.shows("ABCD EFGH") && !p.shows("It took too long")
+    p.answers.insert("/auth/enrol", "{\"back\":\"/next/customers\"}")
+    p.types("Code", "333444")
+    assert p.knocked[p.knocked.len() - 1] == "/auth/enrol {\"code\":\"333444\",\"kept\":\"sealed-too\"}" && p.left == "/next/customers"
+}
+
+test "whoever is too late for a new square as well begins again at Google" {
+    let p = door_at("/welcome?step=enrol", [("/auth/enrol", "{\"secret\":\"ABCDEFGH\",\"link\":\"otpauth://totp/x\",\"kept\":\"sealed\"}")])
+    p.answers.insert("/auth/enrol", "{\"code\":\"signed-out\",\"sentence\":\"It took too long, or it was begun in another browser. Sign in again.\"}")
+    p.types("Code", "111222")
+    p.press("Begin again")
+    assert p.shows("It took too long") && !p.shows("ABCD EFGH") && p.has_attr("href", "/auth/google")
 }
 
 test "only what the server says is shown at the door" {
@@ -75,7 +109,7 @@ test "signing out says that what is begun goes, and leaves nothing behind" {
 }
 
 test "an agent says who it is, and is let in by a yes that says for what" {
-    let p = door_at("/authorize?client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fx&code_challenge=h&code_challenge_method=S256&state=s", [("agent.asks", "{\"name\":\"Claude\",\"host\":\"localhost:1\",\"client_id\":\"sealed\"}"), ("agent.let", "{\"to\":\"http://localhost:1/x?code=1\"}")])
+    let p = door_at("/authorize?client_id=c&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fx&code_challenge=h&code_challenge_method=S256&state=s&scope=api%20profile", [("agent.asks", "{\"name\":\"Claude\",\"host\":\"localhost:1\",\"client_id\":\"sealed\"}"), ("agent.let", "{\"to\":\"http://localhost:1/x?code=1\"}")])
     assert p.shows("Let Claude in?") && p.shows("Continue only if you started this request")
     assert p.shows("Read, edit and send as you.") && p.shows("Redirect to localhost:1.") && p.shows("Revoke access anytime in Settings.")
     p.press("Read only Read everything you can see.")

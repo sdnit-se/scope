@@ -151,7 +151,9 @@ try {
   is("by nobody else, and nowhere else", (await shelf("COPIES", {}, "x".repeat(64))).status === 403 && (await shelf("ASSETS/index.html")).status === 404 && (await shelf("COPIES/none")).status === 404)
   const link = (who: string, until: number, proof = signed(`in ${who} ${until} `)) => fetch(`${at}/in?${new URLSearchParams({ who, until: `${until}`, proof })}`, { redirect: "manual" }), soon = Date.now() + 60_000
   const comes = await link("kim@example.com", soon)
+  const days = Number(/SESSION_DAYS: u64 = (\d+)/.exec(readFileSync(`${here}/../../server/base/lasts.blood`, "utf8"))?.[1])
   is("a link lets in whom it was made for", comes.status === 303 && comes.headers.get("location") === "/" && /twenty-session=in kim@example.com; Path=\/; .*HttpOnly/.test(comes.headers.get("set-cookie") ?? ""), [...comes.headers])
+  is("and for as long as whoever signs in", days > 0 && (comes.headers.get("set-cookie") ?? "").includes(`; Max-Age=${days * 86_400};`), [days, ...comes.headers])
   is("for as long as it says, and nobody else", (await link("kim@example.com", Date.now() - 1)).status === 403 && (await link("eve@example.com", soon, signed(`in kim@example.com ${soon} `))).status === 403 && (await link("kim@example.com", soon + 1, signed(`in kim@example.com ${soon} `))).status === 403)
   await it.ends()
   for (const name of [marked, marked + ".br"]) rmSync(`${dir}/next/${name}`)
@@ -174,6 +176,8 @@ try {
   is("and whoever has it gets them as anywhere", mine.status === 200 && mine.headers.get("cache-control") === "public, max-age=31536000, immutable" && (await fetch(`${at}/assets/index-old.js`, { headers: { cookie } })).status === 404, [mine.status, ...mine.headers])
   const trial = await link("kim@example.com", soon, signed(`in kim@example.com ${soon} sesame`))
   is("a colleague's link opens a trial as well, for as long as the link holds", trial.headers.getSetCookie().some((one) => one.startsWith(cookie) && /Max-Age=[1-6]?\d;/.test(one)), trial.headers.getSetCookie())
+  const far = Date.now() + 120 * 86_400_000, long = (await link("kim@example.com", far, signed(`in kim@example.com ${far} sesame`))).headers.getSetCookie(), lasts = (name: string) => Number(long.find((one) => one.includes(`${name}=`))?.match(/Max-Age=(\d+)/)?.[1])
+  is("and with a link that holds for longer than a session the session ends as ever, and the gate with the link", lasts("twenty-session") === days * 86_400 && lasts("gate") > 119 * 86_400 && lasts("gate") <= 120 * 86_400, long)
   await it.ends(); it = await begins({ gated: true, world: true }, { GATE: "sesame" })
   is("but they do where the world is open, and nobody else", (await fetch(`${at}/webhooks/messaging/amazon/word`, { method: "POST", body: "{}" })).status === 200 && (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 403)
   is("and one that was made for another word does not", (await link("kim@example.com", soon, signed(`in kim@example.com ${soon} other`))).status === 403)

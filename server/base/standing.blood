@@ -106,15 +106,19 @@ priv fn carried_out(memory: view std.sync.Mutex<Memory>, book: Book, words: Word
 }
 
 /// What an errand is told when it is done again from the beginning: which changes were refused after they had begun to be written, and
-/// why the job was refused that it did, when that is all that is left to be written down.
+/// why the job was refused that it did, when that is all that is left to be written down, or what is answered, when all that is left is to give back what was taken.
 @derive(std.Json)
-priv struct Knows { unput: Vec<Unput> = [], trouble: Option<Refusal> = .None }
+priv struct Knows { unput: Vec<Unput> = [], trouble: Option<Refusal> = .None, reply: Option<No> = .None }
+
+/// A reply that says no.
+@derive(std.Json)
+priv struct No { status: u16, said: str }
 
 /// One transaction of the host, and how it ends.
 priv fn one_errand(book: Book, errand: host.Errand) -> host.Answer needs { Db, Vault, Outside, host.Alarm, std.Log } {
     let knows: Knows = if errand.again is .Some(bytes) { std.json.decode_bytes(bytes) ?? Knows {} } else { Knows {} }
     Db.begins(knows.unput)
-    let answer = done_there(book, errand, knows.trouble)
+    let answer = done_there(book, errand, knows)
     // What is refused, or was refused halfway through writing, leaves nothing behind.
     if answer.end is .Goes | .Again { Db.ends(.Goes) }
     match Db.ended() {
@@ -145,7 +149,7 @@ priv fn went_of(got: Option<Vec<u8>>) -> Result<str, Refusal> {
     if went.said is .Some(said) { .Ok(said.clone()) } else { .Err((went.refused ?? Refusal.broken()).clone()) }
 }
 
-priv fn done_there(book: Book, errand: host.Errand, trouble: Option<Refusal>) -> host.Answer
+priv fn done_there(book: Book, errand: host.Errand, knows: Knows) -> host.Answer
     needs { Db, Vault, Outside, host.Alarm, std.Log }
 {
     match errand.what {
@@ -168,12 +172,19 @@ priv fn done_there(book: Book, errand: host.Errand, trouble: Option<Refusal>) ->
         .Back { job, got } => {
             let b: Between = std.json.decode_bytes(job) ?? Between {}
             if b.away is .Some(away) && away.job.is_none() {
+                if knows.reply is .Some(no) { given_back(book, away); wake_for_jobs(); return answer_with(Reply { status: no.status, ..ok(no.said) }) }
                 match gone_on_with(book, away, went_of(got)) {
                     .Away(more) => return goes_out(more),
-                    .Replied(reply) => { wake_for_jobs(); return answer_with(reply) },
+                    .Replied(reply) => {
+                        if Db.ended() is .Goes && takes_something(away.does) {
+                            return host.Answer { end: .Again(in_bytes(Knows { reply: .Some(No { status: reply.status, said: std.text.from_utf8_lossy(reply.body) }) })) }
+                        }
+                        wake_for_jobs()
+                        return answer_with(reply)
+                    },
                 }
             }
-            job_went_on(book, b, got, trouble)
+            job_went_on(book, b, got, knows.trouble)
         },
         .Ready | .Outside { .. } => host.Answer { end: .Goes, status: 500 },
     }
@@ -280,7 +291,7 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
         "settle" if words.len() == 1 => "The database is this release's.",
         "key" if words.len() == 3 && words[1] == "end" => key_ended(book, words[2])?,
         "key" if words.len() == 3 => way_in(book, [to("name", words[1]), to("role", words[2])])?,
-        "in" if words.len() == 2 => way_in(book, [to("member", works_here_as(book, words[1])?)])?,
+        "in" if words.len() == 2 => way_in(book, [to("member", works_here_as(book, words[1])?), to("ends_at", moment_after(Db.now(), "$SESSION_DAYS days"))])?,
         // All that was ever erased for good and all that was shut to somebody, to be kept beside the copies, and getting a copy ready that has been
         // put back, with that.
         "erased" if words.len() == 1 => gone_since()?,

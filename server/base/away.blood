@@ -54,7 +54,7 @@ priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Out
             let w = worked(book, if inside { still(by, true)? } else { by }, call.id)
             let away = decided(book, w, does, step.input)?
             if step.name == "file.read" && scope.files.without_bytes(away.taken) is .Some(answer) {
-                return back_from_outside(book, away, .Ok(answer.clone()))?
+                return kept_from_outside(book, away, .Ok(answer.clone()))?
             }
             return .Away(away)
         }
@@ -100,14 +100,41 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
             .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(if away.does == RUN { run_next(e) } else { with_next(e, [away.does.clone()]) })))),
         }
     }
+    match try whoever_waits(book, away) {
+        .Ok(by) => kept_from_outside(book, Away { by: by.clone(), ..away.clone() }, went)?,
+        .Err(e) => kept_from_outside(book, away, .Err(e.clone()))?,
+    }
+}
+
+/// Whoever waits for it, as they are now, if they still may do it. Whoever has gone out meanwhile gets nothing more, and at a door is a stranger like others. What a job has sent is written down whoever left it.
+priv fn whoever_waits(book: Book, away: Away) -> Actor needs { Db } fails { Refusal } {
+    let .Some(hash) = away.by.pass else { return away.by.clone() }
+    if away.job.is_some() { return away.by.clone() }
+    if away.door { return still_let_in(hash) catch { Refusal { .. } => Actor.nobody(away.does) } }
+    let by = still_let_in(hash)?
+    if away.does != RUN { let _ = allowed(book, away.does, by, false)? }
+    by
+}
+
+/// What the first part takes for as long as it waits, so that nobody does the same meanwhile.
+priv fn takes_something(does: str) -> bool { does is "file.put" | "mail.month" | "mail.import" }
+
+/// Gives that back, so that the next try need not wait until its time is over.
+priv fn given_back(book: Book, away: Away) needs { Db, Vault, Outside } {
+    provide { Working.Live(worked(book, away.by, .Some(away.call))), Records.Live } {
+        if away.does == "file.put" { scope.files.not_stored(away.taken) } else { scope.sorting.not_read(away.taken) }
+    }
+}
+
+priv fn kept_from_outside(book: Book, away: Away, went: Result<str, Refusal>) -> Outcome
+    needs { Db, Vault, Outside } fails { Refusal }
+{
     let answer = match went { .Ok(said) => said.clone(), .Err(e) => {
         // Surely nothing happened, unless it says otherwise.
         if away.marks && !(e.code is .Unsure) {
             let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE uid = ${"${away.call}"}")?
         }
-        if away.does == "file.put" {
-            provide { Working.Live(worked(book, away.by, .Some(away.call))), Records.Live } { scope.files.not_stored(away.taken) }
-        }
+        if takes_something(away.does) { given_back(book, away) }
         fail e.clone()
     } }
     if away.does == RUN { return .Ended(answer) }

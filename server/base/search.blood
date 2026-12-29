@@ -84,6 +84,15 @@ priv fn words_gone(records: Vec<i64>, erased: bool = true) needs { Db } fails { 
     }
 }
 
+/// Which of these stand in the search. Their kind may have been searched once.
+priv fn with_words(records: Vec<i64>) -> Vec<i64> needs { Db } fails { Refusal } {
+    if records.is_empty() { return [] }
+    decoded(Db.ask(sql"""
+        SELECT json_group_array(value) FROM json_each(${std.json.encode(records)})
+        WHERE EXISTS (SELECT 1 FROM search WHERE rowid = value) OR EXISTS (SELECT 1 FROM search_long WHERE rowid = value)
+        """)?)?
+}
+
 /// Those that are found by what this record is called, when it is called something else now, or is thrown away or taken back.
 priv fn found_by_name(kind: str, record: i64) needs { Db } fails { Refusal } {
     let from = on_shape({ s => [(one.kind.clone(), one.name.clone()) for one in s.fields if one.searched && one.holds is .Link && (one.links ?? "") == kind] })?
@@ -401,6 +410,7 @@ priv fn fits_of(name: str, sought: Vec<Meant>, run: str) -> Fits {
         if hit && (name.find("${name[at - 1..end]} ") ?? 0) == at - 1 { begun += 1 }
         at = end + 1
     }
+    if count == 0 { return Fits { all: false, share: 0, whole: 0, begins: false, joined: false } }
     for i in 0..sought.len() { if !sought[i].apart.is_empty() && sought[i].apart.all({ part => name.contains(" $part") }) { there |= 1u64 << std.num.min(i, 63) } }
     let out = Fits { all: there.popcount() == std.num.min(sought.len(), 64), share: begun * 1_000 / count, whole: whole.popcount(), begins: begins_so, joined: false }
     if out.all { return out }

@@ -1,6 +1,6 @@
 namespace scope.prepared
 
-/// A visit continues while the colleague is here. Browser calls update pass_used at most every five minutes.
+/// A visit continues while the colleague is here. Browser calls update pass_used only now and then (`USED_MINUTES`), and that has to be well under the half hour that ends a visit.
 /// Do not let a background integration or a sign-in on a second device erase the previous visit. SQLite knows no time zones, so when
 /// a visit ended is kept for each. They are half an hour apart, and a day has room for 48, so of 50 one is of an earlier day.
 priv fn visits(mut b: scope.Book) {
@@ -18,6 +18,20 @@ priv fn visits(mut b: scope.Book) {
         b.once("previous visit on $event", """
             CREATE TRIGGER visit_$event AFTER $event ON pass_used
             WHEN EXISTS (SELECT 1 FROM setting_all s WHERE s.name = 'prepared' AND NOT s.trashed AND s.value ->> 'on' = 1)
+            BEGIN
+              INSERT INTO visits (id, latest)
+              SELECT p.member, NEW.at FROM pass_all p WHERE p.id = NEW.id AND p.name IS NULL AND p.member IS NOT NULL
+              ON CONFLICT (id) DO UPDATE SET
+                previous = iif(julianday(excluded.latest) - julianday(latest) >= 1.0/48, latest, previous),
+                latest = excluded.latest;
+            END;
+            """)
+    }
+    for event in ["INSERT", "UPDATE"] {
+        b.once("previous visit on $event, with its setting found by name", """
+            DROP TRIGGER visit_$event;
+            CREATE TRIGGER visit_$event AFTER $event ON pass_used
+            WHEN EXISTS (SELECT 1 FROM setting_all s WHERE lower(s.name) = 'prepared' AND NOT s.trashed AND s.value ->> 'on' = 1)
             BEGIN
               INSERT INTO visits (id, latest)
               SELECT p.member, NEW.at FROM pass_all p WHERE p.id = NEW.id AND p.name IS NULL AND p.member IS NOT NULL

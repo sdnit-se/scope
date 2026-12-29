@@ -77,7 +77,7 @@ priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
     b.field("member", "Colleague", .Link, to: "member", fixed: true, program: true)
     b.field("role", "Role", .Text, program: true)
     b.field("ends_at", "Ends", .Time)
-    // One of a colleague that has not been used for a month opens nothing any more, and an agent's after two. When something was last used is no change of it.
+    // When something was last used is no change of it.
     b.works_out("pass_used", "at TEXT NOT NULL", "When a way in was last used")
     b.field("used_at", "Last used", .Time, formula: "SELECT u.at FROM pass_used u WHERE u.id = t.id", reads: "ends_at")
 
@@ -290,10 +290,7 @@ pub struct ScreensSend {
     pub may: Vec<str> = [],
 }
 priv fn screens_send(_ask: Nothing) -> ScreensSend needs { Records } fails { Refusal } {
-    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", sql"""
-        SELECT m.id FROM member m, setting s, json_each(s.value) e
-        WHERE m.id = ${it(Records.by().member)} AND lower(s.name) = 'screens.sends' AND json_type(s.value) = 'array' AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
-        """)?
+    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", address_among("screens.sends", Records.by().member))?
     let letters = [what.clone() for what in ["mail.write", "mail.log", "mailing.write"] if Records.may(what)]
     let may = [what.clone() for what in ["sort.on", "sort.off", "sort.now", "sort.mail", "second.recover", "key.end", "mail.automatic", "mail.keeping", "mail.remove", "mail.restore", "mail.month", "mail.import", "person.erase"] if Records.may(what)]
     ScreensSend { sends: Records.alone() || !named.is_empty(), letters, may, rests: ["setting", "member", "role", "rights", "holds"] }

@@ -32,8 +32,18 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
 /// Whether a role may do or see something that whoever asks may not. They give it to nobody, or they could come in with
 /// it themselves. The one for what is confidential is given by name, by whoever gives roles and does not see that
 /// either.
-pub fn opens_more(role: str) -> bool needs { scope.Records } fails { scope.Refusal } {
-    if role == "confidential" { return false }
+pub fn opens_more(role: str) -> bool needs { scope.Records } fails { scope.Refusal } { role != "confidential" && does_more(role)? }
+
+/// Whether whoever asks would come to more as somebody who has this role. The one for what is confidential is more, but to those who may give it anyway.
+pub fn leads_to_more(role: str) -> bool needs { scope.Records } fails { scope.Refusal } {
+    does_more(role)? && !(role == "confidential" && gives_roles(scope.Records.by())?)
+}
+
+priv fn gives_roles(by: scope.Actor) -> bool needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.sights(by)?.any({ sight => sight.kind == "holds" && sight.may.contains("make") })
+}
+
+priv fn does_more(role: str) -> bool needs { scope.Records } fails { scope.Refusal } {
     let mine = scope.Records.sights(scope.Records.by())?
     for theirs in scope.Records.sights(with_role([role.clone()]))? {
         if !mine.any({ one => one.covers(theirs) }) { return true }
@@ -157,11 +167,7 @@ priv fn givers() -> Vec<Giver> needs { scope.Records } fails { scope.Refusal } {
         """)?
     let out: Vec<Giver> = []
     for one in all {
-        if scope.Records.sights(with_role(one.roles))?.any({
-            sight => sight.kind == "holds" && sight.may.contains("make")
-        }) {
-            out.push(one.clone())
-        }
+        if gives_roles(with_role(one.roles))? { out.push(one.clone()) }
     }
     out
 }

@@ -83,6 +83,36 @@ test "a colleague connects their own Gmail for one purpose at a time, and its ke
     }
 }
 
+test "whoever has signed out while Google was asked is led back as when it fails, and nothing is connected" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = hired("Sven", ["seller"])?
+            google_set_up()?
+            for (purpose, leads) in [("read", "app-preferences?purpose=read&gmail"), ("sort", "mail-sorting?gmail")] {
+                for (signs_out, how) in [(true, "failed"), (false, "connected")] {
+                    with_google()?
+                    let session = session_from(through_google("sven@example.test", "g-1")?)
+                    google_set_up()?
+                    Posted.answers("/token", 200, r#"{"access_token":"a","refresh_token":"r","scope":"openid https://www.googleapis.com/auth/gmail.readonly"}"#)
+                    Posted.answers("userinfo", 200, r#"{"email":"sven@example.test"}"#)
+                    Posted.answers("/profile", 200, r#"{"emailAddress":"sven@example.test","historyId":"7"}"#)
+                    let url = at(tried(who_comes(session)?, "gmail.connect", scope.gmail.Connect { purpose: purpose.clone() })?, "url")
+                    let path = if purpose == "sort" { "/rest/metadata/mail-sorting/google" } else { "/auth/apps/callback" }
+                    let state = std.url.query_param(url.split("?")[1], "state") catch { _ => fail Refusal.broken() }
+                    let line = "GET $path?state=$state&code=4-abc HTTP/1.1"
+                    let out = goes_as_far(host.Errand { what: .Asked { head: "$line\r\nHost: x\r\nCookie: $session\r\n\r\n", body: [] } })?
+                    assert out.end is .Outside(_)
+                    if signs_out { let _ = browsed("POST", "/auth/out", "", session)? }
+                    let answer = to_its_end(out)?
+                    let to = answer.head.find({ one => one.0 == "location" }) ?? ("", "")
+                    std.test.assert_msg(answer.status == 302 && to.1 == "https://scope.example.test/settings/$leads=$how", "$purpose $signs_out ${answer.status} ${to.1} ${std.text.from_utf8_lossy(answer.body)}")
+                    assert (Db.ask(sql"SELECT count(*) FROM connection WHERE purpose = $purpose")? == "0") == signs_out
+                }
+            }
+        }
+    }
+}
+
 test "for reading and sending it has to be the address that the person signs in with, and for sorting the one it was" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

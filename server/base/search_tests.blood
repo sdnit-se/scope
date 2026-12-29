@@ -112,6 +112,22 @@ test "nobody finds anything by what is closed to them, and whoever may see it do
     } }
 }
 
+test "a record whose name has no word in it is found by what else it has, and by no name" {
+    provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+        let sven = hired("Sven", ["seller"])?
+        let _ = tried(sven, "change", these_changes([
+            Change.make("company", new_id(), [to("name", "!!!"), to("domain", "signs.example")]), Change.make("company", new_id(), [to("name", "Signs and Boats")]),
+            Change.make("task", new_id(), [to("title", "???"), to("body", "Paint the signs")]),
+        ]))?
+        assert found_by(sven, "signs.example")? == "!!!"
+        for words in ["signs", "sig", "paint", "boats"] {
+            let found = found_by(sven, words)?
+            std.test.assert_msg(found.contains(match words { "paint" => "???", "boats" => "Signs and Boats", _ => "!!!" }), "$words finds $found")
+        }
+        assert found_by(sven, "signs")?.starts_with("Signs and Boats") && found_by(sven, "!!!")? == ""
+    } }
+}
+
 test "what the caller has opened lately comes first among those that are called alike" {
     provide { Trying } { provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
         let (sven, berg, dahl) = (hired("Sven", ["seller"])?, new_id(), new_id())

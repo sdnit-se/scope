@@ -1,0 +1,27 @@
+namespace scope
+
+/// The names and numbers in `lasts.blood`.
+priv fn all_that_lasts() -> Vec<(str, str)> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let out: Vec<(str, str)> = []
+    for line in std.sys.Fs.read_text("server/base/lasts.blood")?.lines() {
+        let parts = line.split(" ")
+        if line.starts_with("pub const ") { out.push((parts[2].replace(":", ""), parts[5].clone())) }
+    }
+    out
+}
+
+test "every number about getting in stands in the document once, with what it decides and why" {
+    provide { std.sys.Host } {
+        let numbers = all_that_lasts()?
+        let rows = std.sys.Fs.read_text("docs/cryptography.md")?.lines().filter { line => line.starts_with("| `") && line.byte(3) >= 'A' && line.byte(3) <= 'Z' }
+        for (name, value) in numbers {
+            let its = rows.filter { row => row.starts_with("| `$name` | $value | ") && row.split(" | ").len() == 4 }
+            std.test.assert_msg(its.len() == 1, "docs/cryptography.md has to say: | `$name` | $value | what it decides | why just that |")
+        }
+        assert numbers.len() == rows.len() && numbers.len() > 5
+    }
+}
+
+test "the door at Cloudflare gives a session as long as the server does" {
+    provide { std.sys.Host } { assert std.sys.Fs.read_text("cloud/door.js")?.contains(" SESSION_DAYS = $SESSION_DAYS,") }
+}

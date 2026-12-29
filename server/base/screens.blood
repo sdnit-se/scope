@@ -11,11 +11,23 @@ pub fn marked_screen(file: str) -> bool {
 /// While other screens stand beside these, only named colleagues in person have these. Alone they are the way in for everybody.
 priv fn is_named(by: Actor, no: Refusal) needs { Db } fails { Refusal } {
     let .Some(id) = by.member else { fail no.clone() }
-    if !by.in_person() || Db.ask(sql"""
-        SELECT 1 FROM member m, setting s, json_each(s.value) e
-        WHERE m.id = $id AND lower(s.name) = 'screens.for' AND json_type(s.value) = 'array'
+    if !by.in_person() || Db.ask(address_among("screens.for", .Some(id)))?.is_empty() { fail no.clone() }
+}
+
+/// The colleague, when a setting has their address among others.
+priv fn address_among(setting: str, member: Option<Id>) -> sql.Query {
+    sql"""
+        SELECT m.id FROM member m, setting s, json_each(s.value) e
+        WHERE m.id = ${it(member)} AND lower(s.name) = $setting AND json_type(s.value) = 'array'
           AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
-        """)?.is_empty() { fail no.clone() }
+        """
+}
+
+/// Whether the new screens open for whoever asks.
+pub fn opens_screens() -> bool needs { Records } fails { Refusal } {
+    if Records.alone() { return true }
+    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", address_among("screens.for", Records.by().member))?
+    !named.is_empty()
 }
 
 priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db, Vault } fails { Refusal } {
