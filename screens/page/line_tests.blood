@@ -341,9 +341,9 @@ test "the word of a kind before the words narrows it to that, in English and in 
     assert p.address() == "/people"
 }
 
-test "the menu is folded away and back from the line, by its old name too" {
+test "the menu is folded away and back from the line, by what else one would call that too" {
     let p = a_line("/note")
-    for words in ["Fold the menu away", "Unfold the menu", "Collapse sidebar", "Fäll ihop sidofältet"] {
+    for words in ["Fold the menu away", "Unfold the menu", "Hide sidebar", "Show sidebar", "Dölj menyn", "Visa menyn"] {
         let was = p.app.v.is_folded()
         looks_for(mut p, words)
         p.keys("Search Scope", "Enter")
@@ -354,8 +354,8 @@ test "the menu is folded away and back from the line, by its old name too" {
     assert !p.shows("Fold the menu away")
 }
 
-test "a link is copied to the page one is on, and to a record, by its old name too" {
-    for words in ["copy link", "Copy link to page", "Kopiera länk till sidan"] {
+test "a link is copied to the page one is on, and to a record, by what else one would call that too" {
+    for words in ["copy link", "Page address", "Sidans adress"] {
         let p = a_line("/customers?view=all&sort=-name")
         looks_for(mut p, words)
         p.keys("Search Scope", "Enter")
@@ -377,8 +377,8 @@ test "a note whose title begins with the word of a kind is found beside those of
     assert in_order(p, ["Companies", "Stenvik", "Energi", "Also found", "minutes"])
 }
 
-test "what is picked in a list is made a favorite from the line too, by its old name as well" {
-    for words in ["Favorite", "Add to Favorites", "Ta bort från favoriter"] {
+test "what is picked in a list is made a favorite from the line too, by what else one would call that as well" {
+    for words in ["Favorite", "Bookmark", "Stjärnmärk"] {
         let p = a_line("/customers?view=all")
         for id in [A, B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
         looks_for(mut p, words)
@@ -456,11 +456,17 @@ test "a setting is found by what it does, after what an ordinary word leads to" 
     assert note.address().starts_with("/note/$B")
 }
 
-test "both former names for system health point to the current setting" {
-    for words in ["Running Scope", "Drift"] {
-        let p = a_line()
+test "system health is found by what else one would call it, by whoever may see it and nobody else" {
+    let more = ",{\"name\":\"setting\",\"words\":\"Settings\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[]}"
+    for words in ["Server status", "Drifttid", "Drift"] {
+        let p = a_line("/customers?view=all", "[]", [], "Öberg Data", more)
         looks_for(mut p, words)
-        assert p.shows("Settings → System health")
+        assert p.shows("System health")
+        p.keys("Search Scope", "Enter")
+        assert p.address() == "/settings/health"
+        let q = a_line()
+        looks_for(mut q, words)
+        assert !q.shows("System health")
     }
 }
 
@@ -600,3 +606,104 @@ test "what a row's sign says is not written beside it, and a job and an applicat
     assert said.len() > 1 && !p.has_attr("class", "line-sort")
     assert part.sign_of("opening") != part.sign_of("application")
 }
+
+// ── An Enter that comes before the answer ──
+
+/// Search with these words in it, and Enter pressed on a line that waits for the server.
+fn enter_early(words: str, hits: str = "[]") -> web.Trial needs { std.test.Asserts } {
+    let p = a_line("/people", hits)
+    p.hits("Mod+k")
+    p.settles()
+    p.types("Search Scope", words)
+    p.keys("Search Scope", "Enter")
+    assert p.address() == "/people" && p.app.v.open == "line"
+    p
+}
+
+test "an Enter that comes before the answer is done once that is there, and a press on the line at once" {
+    for words in ["Pipeline", "Säljpipeline", "pipel"] {
+        let p = enter_early(words)
+        p.waits(250)
+        assert p.address() == "/people"
+        p.settles()
+        p.waits(1)
+        assert p.address() == "/deal" && p.app.v.open.is_empty()
+        // It was one Enter, and nothing is left of it.
+        p.goes("/people")
+        looks_for(mut p, words)
+        assert p.address() == "/people" && p.app.v.open == "line"
+    }
+    let q = a_line("/note")
+    q.hits("Mod+k")
+    q.settles()
+    q.types("Search Scope", "Hide sidebar")
+    q.keys("Search Scope", "Enter")
+    assert !q.app.v.is_folded()
+    q.waits(250)
+    q.settles()
+    q.waits(1)
+    assert q.app.v.is_folded()
+}
+
+test "an Enter that comes before the answer does nothing when something else has come before that line" {
+    let p = enter_early("Pipeline", "[{\"id\":\"$B\",\"kind\":\"note\",\"name\":\"Pipeline\"}]")
+    p.waits(250)
+    p.settles()
+    assert p.address() == "/people" && p.app.v.open == "line" && in_order(p, ["Pipeline", "Note", "Deals"])
+    // It stays let go of, and the next Enter means what is seen.
+    p.waits(20_000)
+    assert p.address() == "/people"
+    p.keys("Search Scope", "Enter")
+    assert p.address().starts_with("/note/$B")
+}
+
+test "whatever somebody does before the answer lets go of an early Enter" {
+    for key in ["ArrowLeft", "ArrowRight", "Home", "End", "Tab", "ArrowDown", "ArrowUp"] {
+        let p = enter_early("Pipeline")
+        p.keys("Search Scope", key)
+        p.waits(250)
+        p.settles()
+        p.waits(1)
+        std.test.assert_msg(p.address() == "/people" && p.app.v.open == "line", key)
+    }
+    let typed = enter_early("Pipeline")
+    typed.types("Search Scope", "Pipelin")
+    typed.waits(250)
+    typed.settles()
+    typed.waits(1)
+    assert typed.address() == "/people"
+    let pressed = enter_early("Pipeline")
+    pressed.happens(web.Happened { what: "press", node: pressed.node_of("dialog", "Search") })
+    pressed.waits(250)
+    pressed.settles()
+    pressed.waits(1)
+    assert pressed.address() == "/people"
+}
+
+test "where no answer comes an early Enter is done all the same" {
+    // The computer is offline, the question is lost each time that it is asked, the server says no, and it never says anything.
+    let away = enter_early("Pipeline")
+    away.app.d.away = true
+    away.waits(1)
+    away.waits(1)
+    assert away.address() == "/deal"
+    let lost = enter_early("Pipeline")
+    lost.waits(250)
+    for wait in [300u64, 1_500] { lost.loses(); assert lost.address() == "/people"; lost.waits(wait) }
+    lost.loses()
+    lost.waits(1)
+    assert lost.address() == "/deal"
+    let refused = enter_early("Pipeline")
+    refused.waits(250)
+    refused.answers_no("search", "Not now.")
+    refused.waits(1)
+    assert refused.address() == "/deal"
+    let silent = enter_early("Pipeline")
+    silent.waits(250)
+    silent.waits(10_000)
+    assert silent.address() == "/people"
+    silent.waits(5_000)
+    silent.waits(1)
+    assert silent.address() == "/deal"
+}
+

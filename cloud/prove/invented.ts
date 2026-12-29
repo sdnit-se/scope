@@ -103,10 +103,14 @@ if (small !== "small") {
 }
 // Pages and lists are arranged by whoever works there, since a key has none of its own.
 await arrange(act(admin))
-// What everybody opens first stands above that, and each kind has a sign of its own.
-const SIGNS = { company: "BuildingSkyscraper", person: "User", deal: "TargetArrow", task: "Checkbox", note: "Notes", opening: "Briefcase", application: "FileText", list: "ListDetails", dashboard: "LayoutDashboard", form: "Forms", file: "Paperclip" }
+// Each kind has a sign that Scope can draw, by what somebody thinks of when they look for one: when an applicant is met, how long an assignment runs.
+const SIGNS: Record<string, string> = {
+  company: "IconBuilding", person: "IconUsers", deal: "IconCurrencyDollar", task: "IconCheckbox", note: "IconNotes", file: "IconFiles", mailing: "IconMail", list: "IconList", dashboard: "IconChartBar",
+  application: "IconCalendar", assignment: "IconClock", month: "IconReceipt", opening: "IconWorld", form: "IconDeviceLaptop",
+}
 const { rows: kinds } = await act(admin)("find", { kind: "kind", fields: ["name"], limit: 200 })
-await act(admin)("change", { changes: kinds.filter((one: any) => one.name in SIGNS).map((one: any) => ({ kind: "kind", id: one.id, set: { icon: `Icon${SIGNS[one.name as keyof typeof SIGNS]}` } })) })
+await act(admin)("change", { changes: kinds.filter((one: any) => one.name in SIGNS).map((one: any) => ({ kind: "kind", id: one.id, set: { icon: SIGNS[one.name] } })) })
+// What everybody opens first stands above what is arranged.
 const ALL: [string, string, string[], object?][] = [
   ["Alla företag", "company", ["name", "domain", "owner", "customer", "city", "latest"]], ["Alla personer", "person", ["name", "company", "title", "email", "phone"]],
   ["Alla affärer", "deal", ["name", "company", "owner", "amount", "closes"], { looks: "board", groups: { by: "stage", shown: ["qualification", "meeting", "proposal", "negotiation", "won", "lost"] } }],
@@ -119,6 +123,9 @@ const UNDONE = { "form.sort": "Formulär och det som kommer in från webbplatsen
 const undone = (await Promise.all(Object.entries(UNDONE).map(([what, words]) => act(admin)(what, {}).then(() => "", (e) => (/inte klar i provet|There is nothing called/.test(e.message) ? `- ${words}` : ""))))).filter((one) => one), about = crypto.randomUUID()
 const body = `Ett påhittat företag: inget här finns på riktigt, och allt får ändras och slängas.\n\nInget lämnar provet. Inga mejl skickas, och Google, Kleer och andra tillfrågas inte.${undone.length ? `\n\n## Inte klart än\n\n${undone.join("\n")}` : ""}`
 await act(admin)("change", { changes: [{ kind: "note", id: about, make: true, set: { heading: "Om det här provet", body, sort: "note" } }, { kind: "entry", id: crypto.randomUUID(), make: true, set: { name: "Om det här provet", target: about, place: -1 } }] })
-const { rows: views } = await act(admin)("find", { kind: "view", fields: ["looks"], limit: 200 })
-await act(admin)("change", { changes: views.map((one: any) => ({ kind: "view", id: one.id, set: { icon: one.looks === "board" ? "IconLayoutKanban" : "IconList" } })) })
+// What is one's own has a star, what goes by a day a calendar, and any other list the sign of what is in it.
+const DAYS = ["due", "closes"]
+const sign_of = (ask: { kind?: string; order?: string[] } | null) => JSON.stringify(ask).includes('["me"]') ? "IconStar" : ask?.order?.some((one) => DAYS.includes(one)) ? "IconCalendar" : (SIGNS[ask?.kind ?? ""] ?? "IconList")
+const { rows: views } = await act(admin)("find", { kind: "view", fields: ["ask"], limit: 200 })
+await act(admin)("change", { changes: views.map((one: any) => ({ kind: "view", id: one.id, set: { icon: sign_of(one.ask) } })) })
 console.log("and it is arranged as one that has worked here for years")

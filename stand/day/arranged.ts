@@ -11,11 +11,12 @@ type Fields = { fields: string[] | null; title?: string }
 type Block = { type: string; title?: string; rest?: "more" | "shown"; groups?: Fields[]; more?: string[]; field?: string; looks?: "cards" | "table" | "editor"; only?: "phone" | "screen"; columns?: { field: string; width: number }[] }
 export type Act = (name: string, input: object) => Promise<any>
 
-const fields = (...groups: string[][]): Block => ({ type: "fields", title: "Fields", rest: "shown", groups: groups.map((fields, n) => ({ title: ["General", "Work", "System", "Stats"][n], fields })) })
+/** Fields under the headings that a colleague would look for them by. */
+const fields = (groups: Record<string, string[]>): Block => ({ type: "fields", title: "Fields", rest: "shown", groups: Object.entries(groups).map(([title, fields]) => ({ title, fields })) })
 const CALLED: Record<string, string> = { people: "Personer", deal_list: "Affärer", assignments: "Uppdrag", company: "Företag", contact: "Kontaktperson", owner: "Ansvarig", lists: "Listor", body: "Text", timeline: "Timeline", tasks: "Tasks", notes: "Notes", files: "Files", mail: "Emails" }
 const linked = (field: string, looks: Block["looks"], ...columns: string[]): Block => ({ type: "field", title: CALLED[field], field, looks, ...(columns.length > 0 && { columns: columns.map((field, n) => ({ field, width: n ? 180 : 240 })) }) })
 const tab = (type: string): Block => ({ type, title: CALLED[type] })
-const DEALS = linked("deal_list", "table", "name", "stage", "amount", "closes", "owner"), REST = ["timeline", "tasks", "notes", "files", "mail"].map((one) => [tab(one)])
+const DEALS = linked("deal_list", "table", "name", "stage", "closes", "amount", "owner")
 const text = (only: Block["only"]): Block => ({ ...linked("body", "editor"), only })
 
 /** What the form for a new one asks for. */
@@ -31,19 +32,29 @@ const FORMS: Record<string, string[] | null> = {
   list: ["name"], listed: ["list", "person"], mailing: ["name"], dashboard: ["name"], entry: null,
 }
 
-/** The tabs of a page, each with its blocks. */
-const PAGES: Record<string, Block[][]> = {
-  company: [
-    [fields(["domain", "owner", "customer"], ["interests", "talks"], ["invoiced_this_year", "invoiced_last_year", "invoiced_three_months", "trend", "last_invoice", "buys", "invoiced_via", "unpaid", "unpaid_count", "overdue", "overdue_count", "overdue_since", "pays_after"]), linked("people", "cards"), linked("deal_list", "cards")],
-    [linked("people", "table", "name", "title", "email", "phone", "linkedin")], [tab("notes")], [DEALS], [linked("assignments", "table", "name", "role", "area", "via", "since", "state")], [tab("tasks")], [tab("timeline")], [tab("mail")], [tab("files")],
-  ],
-  person: [
-    [fields(["email", "phone"], ["company", "title"], ["subcontractor", "interests", "blocked_at", "blocked_why", "last_ordered"]), linked("company", "cards"), linked("deal_list", "cards"), linked("lists", "cards")],
-    [tab("notes")], [DEALS], [tab("timeline")], [tab("tasks")], [tab("files")], [tab("mail")],
-  ],
-  deal: [[fields(["amount", "closes"], ["company", "contact", "owner"], ["made_at", "made_by", "sort", "chance", "account", "stage", "weighted", "origin_owner", "latest"], ["invoiced_since_won", "months_since_won"]), linked("contact", "cards"), linked("company", "cards"), linked("owner", "cards")], ...REST],
-  task: [[fields(["due", "state", "owner", "about"]), text("phone")], [text("screen")]],
-  note: [[text("phone"), fields(["about", "sort"])], [text("screen")]],
+/** The tabs of a page by their titles, each with its blocks. */
+const PAGES: Record<string, Record<string, Block[]>> = {
+  // Where do we stand with them, what have we there now, and do they pay?
+  company: {
+    Home: [
+      fields({ Relation: ["customer", "owner", "latest", "sort"], "Att prata om": ["talks", "interests", "technologies"], Hitta: ["domain", "address", "parent"], Fakturerat: ["invoiced_this_year", "invoiced_last_year", "invoiced_three_months", "trend", "last_invoice", "buys", "invoiced_via"], Betalning: ["unpaid", "unpaid_count", "overdue", "overdue_count", "overdue_since", "pays_after"] }),
+      linked("deal_list", "cards"), linked("people", "cards"),
+    ],
+    "På plats": [linked("assignments", "table", "name", "role", "until", "state", "area", "via"), linked("people", "table", "name", "title", "phone", "email", "responsible")],
+    Affärer: [DEALS], "Att göra": [tab("tasks"), tab("notes")], Mejl: [tab("mail")], Historik: [tab("timeline")], Filer: [tab("files")],
+  },
+  // How do I reach them, what do they do, and what have we talked about?
+  person: {
+    Home: [fields({ Nå: ["phone", "email", "linkedin"], Arbete: ["company", "title", "buys_as", "responsible"], "Bra att veta": ["interests", "competences", "subcontractor", "last_ordered"], Utskick: ["blocked_at", "blocked_why"] }), linked("company", "cards")],
+    Anteckningar: [tab("notes"), tab("tasks")], Mejl: [tab("mail"), linked("lists", "cards")], Affärer: [DEALS], Historik: [tab("timeline")], Filer: [tab("files")],
+  },
+  // What does it wait for, what is it worth, and whom do I call?
+  deal: {
+    Home: [fields({ "Nästa steg": ["stage", "closes", "owner", "latest"], Värde: ["amount", "chance", "weighted", "sort"], Vilka: ["contact", "company", "account"], Efteråt: ["invoiced_since_won", "months_since_won"], Bakgrund: ["origin_owner", "made_by", "made_at"] }), linked("contact", "cards"), linked("company", "cards")],
+    "Att göra": [tab("tasks"), tab("notes")], Mejl: [tab("mail")], Historik: [tab("timeline")], Filer: [tab("files")],
+  },
+  task: { Home: [fields({ General: ["due", "state", "owner", "about"] }), text("phone")], Text: [text("screen")] },
+  note: { Home: [text("phone"), fields({ General: ["about", "sort"] })], Text: [text("screen")] },
 }
 
 const OPEN = { field: "stage", is: ["qualification", "meeting", "proposal", "negotiation"] }, MINE = { field: "owner", is: ["me"] }, UNDONE = { field: "state", not: ["done"] }
@@ -86,7 +97,7 @@ export async function arrange(act: Act) {
     changes.push(there ? { kind: "page", id: there.id, set: { layout } } : made("page", { sort, kind, layout }))
   }
   for (const [kind, asked] of Object.entries(FORMS)) page("form", kind, [{ title: "New", blocks: [{ type: "fields", rest: "more", groups: [{ fields: asked }] }] }])
-  for (const [kind, tabs] of Object.entries(PAGES)) page("record", kind, tabs.map((blocks, n) => ({ title: n ? blocks[0].title! : "Home", blocks })))
+  for (const [kind, tabs] of Object.entries(PAGES)) page("record", kind, Object.entries(tabs).map(([title, blocks]) => ({ title, blocks })))
   const folder = crypto.randomUUID()
   if (!entries.some((one: any) => one.name === "Vardag")) {
     const { rows: companies } = await act("find", { kind: "company", fields: [], limit: 7 })
