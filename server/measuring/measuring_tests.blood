@@ -84,6 +84,7 @@ test "a customer who is asked says yes, and then it is told what they click on u
             let (_, asks) = mail_to_kim(desk, scope.mail.Draft { asks: true, ..a_mail(desk.kim) })?
             let way = leads_to(page_in(asks), "/tracking?personal")
             assert page_in(asks).contains("Får vi se") && !page_in(asks).contains("(https://")
+            assert page_in(asks).contains("Would it be OK for us to see") && !page_in(asks).contains("You said yes")
             assert way.starts_with("https://crm.example.test/marketing/newsletter/preferences/")
             assert count(sql"SELECT 1 FROM measured")? == "0"
             assert !at(reviewed_mail(desk.sven, a_mail(desk.kim))?, "asked_at").is_empty()
@@ -94,10 +95,17 @@ test "a customer who is asked says yes, and then it is told what they click on u
             assert Db.ask(sql"""
                 SELECT about || ' ' || said || ' ' || (source LIKE '%90 dagar%') FROM consent
                 """)? == "personal yes 1"
+            let kept: str = Db.ask(sql"SELECT source FROM consent")?
+            for words in [
+                "the person at ", "at a good time", "writes to you personally", "for 90 days at most", "No thanks",
+                "the same emails whatever you answer", "take back a yes",
+            ] { assert kept.contains(words) }
+            assert !kept.contains("{brand}")
             let agreed = reviewed_mail(desk.sven, a_mail(desk.kim))?
             assert at(agreed, "counted") == "yes" && at(agreed, "mail.measuring") == "counts"
                 && at(agreed, "asked_at") == ""
             // Whoever writes it sees where the links lead, and nothing that only the customer may press.
+            assert at(agreed, "below").contains("You said yes to letting us see when you open this email")
             assert at(agreed, "below").contains("Du har sagt ja") && !at(agreed, "page").contains("/marketing/")
             assert at(agreed, "page").contains("href=\"https://boats.test/offer?a=1&amp;b=2\"")
 
@@ -105,6 +113,9 @@ test "a customer who is asked says yes, and then it is told what they click on u
             let page = page_in(source)
             let (link, dot) = (leads_to(page, "/marketing/e/s/c/"), leads_to(page, "/marketing/e/s/o/"))
             assert !link.is_empty() && !dot.is_empty() && page.contains(">https://boats.test/offer?a=1&amp;b=2</a>)")
+            let tag = page.split("<img ").filter({ one => one.contains("/marketing/e/s/o/") })[0].split(">")[0].clone()
+            assert tag.contains(" alt=\"\"") && tag.contains(" width=\"1\"") && tag.contains(" height=\"1\"")
+                && !tag.contains("none") && !tag.contains("hidden")
             let there = "302 https://boats.test/offer?a=1&b=2"
             // A program that looks the mail through is led on like everybody and counts for nobody, and a link that
             // somebody has changed leads nowhere.

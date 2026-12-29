@@ -221,8 +221,8 @@ pub fn Marks.links(m: Marks, mail: scope.Id, personal: bool, html: str) -> str n
 /// The picture that nobody sees.
 pub fn Marks.picture(m: Marks, mail: scope.Id, personal: bool) -> str needs { scope.Vault } {
     let mark = mark_of("$mail\n${if personal { "sales-open" } else { "open" }}")
-    let looks = "width=\"1\" height=\"1\" alt=\"\" style=\"display:block;width:1px;height:1px;border:0\""
-    "<img src=\"${m.home}/marketing/e/${part(personal)}o/$mail/$mark\" $looks>"
+    let url = scope.designer.html("${m.home}/marketing/e/${part(personal)}o/$mail/$mark")
+    "<img src=\"$url\" alt=\"\" width=\"1\" height=\"1\" style=\"display:block\">"
 }
 
 priv fn leads_out(url: str) -> bool {
@@ -271,8 +271,22 @@ priv fn in_ascii(url: str) -> str {
     out
 }
 
-/// One dot that is not seen. Whoever asks gets it, so that no mail shows a broken picture.
-priv const DOT: str = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"
+/// https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+priv const DOT: Vec<Vec<u8>> = [
+    ['G', 'I', 'F', '8', '9', 'a'],
+    [1, 0, 1, 0, 0x80, 0, 0],
+    [255, 255, 255, 255, 255, 255],
+    [0x21, 0xf9, 4, 1, 0, 0, 0, 0],
+    [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0],
+    [2, 2, 0x44, 1, 0],
+    [0x3b],
+]
+
+priv fn dot() -> str {
+    let all: Vec<u8> = []
+    for part in DOT { for byte in part { all.push(byte) } }
+    std.enc.base64_str(all, .Standard)
+}
 
 priv fn open(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let mail = visit.names[0].lower()
@@ -280,18 +294,43 @@ priv fn open(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vaul
         && ["$mail\nopen", "$mail\nsales-open"].any({ text => marks_fit(text, visit.names[1]) ?? false }) {
         count(mail, .None, visit) ?? ()
     }
-    scope.Page { kind: "image/gif", content: DOT, packed: true, ..plain(200) }
+    scope.Page { kind: "image/gif", content: dot(), packed: true, ..plain(200) }
 }
 
-/// Programs that look through mail for their users, or that somebody wrote. A mail program that fetches all pictures
-/// says no more than Mozilla/5.0.
-priv const PROGRAMS: Vec<str> = [
-    "bot", "crawl", "spider", "scan", "preview", "proofpoint", "mimecast", "barracuda", "safelinks", "urldefense",
-    "python", "curl", "wget", "go-http-client", "java/", "okhttp", "headless", "facebookexternalhit",
+priv const SAYS_SO: Vec<str> = ["bot", "crawl", "spider", "slurp", "scan", "monitor", "+http"]
+priv const LOOKS_AHEAD: Vec<str> = ["preview", "prefetch", "facebookexternalhit", "whatsapp/", "embedly"]
+priv const GUARDS_MAIL: Vec<str> = ["proofpoint", "mimecast", "barracuda", "forcepoint", "fireeye", "safelink", "defense"]
+priv const IS_CODE: Vec<str> = [
+    "curl", "wget", "python", "aiohttp", "scrapy", "java/", "httpclient", "http-client", "okhttp", "libwww", "guzzle",
+    "axios", "node-fetch", "undici", "powershell",
 ]
+priv const IS_DRIVEN: Vec<str> = ["headless", "phantomjs", "puppeteer", "playwright", "selenium", "lighthouse"]
+
+priv const NAMED_WITHOUT_VERSION: Vec<str> = ["msie ", "trident/", "outlook", "ms-office", "mailproxy"]
+
+/// https://www.rfc-editor.org/rfc/rfc9110#section-10.1.5
+priv fn names_itself(said: str) -> bool {
+    if NAMED_WITHOUT_VERSION.any({ one => said.contains(one) }) { return true }
+    let parts = said.split("(")
+    for i in 0..parts.len() {
+        let pieces = parts[i].split(")")
+        if i > 0 && pieces.len() == 1 { continue }
+        for word in pieces[pieces.len() - 1].split(" ") { if is_versioned(word) { return true } }
+    }
+    false
+}
+
+priv fn is_versioned(word: str) -> bool {
+    let two = word.split("/")
+    let letters = std.bytes.of_str(two[0]).filter({ c => std.text.is_ascii_lower(c) }).len()
+    two.len() > 1 && letters > 1 && !(two[0] is "mozilla" | "unknown")
+        && !two[1].is_empty() && std.text.is_ascii_digit(two[1].byte(0))
+}
 
 priv fn is_program(agent: str) -> bool {
-    agent.is_empty() || agent == "Mozilla/5.0" || PROGRAMS.any({ one => agent.lower().contains(one) })
+    let said = agent.lower().replace("cubot", "")
+    if !names_itself(said) { return true }
+    [SAYS_SO, LOOKS_AHEAD, GUARDS_MAIL, IS_CODE, IS_DRIVEN].any({ marks => marks.any({ one => said.contains(one) }) })
 }
 
 @derive(std.Json)

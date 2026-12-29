@@ -125,8 +125,8 @@ priv fn show_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, sc
 
 /// Pressed again it says the same.
 priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let who = scope.designer.html(scope.designer.brand_name()?)
-    let asked = pressed(visit)
+    let name = scope.designer.brand_name()?
+    let (who, asked) = (scope.designer.html(name), pressed(visit))
     if asked.is_empty() { return paper(400, who, "$USE_THE_BUTTON$ASK") }
     let all = readers(visit)?
     if all.is_empty() { return paper(404, who, GONE) }
@@ -136,20 +136,20 @@ priv fn press_way_out(visit: scope.Visit) -> scope.Page needs { scope.Records, s
     if asked == "yes" { all[0].personal = stands_now(all[0])?.personal }
     for i in 0..all.len() {
         if i > 0 && asked == "yes" { break }
-        made.append_move(choices(all[i], asked, who, i == 0)?)
+        made.append_move(choices(all[i], asked, name, i == 0)?)
     }
     let _ = scope.Records.put(made)?
     let done = match asked { "yes" => THANKS, "stop" | "no" => UNMEASURED, _ => UNSUBSCRIBED }
     paper(200, who, done.replace("{brand}", who))
 }
 
-priv fn choices(one: Reader, asked: str, who: str, first: bool) -> Vec<scope.Change>
+priv fn choices(one: Reader, asked: str, name: str, first: bool) -> Vec<scope.Change>
     needs { scope.Records } fails { scope.Refusal }
 {
     // What each press says yes or no to, with the words that were beside it.
     let says: Vec<(str, Option<str>, str)> = match asked {
         "yes" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " "))],
-        "no" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " ")), ("measuring", one.measuring.clone(), MEASURED)],
+        "no" => [("personal", one.personal.clone(), std.text.join(FOLLOWS, " ")), ("measuring", one.measuring.clone(), std.text.join(FOLLOWS, " "))],
         "stop" => [("measuring", one.measuring.clone(), MEASURED), ("personal", one.personal.clone(), FOLLOWED)],
         _ => [("newsletters", one.newsletters.clone(), UNSUBSCRIBE), ("measuring", one.measuring.clone(), MEASURED)],
     }
@@ -161,7 +161,7 @@ priv fn choices(one: Reader, asked: str, who: str, first: bool) -> Vec<scope.Cha
         let never = before.is_none() && (!first || about != "newsletters" && asked != "yes" && asked != "no")
         if never || before == .Some(word.clone()) { continue }
         made.push(said(scope.Records.fresh()?, one.id, Word {
-            email: "", about: about.clone(), yes: asked == "yes", source: words.replace("{brand}", who),
+            email: "", about: about.clone(), yes: asked == "yes", source: words.replace("{brand}", name),
             told_by: by.clone(), happened: scope.moment(),
         }))
     }
@@ -229,10 +229,12 @@ priv const FOLLOWS: Vec<str> = [
     "Nej tack stoppar också mätning av utskick.",
     "Vi sparar det i högst 90 dagar. Du får samma mejl vad du än svarar, och du kan ta tillbaka ett ja i varje mejl.",
     std.text.join([
-        "Whoever writes to you from {brand} then sees when you open a mail and which links you use.",
-        "That goes only for mail that one of us writes to you. We keep it for 90 days at most.",
-        "No thanks also stops measuring mass mail.",
-        "You get the same mail whatever you answer, and you can take back a yes in each of them.",
+        "If you say yes, the person at {brand} who writes to you can see when you open an email",
+        "and which links in it you click. That helps us get in touch at a good time.",
+        "This is only about emails that one of us writes to you personally.",
+        "If you answer No thanks, we also stop measuring the mailings we send to many people.",
+        "We keep what we see for 90 days at most. You get the same emails whatever you answer,",
+        "and every email we measure has a link where you can take back a yes.",
     ], " "),
 ]
 /// The words that are kept with it when somebody takes their yes back.
@@ -240,7 +242,8 @@ priv const FOLLOWED: str = std.text.join([
     "Du har sagt ja till att den på {brand} som skriver till dig ser när du öppnar mejlen",
     "och vilka länkar du klickar på.",
     "Tryck på Sluta mäta för att ta tillbaka det.",
-    "/ You have agreed that whoever writes to you from {brand} sees when you open the mail and which links you use.",
+    "/ You said yes to letting the person at {brand} who writes to you see when you open the emails",
+    "and which links in them you click.",
     "Press Stop measuring to take that back.",
 ], " ")
 priv const MEASURED: str = std.text.join([
