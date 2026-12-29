@@ -297,6 +297,10 @@ fn World.minds(mut w: World, s: Step, step: u64) {
     w.typed.push(Typed { word, on: s.what.clone(), name: s.name.clone(), step })
 }
 fn World.holds_word(w: World, all: str, word: str) -> bool { all.contains(word) || w.server.taken.contains(word) || w.kept.keys().any({ name => (w.kept.lookup(name) ?? "").contains(word) }) }
+fn World.is_seen(w: World, word: str) -> bool {
+    for i in 0..w.app.drawn.nodes.len() { if w.attr(i.to_u32(), "value").contains(word) || w.app.drawn.nodes[i].text.contains(word) { return true } }
+    false
+}
 /// Which record a field is about: the one whose row or block it stands in, such as a cell in the list beside an open record, or else the one that the page is about.
 fn World.whose(w: World, field: u32) -> str {
     let at = field
@@ -329,6 +333,8 @@ fn World.looks(mut w: World, s: Step) {
     } } }
     if w.typed.is_empty() || w.careless { return }
     w.typed.retain({ one => !one.word.is_empty() })
+    // What was taken back stands only among the steps that can be done again, until somebody writes something else.
+    if s.what == "press" && s.name.contains("Undo") { w.typed = [one.clone() for one in w.typed if w.is_seen(one.word)] }
     // A sheet that waits beside another page is kept with all of it.
     let all = w.app.save(w.site)
     let gone = [one.clone() for one in w.typed if !w.holds_word(all, one.word)]
