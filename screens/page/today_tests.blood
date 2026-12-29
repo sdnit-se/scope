@@ -414,3 +414,21 @@ test "what waits stands under when it is due, and one press shows a single kind"
     p.settles()
     assert p.shows("Reminder set.") && p.sent.any({ one => one.contains("\"until\":") })
 }
+
+test "an old mail stands among what is late, and its heading goes with the last of it" {
+    let late = waiting("task", A, "Call", ",\"due\":\"2026-12-25T09:00:00Z\"").replace("\"late\":false", "\"late\":true")
+    let mail = waiting("thread", B, "Old question", ",\"at\":\"2026-12-21T09:00:00Z\"").replace("\"Open\"", "\"needs_reply\"")
+    let p = today_trial([late, waiting("deal", C, "Network"), mail])
+    assert in_order(p, ["Late 2", "Call", "Old question", "New 1", "Network"]) && p.reads().split("Late 2").len() == 2
+    let read = "{\"items\":[${waiting("deal", C, "Network")}],\"unread\":1,\"missing\":[],\"rests\":[\"task\"]}"
+    p.answers.insert("inbox", read)
+    p.waits(10_000)
+    p.hears("task")
+    p.settles()
+    assert !p.shows("Late") && in_order(p, ["New 1", "Network"])
+}
+
+test "a proposed contact says so, and the day of its mail" {
+    let p = today_trial([waiting("contact", A, "Nora", ",\"at\":\"2026-12-05T09:00:00Z\",\"email\":\"nora@example.test\"")])
+    assert p.shows("New contact") && p.shows("5 Dec")
+}

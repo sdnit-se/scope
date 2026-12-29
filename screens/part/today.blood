@@ -93,8 +93,8 @@ pub fn waiting_about(v: web.View, i: scope.inbox.Item) -> str {
     i.about.clone()
 }
 
-pub fn waiting_group(mut v: web.View, words: web.Words, count: u64, late: bool, first: bool) {
-    v.el("h2", WAITING_GROUP, [.Key("group ${words.key}"), .IsIf("late", late), .IsIf("first", first)]) { v =>
+pub fn waiting_group(mut v: web.View, words: web.Words, count: u64, late: bool, nth: u64) {
+    v.el("h2", WAITING_GROUP, [.Key("group $nth"), .IsIf("late", late), .IsIf("first", nth == 0)]) { v =>
         v.say(words)
         if count > 0 { v.texts("span", WAITING_COUNT, "$count") }
     }
@@ -108,7 +108,7 @@ fn waiting_face(mut v: web.View, i: scope.inbox.Item, name: str) {
 }
 /// `whose` it is, where that says something: not where all of them are one's own, and nothing stands there where it is nobody's.
 /// `mail` where every row is a mail, so that nothing says so of each.
-pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Option<web.Link>, finish: web.Act, mail: bool, later: Vec<Item> = [], late: bool = true) {
+pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.Act, whose: Option<web.Link>, finish: web.Act, mail: bool, later: Vec<Item> = [], late: bool = true, alone: bool = false) {
     let label = today_kind(i.kind).0
     let who = if i.kind is "reply" | "submission" | "application" | "contact" { waiting_name(v, i) }
         else if i.kind == "task" { i.about.clone() } else { i.about.split(" · ")[0].clone() }
@@ -123,7 +123,7 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
     let kind = v.tongue.says(label)
     let (first, second) = if i.kind == "task" { (subject.clone(), i.about.clone()) } else { (name.clone(), subject.clone()) }
     let mark = if i.kind is "deal" | "application" && !state.is_empty() && state != second { state } else if i.kind == "task" || mail && !warning { "" } else { v.tongue.says(kind_one(i.kind)) }
-    v.el("div", WAITING_ROW, [.Key(i.what.clone()), .IsIf("chosen", chosen), .IsIf("plain", mail), .Flag("data-reveal", chosen), .Attr("data-kind", i.kind.clone())]) { v =>
+    v.el("div", WAITING_ROW, [.Key(i.what.clone()), .IsIf("chosen", chosen), .IsIf("plain", mail || alone), .Flag("data-reveal", chosen), .Attr("data-kind", i.kind.clone())]) { v =>
         v.el("button", TASK_NAME, [.Name("waiting ${i.what}"), .Attr("type", "button"), .Press(act.clone()), .Called("$name, $subject"), .Aria("description", "$kind${if i.read { "" } else { ", ${v.tongue.says(t"Unread")}" }}${if is_late(v.tongue, i) { ", ${v.tongue.says(t"late")}" } else { "" }}"),
             if chosen { .Aria("current", "true") } else { .None }]) { v =>
             waiting_face(mut v, i, who)
@@ -144,7 +144,7 @@ pub fn waiting_row(mut v: web.View, i: scope.inbox.Item, chosen: bool, act: web.
                 } }
             }
         }
-        if mail { return }
+        if mail || alone { return }
         v.el("div", WAITING_DOES, []) { v => if !finish.is_nothing() { task_ring(mut v, i.what, task_label(i.title, i.about), finish) } else if !later.is_empty() { menu(mut v, "later ${i.what}", t"Remind me about $name", later, .Time) } }
     }
 }
