@@ -84,7 +84,7 @@ test "a customer who is asked says yes, and then it is told what they click on u
             let (_, asks) = mail_to_kim(desk, scope.mail.Draft { asks: true, ..a_mail(desk.kim) })?
             let way = leads_to(page_in(asks), "/tracking?personal")
             assert page_in(asks).contains("Får vi se") && !page_in(asks).contains("(https://")
-            assert page_in(asks).contains("Would it be OK for us to see") && !page_in(asks).contains("You said yes")
+            assert page_in(asks).contains("Is that all right with you?") && !page_in(asks).contains("You have allowed")
             assert way.starts_with("https://crm.example.test/marketing/newsletter/preferences/")
             assert count(sql"SELECT 1 FROM measured")? == "0"
             assert !at(reviewed_mail(desk.sven, a_mail(desk.kim))?, "asked_at").is_empty()
@@ -97,15 +97,16 @@ test "a customer who is asked says yes, and then it is told what they click on u
                 """)? == "personal yes 1"
             let kept: str = Db.ask(sql"SELECT source FROM consent")?
             for words in [
-                "the person at ", "at a good time", "writes to you personally", "for 90 days at most", "No thanks",
-                "the same emails whatever you answer", "take back a yes",
+                "The person at ", "when it suits you", "tells them the time", "which one it was",
+                "writes to you personally", "no more than 90 days", "With No thanks", "just the same either way",
+                "change your mind after a yes",
             ] { assert kept.contains(words) }
             assert !kept.contains("{brand}")
             let agreed = reviewed_mail(desk.sven, a_mail(desk.kim))?
             assert at(agreed, "counted") == "yes" && at(agreed, "mail.measuring") == "counts"
                 && at(agreed, "asked_at") == ""
             // Whoever writes it sees where the links lead, and nothing that only the customer may press.
-            assert at(agreed, "below").contains("You said yes to letting us see when you open this email")
+            assert at(agreed, "below").contains("You have allowed this email to tell its sender")
             assert at(agreed, "below").contains("Du har sagt ja") && !at(agreed, "page").contains("/marketing/")
             assert at(agreed, "page").contains("href=\"https://boats.test/offer?a=1&amp;b=2\"")
 
