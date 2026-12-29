@@ -36,7 +36,7 @@ test "what holds stands on one line, and how and when it was said is one press i
     p.types("Day", "yesterday")
     p.press("Write it down")
     assert p.shows("No, 26 Dec") && !p.shows("They say no") && recorded(p) == 0
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     assert p.sent.any({ one => one.contains("\"do\":\"consent.record\"") && one.contains("\"person\":\"$NORA\",\"email\":\"nora@stenvik.example\"") && one.contains("\"yes\":false,\"source\":\"Called Kerstin\",\"happened\":\"2026-12-26T22:59:59") })
 }
 
@@ -45,12 +45,15 @@ test "a yes at the fair is one press, which can be taken back until it is writte
     assert p.shows("Not asked")
     p.press("Yes")
     assert p.shows("Yes, 27 Dec") && p.shows("Yes is written down.") && !p.shows("Not asked") && recorded(p) == 0
+    assert web.HELD_FOR >= 5_000 && web.HELD_FOR <= 6_500
+    p.waits(web.HELD_FOR.to_u64() - 1)
+    assert recorded(p) == 0 && p.shows("Undo")
     p.press("Undo")
     assert p.shows("Not asked") && p.shows("Undone.")
-    p.waits(8_000)
+    p.waits(web.HELD_FOR.to_u64())
     assert recorded(p) == 0
     p.press("Yes")
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     assert recorded(p) == 1 && p.sent.any({ one => one.contains("\"about\":\"newsletters\",\"yes\":true,\"source\":\"Told us\",\"happened\":\"2026-12-27T") })
     // Then nothing offers to take it back.
     p.settles()
@@ -80,7 +83,7 @@ test "what was said before the last word does not stand over it, whenever it is 
     p.press("They say no")
     p.press("Write it down")
     assert p.shows("Yes, 1 Mar") && p.shows("No is written down.") && !p.shows("No, 3 Feb")
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     assert recorded(p) == 1 && p.shows("Yes, 1 Mar")
 }
 
@@ -95,7 +98,7 @@ test "a yes stays said when another tab writes in the same form meanwhile" {
     p.press("Yes, 27 Dec")
     assert p.holds("Source") == "Something else"
     p.press("Yes, 27 Dec")
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     assert recorded(p) == 1 && p.sent.any({ one => one.contains("\"source\":\"Called Kerstin\"") }) && p.shows("Yes, 27 Dec")
 }
 
@@ -153,7 +156,7 @@ test "opens and clicks stand there only once something is said of them, and whoe
     p.press("Tracking in mail")
     p.press("They say yes")
     p.press("Write it down")
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     assert p.sent.any({ one => one.contains("\"about\":\"personal\",\"yes\":true,\"source\":\"Told us\"") })
     let reads = asked_of(HAS, "\"newsletters\":\"yes\"", "\"see\"", "\"newsletters\":null")
     assert reads.shows("Not asked") && !reads.shows("Stop mailings")
@@ -209,7 +212,7 @@ test "the day stays with its source while somebody looks something up, and today
     p.types("Day", "2026-12-27")
     p.press("They say yes")
     p.press("Write it down")
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     let sent = p.last()
     assert sent.contains("\"do\":\"consent.record\"") && sent.contains("\"happened\":\"2026-12-27T") && !sent.contains("T12:00:00Z")
     p.settles()
@@ -219,7 +222,7 @@ test "the day stays with its source while somebody looks something up, and today
     p.types("Day", "2026-07-03")
     p.press("They say yes")
     p.press("Write it down")
-    p.waits(6_500)
+    p.waits(web.HELD_FOR.to_u64())
     assert p.last().contains("\"happened\":\"2026-07-02T22:00:00")
     // What is written down is written, and the next begins without a day.
     p.settles()

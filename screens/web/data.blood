@@ -648,7 +648,7 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
 pub fn Data.holds_back<I: std.Json>(mut d: Data, name: str, input: I, says: Words, about: str, value: str) {
     let id = "${d.fresh()}"
     let before = or_empty(d.latest())
-    d.flights.push(Flight { id: id.clone(), steps: "[${step(name, input)}]", says: std.json.encode(""), turn: d.turn, stays: true, held: true, wait: d.now + OFFERED })
+    d.flights.push(Flight { id: id.clone(), steps: "[${step(name, input)}]", says: std.json.encode(""), turn: d.turn, stays: true, held: true, wait: d.now + HELD_FOR })
     d.held.push(Held { call: id.clone(), about: about.clone(), value: value.clone(), before })
     d.tell(says.key, false, id, says.holds)
 }
@@ -658,7 +658,8 @@ pub fn Data.is_left(mut d: Data) {
     for f in mut d.flights { if f.held && f.began == 0 { f.wait = std.num.min(f.wait, d.now) } }
 }
 /// For how long a notice stands, and so what it offers to take back.
-const OFFERED: i64 = 6_000
+const OFFERED: i64 = 9_000
+pub const HELD_FOR: i64 = 6_000
 /// For how long a press counts that has not reached the server.
 const COUNTS: i64 = 60_000
 /// What sends to others, or decides when that is done. It belongs to the page where it was pressed: whoever leaves that before it has arrived, or waits for a minute, has let go of it, and hears
@@ -945,8 +946,11 @@ pub fn Data.tells(mut d: Data, says: Words) { d.tell(says.key, false, "", says.h
 /// Something in passing. `undo` is the call that it speaks of, if that can be taken back.
 pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
     d.versions += 1
+    if d.notices.len() >= 2 {
+        let oldest = d.notices.find_index { one => !d.held.any({ pending => pending.call == one.undo }) }
+        if oldest is .Some(at) { let _ = d.notices.try_remove(at) }
+    }
     d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { OFFERED }) })
-    if d.notices.len() > 3 { let _ = d.notices.try_remove(0) }
 }
 
 @overflow(wrap)

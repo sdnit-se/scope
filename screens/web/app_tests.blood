@@ -279,6 +279,35 @@ test "a write that the server fails on each time is given back, and does not hol
     assert !p.shows("Never") && p.shows("Scope cannot be reached. Try again.") && p.sent.any({ one => one.contains("Later") })
 }
 
+test "the newest two notices keep their own actions and a refusal lasts longer" {
+    let d = Data { now: 1 }
+    d.tell("First", false, A)
+    d.tell("Second", true, "", [], "/draft")
+    d.tell("Third", false, B, [.Number(3)], "", "/import")
+    assert d.notices.len() == 2 && d.notices[0].text == "Second" && d.notices[0].return_to == "/draft"
+    assert d.notices[1].text == "Third" && d.notices[1].undo == B && d.notices[1].sheet == "/import" && d.notices[1].holds.len() == 1
+    d.now += OFFERED
+    assert first_call(mut d).is_empty() && d.notices.len() == 1 && d.notices[0].bad
+    d.now = d.notices[0].until
+    assert first_call(mut d).is_empty() && d.notices.is_empty()
+}
+
+test "a burst of notices leaves a held write and its Undo alone" {
+    for undo in [true, false] {
+        let d = Data { now: 1 }
+        d.holds_back("consent.record", "Yes", t"Yes is written down.", "consent", "yes")
+        let call = d.notices[0].undo.clone()
+        for word in ["First", "Second", "Third"] { d.tell(word) }
+        d.now += HELD_FOR - 1
+        assert first_call(mut d).is_empty() && d.notices.len() == 2 && d.notices[0].undo == call && d.notices[1].text == "Third"
+        if undo { d.takes_back(call) }
+        d.now += 1
+        let sent = first_call(mut d)
+        assert (if undo { sent.is_empty() } else { sent.contains(call) }) && first_call(mut d).is_empty()
+        assert !d.notices.any({ one => one.undo == call })
+    }
+}
+
 test "what is taken back is what was done last, also while that waits" {
     let p = trial(shops(), "/shops", [("company", two_shops())])
     p.leaves("Name of Alpha", "First")

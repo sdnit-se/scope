@@ -296,8 +296,14 @@ test "the page of keys has every key that a deed has" {
     assert p.reads().contains("M Mine or all")
 }
 
-test "G and then a letter goes where it did in the screens before these, and the page of keys says so" {
-    for (letter, to, words) in [("c", "/customers", "Companies"), ("n", "/note", "Notes"), ("o", "/deal", "Deals"), ("p", "/people", "People"), ("t", "/today?only=task", "Tasks"), ("s", "/settings", "Settings"), ("d", "/figures", "Figures")] {
+test "G and the first letter of a place go where the page of keys says" {
+    let places = [
+        ("c", "/customers", "Companies"), ("p", "/people", "People"), ("d", "/deal", "Deals"),
+        ("t", "/today?only=task", "Tasks"), ("n", "/note", "Notes"), ("m", "/mailings", "Mailings"),
+        ("f", "/figures", "Figures"), ("s", "/settings", "Settings"),
+    ]
+    assert [one.letter.lower() for one in part.jumps(before_line("/news").app.v)] == [one.0.clone() for one in places]
+    for (letter, to, words) in places {
         let p = before_line("/news")
         p.hits("?")
         assert p.reads().replace("  ", " ").contains("G then ${letter.upper()} $words")
@@ -311,10 +317,12 @@ test "G and then a letter goes where it did in the screens before these, and the
 test "a key goes nowhere where one may see nothing, and the page of keys does not have it" {
     let p = a_line()
     p.hits("?")
-    assert p.shows("G then P") && !p.shows("G then D")
+    assert p.shows("G then P") && !p.shows("G then F") && !p.shows("G then M")
     p.press("Close")
-    p.hits("g>d")
-    assert p.address() == a_line().address()
+    for keys in ["g>f", "g>m", "g>o"] {
+        p.hits(keys)
+        assert p.address() == a_line().address()
+    }
 }
 
 test "the word of a kind before the words narrows it to that, in English and in Swedish, and hides nothing" {
@@ -544,7 +552,7 @@ test "on the page of keys I can turn off both single characters and sequences an
     p.press("Character shortcuts")
     p.press("Close")
     let before = p.address()
-    p.hits("g>c")
+    p.hits("g>d")
     p.hits("?")
     p.hits("m")
     assert p.app.v.open.is_empty() && p.address() == before
