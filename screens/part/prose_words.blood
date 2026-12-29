@@ -132,21 +132,23 @@ priv fn attachment(mut out: str, l: Line) {
     let href = held_text(l.set, "href")
     let linked = picture && is_safe(href)
     if linked { out.push("[") }
-    if picture { out.push("!") }
-    out.push("[")
-    out.push(if picture { literal(label, .Attribute) } else { literal(if label.is_empty() { to.clone() } else { label.clone() }, .Label) })
-    out.push("](")
-    out.push(if picture { address(to, true) } else { destination(to) })
-    title_words(mut out, held_text(l.set, "title"))
-    out.push(")")
+    if !picture && label.is_empty() { label = to.clone() }
+    let text = literal(label, if picture { .Attribute } else { .Label })
+    link_words(mut out, text, to, held_text(l.set, "title"), picture)
     if linked { out.push("](${address(href, true)})") }
 }
 
-priv fn title_words(mut out: str, title: str) {
-    if title.is_empty() { return }
-    out.push(" \"")
-    out.push(literal(title, .Attribute).replace("\"", "&quot;"))
-    out.push("\"")
+priv fn link_words(mut out: str, label: str, to: str, title: str, picture: bool = false) {
+    out.push(if picture { "![" } else { "[" })
+    out.push(label)
+    out.push("](")
+    out.push(if picture { address(to, true) } else { destination(to) })
+    if !title.is_empty() {
+        out.push(" \"")
+        out.push(literal(title, .Attribute).replace("\"", "&quot;"))
+        out.push("\"")
+    }
+    out.push(")")
 }
 
 priv fn longest(text: str, sign: u8) -> u64 {
@@ -166,11 +168,13 @@ priv fn code_span(text: str) -> str {
 
 priv struct WordRow { runs: Vec<Run> = [], offset: u64 = 0, after: Vec<str> = [] }
 
-priv fn needs_rows(runs: Vec<Run>) -> bool {
+priv fn needs_rows(runs: Vec<Run>, markdown: bool = false) -> bool {
     if runs.is_empty() { return false }
     let first = runs[0].text
     let last = runs[runs.len() - 1].text
-    first.is_empty() || last.is_empty() || blank_at(first, 0) > 0 || blank_at(last, last.floor_char_boundary(last.len() - 1)) > 0 || runs.any({ r => r.text.contains("\n") })
+    let join_colours = markdown && runs.len() > 1
+    first.is_empty() || last.is_empty() || blank_at(first, 0) > 0 || blank_at(last, last.floor_char_boundary(last.len() - 1)) > 0 ||
+        runs.any({ r => r.text.contains("\n") || join_colours && r.is("textStyle") })
 }
 
 priv fn hard_blank(blanks: str) -> bool {
@@ -190,8 +194,9 @@ priv fn word_rows(runs: Vec<Run>, saving: bool = false) -> Vec<WordRow> {
                 row = WordRow { offset: at }
             }
             if !parts[i].is_empty() {
-                row.runs.push(Run { text: parts[i].clone(), marks: r.marks.clone(), thing: r.thing.clone() })
                 at += parts[i].len()
+                let marks = [m.clone() for m in r.marks if saving || !mark_is(m, "textStyle")]
+                adds(mut row.runs, Run { text: std.mem.take(mut parts[i]), marks, thing: r.thing.clone() })
             }
         }
     }
@@ -228,7 +233,7 @@ priv fn word_rows(runs: Vec<Run>, saving: bool = false) -> Vec<WordRow> {
 priv fn inline_words(mut out: str, runs: Vec<Run>, cell: bool) {
     if runs.is_empty() { return }
     let signs: Vec<bool> = if runs.len() == 1 { signs_in(runs[0].text) } else if runs.any({ r => has_signs(r.text) }) { signs_in(text_of(runs)) } else { [] }
-    if !needs_rows(runs) { inline_row(mut out, runs, cell, signs, 0); return }
+    if !needs_rows(runs, true) { inline_row(mut out, runs, cell, signs, 0); return }
     let rows = word_rows(runs)
     for i in 0..rows.len() {
         if i > 0 { out.push("\n") }
@@ -246,13 +251,14 @@ priv fn inline_row(mut out: str, runs: Vec<Run>, cell: bool, signs: Vec<bool>, s
     while i < runs.len() {
         let link = runs[i].marks.find_index({ m => mark_is(m, "link") })
         if link is .Some(at) {
-            let mark = runs[i].marks[at].clone()
+            let mark = runs[i].marks[at]
             let a = held(mark, "attrs")
             let to = held_text(a, "href")
             let safe = is_safe(to)
+            let title = held_text(a, "title")
             let end = i + 1
             while end < runs.len() && runs[end].marks.contains(mark) { end += 1 }
-            if safe && end == i + 1 && runs[i].marks.len() == 1 && runs[i].text.len() <= to.len() && held_text(a, "title").is_empty() &&
+            if safe && end == i + 1 && runs[i].marks.len() == 1 && runs[i].text.len() <= to.len() && title.is_empty() &&
                 address_at(runs[i].text) is .Some(found) && found.0 == runs[i].text.len() && found.1 == to {
                 out.push(runs[i].text)
                 offset += runs[i].text.len()
@@ -265,16 +271,11 @@ priv fn inline_row(mut out: str, runs: Vec<Run>, cell: bool, signs: Vec<bool>, s
                 offset += runs[j].text.len()
             }
             let (first, last) = nonblank(label)
-            out.push(label[..first])
-            if !safe { out.push(label[first..last]) } else if first < last {
-                out.push("[")
-                out.push(label[first..last])
-                out.push("](")
-                out.push(destination(to))
-                title_words(mut out, held_text(a, "title"))
-                out.push(")")
-            }
-            out.push(label[last..])
+            if safe && first < last {
+                out.push(label[..first])
+                link_words(mut out, label[first..last], to, title)
+                out.push(label[last..])
+            } else { out.push(label) }
             i = end
         } else {
             marked_words(mut out, runs, i, cell, false, signs, offset)
@@ -330,24 +331,17 @@ priv fn beside(r: Run, linked: bool, before: bool) -> Sort {
     sort_at(r.text, if before { r.text.len() } else { 0 }, before)
 }
 
-priv fn escaped(text: str) -> str { literal(text, .Start) }
+priv fn escaped(text: str) -> str {
+    let out: str = ""
+    inline_words(mut out, [Run { text: text.clone() }], false)
+    out
+}
 
 @derive(Copy, Eq)
 priv enum Spelling { Start, Text, Label, Attribute }
 
 priv fn literal(text: str, place: Spelling) -> str {
-    if place == .Attribute { return row_words(text, place, [], 0) }
-    let signs = signs_in(text)
-    if !text.contains("\n") { return row_words(text, place, signs, 0) }
-    let (rows, out, at) = (text.split("\n"), "", 0u64)
-    for i in 0..rows.len() {
-        if i > 0 { out.push("\n") }
-        let how: Spelling = if i == 0 || place == .Label { place } else { .Start }
-        if i > 0 && rows[i - 1].contains("|") && !columns_of(rows[i]).is_empty() { out.push("\\") }
-        out.push(row_words(rows[i], how, signs, at))
-        at += rows[i].len() + 1
-    }
-    out
+    row_words(text, place, if place == .Attribute { [] } else { signs_in(text) }, 0)
 }
 
 priv fn block_sign(text: str) -> u64 {
@@ -429,8 +423,11 @@ priv fn row_words(row: str, place: Spelling, signs: Vec<bool>, offset: u64) -> s
     let (out, from, at) = ("", 0u64, 0u64)
     let guard_brackets = place == .Attribute || place == .Label && !balanced_label(text)
     let (brackets, close, mention) = (0u64, 0u64, 0u64)
+    let bare = place is .Start | .Text && (text.contains(".") || text.contains("://"))
+    let addresses = scope.activity.Addresses {}
     while at < text.len() {
         let c = text.byte(at)
+        if bare && addresses.end(text, at) is .Some(end) { at = end; continue }
         if std.text.is_ascii_alnum(c) || c == ' ' { at += 1; continue }
         let n = if c >= 128 { std.text.decode_char(text, at).len } else { 1 }
         let guard = at == block
