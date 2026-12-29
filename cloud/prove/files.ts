@@ -42,7 +42,7 @@ try {
   is("a stranger gets nothing either", (await fetch(`${it.at}/file/${id}`)).status === 404)
   is("it is never written over", (await send(0, whole.slice(0, 9))).status === 409)
   const logo = await fetch(`${it.at}/logo`, { redirect: "manual" })
-  is("who has no logo is shown Scope's own mark", logo.status === 302 && logo.headers.get("location") === "/images/scope/mark.svg", [logo.status, await logo.text()])
+  is("who has no logo is shown Scope's own mark", logo.status === 200 && logo.headers.get("content-type") === "image/svg+xml" && (await logo.clone().text()).includes("<title>Scope</title>"), [logo.status, await logo.text()])
   is("the object heard no bytes of it", !it.log().includes("broke"), it.log().slice(-2000))
   const one = async (does: string, input: unknown) => {
     const reply = await call(does, input)

@@ -6,8 +6,8 @@ the same Scope in both.
 
 ## Look at it
 
-With a whole invented company in it, on your own machine. It needs [Blood](https://github.com/anomalyco/blood), [Bun](https://bun.sh), Clang and the
-headers of OpenSSL (`apt install clang libssl-dev`).
+With a whole invented company in it, on your own machine. It needs [Blood](https://github.com/anomalyco/blood), [Bun](https://bun.sh), Clang, LLD,
+Brotli and the headers of OpenSSL (`apt install clang lld brotli libssl-dev`).
 
 ```sh
 git clone https://github.com/sdnit-se/scope && cd scope
