@@ -91,16 +91,37 @@ fn Import.progress(mut s: Import, mut d: web.Data) {
     }
     if s.saving.stopped { s.stopped() } else { s.send(mut d) }
 }
-fn Import.unsaved(s: Import, mut d: web.Data) {
+fn unsaved_cell(text: str, numeric: bool = false) -> str {
+    if !numeric || text.len() < 2 || text.byte(0) != '-' { return scope.preview.csv_cell(text) }
+    let decimal = false
+    for i in 1..text.len() {
+        let c = text.byte(i)
+        if std.text.is_ascii_digit(c) { continue }
+        if decimal || i == 1 || i + 1 == text.len() || !(c is ',' | '.') { return scope.preview.csv_cell(text) }
+        decimal = true
+    }
+    if text.contains(",") { "\"$text\"" } else { text.clone() }
+}
+
+fn Import.unsaved(s: Import, decimal_comma: bool, mut d: web.Data) {
     if s.which >= s.sheets.len() { return }
     let rows = s.sheets[s.which].rows
-    let text = "\u{feff}Row,Reason,"
-    text.push(std.text.join([scope.preview.csv_cell(cell) for cell in rows[s.head].cells], ","))
+    let numeric: Set<u64> = Set.new()
+    if d.kind(s.kind) is .Some(k) {
+        for p in s.columns(k, d.kinds) {
+            if p.field.holds is .Number || p.field.holds is .Money && p.key.ends_with(".amount") { numeric.insert(p.column) }
+        }
+    }
+    let sep = csv_separator(decimal_comma)
+    let headings: Vec<str> = ["Row number", "Reason"]
+    for cell in rows[s.head].cells { headings.push(scope.preview.csv_cell(cell)) }
+    let text = "\u{feff}${std.text.join(headings, sep)}"
     for line in s.plan { if !line.saved && !line.unchanged() {
         let row = rows[line.row]
         let why = if line.why.is_empty() { "Stopped" } else { line.why.clone() }
-        text.push("\r\n${row.nr},${scope.preview.csv_cell(why)},")
-        text.push(std.text.join([scope.preview.csv_cell(cell) for cell in row.cells], ","))
+        let cells: Vec<str> = ["${row.nr}", scope.preview.csv_cell(why)]
+        for i in 0..row.cells.len() { cells.push(unsaved_cell(row.cells[i], numeric.contains(i))) }
+        text.push("\r\n${std.text.join(cells, sep)}")
     } }
     d.now_here.local_files.push(.Download { name: "${s.kind}-unsaved.csv", mime: "text/csv;charset=utf-8", body: text })
 }

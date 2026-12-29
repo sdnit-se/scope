@@ -1,11 +1,24 @@
 /// A value as a cell of a file for spreadsheets.
 namespace scope.preview
 
-/// A spreadsheet must never take a name for a formula.
-fn guarded(text: str) -> bool { !text.is_empty() && (text.byte(0) is '=' | '+' | '-' | '@' | '\t' | '\r') }
+priv const TEXT_MARK: str = "› "
+
+fn guarded(text: str) -> bool {
+    let at: u64 = 0
+    while text[at..].starts_with(TEXT_MARK) { at += TEXT_MARK.len() }
+    for c in text[at..].chars() {
+        if c is '=' | '+' | '-' | '@' | '\t' | '\r' | '\n' | 0xff1d | 0xff0b | 0xff0d | 0xff20 { return true }
+        if c <= 32 || std.text.is_whitespace(c) || c is 0xfeff | 0x200b | 0x200c | 0x200d | 0x2060 | '\'' { continue }
+        return false
+    }
+    false
+}
+
 pub fn csv_cell(text: str) -> str {
-    let start = if guarded(text) { "\u{200d}" } else { "" }
-    let inside = text.replace("\"", "\"\"")
-    if text.contains(",") || text.contains(";") || text.contains("\"") || text.contains("\n") || text.contains("\r") { "\"$start$inside\"" }
-    else { "$start$text" }
+    let prefix = if guarded(text) { TEXT_MARK } else { "" }
+    if text.contains(",") || text.contains(";") || text.contains("\t") || text.contains("\n") || text.contains("\r") || text.contains("\"") {
+        let quoted = text.replace("\"", "\"\"")
+        return "\"$prefix$quoted\""
+    }
+    "$prefix$text"
 }

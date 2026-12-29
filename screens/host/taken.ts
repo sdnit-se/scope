@@ -33,13 +33,17 @@ const asks = async <T>(name: string, ask: object, waits: number[], signal: Abort
 }
 
 /** A spreadsheet must never take a name for a formula. */
-const cell = (text: string) => { const safe = /^[=+\-@\t\r]/.test(text) ? '\u200d' + text : text; return /[",;\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe }
+const guarded = /^(?:› )*[\p{White_Space}\x00-\x20'\u200b-\u200d\u2060\ufeff]*[=+\-@\t\r\n＝＋－＠]/u
+const cell = (text: string) => {
+  const safe = guarded.test(text) ? '› ' + text : text
+  return /[",;\t\n\r]/.test(safe) ? `"${safe.replaceAll('"', '""')}"` : safe
+}
 const cells = (type: string, value: unknown): string[] => {
   if (type === 'money') { const sum = value as { amount: number; currency: string } | null | undefined; return sum ? [String(sum.amount), cell(sum.currency)] : ['', ''] }
   if (value === null || value === undefined) return ['']
   if (type === 'link' || type === 'any') return [(value as { id: string }).id]
   if (type === 'number') return [String(value)]
-  if (type === 'phone' && /^\+\d+$/.test(String(value))) return [String(value)]
+  if (type === 'phone' && typeof value === 'string' && /^\+\d+$/.test(value)) return [value]
   return [cell(typeof value === 'string' ? value : JSON.stringify(value))]
 }
 
@@ -52,7 +56,7 @@ export const takes = (kinds: Kind[], says: (it: Said) => void, saved: (all: Read
     const parts: Read[] = [], files: { id: string; name: string }[] = [], counts: (Kind & { records: number })[] = [], missing: string[] = []
     for (const one of kinds) {
       const table = grown(`${one.kind}.csv`), fields = one.fields.map(({ name }) => name)
-      table.add(bytes('\ufeff' + ['id', ...one.fields.flatMap(({ name, type }) => type === 'money' ? [`${name}_amount`, `${name}_currency`] : [name])].join(',') + '\r\n'))
+      table.add(bytes('\ufeff' + ['id', ...one.fields.flatMap(({ name, type }) => type === 'money' ? [`${name}_amount`, `${name}_currency`] : [name])].map(cell).join(',') + '\r\n'))
       let records = 0, limit = PAGE
       says({ is: 'kind', of: one.kind, count: 0 })
       for (const trashed of [false, true]) for (let after: string | undefined; ;) {

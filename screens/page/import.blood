@@ -12,11 +12,11 @@ pub struct Import {
     where_to: Vec<Destination> = [], goes: Vec<str> = [], out: Vec<u64> = [],
 }
 @derive(std.Json)
-struct Destination { key: str, words: str, field: str, local: str = "", choices: Vec<web.Pair> = [] }
+struct Destination { key: str, words: str, field: str, local: str = "", plain: str = "", bare: str = "", choices: Vec<web.Pair> = [] }
 @derive(std.Json)
 pub enum ImportSaid {
     Keep, Discard,
-    Save, Retry, Stop, Back, Unsaved, Errors, Restore, All, File { picked: str }, Template, Sheet { which: str }, Head { row: str },
+    Save, Retry, Stop, Back, Unsaved { decimal_comma: bool }, Errors, Restore, All, File { picked: str }, Template { decimal_comma: bool }, Sheet { which: str }, Head { row: str },
     Replace { at: u64, old: str, now: str }, MapTo { at: u64, key: str }, Cell { row: u64, at: u64, text: str }, Leave { row: u64 }, Page { first: u64 },
 }
 @derive(std.Json)
@@ -91,7 +91,7 @@ impl web.Page<ImportAt, ImportSaid> for Import {
 fn destinations(k: scope.Kind, kinds: Vec<scope.Kind>, other: Map<str, str>) -> Vec<Destination> {
     let places: Vec<Destination> = []
     for f in k.fields {
-        if f.name == "id" { places.push(Destination { key: "id", words: "Id", field: "id" }); continue }
+        if f.name == "id" { places.push(Destination { key: "id", words: "Record Id", field: "id" }); continue }
         // A name can be supplied in one column even where it is kept in two.
         let full = f.name == k.label && f.reads is .Some(parts) && parts.contains("given") && parts.contains("family")
             && k.fields.any({ one => one.name == "given" && one.sets }) && k.fields.any({ one => one.name == "family" && one.sets })
@@ -107,30 +107,65 @@ fn destinations(k: scope.Kind, kinds: Vec<scope.Kind>, other: Map<str, str>) -> 
             } }
         } else { places.push(Destination { field: f.name.clone(), key: f.name.clone(), words: f.words.clone() }) }
     }
+    let titles: Vec<web.Pair> = []
+    let amount = other.lookup("Amount") ?? "Amount"
+    let currency = other.lookup("Currency") ?? "Currency"
     for place in mut places {
-        let words = place.words.split(" / ")
-        place.local = std.text.join([other.lookup(w) ?? w.clone() for w in words], " / ")
-        if place.key.ends_with(".id") && named_in(k.fields, place.field) is .Some(f) {
-            let name = other.lookup(f.words) ?? f.words.clone()
-            place.local = "$name Id"
+        let parts = place.words.split(" / ")
+        let local = std.text.join([other.lookup(w) ?? w.clone() for w in parts], " / ")
+        if named_in(k.fields, place.field) is .Some(f) {
+            if f.holds is .Money { place.bare = other.lookup(f.words) ?? f.words.clone() }
+            for title in file_titles(f, other, amount, currency) {
+                if title.name == place.key { local = title.value.clone() }
+            }
+            if f.choices is .Some(choices) {
+                for c in choices { if c.retired != .Some(true) && c.words is .Some(w) && other.lookup(w) is .Some(word) {
+                    place.choices.push(web.Pair { name: heading(word), value: c.value.clone() })
+                } }
+            }
         }
-        if named_in(k.fields, place.field) is .Some(f) && f.choices is .Some(choices) {
-            for c in choices { if c.retired != .Some(true) && c.words is .Some(w) && other.lookup(w) is .Some(local) {
-                place.choices.push(web.Pair { name: heading(local), value: c.value.clone() })
-            } }
-        }
+        place.plain = local.clone()
+        titles.push(web.Pair { name: place.key.clone(), value: local })
     }
+    let all = kind_titles(k, other)
+    all.append_move(titles.clone())
+    let names = unique_titles(titles, all)
+    for i in 0..places.len() { places[i].local = names[i].clone() }
     places
 }
-fn heading(text: str) -> str { text.lower().trim().replace(" ", "").replace("_", "").replace("-", "").replace(".", "").replace("/", "") }
+fn heading(text: str) -> str {
+    let label = text.trim()
+    if label.ends_with("]") && label.contains("[") { return label.clone() }
+    label.lower().replace(" ", "").replace("_", "").replace("-", "").replace(".", "").replace("/", "").replace("(", "").replace(")", "")
+}
 fn Destination.matches(p: Destination, name: str) -> bool {
-    if heading(p.local) == name || heading(p.words) == name || heading(p.key) == name { return true }
-    // A sheet can have the names in Swedish though whoever brings it in reads English.
-    let (words, id) = if p.words.ends_with(" Id") { (p.words[..p.words.len() - 3].clone(), " Id") } else { (p.words.clone(), "") }
-    let swedish = std.text.join([{ let all = scope.names_of(one); all[all.len() - 1].clone() } for one in words.split(" / ")], " / ")
-    if heading("$swedish$id") == name { return true }
-    // An amount stands under the name of its field alone. Only its currency has to say more.
-    if p.key.ends_with(".amount") { return [p.field.clone(), p.words.clone(), p.local.clone(), swedish].any({ one => heading(one.split(" / ")[0]) == name }) }
+    if name.ends_with("]") && name.contains("[") { return name.ends_with("[${p.key}]") }
+    if name == heading(p.local) || name == heading(p.plain) || name == heading(p.key) || name == heading(p.words) { return true }
+    if p.key == "id" { return name is "postid" | "recordid" }
+    let link = p.key.ends_with(".id")
+    let words = if link { p.words.strip_suffix(" Id") ?? p.words.clone() } else { p.words.clone() }
+    let parts = words.split(" / ")
+    let labels = scope.names_of(parts[0])
+    if !p.bare.is_empty() && !labels.contains(p.bare) { labels.push(p.bare.clone()) }
+    if parts[0] == "Company" { labels.push("Företag") }
+    if parts[0] == "Owner" { labels.push("Ansvarig") }
+    if p.key.ends_with(".amount") && name == heading(p.field) { return true }
+    for label in labels {
+        if link {
+            if name == heading("$label Id") { return true }
+        } else if p.key.ends_with(".amount") || p.key.ends_with(".currency") {
+            let amount = p.key.ends_with(".amount")
+            if amount && name == heading(label) { return true }
+            let terms = if amount { ["Amount", "Belopp"] } else { ["Currency", "Valuta"] }
+            for term in terms {
+                if name == heading("$label / $term") { return true }
+            }
+        } else if parts.len() == 1 {
+            if name == heading(label) { return true }
+        } else {
+            for by in scope.names_of(parts[1]) { if name == heading("$label / $by") { return true } }
+        }
+    }
     match name {
         "namn" => p.key == "name", "förnamn" => p.key == "given", "efternamn" => p.key == "family",
         "epost" => p.key == "email", "telefon" => p.key == "phone", _ => false,
@@ -165,15 +200,21 @@ fn Import.match_columns(mut s: Import, row: u64) {
     let rows = s.sheets[s.which].rows
     let many = rows.fold(0u64, { n, one => std.num.max(n, one.cells.len()) })
     for i in 0..many {
-        let name = heading(rows[row].at(i))
+        let title = rows[row].at(i)
+        let name = heading(title)
         let key = ""
         if !name.is_empty() {
-            for place in s.where_to {
-                if !s.goes.contains(place.key) && place.matches(name) {
+            for exact in [true, false] {
+                for place in s.where_to {
+                    if s.goes.contains(place.key) { continue }
+                    if exact {
+                        if title != place.local { continue }
+                    } else if !place.matches(name) { continue }
                     if (place.key == "id" || place.key.ends_with(".id")) && rows.any({ r => r.nr > rows[row].nr && !r.at(i).trim().is_empty() && (try scope.Id.parse(r.at(i).trim())).is_err() }) { continue }
                     key = place.key.clone()
                     break
                 }
+                if !key.is_empty() { break }
             }
         }
         s.goes.push(key)
@@ -210,7 +251,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
     if !s.saving.whole.is_empty() && (s.saving.busy() || !(what is .File { .. })) {
         match what {
             .File { .. } => d.tell(t"Another import is still running.".key),
-            .Stop => s.stop(mut d), .Back => s.back(mut d), .Unsaved => s.unsaved(mut d),
+            .Stop => s.stop(mut d), .Back => s.back(mut d), .Unsaved(decimal_comma) => s.unsaved(decimal_comma, mut d),
             .Page(first) => s.first = first,
             .Errors => { s.errors = !s.errors; s.first = 0 },
             _ => (),
@@ -218,7 +259,7 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
         return
     }
     if !k.may.contains("make") && !k.may.contains("change") { return }
-    if what is .Template | .File { .. } {
+    if what is .Template { .. } | .File { .. } {
         s = Import { kind: kind.clone(), where_to: destinations(k, d.kinds, d.now_here.other) }
         d.sheet(.None)
     }
@@ -244,9 +285,9 @@ fn Import.accept(mut s: Import, kind: str, what: ImportSaid, mut d: web.Data) {
             s.reading = all[0].key.clone()
             d.now_here.local_files.push(.Read { key: s.reading.clone() })
         },
-        .Template => {
+        .Template(decimal_comma) => {
             let headings = [scope.preview.csv_cell(place.local) for place in s.where_to]
-            d.now_here.local_files.push(.Download { name: "$kind.csv", mime: "text/csv;charset=utf-8", body: "\u{feff}${std.text.join(headings, ",")}\n" })
+            d.now_here.local_files.push(.Download { name: "$kind.csv", mime: "text/csv;charset=utf-8", body: "\u{feff}${std.text.join(headings, csv_separator(decimal_comma))}\n" })
         },
         .Sheet(which) => { let n = std.num.parse_u64(which) ?? return; if n < s.sheets.len() { s.which = n; s.match_columns(0) } },
         .Head(row) => s.match_columns(std.num.parse_u64(row) ?? return),
@@ -404,7 +445,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
             if !s.name.is_empty() && !v.narrow { v.texts("span", IMPORT_NAME, s.name) }
             v.leaf("div", part.GAP, [])
             if ready && s.which < s.sheets.len() { sheet_picks(mut v, s) }
-            if s.sheets.is_empty() && !v.narrow { part.button(mut v, t"Download template", importing(.Template), kind: .Bare, sign: .Download, alone: true) }
+            if s.sheets.is_empty() && !v.narrow { part.button(mut v, t"Download template", importing(.Template { decimal_comma: v.tongue.signs().1 == "," }), kind: .Bare, sign: .Download, alone: true) }
             if !s.sheets.is_empty() && !s.saving.busy() { v.el("div", web.PLAIN, [.Chooses]) { v => part.button(mut v, t"Replace file", web.nothing(), kind: .Bare, sign: .Files, alone: true) } }
         }
         if !s.error.is_empty() {
@@ -532,7 +573,7 @@ fn Import.draws(s: Import, k: scope.Kind, back: str, mut v: web.View) {
                     v.leaf("progress", web.PLAIN, [.Label(t"Rows saved"), .Value("$saved"), .Attr("max", "$n")])
                     part.button(mut v, t"Stop", importing(.Stop), off: s.saving.stopped)
                 } else {
-                    if saved < n { part.button(mut v, t"Download unsaved rows", importing(.Unsaved), sign: .Download) }
+                    if saved < n { part.button(mut v, t"Download unsaved rows", importing(.Unsaved { decimal_comma: v.tongue.signs().1 == "," }), sign: .Download) }
                     if !s.saving.parts.is_empty() { part.button(mut v, t"Undo import", importing(.Back), waits: s.saving.undoing) }
                 }
             }

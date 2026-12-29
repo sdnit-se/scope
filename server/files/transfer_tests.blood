@@ -43,6 +43,8 @@ test "a transfer belongs to one file, direction and part and is spent before the
             let (by, guest, id) = (token_of(agent_in(seller)?)?, Actor.nobody("file"), new_id())
             let on = a_company(seller, "Fjäll")?
             wrote(by, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let _ = tried(by, "file.upload", scope.files.Upload { id, part: 1_535 })?
+            assert refusal(by, "file.upload", scope.files.Upload { id, part: 1_536 }).starts_with("invalid: A file has at most 1,536 parts")
             let link = tried(by, "file.upload", scope.files.Upload { id })?
             let get = file_visit(id, at(link, "url"))
             let send = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\n", ..get.clone() }
@@ -57,6 +59,7 @@ test "a transfer belongs to one file, direction and part and is spent before the
             Outside.keep_part(id, 0, data)?
             let end = Visit { head: "${send.head}${may.head}", content: std.enc.base64_str(data, .Standard), ..send.clone() }
             assert come(guest, "file.part", end).status == 200 && come(guest, "file.part", end).status != 200
+            assert refusal(by, "file.upload", scope.files.Upload { id }).starts_with("taken")
             let _ = tried(by, "file.done", done_with(id, on, 4))?
             let once = file_link(by, id)?
             assert come(guest, "file.download", Visit { names: ["${new_id()}"], ..once.clone() }).status != 200

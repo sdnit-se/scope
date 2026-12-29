@@ -4,10 +4,29 @@ test "a saved csv cell is read as text including a quote, a line break and a har
     let bytes = std.bytes.Bytes.new()
     let name = "=1+2, \"Ångström\"\nÖ"
     let cell = csv_cell(name)
-    assert cell.starts_with("\"\u{200d}=")
-    bytes.push_str("\u{feff}Name,City\r\n$cell,Kiruna\r\n")
-    assert text_sheet("people.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[0].at(0) == "Name" && s.rows[1].at(0) == name && s.rows[1].at(1) == "Kiruna"
+    assert cell.starts_with("\"› =")
+    bytes.push_str("\u{feff}Record Id,Name,City\r\nx,$cell,Kiruna\r\n")
+    assert text_sheet("people.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[0].at(1) == "Name" && s.rows[1].at(1) == name && s.rows[1].at(2) == "Kiruna"
 }
+test "the mark on an older cell only comes off before an old formula starter" {
+    let file = "Name,Note\r\n\u{200d}=1+2,\"\u{200d}@Kim, Åsa\"\r\n\u{200d}Åsa,\u{200d}＝1\r\n"
+    let sheet = text_sheet("people.csv", std.bytes.of_str(file)) ?? Sheet { name: "" }
+    assert sheet.rows.len() == 3
+    assert sheet.rows[1].cells == ["=1+2", "@Kim, Åsa"]
+    assert sheet.rows[2].cells == ["\u{200d}Åsa", "\u{200d}＝1"]
+}
+
+test "text stays in one cell and keeps any marks of its own" {
+    for name in ["=1", "+1", "-1", "@Åsa", "\tBo", "\rBo", "\nBo", "＝1", "＋1", "－1", "＠Bo", "  =1", "\u{feff}=1", "› =1", "› › +1", "\u{200d}-1"] {
+        let cell = csv_cell(name)
+        assert cell.starts_with("› ") || cell.starts_with("\"› ")
+        assert text_sheet("names.csv", std.bytes.of_str("Post-id;Name;City\r\nx;$cell;Åre\r\n")) is .Some(s) && s.rows[1].cells == ["x", name.clone(), "Åre"]
+    }
+    for name in ["Åsa", "› Åsa", "A+B", "  Åsa", "O'Neil"] { assert csv_cell(name) == name }
+    let note = "Åsa\t=1,\";@Bo\r\n+2"
+    assert text_sheet("notes.csv", std.bytes.of_str("Note,City\r\n${csv_cell(note)},Åre\r\n")) is .Some(s) && s.rows[1].cells == [note, "Åre"]
+}
+
 test "a Swedish sheet with a title uses semicolons and keeps the original row numbers" {
     let bytes = std.bytes.Bytes.new()
     bytes.push_str("December\n\nNamn;Pris\nÖn;1,20\n")
@@ -88,4 +107,30 @@ test "a workbook over the combined XML allowance falls back to download before u
     a.put("xl/sharedStrings.xml", data, .Deflated)?
     let more = false
     assert workbook_text(a.to_bytes(), mut more).is_none() && more
+}
+
+test "a CSV cell keeps its meaning without the first column and with a title above it" {
+    for start in ["Name,Phone", "December\r\nName,Phone", "Id,Phone", "Row number,Phone"] {
+        let file = "$start\r\n› › -today,› +4520123456\r\n› -today,\u{200d}+46701234567\r\n"
+        let sheet = text_sheet("people.csv", std.bytes.of_str(file)) ?? Sheet { name: "" }
+        let count = sheet.rows.len()
+        assert count >= 3 && sheet.rows[count - 2].cells == ["› -today", "+4520123456"]
+        assert sheet.rows[count - 1].cells == ["-today", "+46701234567"]
+    }
+}
+
+test "shared and inline workbook cells keep their meaning under any headings" {
+    let a = zip.Archive.new()
+    for pair in [
+        ("xl/workbook.xml", r#"<workbook><sheets><sheet name="Old" r:id="r1"/><sheet name="New" r:id="r2"/></sheets></workbook>"#),
+        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="r1" Target="worksheets/old.xml"/><Relationship Id="r2" Target="worksheets/new.xml"/></Relationships>"#),
+        ("xl/sharedStrings.xml", r#"<sst><si><t>› -today</t></si><si><t>Record Id</t></si></sst>"#),
+    ] { a.put(pair.0, std.bytes.of_str(pair.1), .Deflated)? }
+    for (name, first) in [("old", r#"<c t="inlineStr"><is><t>Id</t></is></c>"#), ("new", r#"<c t="s"><v>1</v></c>"#)] {
+        let row = r#"<row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>› +1</t></is></c></row>"#
+        a.put("xl/worksheets/$name.xml", std.bytes.of_str("<worksheet><sheetData><row>$first</row>$row</sheetData></worksheet>"), .Deflated)?
+    }
+    let book = workbook(a.to_bytes()) ?? []
+    assert book.len() == 2 && book[0].rows[1].cells == ["-today", "+1"]
+    assert book[1].rows[1].cells == ["-today", "+1"]
 }

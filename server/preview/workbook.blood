@@ -96,7 +96,7 @@ fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
         let how = b.numbers.lookup(id) ?? NumberInBook { percent: id == 9 || id == 10 }
         return .Some(how.said(text))
     }
-    .Some(unguard(text))
+    .Some(text.clone())
 }
 fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "") -> bool {
     let bytes = (try archive.bytes(path, if book.words.brief { SMALL_BOOK } else if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return false
@@ -172,7 +172,7 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
                     if !shared || text.len() > XML_LIMIT - book.shared_bytes { return false }
                     book.shared_bytes += text.len()
                 }
-                book.shared.push(unguard(text))
+                book.shared.push(std.mem.take(mut text))
                 shared = false
             },
             "v" | "t" => reading = false,
@@ -184,7 +184,8 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
                     continue
                 }
                 if column < row.cells.len() || column >= 1024 { return false }
-                let value = book.value(what, style, text) ?? return false
+                let raw = book.value(what, style, text) ?? return false
+                let value = unguard(move raw)
                 book.cells += column + 1 - row.cells.len()
                 book.letters += value.len()
                 // Keep only the position in this row. A shared string may occur in every cell.
