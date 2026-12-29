@@ -109,11 +109,12 @@ const met = async (request, env, ctx) => {
 }
 
 const HEARD = ["accept", "accept-encoding", "accept-language", "if-none-match", "if-modified-since", "range", "if-range"]
-/** What another program gives there, which never sees who asks. An address without a dot is a page. Without such a program the screens here are all there is. */
+/** What another program gives there, which never sees who asks. An address without a dot is a page. Without such a program the screens here are
+ *  all there is, and they know what an address under `/old` was (`led` in screens/part/before.blood). */
 const paged = async (url, request, env) => {
   const page = !url.pathname.split("/").pop().includes(".")
   if (!["GET", "HEAD"].includes(request.method)) return page ? new Response(null, { status: 405, headers: { allow: "GET, HEAD" } }) : undefined
-  if (!env.PAGES) return page && !url.pathname.startsWith("/next/") ? new Response(null, { status: 302, headers: { location: `/next${url.pathname}${url.search}`, "cache-control": "no-store" } }) : undefined
+  if (!env.PAGES) return page && !url.pathname.startsWith("/next/") ? new Response(null, { status: 302, headers: { location: `/next${url.pathname === "/" ? "" : "/old"}${url.pathname}${url.search}`, "cache-control": "no-store" } }) : undefined
   const at = new URL(url.origin)
   if (!page) at.pathname = url.pathname
   const there = await env.PAGES.fetch(at.href, { method: request.method, headers: Object.fromEntries(HEARD.filter((one) => request.headers.has(one)).map((one) => [one, request.headers.get(one)])) })

@@ -119,27 +119,52 @@ pub fn gone_to(words: str) -> str {
     words.clone()
 }
 
-/// Where an address of the screens before these leads here. Letters, notes and bookmarks have them for as long as there are any.
+/// What some kinds were called in addresses before that, which stand in mail and Slack for ever.
+const NAMES_BEFORE: Vec<(str, str)> = [
+    ("attachment", "file"), ("jobApplication", "application"), ("kleerAssignment", "assignment"), ("kleerMonth", "month"), ("messageCampaign", "mailing"), ("messageList", "list"),
+    ("messageThread", "thread"), ("opportunity", "deal"), ("recruitingJob", "opening"), ("websiteForm", "form"), ("workspaceMember", "member"),
+]
+/// Where an address of the screens before these leads here. Letters, notes and bookmarks have them for as long as there are any. They come under `/old`, since some of them are called what
+/// something else is called here.
 pub fn led(address: str) -> Option<str> {
     let halves = address.split("?")
     let parts = [one.clone() for one in halves[0].split("/") if !one.is_empty()]
-    if parts.is_empty() { return .None }
-    let last = parts[parts.len() - 1].clone()
-    let is_one = (try scope.Id.parse(last)).ok().is_some()
-    if parts[0] == "object" && parts.len() == 3 { return .Some(if is_one { address_of(parts[1], last) } else { stood_at(parts[1]) }) }
-    if parts[0] is "object" | "objects" && parts.len() == 2 { return .Some(stood_at(last)) }
-    if parts[0] == "forms" { return .Some(if is_one { "/today/submission:$last?tray=forms" } else { "/today?tray=forms" }) }
-    if parts[0] == "inbox" { return .Some("/today") }
-    if parts[0] == "access" {
-        let at: u64 = 0
-        if halves.len() > 1 { while (try std.url.next_param(halves[1], mut at)).ok() is .Some(one) { if one.key == "person" && (try scope.Id.parse(one.value)).ok().is_some() { return .Some("/colleagues/${one.value}") } } }
-        return .Some("/colleagues")
-    }
-    .None
+    if parts.is_empty() || parts[0] != "old" { return .None }
+    let asks: str = if halves.len() > 1 { halves[1].clone() } else { "" }
+    let id = if parts.len() > 2 { one_id(parts[parts.len() - 1]) } else { "" }
+    let what: str = if parts.len() > 1 { parts[1].clone() } else { "" }
+    .Some(match what {
+        "object" | "objects" if parts.len() > 2 => {
+            let kind = kind_before(parts[2])
+            if parts.len() > 3 && !id.is_empty() { one_at(kind, id) } else { many_at(kind, one_id(asked(asks, "viewId"))) }
+        },
+        "forms" => if id.is_empty() { "/today?tray=forms" } else { one_at("submission", id) },
+        "mailbox" => if id.is_empty() { "/today?tray=team" } else { one_at("thread", id) },
+        "inbox" => "/today",
+        "access" => { let who = one_id(asked(asks, "person")); if who.is_empty() { "/colleagues" } else { one_at("member", who) } },
+        _ => "/${std.text.join([parts[i].clone() for i in 1..parts.len()], "/")}${if asks.is_empty() { "" } else { "?$asks" }}",
+    })
 }
-/// Where all of a kind stand, by one of the words that it had in an address.
-fn stood_at(word: str) -> str {
-    if word == "opportunities" { return "/deal" }
-    for one in KINDS_BEFORE { if word == one.kind || word == "${one.kind}s" || word == one.many.lower() { return one.to.clone() } }
-    "/$word"
+fn one_id(text: str) -> str { if (try scope.Id.parse(text)).ok().is_some() { text.clone() } else { "" } }
+fn asked(asks: str, name: str) -> str {
+    let at: u64 = 0
+    while (try std.url.next_param(asks, mut at)).ok() is .Some(one) { if one.key == name { return one.value.clone() } }
+    ""
+}
+/// The kind that a word in an address was for: its name or an older one, of one or of many.
+fn kind_before(word: str) -> str {
+    for one in KINDS_BEFORE { if word == one.many.lower() { return one.kind.clone() } }
+    let single: str = if word.ends_with("ies") { "${word[..word.len() - 3]}y" } else if word.ends_with("s") { word[..word.len() - 1].clone() } else { word.clone() }
+    for name in [word.clone(), single.clone()] {
+        for (was, now) in NAMES_BEFORE { if name == was { return now.clone() } }
+        for one in KINDS_BEFORE { if name == one.kind { return name.clone() } }
+    }
+    single
+}
+fn one_at(kind: str, id: str) -> str { match kind { "member" => "/colleagues/$id", "thread" => "/today/thread:$id?tray=team", _ => address_of(kind, id) } }
+fn many_at(kind: str, view: str) -> str {
+    if kind == "member" { return "/colleagues" }
+    if !view.is_empty() { return kept_list_of(kind, view) }
+    for one in KINDS_BEFORE { if kind == one.kind { return one.to.clone() } }
+    "/$kind"
 }

@@ -100,6 +100,8 @@ pub service Records {
     fn jobs() -> Vec<Job> fails { Refusal };
     /// Where this Scope is, for a link in a letter.
     fn address() -> str;
+    /// Whether no other screens stand beside the new ones.
+    fn alone() -> bool;
     /// Where an address outside is found: there, or on the stand that this Scope was started with. `outside` asks it.
     fn abroad(url: str) -> str;
     /// An id for a new record. It is the same when the same call is shown first or sent again.
@@ -254,6 +256,7 @@ priv struct Work {
     by: Actor,
     call: Id,
     home: str,
+    alone: bool,
     reach: Reach,
     /// The operations that can be left to be done, with a space around each.
     leaves: str = "",
@@ -283,7 +286,7 @@ priv fn hand(w: Work) -> Actor { if w.rule.is_some() { Actor.scope() } else { w.
 priv fn worked(book: Book, by: Actor, id: Option<Id>) -> Work needs { Vault } {
     let call = id ?? drawn_id()
     Work {
-        by: by.clone(), call, home: book.address.clone(), reach: book.reach.clone(), rule: .None,
+        by: by.clone(), call, home: book.address.clone(), alone: !book.has_others, reach: book.reach.clone(), rule: .None,
         leaves: " ${std.text.join([one.name.clone() for one in book.does if !(one.how is .Reads)], " ")} ",
         harmless: " ${std.text.join([one.name.clone() for one in book.does if one.harmless], " ")} ",
     }
@@ -413,6 +416,7 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     }
     fn by() -> Actor { let w = Working.now(); if w.side is .Within { w.by } else { Actor.scope() } }
     fn address() -> str { let w = Working.now(); if w.side is .Within { w.home } else { "" } }
+    fn alone() -> bool { let w = Working.now(); w.side is .Within && w.alone }
     fn abroad(url: str) -> str { let w = Working.now(); if w.side is .Within { w.reach.of(url) } else { "" } }
     fn fresh() -> Id fails { Refusal } { id_of("${at_home()?.call}:${Working.made()}") }
     fn id_for(why: str) -> Id fails { Refusal } { let _ = at_home()?; id_of(why) }
@@ -437,7 +441,7 @@ pub layer Outside.WhenOut: Outside needs { Outside, Working } {
 priv fn on_its_way_out() needs { Working } fails { Refusal } { if !(Working.now().side is .Out) { fail Refusal.new(.Broken, "Nothing outside is reached inside a transaction.") } }
 
 /// Nobody's work, for reading the book.
-priv fn reading(home: str, reach: Reach) -> Work { Work { by: Actor.scope(), call: Id { uuid: std.Uuid.nil() }, home: home.clone(), reach: reach.clone(), rule: .None, side: .Reading } }
+priv fn reading(home: str, reach: Reach) -> Work { Work { by: Actor.scope(), call: Id { uuid: std.Uuid.nil() }, home: home.clone(), alone: false, reach: reach.clone(), rule: .None, side: .Reading } }
 
 /// Writes all of it or nothing, so that an operation may go on after a refusal that it expected. There is no way to take back a part of what a call has written, so when
 /// that part has begun, the call is done again from the beginning, and then this `put` or `erase` is refused at once. One thread, one clock and ids that count make the second run the

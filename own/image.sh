@@ -15,7 +15,7 @@ starts
 [ "$(curl -fsS $at/version)" = '{"revision":"tried"}' ]
 curl -fsS -c "$jar" -o /dev/null "$(docker exec $name scope link you@example.com)"
 me | grep -q '"roles":\["owner"\]' && echo "ok   whoever opens the first link owns the company"
-page=$(curl -fsSL -w '%{url_effective}' $at/objects/companies); grep -q 'id="page"' <<< "$page"; [[ $page == *"$at/next/objects/companies" ]]
+page=$(curl -fsSL -w '%{url_effective}' $at/objects/companies); grep -q 'id="page"' <<< "$page"; [[ $page == *"$at/next/old/objects/companies" ]]
 curl -fsS -o /dev/null -w '%{content_type}\n' "$at/next/$(grep -oE '[a-z0-9.]*host\.js' <<< "$page" | head -1)" | grep -q javascript && echo "ok   the screens are there, and every other address leads to them"
 curl -fsS $at/logo | grep -q '<title>Scope</title>' && echo "ok   and the mark of Scope at the door"
 copy=$(docker exec $name scope copy); echo "ok   it is copied while it stands"

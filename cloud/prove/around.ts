@@ -179,7 +179,7 @@ try {
   is("and one that was made for another word does not", (await link("kim@example.com", soon, signed(`in kim@example.com ${soon} other`))).status === 403)
   await it.ends(); it = await begins({ pages: undefined })
   const alone = await Promise.all(["/", "/objects/companies?view=1", "//elsewhere.example/a", "/next/a.b/c", "/a.js", "/assets/../next/a.b/"].map(as_written))
-  is("where nobody else gives pages an address leads to the screens here, once, and never to another site", alone.join() === "302 /next/,302 /next/objects/companies?view=1,302 /next//elsewhere.example/a,404,404,404", alone)
+  is("where nobody else gives pages an address leads to the screens here, once, and never to another site", alone.join() === "302 /next/,302 /next/old/objects/companies?view=1,302 /next/old//elsewhere.example/a,404,404,404", alone)
   is("and nothing can be sent to a page", (await fetch(`${at}/objects/companies`, { method: "POST" })).status === 405)
 
   await it.ends(); it = await begins({}, {}, 1)

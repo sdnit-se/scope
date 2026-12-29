@@ -413,7 +413,9 @@ test "a person, a colleague and the company have one picture each, and the one b
             let setting = id_of("setting:logo")
             let nobody = Actor.nobody("logo.get")
             let ask = Visit { method: "GET", names: [], query: "", head: "", content: "" }
-            assert come(nobody, "logo.get", ask).status == 302
+            // Without one it is Scope's own mark, which is in the program.
+            let mark = come(nobody, "logo.get", ask)
+            assert mark.status == 200 && std.text.from_utf8_lossy(mark.bytes).contains("<title>Scope</title>")
             let logo = sent_in(olga, "logo.gif", std.bytes.of_str("GIF89a logo"))?
             let _ = tried(olga, "file.done", done_with(logo, setting, 11, true))?
             assert at(tried(nils, "house", Nothing {})?, "logo") == "$logo"
@@ -429,7 +431,7 @@ test "a person, a colleague and the company have one picture each, and the one b
                         nobody, "logo.get", Visit { query: "v=$setting", ..ask.clone() }
                     ).head.contains("max-age=3600,")
             let _ = tried(olga, "picture.drop", scope.files.DropPicture { of: setting })?
-            assert come(nobody, "logo.get", ask).status == 302
+            assert come(nobody, "logo.get", ask).bytes == mark.bytes
             // Whoever made a person does not throw them away with a picture that somebody else has given them.
             let person = new_id()
             let made = called(sven, "change", these_changes([Change.make("person", person, [to("given", "Åsa")])]))?
