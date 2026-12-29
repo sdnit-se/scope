@@ -8,7 +8,7 @@
 //     ./deploy crm                  a new version. --address gives it another address of its own, and --also one more that leads there. When it does not answer, the one before comes back by itself
 //     ./deploy crm back             the version before this one
 //     ./deploy crm in EMAIL [HOURS] a link that lets a colleague in without Google, for an hour unless told: into a new company, or when every other way is lost
-//     ./deploy crm pages WORKER     has another Worker of the account give the pages outside /next/, from the next version on. Without WORKER none does
+//     ./deploy crm pages WORKER     has another Worker of the account give the pages outside /next/, from the next version on, or none. Without a word it says which does
 //     ./deploy crm front            writes down the word with which a server of ours that stands before it says who asks: it sends that in x-scope-front, and the address last in
 //                                   x-forwarded-for
 //     ./deploy crm --held           stands there and lets nobody in, until --open. While it is held it takes the word that is given as SCOPE_SECRET for its own, so that
@@ -282,7 +282,11 @@ if (what === "back") {
 }
 if (what === "do") { console.log(await by_hand(words, process.stdin.isTTY ? {} : { comes: await Bun.stdin.text() })); process.exit() }
 if (what === "place") { company.place = await nearest(); keep(company); process.exit() }
-if (what === "pages") { if (words[0]) company.pages = words[0]; else delete company.pages; keep(company); process.exit() }
+if (what === "pages") {
+  if (words[0] === name) stop("It cannot give its own pages.")
+  if (words[0]) { company.pages = words[0] === "none" ? "" : words[0]; keep(company) }
+  say(company.pages || (company.pages === undefined ? "Nobody has said." : "none")); process.exit()
+}
 if (what === "front") { writeFileSync(`${kept}/${name}.front`, signed("front"), { mode: 0o600 }); say(`It is in ${kept}/${name}.front.`); process.exit() }
 if (what === "look") {
   const ill: string[] = [], since = performance.now(), hours = (ms: number) => (Date.now() - ms) / 3_600_000, HOUR = 3_600_000
@@ -343,6 +347,8 @@ if (what === "in") {
 }
 // A trial is laid anew when it has to be. The company is not, so what would break on it does not go there.
 if (!company.gated) await run([process.execPath, `${cloud}/floor.ts`]).catch((e) => stop(e.message.replace(/^.*?: /, "")))
+// Alone the screens under /next/ are everybody's, so a company that has been there for longer says first whether it has others.
+if (company.pages === undefined) { if (company.made && !company.gated) stop(`Say who gives the pages outside /next/: ./deploy ${name} pages WORKER, or none`); company.pages = "" }
 const revision = await build(), start = performance.now()
 if (home) {
   own_zones = ((await asked("zones", "list")) as { name: string; account: { id: string } }[]).filter((one) => one.account.id === company.account).map((one) => one.name)

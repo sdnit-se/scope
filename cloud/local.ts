@@ -23,8 +23,8 @@ export const started = async (at: string, { port = 0, keeps, secrets = {}, pages
 
 /** A folder of pages, as the other Worker gives them. */
 export const given_from = (folder: string) => ({ url }: { url: string }) => {
-  const { pathname } = new URL(url), file = `${folder}${pathname === "/" ? "/index.html" : decodeURIComponent(pathname)}`
-  if (pathname.includes("..") || !existsSync(file) || !statSync(file).isFile()) return new Response("", { status: 404 })
+  const { pathname } = new URL(url), file = `${folder}${pathname === "/" ? "/index.html" : pathname}`
+  if (/\.\.|%/.test(pathname) || !existsSync(file) || !statSync(file).isFile()) return new Response("", { status: 404 })
   return new Response(readFileSync(file), { headers: { "content-type": Bun.file(file).type, "cache-control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache" } })
 }
 

@@ -108,13 +108,15 @@ const met = async (request, env, ctx) => {
   return request.method === "HEAD" ? measured(answer) : dressed(answer, await poured(answer, env, ctx))
 }
 
-const HEARD = ["accept", "accept-encoding", "accept-language", "if-none-match", "if-modified-since", "range"]
+const HEARD = ["accept", "accept-encoding", "accept-language", "if-none-match", "if-modified-since", "range", "if-range"]
 /** What another program gives there, which never sees who asks. An address without a dot is a page. Without such a program the screens here are all there is. */
 const paged = async (url, request, env) => {
   const page = !url.pathname.split("/").pop().includes(".")
   if (!["GET", "HEAD"].includes(request.method)) return page ? new Response(null, { status: 405, headers: { allow: "GET, HEAD" } }) : undefined
-  if (!env.PAGES) return page ? new Response(null, { status: 302, headers: { location: `/next${url.pathname}${url.search}`, "cache-control": "no-store" } }) : undefined
-  const there = await env.PAGES.fetch(new URL(page ? "/" : url.pathname, url).href, { method: request.method, headers: Object.fromEntries(HEARD.filter((one) => request.headers.has(one)).map((one) => [one, request.headers.get(one)])) })
+  if (!env.PAGES) return page && !url.pathname.startsWith("/next/") ? new Response(null, { status: 302, headers: { location: `/next${url.pathname}${url.search}`, "cache-control": "no-store" } }) : undefined
+  const at = new URL(url.origin)
+  if (!page) at.pathname = url.pathname
+  const there = await env.PAGES.fetch(at.href, { method: request.method, headers: Object.fromEntries(HEARD.filter((one) => request.headers.has(one)).map((one) => [one, request.headers.get(one)])) })
   return there.status === 404 ? undefined : there
 }
 
@@ -347,7 +349,7 @@ const stored = async (env, ctx, ask, size, bytes) => {
  * mostly one of a version that is on its way here: a new one reaches some cities seconds before others.
  */
 const missing = async (url, request, env, named = false) => {
-  if ((named || url.pathname.startsWith("/assets/")) && !request.headers.has(`${OURS}again`)) {
+  if ((named || url.pathname.startsWith("/assets/")) && ["GET", "HEAD"].includes(request.method) && !request.headers.has(`${OURS}again`)) {
     const headers = new Headers({ [`${OURS}again`]: "1" })
     // Only Scope can let a named file through, also on the next attempt.
     if (named) for (const key of ["cookie", "x-gate", "accept-encoding", "if-none-match"]) if (request.headers.has(key)) headers.set(key, request.headers.get(key))

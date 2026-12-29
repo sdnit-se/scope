@@ -1,4 +1,5 @@
 // Tries what stands around the object, in Cloudflare's own runtime on this machine: `bun cloud/prove/around.ts`. No account is needed.
+import { get } from "node:http"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
@@ -27,6 +28,8 @@ const begins = async (place = {}, secrets = {}, limit = 0) => {
   return started(dir, { port, pages: (request) => { asked_there.push(Object.fromEntries((request as unknown as Request).headers)); return given_from(`${dir}/front`)(request) }, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) })
 }
 const asked_there: Record<string, string>[] = []
+/** `fetch` tidies an address up before it asks. */
+const as_written = (path: string) => new Promise<string>((done, fails) => get({ host: new URL(at).hostname, port, path }, (there) => { there.resume(); done(`${there.statusCode} ${there.headers.location ?? ""}`.trim()) }).on("error", fails))
 let it = await begins()
 try {
   const heard = async () => (await (await fetch(`${at}/healthz`)).json()) as { method: string; path: string; head: Record<string, string>; size: number }[]
@@ -47,6 +50,9 @@ try {
   const version = (await (await fetch(`${at}/version`)).json()) as any
   is("a version says which one it is, and which Blood made its program", version.revision === "one" && version.blood === "blood 9.9.9", version)
   is("a browser that goes to one of the object's addresses gets there", (await (await fetch(`${at}/auth/google`, browses)).json() as any).is === "the object")
+  const crooked = await Promise.all(["//a:b/x.js", "//elsewhere.example/assets/index-one.js"].map(as_written)), sent = performance.now(), posted = await fetch(`${at}/assets/nope.js`, { method: "POST" })
+  is("an address with two slashes stays an address here", crooked.join() === "404,404", crooked)
+  is("nobody waits for a file that they send something to", posted.status === 404 && performance.now() - sent < 400)
   is("nothing is at an address with a dot", (await fetch(`${at}/wp-login.php`, loads)).status === 404)
 
   // ── Asking the object ──
@@ -171,6 +177,11 @@ try {
   await it.ends(); it = await begins({ gated: true, world: true }, { GATE: "sesame" })
   is("but they do where the world is open, and nobody else", (await fetch(`${at}/webhooks/messaging/amazon/word`, { method: "POST", body: "{}" })).status === 200 && (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 403)
   is("and one that was made for another word does not", (await link("kim@example.com", soon, signed(`in kim@example.com ${soon} other`))).status === 403)
+  await it.ends(); it = await begins({ pages: undefined })
+  const alone = await Promise.all(["/", "/objects/companies?view=1", "//elsewhere.example/a", "/next/a.b/c", "/a.js", "/assets/../next/a.b/"].map(as_written))
+  is("where nobody else gives pages an address leads to the screens here, once, and never to another site", alone.join() === "302 /next/,302 /next/objects/companies?view=1,302 /next//elsewhere.example/a,404,404,404", alone)
+  is("and nothing can be sent to a page", (await fetch(`${at}/objects/companies`, { method: "POST" })).status === 405)
+
   await it.ends(); it = await begins({}, {}, 1)
   const denied = await fetch(`${at}/next/host.js`, { headers: { cookie: "twenty-session=former" } })
   is("a refused screen file counts against the stranger limit", denied.status === 404 && (await fetch(`${at}/absent.js`)).status === 429)
