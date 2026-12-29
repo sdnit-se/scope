@@ -74,7 +74,7 @@ export const stood = async (program: string, stand: string) => {
     fill("mail", { value: "https://AKIAEXAMPLEQUEUE@email.eu-north-1.amazonaws.com", secret: "queue-secret" }), fill("mail.from", { value: "crm@scope.example.test" }),
     fill("mail.senders", { value: [`Info <${INFO}>`, "Åsa på Scope <hello@scope.example.test>", "scope.example.test"] }), fill("mail.set", { value: "letters" }), fill("mail.pause", { value: 0.02 }),
     fill("reports.word", { secret: "a-word-for-amazon-alone" }), fill("resend", { value: "stand", secret: "re_example" }), fill("delivery.key", { value: "stand", secret: "whsec_c2VjcmV0" }),
-    { kind: "mailbox", id: crypto.randomUUID(), make: true, set: { name: "Info", address: INFO, forwards_to: "ch_0123456789ab@in.example.test" } },
+    { kind: "mailbox", id: crypto.randomUUID(), make: true, set: { name: "Info", address: INFO, forwards_to: "scope-0123456789abcdefghijklmnop@in.example.test" } },
     { kind: "member", id: member, make: true, set: { given: "Sven", family: "Säljare", email: "seller@scope.example.test" } }, { kind: "holds", id: crypto.randomUUID(), make: true, set: { member, role: "seller" } },
   ])
   const sven: Who = { cookie: `twenty-session=${await office_now.command("in", "seller@scope.example.test")}` }
@@ -90,7 +90,7 @@ export const stood = async (program: string, stand: string) => {
     letters: async () => new Map<string, any>((await find(owner, "letter", { fields: ["state", "said", "known_as", "sent_at", "subject"] })).map((one) => [one.id, one])),
     /** A mail from customer `i` with a file, which may be in base64 already. */
     comes: (i: number, file: string, as_it_is = true) => tell("resend/arrive", {
-      to: ["ch_0123456789ab@in.example.test"],
+      to: ["scope-0123456789abcdefghijklmnop@in.example.test"],
       raw: [`From: Kund ${i} <kund${i}@kund.example.test>`, `To: ${INFO}`, `Subject: Fråga ${i}`, `Date: ${new Date().toUTCString().replace("GMT", "+0000")}`, `Message-ID: <question-${i}@kund.example.test>`, "MIME-Version: 1.0",
         'Content-Type: multipart/mixed; boundary="b"', "", "--b", "Content-Type: text/plain; charset=utf-8", "", `Hej, det är ${i}.`, "--b", "Content-Type: application/pdf", `Content-Transfer-Encoding: ${as_it_is ? "8bit" : "base64"}`,
         `Content-Disposition: attachment; filename="${i}.pdf"`, "", file, "--b--", ""].join("\r\n"),

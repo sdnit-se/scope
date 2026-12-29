@@ -8,7 +8,7 @@ import { AMAZON, holding, INFO, stood, until } from "./stood.ts"
 const it = await stood(process.argv[2]!, process.argv[3]!), { tell, does, find, change, sven, taken, letters } = it, all_is = holding(), { is } = all_is
 /** A mail with these lines in its head, and what Resend calls it. */
 const comes = async (id: string, from: string, text: string, more: string[] = [], subject = "Båten", at = new Date()): Promise<string> => (await tell("resend/arrive", {
-  to: ["ch_0123456789ab@in.example.test"],
+  to: ["scope-0123456789abcdefghijklmnop@in.example.test"],
   raw: [`From: ${from}`, `To: ${INFO}`, `Subject: ${subject}`, `Date: ${at.toUTCString().replace("GMT", "+0000")}`, `Message-ID: <${id}>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", ...more, "", text, ""].join("\r\n"),
 })).email_id
 const messages = async () => new Map<string, any>((await find(sven, "message", { fields: ["message_id", "thread", "body", "direction"] })).map((one) => [one.message_id, one]))

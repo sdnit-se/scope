@@ -108,7 +108,7 @@ export class Pair {
     await this.compares()
     await this.forgets()
     for (const whole of [...calls,
-      JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "mailbox", id: "5c0be000-0000-4000-8000-000000000002", make: true, set: { name: "Info", address: "info@scope.example.test", forwards_to: "ch_0123456789ab@in.example.test" } }] } }] }),
+      JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "mailbox", id: "5c0be000-0000-4000-8000-000000000002", make: true, set: { name: "Info", address: "info@scope.example.test", forwards_to: "scope-0123456789abcdefghijklmnop@in.example.test" } }] } }] }),
       JSON.stringify({ steps: [{ do: "change", with: { changes: [{ kind: "setting", id: "5c0be000-0000-4000-8000-000000000001", make: true, set: { name: "form.key.website", secret: "start-website" } }] } }] }),
     ]) {
       const call = this.without(whole)

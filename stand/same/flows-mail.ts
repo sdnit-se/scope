@@ -144,7 +144,7 @@ const sorting: Flow[] = [
 
 const mailbox: Flow[] = [
   () => {
-    const box = "ch_0123456789ab@in.example.test", mail = (raw: string, to = [box]): Step => ({ who: "the world", world: { path: "resend/arrive", body: { to, raw } }, about: "a mail comes to the shared inbox" }), way = (how: object): Step => ({ who: "the world", world: { path: "ways", body: how } }), over: Step = { who: "the world", world: { path: "ways", method: "DELETE" } }
+    const box = "scope-0123456789abcdefghijklmnop@in.example.test", mail = (raw: string, to = [box]): Step => ({ who: "the world", world: { path: "resend/arrive", body: { to, raw } }, about: "a mail comes to the shared inbox" }), way = (how: object): Step => ({ who: "the world", world: { path: "ways", body: how } }), over: Step = { who: "the world", world: { path: "ways", method: "DELETE" } }
     const kim = (id: string, subject: string, body: string, more = "") => `From: Kim Lund <kim@kund.example.test>\r\nTo: info@scope.example.test\r\nCc: Bo <bo@kund.example.test>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@kund.example.test>\r\nDate: Thu, 24 Dec 2026 10:00:00 +0100\r\n${more}\r\n${body}\r\n`
     const threads = (as: string) => does("seller", "find", { kind: "thread", order: ["-latest"] }, { as }), reply = (more = {}, who = "seller") => does(who, "reply.write", { thread: "«threads:body.answers.0.rows.0.id»", from: "«senders:body.answers.0.senders.0.address»", text: "Hej Kim!\n\nJa, den är klar.", also: ["bo@kund.example.test"], ...more }, { as: "reply" })
     return [

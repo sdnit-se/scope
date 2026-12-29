@@ -23,7 +23,7 @@ try {
     const sender = senders[newer || attach ? 0 : 1].address, subject = `Weekend ${way}`, body = 'Ready at noon'
     const kim = 'kim@kund.example.test', bo = 'bo@kund.example.test', id = crypto.randomUUID()
     const raw = `From: Kim Lund <${kim}>\r\nTo: info@scope.example.test\r\nCc: Bo <${bo}>\r\nSubject: ${subject}\r\nMessage-ID: <${id}@kund.example.test>\r\nDate: Thu, 24 Dec 2026 10:00:00 +0100\r\n\r\nWeekend?\r\n`
-    assert((await page.request.post(control + '/resend/arrive', { data: { raw, to: ['ch_0123456789ab@in.example.test'] } })).ok())
+    assert((await page.request.post(control + '/resend/arrive', { data: { raw, to: ['scope-0123456789abcdefghijklmnop@in.example.test'] } })).ok())
     let thread: string | undefined
     for (let n = 0; !thread && n < 60; n++) {
       await page.waitForTimeout(150)
@@ -147,7 +147,7 @@ try {
         const second = raw.replace('Bo <' + bo + '>', 'Eva <' + eva + '>')
           .replace('Message-ID: ', 'Message-ID: <' + crypto.randomUUID() + '@kund.example.test>\r\nIn-Reply-To: ')
           .replace('Weekend?', 'Are we still on for Sunday?').replace('10:00:00', '10:30:00')
-        assert((await page.request.post(control + '/resend/arrive', { data: { raw: second, to: ['ch_0123456789ab@in.example.test'] } })).ok())
+        assert((await page.request.post(control + '/resend/arrive', { data: { raw: second, to: ['scope-0123456789abcdefghijklmnop@in.example.test'] } })).ok())
         await page.getByText(/wrote again while you were writing/).waitFor({ timeout: 15000 })
         release.resolve()
         await page.getByText(eva, { exact: false }).last().waitFor()
