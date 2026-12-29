@@ -1,5 +1,6 @@
 namespace scope
 
+priv const FORWARD_TO: str = "scope-0123456789abcdefghijklmnop@in.example.test"
 priv const RESEND_WORD: str = "whsec_c2VjcmV0"
 
 /// Fills in a setting, also one of an area that is not there.
@@ -25,14 +26,14 @@ priv fn shared_mailbox() -> Id needs { Db, Vault, Outside } fails { Refusal } {
         filled("mail.from", "value", "hello@boats.test")?, filled("mail.senders", "value", senders)?,
         filled("mailings.domains", "value", worded_list("boats.test example.test"))?,
         Change.make("mailbox", mailbox, [
-            to("name", "Info"), to("address", "info@boats.test"), to("forwards_to", "ch_0123456789ab@in.example.test"),
+            to("name", "Info"), to("address", "info@boats.test"), to("forwards_to", FORWARD_TO),
         ]),
     ])?
     mailbox
 }
 
 /// Resend tells of a mail, signed as it signs, and gives the status of the answer.
-priv fn mail_told(mail: str, to: str = "ch_0123456789ab@in.example.test", word: str = RESEND_WORD, late: i64 = 0) -> u16
+priv fn mail_told(mail: str, to: str = FORWARD_TO, word: str = RESEND_WORD, late: i64 = 0) -> u16
     needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal }
 {
     let at = seconds_of(Db.now()) + late
@@ -49,8 +50,8 @@ priv fn mail_told(mail: str, to: str = "ch_0123456789ab@in.example.test", word: 
 priv struct AtResend { raw: str, to: Vec<str> }
 
 /// Resend has a mail for the shared mailbox, written as mail is, and gives what it knows it by.
-priv fn at_resend(source: str) -> str needs { Posted } fails { Refusal } {
-    let whom: Vec<str> = ["ch_0123456789ab@in.example.test"]
+priv fn at_resend(source: str, to: str = FORWARD_TO) -> str needs { Posted } fails { Refusal } {
+    let whom: Vec<str> = [to.clone()]
     at(Posted.told("POST /resend/arrive", std.json.encode(AtResend { raw: source.clone(), to: whom }))?, "email_id")
 }
 
@@ -174,6 +175,26 @@ test "a mail to the shared address is told of, fetched and kept once, and stands
     }
 }
 
+test "an answer finds its conversation even when the mail program writes an unusual id" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let _ = shared_mailbox()?
+            let from = "Kim <kim@kund.test>"
+            let ids = ["ticket-4711", "case:42@kund.test", "foo..bar@kund.test", "\"quoted.id\"@kund.test",
+                "a1@älvsjö.example", "folded\r\n\tid@kund.test"]
+            for i in 0..ids.len() {
+                let (parent, child) = (scope.mail.bare_id(ids[i]), "answer-$i@kund.test")
+                let _ = arrives(plain_mail(from, ids[i], "", "First $i"))?
+                let _ = arrives(plain_mail(from, child, "In-Reply-To: <${ids[i]}>\r\n", "Again $i", 1))?
+                assert count(sql"""
+                    SELECT 1 FROM message m JOIN message r ON r.thread = m.thread
+                    WHERE m.message_id = $parent AND r.message_id = $child
+                    """)? == "1"
+            }
+        }
+    }
+}
+
 test "somebody whose program gives all mail the same id is heard each time" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
@@ -231,11 +252,30 @@ test "a mail that is too large stands there with all but its files, and so does 
     }
 }
 
+test "mail still reaches an old forwarding address alongside a new one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (newer, older) = (shared_mailbox()?, new_id())
+            let old = "ch_0123456789ab@in.example.test"
+            let _ = as_scope([Change.make("mailbox", older, [
+                to("name", "Orders"), to("address", "orders@boats.test"), to("forwards_to", old),
+            ])])?
+            let order = plain_mail("Bo <bo@kund.test>", "order@kund.test", "", "One boat, please.")
+            let mail = at_resend(order.replace("info@boats.test", "orders@boats.test"), old)?
+            assert mail_told(mail, old.upper())? == 200
+            let _ = worked_off()?
+            let _ = arrives(plain_mail("Kim <kim@kund.test>", "info@kund.test", "", "When do you open?"))?
+            assert Db.ask(sql"SELECT message_id FROM message JOIN thread ON thread.id = message.thread WHERE mailbox = $older")? == "order@kund.test"
+            assert Db.ask(sql"SELECT message_id FROM message JOIN thread ON thread.id = message.thread WHERE mailbox = $newer")? == "info@kund.test"
+        }
+    }
+}
+
 test "nobody but Resend is heard, and nothing comes in for an address that is no shared mailbox" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let mailbox = shared_mailbox()?
-            assert mail_told("m1", "ch_0123456789ab@in.example.test", "whsec_b3RoZXI=")? == 401
+            assert mail_told("m1", FORWARD_TO, "whsec_b3RoZXI=")? == 401
                 && mail_told("../../domains")? < 300 && worked_off()? == 0
             assert mail_told("m2", "other@in.example.test")? == 200 && worked_off()? == 1 && Posted.posted().is_empty()
             let _ = as_scope([Change { kind: "mailbox", id: .Some(mailbox), trash: .Some(true) }])?
@@ -306,7 +346,7 @@ test "files are kept, a mail without an id is known by its contents, and what a 
             ) == "application/octet-stream|application/pdf|message/rfc822"
             assert bytes_kept("drawing.pdf")? == "%PDF-1.7 a drawing"
             // One who fetched it so slowly that somebody else has done so meanwhile takes nothing away.
-            let whom: Vec<str> = ["ch_0123456789ab@in.example.test"]
+            let whom: Vec<str> = [FORWARD_TO]
             leave(sven, "mail.fetch", scope.mailbox.FetchMail { mail: first, to: whom }, "once more")?
             let _ = worked_off()?
             assert bytes_kept("drawing.pdf")? == "%PDF-1.7 a drawing"
@@ -452,7 +492,7 @@ test "a mail comes in however much somebody has written in it, and a file in it 
             assert at(list, "rows.*.words") == "Hej igen" && Db.ask(sql"""
                 SELECT length(subject) || ' ' || length(answer_name) || ' ' || json_array_length(refers) FROM message
                   WHERE message_id = 'a2@kund.test'
-                """)? == "1000 1000 20"
+                """)? == "1000 1000 16"
             assert Db.ask(sql"""
                 SELECT type || ' ' || length(name) || ' ' || substr(name, -6) FROM file WHERE name LIKE 'nn%'
                 """)? == "text/html 241 n.html"

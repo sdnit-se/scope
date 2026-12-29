@@ -141,7 +141,7 @@ const intake: Flow[] = [
     const mail = (to: string[], raw: string): Step => ({ who: "the world", world: { path: "resend/arrive", body: { to, raw } } }), told = (id: string, body: unknown, more = {}): Step => ({ who: "nobody", visit: { method: "POST", path: "/webhooks/messaging/resend", body: typeof body === "string" ? body : JSON.stringify(body), sign: { as: "delivery", id, ...more } } })
     return [
       told("msg_a", { type: "email.nothing", data: {} }), told("msg_a", { type: "email.nothing", data: {} }), told("msg_b", "nonsense"), told("msg_c", {}, { secret: "d3Jvbmc=" }), told("msg_d", {}, { late: 900 }), post("/webhooks/messaging/resend", {}),
-      mail(["ch_0123456789ab@in.example.test"], "From: Kim Lund <kim@kund.example.test>\r\nTo: info@scope.example.test\r\nSubject: Fråga om drift\r\nMessage-ID: <a1@kund.example.test>\r\n\r\nHej! Kan ni ringa?\r\n"), does("admin", "find", { kind: "delivery" }), does("scope", "find", { kind: "delivery" }),
+      mail(["scope-0123456789abcdefghijklmnop@in.example.test"], "From: Kim Lund <kim@kund.example.test>\r\nTo: info@scope.example.test\r\nSubject: Fråga om drift\r\nMessage-ID: <a1@kund.example.test>\r\n\r\nHej! Kan ni ringa?\r\n"), does("admin", "find", { kind: "delivery" }), does("scope", "find", { kind: "delivery" }),
     ]
   },
 ]

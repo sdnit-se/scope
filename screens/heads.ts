@@ -20,7 +20,7 @@ try {
   await ask('change', { changes: [{ kind: 'dashboard', id: crypto.randomUUID(), make: true, set: { name: 'Sales', layout: { tabs } } }] })
   for (const day of ['Monday', 'Tuesday', 'Wednesday', 'Thursday']) {
     const raw = [`From: Kim Lund <kim${day}@kund.example.test>`, 'To: info@scope.example.test', `Subject: ${day} meeting`, `Message-ID: <${day}@kund.example.test>`, 'Date: ' + new Date().toUTCString(), '', 'Is the meeting on?', ''].join('\r\n')
-    const reply = await fetch(process.env.CONTROL + '/resend/arrive', { method: 'POST', body: JSON.stringify({ to: ['ch_0123456789ab@in.example.test'], raw }) })
+    const reply = await fetch(process.env.CONTROL + '/resend/arrive', { method: 'POST', body: JSON.stringify({ to: ['scope-0123456789abcdefghijklmnop@in.example.test'], raw }) })
     if (!reply.ok) throw new Error(await reply.text())
   }
 
