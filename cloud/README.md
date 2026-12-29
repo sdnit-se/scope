@@ -32,7 +32,7 @@ An account with the paid plan (5 dollars a month for all companies in it) and R2
 | `./deploy` is refused by a version from before 29 December 2026 | `SCOPE_DOOR_BEFORE=1 ./deploy NAME …`, as when that one is replaced, and never otherwise: it shows a token that such a version takes for ever |
 | Somebody has spoiled much | `./deploy NAME undo 2026-12-25T10:00:00Z`: all of it as it was at any moment of the last 30 days. It says how to take that back. Whoever has left since, or had a role or a key taken from them, stays out. Not to the first two minutes of an object, also not of one that a copy was just put into. |
 | The object itself is lost, or older than that | `./deploy NAME restore`: the newest copy goes into a new object, and then everybody is sent there. The old one stays. |
-| The whole account is lost | In another one, with the word from `NAME.json`: `SCOPE_SECRET=… ./deploy NAME --account "…"`, `aws s3 sync s3://BUCKET/NAME FOLDER`, `./deploy NAME bring FOLDER`. |
+| The whole account is lost | In another one, with the word from `NAME.json`: `SCOPE_SECRET=… ./deploy NAME --account "…"`, `aws s3 sync s3://BUCKET/NAME FOLDER`, `./deploy NAME bring FOLDER`. If other screens stood beside the new ones, put them there too and say so before `bring`, with `./deploy NAME pages WORKER`: without them the new ones are everybody's. |
 | Is all well? | `./deploy NAME look` says so, and ends with 1 when somebody should see to something. A timer on another machine can ask it. |
 
 The copy of each night is made at one moment, for which whoever writes waits a second or so. Every copy stays for a week, then one a week for a month. Once a week one is put back into an empty object by itself, and `copy.tried` says when.
