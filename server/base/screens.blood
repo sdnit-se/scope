@@ -8,15 +8,19 @@ pub fn marked_screen(file: str) -> bool {
     pieces.len() == 3 && pieces[0].len() == 20 && std.bytes.of_str(pieces[0]).all({ c => std.enc.hex_nibble(c).is_some() })
 }
 
-priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db, Vault } fails { Refusal } {
-    let by = caller(book, head, "GET")?
-    let no = Refusal.new(.Unknown, "There is nothing at this address.")
-    let .Some(id) = by.member else { fail no }
+/// While other screens stand beside these, only named colleagues in person have these. Alone they are the way in for everybody.
+priv fn is_named(by: Actor, no: Refusal) needs { Db } fails { Refusal } {
+    let .Some(id) = by.member else { fail no.clone() }
     if !by.in_person() || Db.ask(sql"""
         SELECT 1 FROM member m, setting s, json_each(s.value) e
         WHERE m.id = $id AND lower(s.name) = 'screens.for' AND json_type(s.value) = 'array'
           AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
-        """)?.is_empty() { fail no }
+        """)?.is_empty() { fail no.clone() }
+}
+
+priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db, Vault } fails { Refusal } {
+    let no = Refusal.new(.Unknown, "There is nothing at this address.")
+    if book.has_others { is_named(caller(book, head, "GET")?, no)? }
     let file = if path.contains(".") { path.clone() } else { "index.html" }
     let marked = marked_screen(file)
     let name = if marked { file[21..].clone() } else { file.clone() }

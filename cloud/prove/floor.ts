@@ -10,7 +10,7 @@ import { office } from "../bill/started.ts"
 
 const [old, next, times = "36", only] = process.argv.slice(2), dir = mkdtempSync(`${tmpdir()}/floor-`), kept = `${dir}/kept`, trial = `${dir}/trial`, settings = { SCOPE_OUTSIDE: "nowhere" }
 assert(old && next && Number.isInteger(Number(times)) && Number(times) > 0 && (!only || ["own", "workerd"].includes(only)))
-const seed = await office(old + ".wasm", undefined, { keeps: kept, settings })
+const seed = await office(old + ".wasm", { keeps: kept, settings })
 await seed.ask("/graphql")
 const { cookie } = await filled(seed, { lines: 300_000 })
 // Keep alarms and the five-minute last-use stamp from changing the company between runs.
@@ -51,7 +51,7 @@ for (const cloud of [true, false]) {
   const host = cloud ? "workerd" : "own", after = `${dir}/${host}`
   if (only && only !== host) continue
   const first = async (program: string, kill?: number) => {
-    const it = cloud ? await office(program + ".wasm", undefined, { keeps: trial, settings }) : undefined
+    const it = cloud ? await office(program + ".wasm", { keeps: trial, settings }) : undefined
     const began = performance.now()
     const own = it ? undefined : Bun.spawn([program, "serve"], { stderr: "pipe", env: { ...settings, SCOPE_SECRET: "a word that keeps nothing secret here", SCOPE_DATABASE: file(trial), SCOPE_LISTEN: "127.0.0.1:0" } })
     const pid = own?.pid ?? Number(read("/proc/thread-self/children"))

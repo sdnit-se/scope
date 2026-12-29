@@ -1,13 +1,13 @@
 // What the scripts that look at the screens have in common: a browser, a colleague who is signed in, and as many people as the real company has.
 import { mkdirSync, writeFileSync } from 'node:fs'
-import { chromium, type BrowserContext, type Locator, type Page } from '../front/node_modules/playwright-core/index.mjs'
+import { chromium, type BrowserContext, type Locator, type Page } from 'playwright-core'
 
 export type { Locator, Page }
 export const at = process.env.SCREENS_AT ?? 'http://localhost:18777', pictures = `${import.meta.dir}/../.look`
 /** Which engine: `BROWSER=webkit@1.60.0` is Safari 26.4, and `firefox@1.54.2` Firefox 140, the oldest that the screens have to work in. */
 export const engine = (process.env.BROWSER ?? 'chromium').split('@')[0]!
 /** `still` is without the beat of a display, for measuring. */
-export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('../front/browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
+export const starts = async ({ still = false } = {}) => engine !== 'chromium' ? await (await import('./browser.ts')).launch(process.env.BROWSER) : await chromium.launch({ executablePath: process.env.CHROMIUM, args: ['--no-sandbox', '--font-render-hinting=none', ...(still ? ['--disable-gpu-vsync', '--disable-frame-rate-limit'] : [])] })
 export const ends_by = (seconds: number, says = () => '') => setTimeout(() => { console.log(`it took longer than ${seconds} seconds\n${says()}`); process.exit(1) }, seconds * 1_000)
 
 /** What stands in a text that somebody writes in, line by line. */
@@ -17,7 +17,7 @@ export type How = { as?: string; width?: number; touch?: boolean; dark?: boolean
 export const colleague = async (browser: Awaited<ReturnType<typeof starts>>, { as = 'seller', width = 1440, touch = width < 1000, dark = false, sv = false, locale, builds = false, zone = 'Europe/Stockholm', apple = engine === 'webkit' && width < 1000 }: How = {}): Promise<BrowserContext> => {
   const mine = await browser.newContext({ locale, viewport: { width, height: width < 500 ? 844 : 900 }, hasTouch: touch, ...(engine !== 'firefox' && { isMobile: width < 500 }), colorScheme: dark ? 'dark' : 'light', timezoneId: zone, ...(apple && { userAgent: `Mozilla/5.0 (${width < 500 ? 'iPhone; CPU iPhone OS 18_7 like Mac OS X' : 'Macintosh; Intel Mac OS X 10_15_7'}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 ${width < 500 ? 'Mobile/15E148 ' : ''}Safari/604.1`, deviceScaleFactor: width < 500 ? 3 : 2 }) })
   // Pressed as on a Mac, where a button does not take the keyboard. Playwright's WebKit is that of Linux.
-  if (engine === 'webkit') await (await import('../front/browser.ts')).settle(mine)
+  if (engine === 'webkit') await (await import('./browser.ts')).settle(mine)
   if (apple) await mine.addInitScript(() => {
     // The keyboard lies over the page there: only this hears of it.
     let over = 0

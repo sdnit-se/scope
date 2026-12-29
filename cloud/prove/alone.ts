@@ -1,6 +1,6 @@
 // Tries how long anybody waits for a copy, in Cloudflare's own runtime on this machine, with a R2 that takes its time: `bun cloud/prove/alone.ts PROGRAM.wasm`, where the program is
 // cloud/prove. The files of the first copy take twenty seconds, and the page of the second one is never written. It takes a minute and a half.
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { laid, MODULES } from "../config.ts"
 import { asks_by_hand } from "../hands.ts"
@@ -15,8 +15,7 @@ export const near = async (from, method, url, headers, body) => {
   if (method === "PUT" && url.startsWith("r2://COPIES/db/")) { copies.add(url.split("/")[4]); if (copies.size > 1) await scheduler.wait(600_000) }
   return real(from, method, url, headers, body)
 }`)
-Object.assign(MODULES, { "real.js": "esm" }); mkdirSync(`${dir}/front`); writeFileSync(`${dir}/front/index.html`, "")
-laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company" }, "one", `${dir}/front`, Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? process.argv[2]! : one === "near.js" ? `${dir}/near.js` : one === "real.js" ? `${cloud}/near.js` : `${cloud}/${one}`])))
+Object.assign(MODULES, { "real.js": "esm" }); laid(dir, { name: "scope-trial", address: "http://127.0.0.1", object: "company" }, "one", Object.fromEntries(Object.keys(MODULES).map((one) => [one, one === "scope.wasm" ? process.argv[2]! : one === "near.js" ? `${dir}/near.js` : one === "real.js" ? `${cloud}/near.js` : `${cloud}/${one}`])))
 let failed = 0, said = ""
 const it = await started(dir, { secrets: { SCOPE_SECRET: SECRET }, says: (line) => (said += line) }), is = (what: string, holds: unknown, more: unknown = "") => { if (!holds) failed++; console.log(holds ? "ok  " : "FAIL", what, JSON.stringify(more)) }
 type Copy = { name: string; ended: number | null; tried: number | null; trouble: string | null }

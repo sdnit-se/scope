@@ -4,7 +4,7 @@ One command brings a company there, and every new version of it: [`./deploy`](..
 
 | What | Where it is | What it does |
 |---|---|---|
-| The front end | static files, in every city | Given out without anybody of ours being asked, and for nothing. The files of versions of the last 30 days stay beside the new ones, for windows that have been open since then. |
+| The screens | static files, in every city | Given out at `/next/`. `./deploy NAME pages WORKER` has another Worker of the account give the pages outside it. |
 | [`door.js`](door.js) | a Worker, in the city of whoever asks | Takes a body whole before the object hears of it, pours files between the browser and R2, turns away whoever asks for too much, and asks again when the object has just begun anew. |
 | [`rim.js`](rim.js), [`main.js`](main.js) and the program | one object for each company, in the EU | All of Scope with its database. It sleeps when nobody asks, and one alarm wakes it for whatever is due. |
 | [`run.js`](run.js) | a Dynamic Worker for each program, made by the object and thrown away | A program that an agent sends with `scope_run`. It has no network and nothing of ours but the calls it makes, and each of those comes into the object as a call of the agent itself. Only the paid plan has it, and a server of one's own has no such tool. |
@@ -74,7 +74,7 @@ Dollars a month without tax, from Cloudflare's pages of 23 December 2026. **Meas
 | Files and copies in R2, 10 GB free, then 0.0185 a GB | under 1 GB: 0 | 8 GB: 0 | 0 |
 | The Worker, 10 million calls free, then 0.30 for each | 0 | 0 | 0 |
 | Programs that agents send, 1,000 a month free, then 0.002 each | 1,000 (reckoned: five a working day for each of nine): 0 | 10,500: 19.00 | 0 |
-| The front end | 0 | 0 | 0 |
+| The screens | 0 | 0 | 0 |
 | Letters by Amazon, 0.10 for a thousand and 0.12 for a GB of what they carry | 1,000: 0.10 | 11,000: 1.10 | 0 |
 | The paid plan, once for the whole account | 5.00 | 5.00 | 5.00 |
 | **Together** | **5.10** | **25.55** | **5.00**, and nothing for each further one |

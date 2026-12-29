@@ -118,3 +118,57 @@ pub fn gone_to(words: str) -> str {
     for one in ["go to settings:", "gå till inställningar:", "go to ", "gå till "] { if low.starts_with(one) { return low[one.len()..].trim().clone() } }
     words.clone()
 }
+
+/// What some kinds were called in addresses before that, which stand in mail and Slack for ever.
+const NAMES_BEFORE: Vec<(str, str)> = [
+    ("attachment", "file"), ("jobApplication", "application"), ("kleerAssignment", "assignment"), ("kleerMonth", "month"), ("messageCampaign", "mailing"), ("messageList", "list"),
+    ("messageThread", "thread"), ("opportunity", "deal"), ("recruitingJob", "opening"), ("websiteForm", "form"), ("workspaceMember", "member"),
+]
+/// Where an address of the screens before these leads here. Letters, notes and bookmarks have them for as long as there are any. They come under `/old`, since some of them are called what
+/// something else is called here.
+pub fn led(address: str) -> Option<str> {
+    let halves = address.split("?")
+    let parts = [one.clone() for one in halves[0].split("/") if !one.is_empty()]
+    if parts.is_empty() || parts[0] != "old" { return .None }
+    let asks: str = if halves.len() > 1 { halves[1].clone() } else { "" }
+    let id = if parts.len() > 2 { one_id(parts[parts.len() - 1]) } else { "" }
+    let what: str = if parts.len() > 1 { parts[1].clone() } else { "" }
+    .Some(match what {
+        "object" | "objects" if parts.len() > 2 => {
+            // One that was open beside a list is what the link was sent for.
+            let beside = asked(asks, "panel").split("#")[0].clone()
+            if beside.starts_with("/object/") && beside.split("/").len() == 4 { return led("/old$beside") }
+            if parts.len() > 3 && !id.is_empty() { one_at(named_now(parts[2]), id) } else { many_at(kind_before(parts[2]), one_id(asked(asks, "viewId"))) }
+        },
+        "forms" => if id.is_empty() { "/today?tray=forms" } else { one_at("submission", id) },
+        "mailbox" => if id.is_empty() { "/today?tray=team" } else { one_at("thread", id) },
+        "inbox" | "home" => "/today",
+        "access" => { let who = one_id(asked(asks, "person")); if who.is_empty() { "/colleagues" } else { one_at("member", who) } },
+        _ => "/${std.text.join([parts[i].clone() for i in 1..parts.len()], "/")}${if asks.is_empty() { "" } else { "?$asks" }}",
+    })
+}
+fn one_id(text: str) -> str { if (try scope.Id.parse(text)).ok().is_some() { text.clone() } else { "" } }
+fn asked(asks: str, name: str) -> str {
+    let at: u64 = 0
+    while (try std.url.next_param(asks, mut at)).ok() is .Some(one) { if one.key == name { return one.value.clone() } }
+    ""
+}
+fn named_now(kind: str) -> str { for (was, now) in NAMES_BEFORE { if kind == was { return now.clone() } }; kind.clone() }
+/// The kind that the address of a list was for: by its name or an older one, of one or of many. A kind that a company has made is mostly called what many of it are, so that stays.
+fn kind_before(word: str) -> str {
+    if word.starts_with("c_") { return word.clone() }
+    for one in KINDS_BEFORE { if word == one.many.lower() { return one.kind.clone() } }
+    let single: str = if word.ends_with("ies") { "${word[..word.len() - 3]}y" } else if word.ends_with("s") { word[..word.len() - 1].clone() } else { word.clone() }
+    for name in [word.clone(), single.clone()] {
+        for (was, now) in NAMES_BEFORE { if name == was { return now.clone() } }
+        for one in KINDS_BEFORE { if name == one.kind { return name.clone() } }
+    }
+    single
+}
+fn one_at(kind: str, id: str) -> str { match kind { "member" => "/colleagues/$id", _ => address_of(kind, id) } }
+fn many_at(kind: str, view: str) -> str {
+    if kind == "member" { return "/colleagues" }
+    if !view.is_empty() { return kept_list_of(kind, view) }
+    for one in KINDS_BEFORE { if kind == one.kind { return one.to.clone() } }
+    "/$kind"
+}

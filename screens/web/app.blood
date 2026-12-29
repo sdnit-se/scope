@@ -59,8 +59,9 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json + std.Storable,
 /// All pages, and what stands around them. That one is a view too, which says `v.here()` where the page is to be.
 /// `does` hears what is said with `web.does`, whichever page is open. `over` is a page that lies over all others, such as the one that finds, and stands where the one around says `v.over()`. Its
 /// address is an `Over`. It has nothing that somebody would miss, so it begins anew with the program.
+/// `led` says where an address leads that was one of other screens, for more than `aliases` can say.
 /// `door` is the page that stands before anybody is in. Nothing is asked there but who is here, and it is all that is drawn for whoever is out.
-pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None, pub covers: str = "", pub door: str = "" }
+pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub led: Option<fn(str) -> Option<str>> = .None, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None, pub covers: str = "", pub door: str = "" }
 /// What the page that lies over the others knows of the rest: what is open, and where somebody is.
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "", pub cover: str = "", pub trashed: bool = false, pub under: str = "" }
@@ -235,7 +236,10 @@ pub fn App.where_is(a: App, dom: u32) -> u64 {
     0
 }
 
+priv fn leads(site: Site, address: str) -> Option<str> { let .Some(led) = site.led else { return .None }; led(address).clone() }
+
 priv fn App.opens(mut a: App, site: Site, address: str, state: str) {
+    let address = leads(site, address) ?? address
     let (name, at) = read_address(address, site.aliases)
     a.cover = ""
     a.trashed_cover = false
@@ -825,7 +829,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     // Whoever goes on typing in the same field has one step back from all of it.
     if now != a.address {
         // The link already in the address bar gets its usual name. Back must not open the same page again.
-        let alias = site.aliases.any({ pair => a.address == "/${pair.0}" || a.address.starts_with("/${pair.0}/") || a.address.starts_with("/${pair.0}?") })
+        let alias = leads(site, a.address).is_some() || site.aliases.any({ pair => a.address == "/${pair.0}" || a.address.starts_with("/${pair.0}/") || a.address.starts_with("/${pair.0}?") })
         a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !alias && (site.covers.is_empty() || !a.address.starts_with("/${site.covers}/")) })
         a.address = now
     }

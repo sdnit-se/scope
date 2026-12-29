@@ -6,34 +6,32 @@
 //     ./start company         a whole invented company, and a way in for everybody
 //     ./start company anew    the same as it was at first
 //     ./start company object  in Cloudflare's own runtime and not as a server of one's own, built the quick way. It has a folder of its own, and takes `anew` too
-//     ./start company watch   with screens that change while you write, for somebody who sits before them. It takes ten times the memory
 //
-//     ./start company -- front/look.ts /objects/companies     has a command done with it, and ends. This one says what a page looks like. When it
-//                                                              runs already, in another window, the command is done with that one, in seconds
+//     ./start company -- screens/dev.ts     has a command done with it, and ends when that does. This one has the screens stand. When it
+//                                            runs already, in another window, the command is done with that one, in seconds
 //     ./start company -- ask '{"steps":[{"do":"kinds"}]}'     asks its server, as the owner
 //     ./start company -- sql 'SELECT count(*) FROM deal'      reads its database
 //     ./start company -- at '2027-01-31 23:59:30'             makes it that time in Stockholm for all of it, and time goes on from there. `at now`
 //                                                              takes it back. A Scope that starts begins at the time it had
 //
-// The server and the screens are those of this folder as they are now. When something has changed since, it is built and taken up before the next
-// command. COMPANY=FILE begins with that database in place of the invented company, and with the files in FILE-files. START_PORT is the port, which each folder otherwise has one
+// The server is that of this folder as it is now. When something has changed since, it is built and taken up before the next command. The screens are
+// those that `screens/make` has made, and the quick ones are made when there are none. FRONT=FOLDER has other pages stand outside /next/. COMPANY=FILE begins with that database in place of the invented company, and with the files in FILE-files. START_PORT is the port, which each folder otherwise has one
 // of its own for.
 import { Database } from "bun:sqlite"
 import { createHash, createHmac } from "node:crypto"
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
 import { at_hands, past_the_door } from "./stand/day/scope.ts"
 
 const root = import.meta.dir, cut = process.argv.indexOf("--"), command = cut < 0 ? [] : process.argv.slice(cut + 1)
-const [what = "nobody", ...hows] = process.argv.slice(2, cut < 0 ? undefined : cut), [anew, watch, object] = ["anew", "watch", "object"].map((one) => hows.includes(one))
-if (!["nobody", "company"].includes(what) || hows.length !== [anew, watch, object].filter(Boolean).length) { console.error("It is: ./start [nobody | company] [anew | watch] [object] [-- COMMAND]"); process.exit(1) }
+const [what = "nobody", ...hows] = process.argv.slice(2, cut < 0 ? undefined : cut), [anew, object] = ["anew", "object"].map((one) => hows.includes(one))
+if (!["nobody", "company"].includes(what) || hows.length !== [anew, object].filter(Boolean).length) { console.error("It is: ./start [nobody | company] [anew] [object] [-- COMMAND]"); process.exit(1) }
 // A screen trial has a company and clock of its own. Leave an open company, including its half-written work, alone.
 const trial = process.env.SCREENS_TRIAL === "1"
 if (trial) { mkdirSync(`${root}/.blood`, { recursive: true }); delete process.env.COMPANY }
 const place = trial ? mkdtempSync(`${root}/.blood/play-`) : `${root}/.blood/start`, at = `${place}/${what}${object ? "-object" : ""}`, clock = `${place}/clock`, database = `${at}/scope.sqlite`
 if (trial) process.on("exit", () => rmSync(place, { recursive: true, force: true }))
-const cache = `${process.env.XDG_CACHE_HOME ?? `${process.env.HOME}/.cache`}/scope-screens`
-mkdirSync(at, { recursive: true }); mkdirSync(cache, { recursive: true })
+mkdirSync(at, { recursive: true })
 if (!existsSync(clock)) writeFileSync(clock, "0")
 
 const wait = (ms: number) => new Promise((go) => setTimeout(go, ms))
@@ -102,31 +100,6 @@ const module = async () => {
   return of
 }
 const built = () => (object ? module() : program("own", `${place}/scope`))
-/** The front end as it is now, as a folder for the server to give out. What one worktree has built another takes. */
-const screens = async (): Promise<string> => {
-  // The screens in a trial stand on their own port. The other front end need not be built.
-  if (trial) { mkdirSync(`${place}/front`, { recursive: true }); return `${place}/front` }
-  // An object that stands says itself what the screens are written against, so nothing else has to be built for that.
-  if (object) {
-    const file = `${root}/server/client/scope.ts`, types = `${await scope("types")}\n`
-    if (!existsSync(file) || readFileSync(file, "utf8") !== types) writeFileSync(file, types)
-  } else await said(["./try", "types", `${place}/scope`])
-  await said(["bun", "install", "--silent", "--frozen-lockfile"], { cwd: `${root}/front` })
-  if (watch) return ""
-  const files = (await said(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "front", "server/client"])).split("\0").filter((one) => one && existsSync(`${root}/${one}`))
-  const folder = `${cache}/${sha256([...files, "server/client/scope.ts"].map((one) => `${one} ${sha256(readFileSync(`${root}/${one}`))}`).join("\n")).slice(0, 16)}`
-  if (!existsSync(folder)) {
-    console.error("The front end has changed and is built, which takes half a minute.")
-    const making = `${cache}/making-${process.pid}`
-    await said(["bun", "run", "build", "--outDir", making, "--emptyOutDir"], { cwd: `${root}/front` })
-    if (existsSync(folder)) rmSync(making, { recursive: true }); else renameSync(making, folder)
-    const age = (one: string) => statSync(`${cache}/${one}`).mtimeMs
-    for (const old of readdirSync(cache).sort((a, b) => age(b) - age(a)).slice(6)) rmSync(`${cache}/${old}`, { recursive: true, force: true })
-  }
-  utimesSync(folder, new Date(), new Date())
-  return folder
-}
-
 // ── Starting ──
 
 // What was only half made is made from the beginning.
@@ -141,22 +114,24 @@ const free = async (from: number) => { for (let port = from; ; port++) if (await
 // Ports of its own for each folder, or two that start at once would take the same. Those that a machine gives away by itself begin at 32768.
 const mark = parseInt(sha256(at).slice(0, 6), 16), port = await free(Number(process.env.START_PORT ?? 10_000 + (mark % 4_000) * 2)), server = `http://localhost:${port}`
 // People, letters and whoever sends somebody back all come to the screens, which pass on what is the server's.
-const front = watch ? await free(18_500 + (mark % 1_400)) : port, home = `http://localhost:${front}`
+const home = `http://localhost:${port}`
 
+const next = `${root}/screens/dist/index.html`
+if (!command.length && !process.env.FRONT && !existsSync(next)) { console.error("The screens are made for the first time, which takes a minute or two."); await said(["screens/make", "quick"]) }
 const [first, mover] = await Promise.all([built(), said(["./try", "clock"]), program("stand", `${place}/stand`)])
 let now = first
 const moved = { LD_PRELOAD: mover, CLOCK: clock }, begun = existsSync(`${at}/made`), time = readFileSync(clock, "utf8")
 // While a company is made its clock is right.
 if (!begun) writeFileSync(clock, "0")
 
-const world = readFileSync(`${root}/stand/world.json`, "utf8").replaceAll("localhost:8791", `localhost:${front}`).replace('"tells": ""', `"tells": "${server}/webhooks/messaging/resend"`)
+const world = readFileSync(`${root}/stand/world.json`, "utf8").replaceAll("localhost:8791", `localhost:${port}`).replace('"tells": ""', `"tells": "${server}/webhooks/messaging/resend"`)
 writeFileSync(`${at}/world.json`, world)
 const stand = Bun.spawn([`${place}/stand`, `${at}/world.json`], { env: { ...process.env, ...moved }, stdout: "pipe", stderr: Bun.file(`${at}/stand.log`) }); running.add(stand)
 const outside = new TextDecoder().decode((await stand.stdout.getReader().read()).value), doors = JSON.parse(outside.replaceAll("127.0.0.1", "localhost"))
 
 const env: Record<string, string> = {
-  ...(existsSync(`${root}/screens/dist/index.html`) && { SCOPE_NEXT: `${root}/screens/dist` }),
-  ...moved, SCOPE_DATABASE: database, SCOPE_SECRET: "a word that keeps nothing secret here", SCOPE_ADDRESS: home, SCOPE_LISTEN: `127.0.0.1:${port}`, SCOPE_OUTSIDE: doors.http, SCOPE_FRONT: object ? "" : await screens(),
+  ...(existsSync(next) && { SCOPE_NEXT: `${root}/screens/dist` }),
+  ...moved, SCOPE_DATABASE: database, SCOPE_SECRET: "a word that keeps nothing secret here", SCOPE_ADDRESS: home, SCOPE_LISTEN: `127.0.0.1:${port}`, SCOPE_OUTSIDE: doors.http, SCOPE_FRONT: process.env.FRONT ?? "",
 }
 const scope = (...words: string[]) => (object ? at_hands(server, env.SCOPE_SECRET, words) : said([`${place}/scope`, ...words], { env }))
 let serving: Bun.Subprocess
@@ -173,8 +148,8 @@ if (!begun && process.env.COMPANY) {
   if (existsSync(`${process.env.COMPANY}-files`)) cpSync(`${process.env.COMPANY}-files`, `${database}-files`, { recursive: true })
 }
 await serve()
-// The first question of all has the database laid out. Only then can it say what its screens are written against.
-if (object) { await fetch(`${server}/.well-known/oauth-protected-resource`); env.SCOPE_FRONT = await screens(); await serves_again() }
+// The first question of all has the database laid out.
+if (object) await fetch(`${server}/.well-known/oauth-protected-resource`)
 // A browser whose clock is moved from outside waits in circles, so a command gets MOVER and not LD_PRELOAD. SCOPE is the program itself.
 const { LD_PRELOAD, SCOPE_DATABASE, ...told } = env, up: Up = { server, owner: await scope("key", "look", "owner"), env: { ...told, ...(!object && { SCOPE_DATABASE, SCOPE: `${place}/scope` }), SCOPE_SERVER: server, MOVER: LD_PRELOAD, SCREENS: home, CONTROL: doors.control, OUTSIDE: outside } }
 if (existsSync(`${process.env.HOME}/work/browsers`)) up.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH ?? `${process.env.HOME}/work/browsers`
@@ -232,11 +207,6 @@ if (!begun) {
   }
   writeFileSync(`${at}/made`, ""); writeFileSync(clock, time)
 }
-if (watch) {
-  running.add(Bun.spawn(["bun", "run", "start"], { cwd: `${root}/front`, env: { ...process.env, VITE_HOST: "127.0.0.1", REACT_APP_SERVER_BASE_URL: server, REACT_APP_PORT: `${front}` }, stdout: Bun.file(`${at}/screens`), stderr: Bun.file(`${at}/screens`) }))
-  while (!(await fetch(home).catch(() => undefined))?.ok) await wait(100)
-}
-
 // ── While it runs ──
 
 let guests = 0, renewing: Promise<void> | undefined
@@ -244,10 +214,8 @@ let guests = 0, renewing: Promise<void> | undefined
 const renewed = async () => {
   const program = await built(), other = program !== now
   if (other) console.error("It has changed, so it starts again.")
-  if (other && object) { await serves_again(); now = program }
-  const front = await screens()
-  if (program === now && front === env.SCOPE_FRONT) return
-  now = program; env.SCOPE_FRONT = front; await serves_again()
+  if (!other) return
+  now = program; await serves_again()
 }
 const line = Bun.serve({
   hostname: "127.0.0.1", port: 0, idleTimeout: 0,

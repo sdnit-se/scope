@@ -1,27 +1,5 @@
-/// Whoever writes a command of the screens before these in the line gets there. The commands are read where those screens have them, so one that is added there is missed here.
+/// Whoever writes a command of the screens before these in the line gets there.
 namespace page
-
-/// Every `label: '..'` and ``label: t`..` `` in a file.
-fn labels(source: str) -> Vec<str> {
-    let (out, parts): (Vec<str>, Vec<str>) = ([], source.split("label: "))
-    for i in 1..parts.len() {
-        let rest = parts[i].clone()
-        let (from, ends): (u64, str) = if rest.starts_with("'") { (1, "'") } else if rest.starts_with("t`") { (2, "`") } else { continue }
-        let end = (try rest.find_from(ends, from)).ok() ?? continue
-        out.push(rest[from..end].clone())
-    }
-    out
-}
-fn commands() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let out: Vec<str> = []
-    for area in std.sys.Fs.list("front/src/areas")? {
-        let file = "front/src/areas/${area.name}/index.ts"
-        if area.kind == .Dir && std.sys.Fs.exists(file)? { out.append_move(labels(std.sys.Fs.read_text(file)?)) }
-    }
-    for file in ["front/src/modules/settings/hooks/useSettingsNavigationItems.tsx", "front/src/modules/command-menu-item/display/hooks/useCommandMenuAppActions.ts"] { out.append_move(labels(std.sys.Fs.read_text(file)?)) }
-    for theme in ["light", "dark", "system"] { out.push("Change theme to $theme") }
-    out
-}
 
 /// What is not here yet. A line goes when it has a place, and nobody adds one without knowing.
 const NOWHERE: str = "Edit layout | Apps preferences | Send mail | Set up | Mail sorting | Layout | Source code | Logout"
@@ -29,17 +7,7 @@ const NOWHERE: str = "Edit layout | Apps preferences | Send mail | Set up | Mail
 test "every command that the screens before these had is known here, and it is said which lead nowhere yet" {
     let nowhere = std.text.join([one.was.key.clone() for one in part.before() if one.now is .Not(says) && says.key == "Not here yet"], " | ")
     assert nowhere == NOWHERE
-    provide { std.sys.Host } {
-        let all = commands()?
-        assert all.len() > 50
-        let unknown: Vec<str> = []
-        for one in all {
-            // The headings of the settings, and what is said of a kind, which the next test goes through.
-            if one is "User" | "Workspace" | "Other" | "Copy link to page" | "Collapse sidebar" || one.contains("$") || one == "New deal" { continue }
-            if !part.before().any({ it => it.was.key == one }) && one != "Go to Settings" && !unknown.contains(one) { unknown.push(one.clone()) }
-        }
-        assert std.text.join(unknown, " | ") == ""
-    }
+    assert part.before().len() > 50
 }
 
 /// A company with all the kinds that somebody could go to.
@@ -167,4 +135,18 @@ test "a place that is called just what somebody writes stands above a record of 
         p.keys("Search Scope", "Enter")
         assert p.address() == to
     }
+}
+
+test "an address of the screens before these leads to the same thing here" {
+    let id = "0198c0de-0000-7000-8000-000000000001"
+    for (was, now) in [
+        ("/object/person/$id", part.address_of("person", id)), ("/object/task/$id", part.address_of("task", id)), ("/object/company/$id?tab=notes", part.address_of("company", id)), ("/object/person/nobody", "/people"),
+        ("/object/opportunity/$id", part.address_of("deal", id)), ("/object/jobApplication/$id", part.address_of("application", id)), ("/object/thread/$id", part.address_of("thread", id)), ("/object/c_contracts/$id", part.address_of("c_contracts", id)),
+        ("/objects/companies?viewId=$id", "/customers?view=$id"), ("/objects/opportunities?viewId=$id&x=1", "/deal?view=$id"), ("/objects/companies?viewId=nobody", "/customers"),
+        ("/objects/companies", "/customers"), ("/objects/people", "/people"), ("/objects/opportunities", "/deal"), ("/objects/messageCampaigns", "/mailings"), ("/objects/news", "/news"), ("/objects/c_contracts", "/c_contracts"),
+        ("/objects/companies?viewId=$id&panel=%2Fobject%2Fcompany%2F$id%23notes", part.address_of("company", id)), ("/objects/companies?panel=%2F%2Felsewhere.example", "/customers"), ("/home", "/today"),
+        ("/forms/$id", part.address_of("submission", id)), ("/forms", "/today?tray=forms"), ("/mailbox/$id", part.address_of("thread", id)), ("/mailbox", "/today?tray=team"), ("/inbox", "/today"),
+        ("/access?person=$id", "/colleagues/$id"), ("/access?person=nobody", "/colleagues"), ("/access", "/colleagues"), ("/settings/members?x=1", "/settings/members?x=1"), ("", "/"),
+    ] { let there = part.led("/old$was") ?? "nowhere"; std.test.assert_msg(there == now, "$was: $there") }
+    for one in ["/", "/today", "/people/$id", "/mailbox/$id", "/objects/companies"] { std.test.assert_msg(part.led(one).is_none(), one) }
 }

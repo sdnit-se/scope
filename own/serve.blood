@@ -152,11 +152,23 @@ priv fn as_response(answer: host.Answer) -> http.Response {
     response
 }
 
+/// Where an address leads when no other screens stand here, which is to those that are everybody's then. They know what one under `/old` was. A file leads nowhere.
+priv fn leads_to(path: str, asks: str) -> Option<str> {
+    let parts = path.split("/")
+    if parts[parts.len() - 1].contains(".") || path.starts_with("/next/") { return .None }
+    let there = if path == "/" { "/next/" } else { "/next/old$path" }
+    .Some(if asks.is_empty() { there } else { "$there?$asks" })
+}
+
 /// A file of the front end. An address without a file is a page of the front end itself, which finds out what to show.
 priv fn page(front: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
     let path = std.text.from_utf8_lossy(req.path())
-    if front.is_empty() || path.contains("/.") || path.contains("%") { return http.Response.empty(404) }
+    if path.contains("/.") || path.contains("%") { return http.Response.empty(404) }
     let parts = path.split("/")
+    if front.is_empty() {
+        let .Some(there) = leads_to(path, std.text.from_utf8_lossy(req.query())) else { return http.Response.empty(404) }
+        return http.Response.empty(302).with_header("location", there).with_header("cache-control", "no-store")
+    }
     // A built file has its contents in its name, so it never changes, and lies there packed as well.
     let built = path.starts_with("/assets/")
     let (root, options) = (std.path.OsPath.from_str(front), http.FileOptions { cache_control: .Some(if built { "public, max-age=31536000, immutable" } else { "no-cache" }) })

@@ -14,7 +14,7 @@ const FEW = 2
 
 // Each has an object of its own, since most of this is waiting. Nothing may leave here, so that whatever is left to be done outside comes to its end as well.
 const sleeps = async (again: boolean, what: string, lay: string[]): Promise<boolean> => {
-  const it = await office(process.argv[2]!, undefined, { settings: { SCOPE_OUTSIDE: "nowhere" } })
+  const it = await office(process.argv[2]!, { settings: { SCOPE_OUTSIDE: "nowhere" } })
   try {
     await it.ask("/graphql")
     const { cookie } = await filled(it), headers = { cookie, origin: it.at, "content-type": "application/json" }

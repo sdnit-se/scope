@@ -1,11 +1,12 @@
 // Tries what stands around the object, in Cloudflare's own runtime on this machine: `bun cloud/prove/around.ts`. No account is needed.
+import { get } from "node:http"
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createHmac } from "node:crypto"
 import { tmpdir } from "node:os"
 import { brotliCompressSync } from "node:zlib"
 import { laid } from "../config.ts"
 import { asks_by_hand } from "../hands.ts"
-import { started } from "../local.ts"
+import { given_from, started } from "../local.ts"
 
 const here = import.meta.dir, dir = mkdtempSync(`${tmpdir()}/around-`), port = 20_000 + Math.floor(Math.random() * 9_000), at = `http://127.0.0.1:${port}`
 let failed = 0, said = ""
@@ -18,35 +19,40 @@ const marked = "ff74017893b62243a803.host.js"
 for (const name of ["host.js", "host.js.br", "index.html", "index.first", "people.first", marked, marked + ".br"]) writeFileSync(`${dir}/next/${name}`, name.endsWith("br") ? brotliCompressSync("for named colleagues") : name.endsWith("js") ? "for named colleagues" : name)
 const modules = { "main.js": `${here}/../main.js`, "door.js": `${here}/../door.js`, "paths.js": `${here}/../paths.js`, "near.js": `${here}/../near.js`, "run.js": `${here}/../run.js`, "rim.js": `${here}/company.js` }
 const begins = async (place = {}, secrets = {}, limit = 0) => {
-  const one = laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", `${dir}/front`, modules, `${dir}/next`)
+  const one = laid(dir, { name: "scope-trial", address: at, jurisdiction: "eu", object: "company", pages: "scope-trial-pages", vars: { BLOOD: "blood 9.9.9" }, ...place }, "one", modules, `${dir}/next`)
   if (limit) {
     const file = `${one}/worker.config.json`, config = JSON.parse(readFileSync(file, "utf8"))
     config.env.STRANGERS.simple.limit = limit
     writeFileSync(file, JSON.stringify(config))
   }
-  return started(dir, { port, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) })
+  return started(dir, { port, pages: (request) => { asked_there.push(Object.fromEntries((request as unknown as Request).headers)); return given_from(`${dir}/front`)(request) }, secrets: { SCOPE_SECRET: "a word", ...secrets }, says: (line) => (said += line) })
 }
+const asked_there: Record<string, string>[] = []
+/** `fetch` tidies an address up before it asks. */
+const as_written = (path: string) => new Promise<string>((done, fails) => get({ host: new URL(at).hostname, port, path }, (there) => { there.resume(); done(`${there.statusCode} ${there.headers.location ?? ""}`.trim()) }).on("error", fails))
 let it = await begins()
 try {
   const heard = async () => (await (await fetch(`${at}/healthz`)).json()) as { method: string; path: string; head: Record<string, string>; size: number }[]
   // What a browser says of a page that somebody goes to, and of a file that a page asks for.
   const browses = { headers: { "sec-fetch-mode": "navigate", accept: "text/html" } }, loads = { headers: { "sec-fetch-mode": "cors" } }
 
-  // ── The front end ──
+  // ── The pages that another Worker gives ──
   const page = await fetch(`${at}/objects/companies`, browses), file = await fetch(`${at}/assets/index-one.js`)
   is("an address of the screens is the page", (await page.text()).includes("<title>Scope"))
+  is("whoever gives the pages never hears who asks", asked_there.length > 0 && asked_there.every((head) => !Object.keys(head).some((one) => /cookie|authorization|x-scope|x-gate|forwarded|connecting/.test(one))), asked_there)
   is("the first page is given by the Worker too", (await (await fetch(at, browses)).text()).includes("<title>Scope"))
   const other = await fetch(`http://localhost:${port}/objects/companies?view=1`, { redirect: "manual" }), first = await fetch(`http://localhost:${port}/`, { redirect: "manual" })
   is("another name leads to the company's own, with all that stands behind it", other.status === 308 && other.headers.get("location") === `${at}/objects/companies?view=1` && first.status === 308 && first.headers.get("location") === `${at}/`, [other.status, ...other.headers, first.status])
   is("and no browser keeps that for good", other.headers.get("cache-control") === "no-store")
-  is("it says what may run in it", page.headers.get("content-security-policy")?.includes("script-src 'self'") && page.headers.get("x-content-type-options") === "nosniff", [...page.headers])
-  is("the page is asked for each time", /max-age=0/.test(page.headers.get("cache-control") ?? ""), page.headers.get("cache-control"))
   is("a built file is kept for a year", file.headers.get("cache-control") === "public, max-age=31536000, immutable", file.headers.get("cache-control"))
   is("whoever is no browser gets the page too", (await (await fetch(`${at}/objects/companies`, loads)).text()).includes("<title>Scope"))
   is("none of that has come to the object", (await heard()).length === 0)
   const version = (await (await fetch(`${at}/version`)).json()) as any
   is("a version says which one it is, and which Blood made its program", version.revision === "one" && version.blood === "blood 9.9.9", version)
   is("a browser that goes to one of the object's addresses gets there", (await (await fetch(`${at}/auth/google`, browses)).json() as any).is === "the object")
+  const crooked = await Promise.all(["//a:b/x.js", "//elsewhere.example/assets/index-one.js"].map(as_written)), sent = performance.now(), posted = await fetch(`${at}/assets/nope.js`, { method: "POST" })
+  is("an address with two slashes stays an address here", crooked.join() === "404,404", crooked)
+  is("nobody waits for a file that they send something to", posted.status === 404 && performance.now() - sent < 400)
   is("nothing is at an address with a dot", (await fetch(`${at}/wp-login.php`, loads)).status === 404)
 
   // ── Asking the object ──
@@ -171,6 +177,11 @@ try {
   await it.ends(); it = await begins({ gated: true, world: true }, { GATE: "sesame" })
   is("but they do where the world is open, and nobody else", (await fetch(`${at}/webhooks/messaging/amazon/word`, { method: "POST", body: "{}" })).status === 200 && (await fetch(`${at}/do`, { method: "POST", body: "{}" })).status === 403)
   is("and one that was made for another word does not", (await link("kim@example.com", soon, signed(`in kim@example.com ${soon} other`))).status === 403)
+  await it.ends(); it = await begins({ pages: undefined })
+  const alone = await Promise.all(["/", "/objects/companies?view=1", "//elsewhere.example/a", "/next/a.b/c", "/a.js", "/assets/../next/a.b/"].map(as_written))
+  is("where nobody else gives pages an address leads to the screens here, once, and never to another site", alone.join() === "302 /next/,302 /next/old/objects/companies?view=1,302 /next/old//elsewhere.example/a,404,404,404", alone)
+  is("and nothing can be sent to a page", (await fetch(`${at}/objects/companies`, { method: "POST" })).status === 405)
+
   await it.ends(); it = await begins({}, {}, 1)
   const denied = await fetch(`${at}/next/host.js`, { headers: { cookie: "twenty-session=former" } })
   is("a refused screen file counts against the stranger limit", denied.status === 404 && (await fetch(`${at}/absent.js`)).status === 429)

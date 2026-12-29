@@ -47,7 +47,7 @@ class Size(unittest.TestCase):
         with ZipFile(archive, "w") as out:
             for name, length in release().items():
                 out.writestr("cloud/build/next/" + name, b"x" * length)
-            out.writestr("cloud/build/front/first.host.js.br", b"x")
+            out.writestr("cloud/build/other/first.host.js.br", b"x")
         runs = {"workflow_runs": [{"id": 2, "head_sha": "base", "status": "completed"}]}
         files = {"artifacts": [{"name": "build", "id": 4, "expired": False}]}
         with patch.object(size, "api", side_effect=[json.dumps(runs), json.dumps(files), archive.getvalue()]):
