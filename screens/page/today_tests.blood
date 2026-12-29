@@ -308,7 +308,7 @@ test "a task that already names its company has the line to itself" {
     assert !today_trial([item.replace("\"read\":false", "\"read\":true")]).has_attr("data-is", "new")
     let p = today_trial([waiting("task", A, "Ring upp Rimfrost Logistik").replace("Ida", "Rimfrost Logistik AB"), waiting("task", B, "Call").replace("Ida", "All AB")])
     assert p.shows("Ring upp Rimfrost Logistik") && !p.shows("Rimfrost Logistik AB Ring upp")
-    assert p.shows("All AB Call")
+    assert p.shows("Call All AB")
     p.press("Rimfrost Logistik AB, Ring upp Rimfrost Logistik")
     p.settles()
     assert p.shows("Talk to Ida")
@@ -317,7 +317,7 @@ test "a task that already names its company has the line to itself" {
 test "the people behind identical tasks are visible beside both sets of rings" {
     let due = ",\"due\":\"2026-11-01T09:00:00Z\""
     let p = today_trial([waiting("task", A, "Follow up").replace("Ida", "Kim Lind · Acme"), waiting("task", B, "Follow up").replace("Ida", "Ava Borg · Acme"), waiting("task", C, "Follow up", due).replace("Ida", "Oak AB")])
-    assert p.shows("Kim Lind · Acme Follow up") && p.shows("Ava Borg · Acme Follow up") && p.shows("Oak AB · Follow up")
+    assert p.shows("Follow up Kim Lind · Acme") && p.shows("Follow up Ava Borg · Acme") && p.shows("Oak AB · Follow up")
     assert p.has_attr("title", "Mark Kim Lind · Acme · Follow up done") && p.has_attr("title", "Mark Oak AB · Follow up done")
     p.press("Mark Ava Borg · Acme · Follow up done")
     assert p.last().contains(B) && p.last().contains("\"set\":{\"state\":\"done\"}")
@@ -397,4 +397,43 @@ test "a reply to my report has a row and stays until I acknowledge it" {
     assert !p.sent.any({ q => q.contains("inbox.mark") })
     p.press("Got it")
     assert p.sent.any({ a => a.contains("inbox.mark") && a.contains("wrong:$A") && a.contains("\"read\":true") })
+}
+
+test "what waits stands under when it is due, and one press shows a single kind" {
+    let late = ",\"due\":\"2026-12-25T09:00:00Z\""
+    let p = today_trial([waiting("task", A, "Call", late).replace("\"late\":false", "\"late\":true"), waiting("deal", B, "Network"), waiting("task", C, "Write")])
+    assert in_order(p, ["Tasks 2", "Deals 1", "Late 1", "Call", "New 2", "Network", "Write"])
+    p.press("Deals 1")
+    p.settles()
+    assert p.address().contains("only=deal") && p.shows("Network") && !p.shows("Call") && !p.shows("Late") && p.has_attr("aria-pressed", "true")
+    p.press("Deals 1")
+    p.settles()
+    assert !p.address().contains("only") && p.shows("Call")
+    p.press("Remind me about Ida")
+    p.press("Tomorrow")
+    p.settles()
+    assert p.shows("Reminder set.") && p.sent.any({ one => one.contains("\"until\":") })
+}
+
+test "an old mail stands among what is late, and its heading goes with the last of it" {
+    let late = waiting("task", A, "Call", ",\"due\":\"2026-12-25T09:00:00Z\"").replace("\"late\":false", "\"late\":true")
+    let mail = waiting("thread", B, "Old question", ",\"at\":\"2026-12-21T09:00:00Z\"").replace("\"Open\"", "\"needs_reply\"")
+    let p = today_trial([late, waiting("deal", C, "Network"), mail])
+    assert in_order(p, ["Late 2", "Call", "Old question", "New 1", "Network"]) && p.reads().split("Late 2").len() == 2
+    let read = "{\"items\":[${waiting("deal", C, "Network")}],\"unread\":1,\"missing\":[],\"rests\":[\"task\"]}"
+    p.answers.insert("inbox", read)
+    p.waits(10_000)
+    p.hears("task")
+    p.settles()
+    assert !p.shows("Late") && in_order(p, ["New 1", "Network"])
+}
+
+test "a proposed contact says so, and the day of its mail" {
+    let p = today_trial([waiting("contact", A, "Nora", ",\"at\":\"2026-12-05T09:00:00Z\",\"email\":\"nora@example.test\"")])
+    assert p.shows("New contact") && p.shows("5 Dec")
+}
+
+test "an answer to a report has no reminder in the list, since none would hold" {
+    let p = today_trial([waiting("wrong", A, "The list was empty", ",\"at\":\"2026-12-26T09:00:00Z\"").replace("Ida", ""), waiting("deal", B, "Network")])
+    assert p.shows("The list was empty") && p.has_attr("aria-label", "Remind me about Ida") && !p.has_attr("aria-label", "Remind me about The list was empty") && !p.has_attr("aria-label", "Remind me about Mended")
 }
