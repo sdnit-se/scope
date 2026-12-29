@@ -1317,7 +1317,7 @@ const keys = async () => {
     await press('/'); is(`/ goes to the search of the list after skipping the menu (${await active()})`, await page.waitForFunction(() => document.activeElement!.tagName === 'INPUT').then(() => true, () => false))
     await page.keyboard.type('gp'); await page.waitForTimeout(450); is('in a field they are letters', at_().startsWith('/customers') && (await page.locator('input:focus').inputValue()) === 'gp'); await page.locator('input:focus').fill('')
     await row().focus(); await press('g'); await press('p'); is('G and P go to people from a row', await comes('/people'))
-    for (const [letter, path] of [['o', '/deal'], ['c', '/customers'], ['n', '/note'], ['d', '/figures'], ['s', '/settings'], ['t', '/today']] as const) { await page.waitForTimeout(350); await press('g'); await page.waitForTimeout(80); await press(letter); is(`G and ${letter.toUpperCase()} go to ${path} (${at_()})`, await comes(path)) }
+    for (const [letter, path] of [['d', '/deal'], ['c', '/customers'], ['n', '/note'], ['f', '/figures'], ['s', '/settings'], ['t', '/today']] as const) { await page.waitForTimeout(350); await press('g'); await page.waitForTimeout(80); await press(letter); is(`G and ${letter.toUpperCase()} go to ${path} (${at_()})`, await comes(path)) }
     if (engine === 'chromium') {
       const session = await page.context().newCDPSession(page)
       const { entries } = await session.send('Page.getNavigationHistory')
@@ -1362,7 +1362,7 @@ const keys = async () => {
     const menu = page.getByRole('navigation', { name: 'Pages' }), list = page.locator('[role=grid]'), wide = async (what: ReturnType<Page['locator']>) => Math.round((await what.boundingBox())!.width), folds = async (words: string) => { await press('ControlOrMeta+k'); await page.getByRole('combobox').waitFor(); await page.keyboard.type(words); await page.locator('#offers [aria-selected=true]', { hasText: /fold/i }).waitFor(); await press('Enter'); await gone(page, '#offers'); await page.waitForTimeout(200) }
     const [was, had] = [await wide(menu), await wide(list)]; await folds('Collapse sidebar'); is(`the menu folds to its signs, and the list has the room (${was} ${await wide(menu)}, ${had} ${await wide(list)})`, await wide(menu) < 90 && await wide(list) - had === was - await wide(menu)); await reads(page, 'the menu when it is folded')
     await page.reload(); await rows.first().waitFor(); is('it stays so after a reload', await wide(menu) < 90); await folds('Unfold the menu'); is('and comes back', await wide(menu) === was)
-    await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then O').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
+    await press('?'); await page.getByRole('dialog', { name: 'Keys' }).waitFor(); is('and the page of keys has them', await page.getByRole('dialog', { name: 'Keys' }).getByText('G then D').isVisible()); await reads(page, 'the page of keys, with those of two letters'); await page.screenshot({ path: `${pictures}/keys.png` })
   })
   const phone = await opens('/customers', { width: 390 })
   await tells(phone, 'leaving a search inside a menu', async () => {
