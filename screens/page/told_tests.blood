@@ -13,3 +13,28 @@ test "an open change stays open as the next save joins it and one press takes bo
     p.press("Take this back")
     assert p.last().contains("\"call\":\"$T2\",\"also\":[\"$CALL\"]")
 }
+
+
+test "a note opens with its name and keeps the first row when it has more than letters" {
+    let colour = "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":\"red\",\"backgroundColor\":null}}"
+    let coloured = prose.kept([prose.Line { runs: [prose.Run { text: "Viktigt", marks: [colour] }] }, prose.Line { runs: [prose.Run { text: "Vi ses" }] }], prose.Kept {})
+    for (title, text, look) in [
+        ("Hej Kim", prose.Kept { body: "Hej Kim\nVi ses" }, ""),
+        ("Pris 500 450 kr", prose.Kept { body: "Pris ~~500~~ 450 kr\nVi ses" }, "struck"),
+        ("Viktigt: ring Kim", prose.Kept { body: "**Viktigt:** ring Kim\nVi ses" }, "bold"),
+        ("Viktigt", coloured, "hue-red"),
+        ("Läs mer", prose.Kept { body: "[Läs mer](https://kund.se)\nVi ses" }, "https://kund.se"),
+        ("Fråga Kim", prose.Kept { body: "Fråga [[record:person:$P1:Kim]]\nVi ses" }, "mention-theirs"),
+        ("Kod", prose.Kept { body: "`Kod`\nVi ses" }, "in-code"),
+        ("let n = 1", prose.Kept { body: "```text\nlet n = 1\n```\n\nVi ses" }, "pre"),
+    ] {
+        let notes = "[{\"id\":\"$N1\",\"title\":\"$title\",\"body\":${std.json.encode(text.body)},\"blocks\":${std.json.encode(text.blocks)},\"at\":\"2026-12-24T10:00:00.000000Z\",\"sort\":\"note\",\"made_by\":null}]"
+        let p = a_record("/customers/$B?full=yes&view=all", all_told(), [("note", notes)])
+        assert p.shows(title) && !p.shows("Vi ses")
+        p.unfolds(title)
+        let count = if look.is_empty() { 1u64 } else { 2u64 }
+        std.test.assert_msg(p.reads().split(title).len() == count + 1 && p.shows("Vi ses"), p.reads())
+        if look == "pre" { assert p.app.drawn.nodes.any({ n => n.tag == "pre" }) }
+        else if !look.is_empty() { std.test.assert_msg(p.app.drawn.attrs.any({ a => a.name == "letters" && a.value.contains(look) }), title) }
+    }
+}

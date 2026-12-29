@@ -728,6 +728,21 @@ test "one press takes a whole address, a name or the text with its title, never 
     }
 }
 
+test "an emptied task takes the text from the other task in a merge" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, a, b) = (hired("Sven", ["seller"])?, new_id(), new_id())
+            wrote(sven, [
+                Change.make("task", a, [to("title", "Ring"), to("body", "Förut"), to("blocks", "Kept")]),
+                Change.make("task", b, [to("title", "Ring Kim"), to("body", "I morgon")]),
+            ])?
+            wrote(sven, [Change.to("task", a, [to("body", std.json.Value.Null), to("blocks", std.json.Value.Null)])])?
+            let _ = tried(sven, "merge", scope.many.Merge { kind: "task", into: a, from: [b] })?
+            assert Db.ask(sql"SELECT body FROM task WHERE id = $a AND blocks IS NULL")? == "I morgon"
+        }
+    }
+}
+
 test "merging tasks keeps the original time of completion or the absence of one" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {

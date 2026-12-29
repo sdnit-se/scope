@@ -144,7 +144,7 @@ test "marks are set on what is marked, or on what comes next" {
     // A piece of code ends where it ends, but not while somebody writes it.
     becomes("a |", "code, npm run, code,  it", "a `npm run` it|")
     becomes("|a\n\nb|", "italic, italic", "|a\n\nb|")
-    becomes("|a\n\nb|", "italic, bold", "|_**a**_\n\n_**b**_|")
+    becomes("|a\n\nb|", "italic, bold", "|**_a_**\n\n**_b_**|")
 }
 
 test "letters that come soon after each other are one step, and others are not" {
@@ -250,14 +250,14 @@ test "links, folds, a line across, and signs that mark what stands between them"
     becomes("a [o|rd](https://boats.example) b", "link kim@boats.example", "a [o](mailto:kim@boats.example)|[rd](mailto:kim@boats.example) b")
     becomes("a |", "link boats.example", "a [boats.example](https://boats.example)|")
     becomes("a|", "link not an address", "a|")
-    becomes("|", "se boats.example/x https://a.example ", "se boats.example/x [https://a.example](https://a.example) |")
-    becomes("|", "**fet** och *lutad* och `kod` 2 * 3 * 4", "**fet** och _lutad_ och `kod` 2 \\* 3 \\* 4|")
+    becomes("|", "se boats.example/x https://a.example ", "se boats.example/x https://a.example |")
+    becomes("|", "**fet** och *lutad* och `kod` 2 * 3 * 4", "**fet** och _lutad_ och `kod` 2 * 3 * 4|")
     becomes("a|b", "rule", "a\n\n---\n\n|b")
     becomes("a\n\n|", "rule", "a\n\n---\n\n|")
     becomes("|", "--- x", "---\n\nx|")
     becomes("|Hej Kim", "--- ", "---\n\n|Hej Kim")
-    becomes("|", "se www.a.example, enter, x", "se [www.a.example](http://www.a.example)\n\nx|")
-    becomes("|", "paste se www.a.example nu", "se [www.a.example](http://www.a.example) nu|")
+    becomes("|", "se www.a.example, enter, x", "se www.a.example\n\nx|")
+    becomes("|", "paste se www.a.example nu", "se www.a.example nu|")
     becomes("Titel|", "turn toggle, enter, i, enter, j, enter, enter, efter", "Titel\n\ni\n\nj\n\nefter|")
     let w = text("Titel|")
     w.does(.Turn("toggle"))
@@ -271,7 +271,7 @@ test "links, folds, a line across, and signs that mark what stands between them"
 test "a text that may hold less than all gets nothing else, however it comes, and loses no words" {
     let w = Writing { only: ["bulletList", "bold", "link"], ..text("|") }
     w.types("## **b** *i* `c` @kim /he")
-    assert w.shown() == "\\#\\# **b** \\*i\\* \\`c\\` @kim /he|" && w.seeks() is .None
+    assert w.shown() == "\\## **b** \\*i\\* \\`c\\` @kim /he|" && w.seeks() is .None
     for did in [Did.Turn("heading 1"), .Turn("blockquote"), .Mark("italic"), .Rule, .Deeper] { w.does(did) }
     assert w.lines.len() == 1 && w.lines[0].is == "paragraph" && w.lines[0].within.is_empty() && w.lines[0].set.is_empty()
     w.does(.Turn("bulletList"))
@@ -605,4 +605,32 @@ test "a point that is done stays done when it moves out" {
     w.does(.Out)
     holds("moved out", w.lines)
     std.test.assert_eq_str("moved out", words(w.lines), words(read(Kept { body: "- [ ] a\n- [x] b\n- [ ] c" }).lines))
+}
+
+test "a link can lead as far as eight thousand bytes and a longer one leaves the words" {
+    let to = "https://${"å".repeat(3_996)}"
+    assert to.len() == 8_000 && is_safe(to) && !is_safe("${to}x")
+    assert runs_in("[here](${to}x)") == [Run { text: "here" }]
+}
+
+test "a line outside a list can go six steps in" {
+    let w = text("Here|")
+    for n in 1..=6 { w.does(.Deeper); assert steps_in(w.lines[0]) == n }
+    w.does(.Deeper)
+    assert steps_in(w.lines[0]) == 6
+    w.does(.Out)
+    assert steps_in(w.lines[0]) == 5
+}
+
+test "a longer link and a deeper indent stay in a saved note and the line can still move out" {
+    let to = "https://a.example/${"x".repeat(8_000)}"
+    let line = Line { set: set_with("paragraph", "", "indent", "8"), runs: [Run { text: "Read this", marks: [link_to(to)] }] }
+    let old = Kept { body: "Read this", blocks: document([line]) }
+    let w = writing(read(old).lines)
+    w.stands(0, 0)
+    w.does(.Deeper)
+    assert steps_in(w.lines[0]) == 8 && kept(w.lines, old) == old
+    w.does(.Out)
+    let opened = read(kept(w.lines, old)).lines
+    assert steps_in(opened[0]) == 7 && opened[0].runs == [Run { text: "Read this", marks: [link_to(to)] }]
 }
