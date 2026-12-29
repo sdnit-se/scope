@@ -38,18 +38,21 @@ fn own_places(mut v: web.View) -> Vec<str> {
 
 /// The places, in one's own order: each goes before another one by dragging, and is hidden from its menu.
 fn placed(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)>, own: Vec<str>, beaten: bool, arranges: web.Act) {
-    let now = [one.0.clone() for one in shown]
-    for one in own { if one.starts_with("-") { now.push(one.clone()) } }
-    v.el("div", SIDE_PAGES, [.Key("pages"), .List("pages"), web.zone("pages", "all")]) { v => for one in shown { v.el("div", web.PLAIN, [.Key(one.0.clone()), .Rides { list: "pages", key: one.0.clone() }]) { v =>
+    v.el("div", SIDE_PAGES, [.Key("pages"), .List("pages"), web.zone("pages", "all")]) { v => for one in shown { place_moved(mut v, a, one, shown, own, beaten, arranges, web.nothing()) } }
+}
+fn place_moved(mut v: web.View, a: web.Around, one: (str, web.Words, Sign), shown: Vec<(str, web.Words, Sign)>, own: Vec<str>, beaten: bool, arranges: web.Act, shuts: web.Act) {
+    let now = [it.0.clone() for it in shown]
+    for it in own { if it.starts_with("-") { now.push(it.clone()) } }
+    v.el("div", web.PLAIN, [.Key(one.0.clone()), .Rides { list: "pages", key: one.0.clone() }]) { v =>
         let (said, what) = (v.tongue.says(one.1), "page ${one.0}")
-        place(mut v, a, one.0, one.1, one.2, [.Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten, shown.any({ it => it.0 == "list" }))
+        place(mut v, a, one.0, one.1, one.2, [if shuts.is_nothing() { .None } else { .Press(shuts.clone().and(web.go(way_of(one.0)))) }, .Attr("draggable", "false"), .Menu(web.opens(what)), web.drags(list: "pages", key: one.0.clone(), called: said.clone(), drop: keeps(.Put { which: one.0.clone(), to: web.TYPED, now: now.clone() }))], beaten, shown.any({ it => it.0 == "list" }))
         if v.open == what {
             let items: Vec<Item> = [Item { words: t"Hide $said", act: keeps(.Hide { which: one.0.clone(), now: now.clone() }), sign: .Unseen }]
             if now.len() > shown.len() { items.push(Item { words: t"Show all places", act: keeps(.ShowPlaces { now: now.clone() }), sign: .List }) }
             items.push(Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip, apart: true })
             menu_of(mut v, what, t"More for $said", items)
         }
-    } } }
+    }
 }
 
 // ── What is kept there ──
@@ -335,12 +338,21 @@ fn side_dots(mut v: web.View, id: str, name: str, items: Vec<Item>) {
 }
 fn side_one(mut v: web.View, one: Leading, here: str, shuts: web.Act, may: bool, does: bool, is_in: bool) {
     let (is_here, out) = (here == one.id, one.to.starts_with("https:"))
-    v.el("div", SIDE_ROW, [.Key(one.id.clone()), if may { .Rides { list: "kept", key: one.id.clone() } } else { .None }]) { v =>
-        let set: Vec<web.Set> = [.To(one.to.clone()), .IsIf(if shuts.is_nothing() { "here" } else { "chosen" }, is_here), .IsIf("in", is_in), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), .Menu(web.opens("kept ${one.id}"))]
+    let (what, by_grip) = ("kept ${one.id}", may && (v.touch || v.narrow))
+    let moves = web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next: "" }))
+    let row: Vec<web.Set> = [.Key(one.id.clone()), if may { .Rides { list: "kept", key: one.id.clone() } } else { .None }]
+    if by_grip { row.append_move([moves.clone(), .Menu(web.opens(what))]) }
+    v.el("div", SIDE_ROW, row) { v =>
+        let set: Vec<web.Set> = [.To(one.to.clone()), .IsIf(if shuts.is_nothing() { "here" } else { "chosen" }, is_here), .IsIf("in", is_in), if is_here { .Aria("current", "page") } else { .None }, .Attr("draggable", "false"), if by_grip { .None } else { .Menu(web.opens(what)) }]
         if out { set.append_move([.Attr("target", "_blank"), .Attr("rel", "noopener")]) } else if !shuts.is_nothing() { set.push(.Press(shuts.clone().and(web.go(one.to)))) }
-        if may { set.push(web.drags(list: "kept", key: one.id.clone(), called: one.name.clone(), drop: keeps(.Move { id: one.id.clone(), to: web.TYPED, next: "" }))) }
+        if may { set.push(moves) }
         v.el("a", SIDE_ONE, set) { v => { tile(mut v, one); named(mut v, one.name) } }
-        side_dots(mut v, one.id, one.name, one.items(may, does))
+        if !by_grip { side_dots(mut v, one.id, one.name, one.items(may, does)); return }
+        v.el("div", SIDE_DOTS, []) { v =>
+            let (name, open) = (one.name.clone(), v.open == what)
+            v.el("button", ARRANGE_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Label(t"More for $name"), .Aria("haspopup", "menu"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v => sign(mut v, .Grip, same: true) }
+            menu_of(mut v, what, t"More for $name", one.items(may, does))
+        }
     }
 }
 /// What can be done with one that is kept.
@@ -414,8 +426,8 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
     let shuts = open.set(false).and(done.clone())
     v.el("div", POPUP, [.Popup(shuts.clone()), .Attr("data-sheet", ""), .Role("dialog"), .Label(t"More")]) { v => v.el("div", PHONE_IN, []) { v =>
         if arranging { in_order_all(mut v, shown, all, places, done); return }
-        v.el("div", PHONE_PLACES, [.Tracks([.Share(1), .Share(1), .Share(1)])]) { v =>
-            for i in std.num.min(3, shown.len())..shown.len() { let one = shown[i].clone(); place(mut v, a, one.0, one.1, one.2, [.Press(shuts.clone().and(web.go(way_of(one.0))))], !here.is_empty(), shown.any({ it => it.0 == "list" })) }
+        v.el("div", PHONE_PLACES, [.Tracks([.Share(1), .Share(1), .Share(1)]), .List("pages"), web.zone("pages", "all", 3)]) { v =>
+            for i in std.num.min(3, shown.len())..shown.len() { place_moved(mut v, a, shown[i], shown, places, !here.is_empty(), arranges, shuts) }
             place(mut v, a, "settings", t"Settings", .Settings, [.Press(shuts.clone().and(web.go("/settings")))])
         }
         report_problem(mut v, shuts)
@@ -429,7 +441,7 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
 const MENU_LINE: web.Look = web.look("menu-line", [
     .Row(.S3), .High(.Field), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .NoMarking, .Hover([.Back(.Press)]), .Is("in", [.PadSide(.Left, .S6)]), .Is("gone", [.Ink(.Faint)]), .Touch([.High(.Catch)]),
 ])
-const ARRANGE_GRIP: web.Look = web.look("arrange-grip", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Keep, .Ink(.Faint), .Hand, .Catch, .Hover([.Ink(.Ink)]), .Focus([.Ring(.ActInk)])])
+const ARRANGE_GRIP: web.Look = web.look("arrange-grip", [.Row(.None), .Centered, .Square(.Button), .Round(.Corner), .Keep, .Ink(.Faint), .Hand, .StillUnderFinger, .Catch, .Hover([.Ink(.Ink)]), .Focus([.Ring(.ActInk)])])
 const ARRANGE_NAME: web.Look = web.look("arrange-name", [.Grow, .OneLine])
 const ARRANGE_HEAD: web.Look = web.look("arrange-head", [.Row(.S3), .Keep, .High(.Bar), .PadSide(.Left, .S4)])
 

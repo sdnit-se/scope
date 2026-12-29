@@ -70,7 +70,7 @@ export const places = (node: HTMLElement, list: HTMLElement, name: string) => {
       let moved = false
       for (let e: HTMLElement | null = lane; e; e = e.parentElement) {
         const rect = e.getBoundingClientRect(), before = [e.scrollLeft, e.scrollTop]
-        const by = (a: number, b: number) => a < 24 ? -8 : b < 24 ? 8 : 0
+        const by = (a: number, b: number) => { const near = Math.min(a, b); return near < 40 ? (b < a ? 1 : -1) * Math.ceil((40 - Math.max(0, near)) / 3) : 0 }
         if (e.scrollWidth > e.clientWidth && getComputedStyle(e).overflowX === 'auto') e.scrollLeft += by(left - rect.left, rect.right - left)
         if (e.scrollHeight > e.clientHeight && getComputedStyle(e).overflowY === 'auto') e.scrollTop += by(top - rect.top, rect.bottom - top)
         if (e.scrollLeft !== before[0] || e.scrollTop !== before[1]) moved = true
