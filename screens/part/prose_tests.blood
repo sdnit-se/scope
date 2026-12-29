@@ -171,13 +171,48 @@ test "what the editor leaves for the first line of a note and for text.change" {
     }
 }
 
+priv const ADDRESSES: [str; 5] = [
+    "https://www.kund.se/?_gl=1*1abc2d*_ga*MTIz",
+    "https://maps.example.org/@59.3,18.1,14z/data=!3m1!4b1?lang=sv",
+    "www.filer.example/d/~maj~/offert_v2.pdf?dl=1",
+    "https://share.example.org/s/_info_/a**b**c?download=1",
+    "kim._team_.se+kund@example.org",
+]
+
+test "the name takes an address whole, and marks around it still count" {
+    for s in ADDRESSES {
+        for body in [s.clone(), "Se $s, *nu*.", "**$s**", "~~$s~~", "Karta ($s).", "Se [$s]", "Från <$s> till *Kim*", "*($s)*", "_${s}_"] {
+            std.test.assert_eq_str(body, scope.activity.first_line(body), called(lines_of(body)))
+        }
+    }
+    for body in [
+        "HTTPS://kund.se/a(b)*c*d", "Se (www.kund.se/a(b)*c*d), **nu**", "Se <mailto:kim._team_@kund.se>", "https://kund.se/a`del`b#1",
+        "[https://kund.se/*ord*](https://other.example)", "xhttp://kund.se/*ord*", "ord*bok*en och 2*3*4", "HTTP://kund.se/å*1*2 + WWW.kund.se/_bok_/1",
+        "Se <https://kund.se/*ord*>.", "Se https://kund.se/a(b)*1*2<u>nu</u>", "Mejla kim._team_@kund.se, *tack*.",
+    ] {
+        std.test.assert_eq_str(body, scope.activity.first_line(body), called(lines_of(body)))
+    }
+}
+
+test "a long row of dots and brackets around an address takes space in proportion to the row" {
+    let line = "${"a.".repeat(6_000)} https://kund.se/?_gl=1*1abc2d*_ga*MTIz${")".repeat(6_000)}"
+    let lines: Vec<Line> = [Line { runs: [Run { text: line.clone() }] }]
+    let before = std.perf.heap_bytes()
+    let body = words(lines)
+    let used = std.perf.heap_bytes() - before
+    assert body == line
+    std.test.assert_msg(used < body.len() * 64, "$used bytes for ${body.len()} letters")
+}
+
 test "ordinary Swedish and English come out as typed" {
-    for s in [
+    let ordinary: Vec<str> = [
         "kim@kund.se", "https://kund.se/a_b?x=1&y=2", "www.kund.se", "C#", "5 > 3", "~40 h", "lön & bonus",
         "avtal_2026_v2.pdf", "2*3", "[prel.]", "1 | 2", "Caleb < Kim > Sam", "Pris: 1\u{a0}200 kr", "A & B: 1 + 1 = 2",
         "10.30 på tisdag", "C:\\Filer\\avtal_1.pdf", "Bröd 2*3, 5 > 3", "Kostnad: 2 * 3 * 4", "Se #123", "Hej Kim\nVi ses",
         "Utkast [prel.] | 3.14", "Look at www.kund.se and send a copy to kim@kund.se.", "Call me ~tomorrow", "a & b < c",
-    ] {
+    ]
+    for s in ADDRESSES { ordinary.push(s.clone()) }
+    for s in ordinary {
         let lines: Vec<Line> = [Line { runs: [Run { text: s.clone() }] }]
         std.test.assert_eq_str(s, words(lines), s)
         let saved = kept(lines, Kept {})
@@ -330,6 +365,38 @@ test "all of a list, a quote and code belong to their quote" {
 
 const RED_INK: str = "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":\"red\",\"backgroundColor\":null}}"
 
+test "single stars for italics leave the same name as the reader sees" {
+    let line = Line { runs: [Run { text: "ord" }, Run { text: "bok", marks: ["italic"] }, Run { text: "en" }] }
+    assert words([line]) == "ord*bok*en"
+    for body in ["ord*bok*en", "*_Plan*", "*Plan_*", "_en_*bok*", "Hej *Åsa*!", "Pris **före** och *efter*", "2*3*4", "2 * 3 * 4", "2\\*3\\*4", "2*3", "`*ord*`", "Se [*planen*](https://kund.se)"] {
+        std.test.assert_eq_str(body, scope.activity.first_line(body), called(lines_of(body)))
+    }
+}
+
+test "a change of colour in literal text cannot make a link" {
+    let blue = RED_INK.replace("red", "blue")
+    let typed = "[Plan](https://example.test)"
+    for i in 1..typed.len() {
+        let lines: Vec<Line> = [Line { runs: [Run { text: typed[..i].clone(), marks: [RED_INK] }, Run { text: typed[i..].clone(), marks: [blue.clone()] }] }]
+        let saved = kept(lines, Kept {})
+        std.test.assert_eq_str("colour at $i", saved.body, "[Plan\\](https://example.test)")
+        std.test.assert_eq_str(saved.body, plain_text(lines_of(saved.body)), typed)
+        std.test.assert_eq_str(saved.body, scope.activity.first_line(saved.body), typed)
+        std.test.assert_eq_str(saved.body, document(read(saved).lines), document(lines))
+    }
+    let separated = Line { runs: [Run { text: "[Plan]", marks: [RED_INK] }, Run { text: "(id)", marks: ["bold"] }] }
+    assert words([separated]) == "[Plan]**(id)**"
+}
+
+test "parentheses in a quoted link title stay out of the name of a note" {
+    for title in ["Reference 1)", "Plan (draft", "Kim's (new) plan)", "Åsa \"(1)\" ("] {
+        let line = Line { runs: [Run { text: "Se " }, Run { text: "Plan", marks: [link_to("https://example.test", title)] }, Run { text: " nu" }] }
+        let body = words([line.clone()])
+        std.test.assert_eq_str(title, scope.activity.first_line(body), "Se Plan nu")
+        std.test.assert_eq_str(body, document(lines_of(body)), document([line]))
+    }
+}
+
 test "only a box at the front of a point can turn it into a task" {
     let choices: Vec<(Vec<str>, str)> = [([RED_INK], "\\[x] Ring Kim"), ([RED_INK, "bold"], "**[x] Ring Kim**"), (["code"], "`[x] Ring Kim`"), ([link_to("https://kund.se")], "[[x] Ring Kim](https://kund.se)")]
     for (marks, expected) in choices {
@@ -365,10 +432,16 @@ test "pasted notes have their first words as a name once, with only the signs th
         let left = edges[draw(mut seed, edges.len())]
         let right = edges[draw(mut seed, edges.len())]
         let rest = "$right\n$left$next$right"
-        let how = draw(mut seed, 15)
+        let how = draw(mut seed, 17)
         let runs: Vec<Run> = []
         let expected = first.clone()
-        if how == 0 {
+        if how >= 15 {
+            first = ADDRESSES[draw(mut seed, ADDRESSES.len())].clone()
+            expected = first.clone()
+            if !left.is_empty() { runs.push(Run { text: left.clone() }) }
+            if how == 15 { runs.push(Run { text: first.clone() }) } else { runs.append_move(move runs_in(first)) }
+            adds(mut runs, Run { text: rest })
+        } else if how == 0 {
             let name = names[draw(mut seed, names.len())]
             first = "Fråga $name"
             let id = "0a0b0c0d-0000-4000-8000-000000000001"
@@ -394,7 +467,7 @@ test "pasted notes have their first words as a name once, with only the signs th
             if how == 13 { lines = lines_of("- Punkt") }
             lines[0].runs = runs
         }
-        if how >= 13 { in_quote(mut lines) }
+        if how is 13 | 14 || how >= 15 && draw(mut seed, 2) == 1 { in_quote(mut lines) }
         if draw(mut seed, 3) == 0 { let _ = try lines.insert(0, Line { id: 100, runs: [Run { text: "\u{a0} " }] }) }
         let saved = kept(lines, Kept {})
         let name = scope.activity.first_line(saved.body)
