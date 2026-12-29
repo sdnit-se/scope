@@ -375,10 +375,10 @@ const NO_WAY_BACK: web.Look = web.look("sorted-no-way-back", [.Keep, .Wide(.Butt
 const SORTED_NOTE: web.Look = web.look("sorted-note", [.Row(.S4), .Wrap, .Keep, .Pad(.S4, .None)])
 
 struct LabelShown { name: str, key: str, off: bool = false, why: str = "" }
-struct MailShown { key: str, who: str, address: str, subject: str, to: str = "", labels: Vec<LabelShown> = [], becomes: Option<web.Words> = .None, state: Option<web.Words> = .None, why: str = "", at: str, live: bool = false }
+struct MailShown { key: str, who: str, address: str, subject: str, to: str = "", labels: Vec<LabelShown> = [], becomes: Option<web.Words> = .None, state: Option<web.Words> = .None, why: str = "", at: str, live: bool = false, dated: bool = false }
 fn gmail_at(account: str, thread: str) -> str { if thread.is_empty() { "" } else { "https://mail.google.com/mail/u/?authuser=${web.encoded(account)}#all/${web.encoded(thread)}" } }
 fn mail_ends(mut v: web.View, one: MailShown) {
-    v.el("span", SORTED_WHEN, [if one.why.is_empty() { .None } else { .Attr("title", one.why.clone()) }, if one.live { .Role("status") } else { .None }]) { v => if one.state is .Some(words) { v.say(words) } else if web.moment(one.at) is .Some(when) { v.text(if one.live { v.tongue.short(when) } else { v.tongue.time(when) }) } }
+    v.el("span", SORTED_WHEN, [if one.why.is_empty() { .None } else { .Attr("title", one.why.clone()) }, if one.live { .Role("status") } else { .None }]) { v => if one.state is .Some(words) { v.say(words) } else if web.moment(one.at) is .Some(when) { v.text(if one.live || one.dated { v.tongue.short(when) } else { v.tongue.time(when) }) } }
 }
 fn mail_labels(mut v: web.View, one: MailShown) { if !one.labels.is_empty() { v.el("span", SORTED_LABELS, []) { v => for it in one.labels { part.label_chip(mut v, v.tongue.word(it.name), it.key, it.off, it.why) } } } }
 fn mail_about(mut v: web.View, one: MailShown) {
@@ -412,12 +412,13 @@ fn mail_row(mut v: web.View, one: MailShown, does: (mut web.View) -> ()) {
 }
 /// `account` is the mailbox that it lies in, which need not be the one that a browser opens by itself.
 fn sorted_one(mut v: web.View, e: scope.sorting.Entry, account: str) {
-    let (since, off) = (if e.state == "kept" { "" } else { chosen_since(v, e) }, !(e.state is "done" | "unsure" | "going"))
-    let state: Option<web.Words> = match e.state { "undone" => .Some(t"Undone"), "kept" => .Some(t"Not sorted"), "undoing" => .Some(t"Being undone"), "meant" | "going" => .Some(t"On its way"), _ => .None }
+    let held: Option<web.Words> = if e.state == "kept" { not_sorted_since(web.or_empty(e.held)) } else { .None }
+    let (since, off) = (if e.state == "kept" { "" } else { chosen_since(v, e) }, held.is_some() || e.state is "meant" | "undoing" | "undone")
+    let state: Option<web.Words> = match e.state { "undone" => .Some(t"Undone"), "kept" => .Some(if held.is_some() { t"Not sorted" } else { t"Left as it is" }), "undoing" => .Some(t"Being undone"), "meant" | "going" => .Some(t"On its way"), _ => .None }
     let shown = MailShown {
         key: "${e.id}", who: sender_said(e.sender), address: e.sender.clone(), subject: e.subject.clone(), to: gmail_at(account, e.thread), at: e.at.clone(), state,
         labels: [LabelShown { name: e.labels[i].clone(), key: if i < e.keys.len() { e.keys[i].clone() } else { "" }, off, why: since.clone() } for i in 0..e.labels.len()],
-        becomes: if e.left { .Some(t"Archived") } else { .None }, why: if e.state == "kept" && not_sorted_since(web.or_empty(e.held)) is .Some(it) { v.tongue.says(it) } else { "" },
+        becomes: if e.left && !(e.state is "kept" | "undone") { .Some(t"Archived") } else { .None }, why: if held is .Some(it) { v.tongue.says(it) } else { "" }, dated: e.state == "unsure",
     }
     mail_row(mut v, shown) { v => if e.undoable && e.state != "unsure" { part.button(mut v, t"Undo it", sorts(.Undo { sorted: "${e.id}" }), kind: .Bare, sign: .Undo, alone: true) } else { v.leaf("span", NO_WAY_BACK, []) } }
 }

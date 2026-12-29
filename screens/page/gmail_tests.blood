@@ -353,12 +353,29 @@ test "sorted mail stands by day with its labels, and a press on a label leaves o
     p.waits(10_000)
     p.hears("sorted")
     p.settles()
-    assert in_order(p, ["Offer", "Sun 20 Dec", "Weekly", "Winter", "Archived", "Undone"]) && !p.shows("news@weekly.example")
+    assert in_order(p, ["Offer", "Sun 20 Dec", "Weekly", "Winter", "Undone"]) && !p.shows("news@weekly.example") && !p.shows("Archived")
     p.press("Newsletters 1")
     assert p.shows("Winter") && !p.shows("Offer") && !p.shows("Receipt") && p.has_attr("aria-pressed", "true")
     p.press("Newsletters 1")
     p.types("Sender, subject or label", "payflow")
     assert p.shows("Offer") && !p.shows("Winter")
+}
+
+test "what was left alone says so, what was not sorted says why, and what is to be reviewed says its day" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    let first = (p.answers.lookup("sort.history") ?? "").replace("2026-12-27T08", "2026-12-20T08")
+    for (becomes, says, not) in [("\"state\":\"kept\"", "Left as it is", "Not sorted"), ("\"state\":\"kept\",\"held\":\"outside\"", "Not sorted", "Left as it is"), ("\"state\":\"done\"", "Archived", "Left as it is")] {
+        p.answers.insert("sort.history", first.replace("\"left\":false", "\"left\":true").replace("\"state\":\"done\"", becomes).replace("\"state\":\"unsure\"", "\"state\":\"undone\""))
+        p.waits(10_000)
+        p.hears("sorted")
+        p.settles()
+        assert p.shows(says) && !p.shows(not) && p.shows("Archived") == becomes.contains("done")
+    }
+    p.answers.insert("sort.history", first)
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert in_order(p, ["To review", "Receipt", "The change is unconfirmed."]) && p.reads().split("20 Dec").len() == 3
 }
 
 test "whoever has lost the right to it still sees by what their mail is sorted, and can change that" {
