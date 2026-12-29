@@ -38,9 +38,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
 
     transfers(mut b)?
     b.door("POST", "/file/{file}/{part}", "file.part")
-    b.writes("file.part", "Takes a part of a file that somebody is sending.", take_part, open: .Inside)?
+    b.writes("file.part", "Takes one of up to 1,536 parts of 1 MiB each. The last part can be shorter.", take_part, open: .Inside)?
     b.writes(
-        "file.done", "Puts a file whose parts have all been sent on a record, or makes it the record's picture.",
+        "file.done", "Puts a file whose parts have all been sent on a record, or makes it the record's picture (up to 12 MiB).",
         finish, open: .Granted, untried: "It takes the id of a file whose bytes were just sent.",
         knows: "It asks how much has come only of a file that `find` has shown."
     )?
@@ -65,7 +65,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         open: .Inside
     )?
     b.writes(
-        "files.tidy", "Erases incomplete uploads after a day, files of an unsent reply or an unsaved note after 30 days, and old logos.", tidy,
+        "files.tidy", "Erases incomplete uploads after 36 hours, files of an unsent reply or an unsaved note after 30 days, and old logos.", tidy,
         open: .Inside, every: "03:50"
     )?
     b.sends(
@@ -79,10 +79,10 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     )?
 }
 
-priv const LARGEST: u64 = 1_073_741_824
+priv const LARGEST: u64 = 1_536 * scope.PART_OF_FILE
 /// What a picture may be. It is shown to others without their asking.
 priv const PICTURES: Vec<str> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
-priv const LARGEST_PICTURE: u64 = 10_485_760
+priv const LARGEST_PICTURE: u64 = 12 * scope.PART_OF_FILE
 
 // ── In ──
 
@@ -139,8 +139,7 @@ priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope
     let size = std.num.parse_u64(visit.header("x-scope-has") ?? "") ?? 0
     if size == 0 || size > scope.PART_OF_FILE || part >= LARGEST / scope.PART_OF_FILE {
         if once.is_some() { fail again() }
-        let parts = "A file is sent in parts of ${scope.PART_OF_FILE} bytes"
-        fail scope.Refusal.new(.Invalid, "$parts, the last one maybe less, and may be a gigabyte.")
+        fail scope.Refusal.new(.Invalid, "Send up to 1,536 MiB in parts of 1,048,576 bytes. Only the last part can be shorter.")
     }
     let place = "$id/$part"
     let storing = visit.header("x-scope-takes") == .Some(place.clone())
@@ -218,10 +217,10 @@ priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { sco
         fail scope.Refusal.new(.Invalid, "Not all of ${file.name} has come. Send it again.")
     }
     let type = file.holds ?? fail scope.Refusal.new(
-        .Invalid, "${file.name} does not hold what its name says. Look whether it is damaged, or has the wrong ending."
+        .Invalid, "${file.name} does not match its file extension. Save a fresh copy in the right format and try again."
     )
     if ask.picture && (!PICTURES.contains(type) || size > LARGEST_PICTURE) {
-        fail scope.Refusal.new(.Invalid, "A picture is a PNG, JPEG, GIF or WebP of 10 MB at most.")
+        fail scope.Refusal.new(.Invalid, "A picture is a PNG, JPEG, GIF or WebP of 12 MiB at most.")
     }
     scope.Records.acting("file")?
     let on: Option<scope.Id> = if ask.draft { .None } else { .Some(ask.on) }
@@ -573,7 +572,7 @@ priv fn logo_fits(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.
 
 priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     scope.Records.acting("unfinished-file")?
-    let (day, week) = (scope.moment_after(scope.moment(), "-1 day"), scope.moment_after(scope.moment(), "-7 days"))
+    let (cutoff, week) = (scope.moment_after(scope.moment(), "-36 hours"), scope.moment_after(scope.moment(), "-7 days"))
     let month = scope.moment_after(scope.moment(), "-30 days")
     // Only a draft can finish a member's upload without putting it on a record.
     // Send sets "on" in the same transaction that writes the reply.
@@ -581,7 +580,7 @@ priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails
     let left: Vec<Row> = scope.known(sql"""
         SELECT f.id FROM (SELECT * FROM file_all WHERE type IS NULL OR "on" IS NULL OR trashed <> 0) f
           JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made LEFT JOIN act t ON t.id = f.trashed
-        WHERE (f.type IS NULL AND m.at < $day) OR (m.why = 'logo' AND t.at < $week)
+        WHERE (f.type IS NULL AND m.at < $cutoff) OR (m.why = 'logo' AND t.at < $week)
            OR (f.type IS NOT NULL AND f."on" IS NULL AND f.trashed = 0 AND m.by IS NOT NULL AND m.at < $month)
         LIMIT 500
         """)?

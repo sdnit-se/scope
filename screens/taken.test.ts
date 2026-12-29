@@ -17,7 +17,7 @@ const taken = async (answers: (step: Step) => { status?: number; body?: unknown 
     return it.status ? Response.json(it.body, { status: it.status }) : Response.json({ answers: [it] })
   }) as unknown as typeof fetch
   await new Promise<void>((done) => {
-    const stop = takes([{ kind: 'deal', words: 'Deals', fields: [{ name: 'name', words: 'Name', type: 'text' }, { name: 'amount', words: 'Amount', type: 'money' }, { name: 'company', words: 'Company', type: 'link' }] }, { kind: 'file', words: 'Files', fields: [{ name: 'name', words: 'Name', type: 'text' }] }],
+    const stop = takes([{ kind: 'deal', words: 'Deals', fields: [{ name: 'name', words: 'Name', type: 'text' }, { name: 'amount', words: 'Amount', type: 'money' }, { name: 'company', words: 'Company', type: 'link' }, { name: 'phone', words: 'Phone', type: 'phone' }] }, { kind: 'file', words: 'Files', fields: [{ name: 'name', words: 'Name', type: 'text' }] }],
       (it) => { said.push(it); if (stops?.(it)) stop.abort(); if (['saved', 'stopped', 'no'].includes(it.is)) done() }, (parts) => { all = parts }, [1, 1, 1])
   })
   if (!all) return { said, held: {} as Record<string, string> }
@@ -26,7 +26,7 @@ const taken = async (answers: (step: Step) => { status?: number; body?: unknown 
   await Bun.file(file).delete()
   return { said, held: JSON.parse(read.stdout.toString()) as Record<string, string> }
 }
-const deals = [{ id: 'd1', name: 'Roof, new', amount: { amount: 1250.5, currency: 'SEK' }, company: { id: 'c1', name: 'Halden' } }, { id: 'd2', name: '=SUM(1)', amount: null, company: null }]
+const deals = [{ id: 'd1', name: 'Roof, new', amount: { amount: 1250.5, currency: 'SEK' }, company: { id: 'c1', name: 'Halden' }, phone: '+4520123456' }, { id: 'd2', name: '=SUM(1)', amount: null, company: null }]
 const finds = ({ with: ask }: Step) => {
   const all = ask.kind === 'file' ? (ask.trashed ? [{ id: 'f2', name: 'old.pdf' }] : [{ id: 'f1', name: 'a/b.pdf' }]) : ask.trashed ? [] : deals
   const from = ask.after ? all.findIndex(({ id }) => id === ask.after) + 1 : 0
@@ -38,7 +38,7 @@ test('everything is one archive: a table for each kind with those in the trash, 
   const parts: Record<number, object> = { 0: { changes: [{ n: 7 }], upto: 9 }, 9: { changes: [], upto: 20 }, 20: { changes: [{ n: 21 }, { n: 30 }] } }
   const { said, held } = await taken((step) => step.do === 'changes' ? parts[step.with.after as number]! : finds(step), { '/file/f1': 'hej' })
   expect(Object.keys(held)).toEqual(['manifest.json', 'deal.csv', 'file.csv', 'history.jsonl', 'files/f1/a_b.pdf'])
-  expect(held['deal.csv']).toBe('\ufeffid,name,amount_amount,amount_currency,company\r\nd1,"Roof, new",1250.5,SEK,c1\r\nd2,\u200d=SUM(1),,,\r\n')
+  expect(held['deal.csv']).toBe('\ufeffid,name,amount_amount,amount_currency,company,phone\r\nd1,"Roof, new",1250.5,SEK,c1,+4520123456\r\nd2,› =SUM(1),,,,\r\n')
   expect(held['file.csv']).toBe('\ufeffid,name\r\nf1,a/b.pdf\r\nf2,old.pdf\r\n')
   expect(held['history.jsonl']).toBe('{"n":7}\n{"n":21}\n{"n":30}\n')
   expect(JSON.parse(held['manifest.json']!)).toMatchObject({ history: 3, files: 1, missing: ['files/f2/old.pdf'] })
@@ -73,4 +73,24 @@ test('a line that is lost for a while costs nothing, neither a table nor a file,
   // One that the server cannot read is named, and the others come along.
   const one = await taken((step) => step.do === 'changes' ? { changes: [] } : finds(step), { '/file/f1': () => new Response('', { status: 500 }), '/file/f2': 'då' })
   expect(one.said.at(-1)).toEqual({ is: 'saved', of: '', count: 1 })
+})
+
+test('archive cells protect formula starters and escape a literal text mark', async () => {
+  const values = [' =1+2', '\n=1+2', '＝1+2', '› =1+2', '\tBo', ' @Kim', 'plain']
+  const { held } = await taken(({ do: action, with: ask }) => action === 'changes' ? { changes: [] } : {
+    rows: ask.kind === 'deal' && !ask.after && !ask.trashed ? values.map((name, i) => ({ id: 'd' + i, name })) : [],
+  })
+  expect(held['deal.csv']!.split('\r\n').slice(1)).toEqual([
+    'd0,›  =1+2,,,,', 'd1,"› \n=1+2",,,,', 'd2,› ＝1+2,,,,', 'd3,› › =1+2,,,,', 'd4,"› \tBo",,,,', 'd5,›  @Kim,,,,', 'd6,plain,,,,', '',
+  ])
+})
+
+test('archive phones are ready for a dialer while the same digits in text stay marked for spreadsheets', async () => {
+  const values = ['+46701234567', '+4520123456', '+1+2']
+  const { held } = await taken(({ do: action, with: ask }) => action === 'changes' ? { changes: [] } : {
+    rows: ask.kind === 'deal' && !ask.after && !ask.trashed ? values.map((phone, i) => ({ id: 'd' + i, name: phone, phone })) : [],
+  })
+  expect(held['deal.csv']!.split('\r\n').slice(1)).toEqual([
+    'd0,› +46701234567,,,,+46701234567', 'd1,› +4520123456,,,,+4520123456', 'd2,› +1+2,,,,› +1+2', '',
+  ])
 })

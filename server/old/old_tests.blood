@@ -15,11 +15,15 @@ priv fn told_at(does: str, method: str, head: str = "") -> Page needs { Db, Vaul
 test "a window from before is told to load again, in the way that it shows and that signs nobody out" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
-            let page = told_at("old.window", "POST")?
-            let said: std.json.Value = std.json.decode(page.content)?
-            assert page.status == 200 && at(said, "errors.0.extensions.code") == "APP_VERSION_MISMATCH" && at(
-                said, "errors.0.extensions.userFriendlyMessage"
-            ).contains("Ladda om sidan")
+            for method in ["GET", "POST"] {
+                let page = told_at("old.window", method)?
+                let said: std.json.Value = std.json.decode(page.content)?
+                assert page.status == 200 && said.get("data")? is .Null
+                assert at(said, "errors.0.message") == "Reload this window to use the current version of Scope."
+                assert at(said, "errors.0.extensions.code") == "APP_VERSION_MISMATCH"
+                let notice = at(said, "errors.0.extensions.userFriendlyMessage")
+                assert notice.contains("Load the page again") && notice.contains("Ladda om sidan")
+            }
         }
     }
 }

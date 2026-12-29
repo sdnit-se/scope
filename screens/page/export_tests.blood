@@ -6,24 +6,24 @@ test "formatted money, links, numbers and a secret in a file" {
     csv_fields(mut cells, scope.Field.plain("value", "Amount", .Money), r#"{"amount":124.375,"currency":"EUR"}"#)
     csv_fields(mut cells, scope.Field.plain("company", "Company", .Link), "{\"id\":\"$A\",\"name\":\"Å\"}")
     csv_fields(mut cells, scope.Field.plain("note", "Note", .Text), "\"-1+2\"")
-    assert std.text.join(cells, ",") == "124.3750,EUR,$A,\u{200d}-1+2"
+    assert std.text.join(cells, ",") == "124.3750,EUR,$A,› -1+2"
 }
 
 test "the file follows the filter, visible columns and order of the list" {
     let p = a_list("/deal?sort=-amount&columns=name,amount&words=c")
     p.press("Display")
     p.press("Export list as CSV")
-    assert p.downloaded == "\u{feff}Id,Name,Amount / Amount,Amount / Currency\r\n$B,Switches,210000,SEK\r\n$C,Cameras,9000,SEK\r\n"
+    assert p.downloaded == "\u{feff}Record Id,Name,Amount,Amount (Currency)\r\n$B,Switches,210000,SEK\r\n$C,Cameras,9000,SEK\r\n"
 }
 test "a Swedish file for Excel has semicolons between columns and decimal commas in them" {
     let k = scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("amount", "Amount", .Money), scope.Field.plain("closes", "Closes", .Date)] }
     let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     let rows = "[{\"id\":\"$A\",\"name\":\"Åsa; Bo\",\"amount\":{\"amount\":1250.75,\"currency\":\"SEK\"},\"closes\":\"2026-03-15\"}]"
     let kinds: Vec<scope.Kind> = [k]
-    let p = web.trial(site.clone(), "/deal?view=all&columns=name,amount,closes", [("deal", rows.clone())], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish })
+    let p = web.trial(site.clone(), "/deal?view=all&columns=name,amount,closes", [("deal", rows.clone())], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish, words: "Record Id = Post-id\nName = Namn\nAmount = Belopp\nCurrency = Valuta" })
     p.press("Display")
     p.press("Export list as CSV")
-    if !(p.downloaded.starts_with("\u{feff}Id;")) { std.test.fail_msg(p.downloaded) }
+    if !(p.downloaded.starts_with("\u{feff}Post-id;Namn;Belopp;Belopp (Valuta);")) { std.test.fail_msg(p.downloaded) }
     if !(p.downloaded.contains("\r\n$A;\"Åsa; Bo\";1250,75;SEK;2026-03-15\r\n")) { std.test.fail_msg(p.downloaded) }
     let bytes = std.bytes.Bytes.new()
     bytes.push_str(p.downloaded)
@@ -59,21 +59,31 @@ test "the file of one record has no column for what the record does not bring al
     assert [c.key.clone() for c in own_columns(k)] == ["name"]
 }
 
-test "a phone stays a phone while formula text gets the same prefix as on the older screens" {
+test "list phones are ready for a dialer while the same digits in text stay marked for spreadsheets" {
+    let phone = scope.Field.plain("phone", "Phone", .Phone)
+    for value in ["+46701234567", "+4520123456"] {
+        let cells: Vec<str> = []
+        csv_fields(mut cells, phone, std.json.encode(value))
+        csv_fields(mut cells, scope.Field.plain("note", "Note", .Text), std.json.encode(value))
+        assert cells == [value.clone(), "› $value"]
+        let sheet = scope.preview.text_sheet("people.csv", std.bytes.of_str("Record Id,Phone,Note\r\nx,${cells[0]},${cells[1]}")) ?? scope.preview.Sheet { name: "" }
+        assert sheet.rows.len() == 2 && sheet_text(phone, sheet.rows[1].at(1)) == .Some(value.clone())
+        assert sheet.rows[1].at(2) == value
+    }
     let cells: Vec<str> = []
-    csv_fields(mut cells, scope.Field.plain("phone", "Phone", .Phone), "\"+46701234567\"")
-    assert cells[0] == "+46701234567"
-    assert scope.preview.csv_cell("=SUM(1)") == "\u{200d}=SUM(1)" && scope.preview.csv_cell("@name") == "\u{200d}@name"
+    csv_fields(mut cells, phone, std.json.encode("+1+2"))
+    assert cells == ["› +1+2"]
+    assert scope.preview.csv_cell("=SUM(1)") == "› =SUM(1)" && scope.preview.csv_cell("@name") == "› @name"
 }
 
 test "customer columns use the latest note and its day, all the consultants and the sum of the months" {
     let site = a_site([web.page<Customers, ListAt, ListSaid>("customers")])
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("customer", "Type of customer", "choice", ",\"choices\":[]")},${field("owner", "Owner", "link")},${field("last_said", "Last in touch", "time")},${field("months", "Months", "links")}]}]"
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("customer", "Type of customer", "choice", ",\"choices\":[]")},${field("owner", "Owner", "link")},${field("last_said", "Last in touch", "time")},${field("months", "Months", "links")},${field("consultants", "Consultants", "links")}]}]"
     let stood = "{\"id\":\"$A\",\"stands\":\"in_touch\",\"heard\":{\"at\":\"2026-03-19T13:00:00Z\",\"line\":\"A call, a visit\"},\"placed\":[{\"id\":\"$B\",\"name\":\"Åsa\",\"may_have_ended\":false},{\"id\":\"$C\",\"name\":\"Kim\",\"may_have_ended\":false}],\"months\":[12,0,45],\"late\":{\"title\":\"Call them\",\"due\":\"2026-03-20T09:00:00Z\"}}"
     let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds.clone(), says: [("customers.standing", "{\"customers\":[$stood],\"rests\":[\"company\"]}")])
     p.press("Display")
     p.press("Export list as CSV")
-    assert p.downloaded.contains("Name,Latest,When,Consultants,Invoiced,Owner Id")
+    assert p.downloaded.contains("Name,Latest,When,Consultants [placed],Invoiced,Owner (ID)")
     assert p.downloaded.split("\r\n")[1] == "$A,Öberg Data,\"A call, a visit\",2026-03-19T13:00:00Z,\"Åsa, Kim\",57.00,$A"
     // A task that is late there moves the row, and what was said last is still that.
     // The sum that the page adds is written as the other amounts of the same file are.
@@ -159,6 +169,6 @@ test "a list exports the headings the server gave the seller for adding and edit
         let p = web.trial(site, "/deal?view=all&columns=name,made_at,made_by,made_via,changed_at,changed_by,changed_via", [("deal", rows)], kinds: kinds)
         p.press("Display")
         p.press("Export list as CSV")
-        assert p.downloaded.starts_with("\u{feff}Id,Name,Added,Added by Id,Added via,Last edited,Last edited by Id,Last edited via\r\n")
+        assert p.downloaded.starts_with("\u{feff}Record Id,Name,Added,Added by (ID),Added via,Last edited,Last edited by (ID),Last edited via\r\n")
     }
 }

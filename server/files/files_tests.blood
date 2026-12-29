@@ -187,7 +187,7 @@ test "a file has the rights of its record on every road, and is gone with it" {
             // The bytes go as soon as the erasing has stayed.
             assert worked_off()? == 1
             assert (try Outside.part(offer, 0)).is_err() && fetched(rut, logo).bytes == b"Bra folk"
-            // What nobody finished goes after a day.
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-35 hours")}")?
             scope_does("files.tidy", Nothing {})?
             assert Db.ask(sql"SELECT count(*) FROM file")? == "2"
             let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-2 days")}")?
@@ -378,9 +378,27 @@ test "what a browser could run is always a download" {
             let bad = sent_in(sven, "a.pdf", std.bytes.of_str("<script>"))?
             assert refusal(
                 sven, "file.done", done_with(bad, on, 8)
-            ) == "invalid: a.pdf does not hold what its name says. Look whether it is damaged, or has the wrong ending."
+            ) == "invalid: a.pdf does not match its file extension. Save a fresh copy in the right format and try again."
             let empty = sent_in(sven, "tom.txt", [])?
             assert refusal(sven, "file.done", done_with(empty, on, 0)) == "invalid: tom.txt is empty."
+        }
+    }
+}
+
+test "a picture may fill twelve parts but cannot use another byte" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = hired("Eva", ["seller"])?
+            let me = by.member ?? new_id()
+            let size = 12 * PART_OF_FILE
+            let bytes = std.bytes.of_str("GIF89a${"x".repeat(size - 6)}")
+            let picture = sent_in(by, "eva.gif", bytes)?
+            let _ = tried(by, "file.done", done_with(picture, me, size, true))?
+            let larger = sent_in(by, "next.gif", bytes)?
+            assert part_sent(by, larger, 12, b"x").status == 200
+            assert refusal(by, "file.done", done_with(larger, me, size + 1, true)) ==
+                "invalid: A picture is a PNG, JPEG, GIF or WebP of 12 MiB at most."
+            assert at(tried(by, "pictures", scope.files.Pictures { of: [me] })?, "pictures.*.file") == "$picture"
         }
     }
 }
@@ -606,7 +624,7 @@ test "somebody who sends a file sends all of it, and nothing else than the door 
             for (who, n, bytes) in [(tove.clone(), 0u64, last.clone()), (Actor.nobody("x"), 0, last.clone())] {
                 assert part_sent(who, id, n, bytes).status == 404
             }
-            assert part_sent(sven, id, 3, []).status == 400 && part_sent(sven, id, 1_024, last).status == 400
+            assert part_sent(sven, id, 3, []).status == 400 && part_sent(sven, id, 1_536, last).status == 400
             let odd = Visit {
                 method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 5\nx-scope-takes: $on/0\n",
                 content: "aGk=",
@@ -623,6 +641,10 @@ test "somebody who sends a file sends all of it, and nothing else than the door 
                 && std.text.from_utf8_lossy(got.bytes).ends_with("xand the end")
             assert Db.ask(sql"SELECT count(*) FROM sent")? == "0" && part_sent(sven, id, 0, last).status == 409
                 && fetched(tove, id).bytes == got.bytes
+            let other = sent_in(sven, "Another.txt", [])?
+            assert part_sent(sven, other, 1_535, whole).status == 200
+            assert part_sent(sven, other, 0, Vec.filled(PART_OF_FILE + 1, 120)).status == 400
+            assert refusal(sven, "file.done", done_with(other, on, 1_536 * PART_OF_FILE)).starts_with("invalid: Not all")
         }
     }
 }
