@@ -172,7 +172,7 @@ test "what is being changed in Gmail says so, whether it is sorted or undone" {
     p.waits(10_000)
     p.hears("sorted")
     p.settles()
-    assert p.shows("Finance, being changed in Gmail just now") && !p.shows("On its way to Finance") && p.shows("Change to Finance unconfirmed. Check Gmail first.")
+    assert in_order(p, ["To review", "Receipt", "The change is unconfirmed. Check Gmail first.", "Offer", "On its way"])
 }
 
 test "mail leaves the inbox only by a rule, and what nobody knows the end of comes first" {
@@ -189,7 +189,7 @@ test "mail leaves the inbox only by a rule, and what nobody knows the end of com
     p.settles()
     assert std.text.join(p.sent, "").contains("\"set\":{\"leaves\":true}")
     let q = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
-    assert in_order(q, ["Undo all 1", "Receipt", "Change to Finance unconfirmed. Check Gmail first.", "Offer", "Finance, still in the inbox"])
+    assert in_order(q, ["Undo all 1", "To review", "Receipt", "The change is unconfirmed. Check Gmail first.", "Finance", "Offer"])
     q.press("Leave as it is")
     assert q.last().contains("{\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":false}}")
 }
@@ -260,7 +260,7 @@ test "what is read stands while earlier ones are on their way" {
     p.hears("sorted")
     p.settles()
     p.press("Show earlier")
-    assert p.last().contains("\"limit\":120") && p.shows("Receipt") && p.shows("Undo all 1") && !p.shows("Fetching")
+    assert p.last().contains("\"limit\":300") && p.shows("Receipt") && p.shows("Undo all 1") && !p.shows("Fetching")
     p.settles()
     assert p.shows("Receipt")
 }
@@ -320,7 +320,7 @@ test "a sorted mail opens in the mailbox that it lies in, and the last 500 are t
     p.waits(10_000)
     p.hears("sorted")
     p.settles()
-    for _ in 0..6 { p.press("Show earlier"); p.settles() }
+    for _ in 0..2 { p.press("Show earlier"); p.settles() }
     assert p.last().contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("Latest 500 messages")
 }
 
@@ -328,9 +328,9 @@ test "each sorted mail says why it has its label" {
     let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
     let first = p.answers.lookup("sort.history") ?? ""
     for (more, says) in [
-        ("\"why\":{\"what\":\"invoice\",\"by\":[{\"key\":\"ekonomi\",\"by\":\"kind\"}]}", "Finance, still in the inbox. About a payment"),
-        ("\"why\":{\"by\":[{\"key\":\"ekonomi\",\"by\":\"rule\"}]}", "Finance, still in the inbox. Matches your rule"),
-        ("\"why\":{\"by\":[]},\"source\":\"correction\"", "Finance, still in the inbox. You chose the label"),
+        ("\"why\":{\"what\":\"invoice\",\"by\":[{\"key\":\"ekonomi\",\"by\":\"kind\"}]}", "About a payment"),
+        ("\"why\":{\"by\":[{\"key\":\"ekonomi\",\"by\":\"rule\"}]}", "Matches your rule"),
+        ("\"why\":{\"by\":[]},\"source\":\"correction\"", "You chose the label"),
         // A customer who sells something has the customers' label for who they are, and one of somebody's own beside it.
         ("\"why\":{\"who\":\"customer\",\"what\":\"pitch\",\"by\":[{\"key\":\"kunder\",\"by\":\"kind\"},{\"key\":\"own\",\"by\":\"ask\"}]},\"keys\":[\"kunder\",\"own\"],\"labels\":[\"Customers\",\"Halden\"]", "Customers: From a customer. Halden: Matches your description"),
     ] {
@@ -341,8 +341,24 @@ test "each sorted mail says why it has its label" {
         p.waits(10_000)
         p.hears("sorted")
         p.settles()
-        assert p.shows(says)
+        assert p.has_attr("title", says)
     }
+}
+
+test "sorted mail stands by day with its labels, and a press on a label leaves only what has it" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    let first = p.answers.lookup("sort.history") ?? ""
+    let mail = "{\"id\":\"$A_LABEL\",\"at\":\"2026-12-20T08:00:00.000000Z\",\"sender\":\"\\\"Weekly\\\" <news@weekly.example>\",\"subject\":\"Winter\",\"thread\":\"\",\"labels\":[\"Newsletters\"],\"keys\":[\"nyhetsbrev\"],\"left\":true,\"source\":\"incoming\",\"state\":\"undone\",\"known\":\"\",\"undoable\":false}"
+    p.answers.insert("sort.history", first.replace("],\"more\"", ",$mail],\"more\""))
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert in_order(p, ["Offer", "Sun 20 Dec", "Weekly", "Winter", "Archived", "Undone"]) && !p.shows("news@weekly.example")
+    p.press("Newsletters 1")
+    assert p.shows("Winter") && !p.shows("Offer") && !p.shows("Receipt") && p.has_attr("aria-pressed", "true")
+    p.press("Newsletters 1")
+    p.types("Sender, subject or label", "payflow")
+    assert p.shows("Offer") && !p.shows("Winter")
 }
 
 test "whoever has lost the right to it still sees by what their mail is sorted, and can change that" {

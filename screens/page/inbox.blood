@@ -143,7 +143,6 @@ fn set_inbox(mut v: web.View, m: Mine) {
         }
         let labels = m.judged_by()
         let mails = i.mails()
-        v.says("p", part.PROSE, t"Nothing changes in Gmail until you press. Everything can be undone.")
         let ready: Vec<scope.sorting.Pick> = []
         for one in mails { let said = scope.sorting.decide(labels, one); if said.outcome == "labelled" && i.goes_along(one.mail.id) { ready.push(as_shown(labels, one, said)) } }
         let n = ready.len()
@@ -157,7 +156,7 @@ fn set_inbox(mut v: web.View, m: Mine) {
         // A model that is silent is no refusal, so nothing else would tell of it.
         if i.asked == own_words(labels) && mails.any({ one => !scope.sorting.unasked(labels, one).is_empty() }) { part.sorry(mut v, "The model did not answer for some mail, so your own label descriptions do not count yet. Look again later.") }
         let (waits, unread) = (i.there.now.is_none() && i.there.sorry.is_empty(), 0u64)
-        v.el("div", web.PLAIN, [.Key("all")]) { v =>
+        v.el("div", part.LINES, [.Key("all")]) { v =>
             for one in mails { mail_there(mut v, m, labels, one) }
             let said = ""
             for some in i.looks { if some.now is .Some(it) { unread += it.unread } else if some.sorry.is_empty() { waits = true } else if some.sorry != said { said = some.sorry.clone(); part.sorry(mut v, said) } }
@@ -175,8 +174,7 @@ fn names_said(v: web.View, labels: Vec<scope.sorting.Label>, keys: Vec<str>) -> 
 /// Where a mail goes, as one sentence.
 fn verdict_said(v: web.View, labels: Vec<scope.sorting.Label>, said: scope.sorting.Verdict) -> str {
     let names = names_said(v, labels, said.labels)
-    if said.outcome == "undecided" { return v.tongue.says(t"Nobody can tell where it belongs. It is left as it is.") }
-    if names.is_empty() { return v.tongue.says(t"Is better left as it is") }
+    if names.is_empty() { return "" }
     if said.leaves { return v.tongue.says(t"$names, out of the inbox") }
     let stays = v.tongue.says(t"$names, still in the inbox")
     // Why it stays is only a question where its label would take it away.
@@ -188,39 +186,37 @@ fn mail_there(mut v: web.View, m: Mine, labels: Vec<scope.sorting.Label>, one: s
     let (mail, said, i) = (one.mail.clone(), scope.sorting.decide(labels, one), m.inbox.clone())
     let last = i.last_of(mail.id)
     let (free, past) = (i.is_free(mail.id), i.is_past(mail.id))
-    v.el("article", STOPPED, [.Key(mail.id.clone())]) { v =>
-        v.el("div", MAIL_WORDS, []) { v =>
-            v.el("span", part.STRONG, []) { v => if mail.subject.is_empty() { v.say(t"Without a subject") } else { v.text(mail.subject) } }
-            let who = if mail.from.name.is_empty() { mail.from.address.clone() } else { "${mail.from.name}, ${mail.from.address}" }
-            v.el("span", part.QUIET_LINES, []) { v => if web.moment(mail.at) is .Some(when) { v.say(t"$who, $when") } else { v.text(who) } }
-            v.el("span", part.QUIET_LINES, [.Role("status")]) { v =>
-                if i.goes(mail.id) { v.say(t"On its way"); return }
-                let before = ""
-                if last is .Some(it) {
-                    let names = std.text.join([v.tongue.word(name) for name in it.names.clone() ?? []], ", ")
-                    match web.or_empty(it.state) {
-                        "done" => { v.say(t"Is in $names"); return },
-                        "meant" | "going" => { v.say(t"On its way to $names"); return },
-                        "undoing" => { v.say(t"Being undone"); return },
-                        "unsure" => { v.say(t"Change to $names unconfirmed. Check Gmail first."); return },
-                        _ => (),
-                    }
-                    if i.pressed.contains(mail.id) && i.left_since(mail.id) is .Some(why) { if past { v.say(why); return }; before = "${v.tongue.says(why)} " }
-                } else if i.nothing.contains(mail.id) { before = "${v.tongue.says(t"Not sorted. It may have left the inbox.")} " }
-                v.text("$before${verdict_said(v, labels, said)}")
-            }
-        }
-        if last is .Some(it) && it.state == .Some("unsure") && !i.goes(mail.id) { part.button(mut v, t"Sorting history", web.go("/settings/sorted")) }
-        if past { part.button(mut v, t"Look again", web.say(SettingsSaid.Looks)) }
+    let (goes, was) = (i.goes(mail.id), if last is .Some(it) { web.or_empty(it.state) } else { "" })
+    let under_way = was is "done" | "meant" | "going" | "undoing" | "unsure"
+    let names = if last is .Some(it) { it.names.clone() ?? [] } else { [] }
+    let becomes = verdict_said(v, labels, said)
+    let chips = if under_way { [LabelShown { name: name.clone(), key: key_named(labels, name), off: was is "meant" | "undoing" } for name in names] } else { [LabelShown { name: it.name.clone(), key: it.key.clone(), off: true, why: becomes.clone() } for it in labels if said.labels.contains(it.key)] }
+    let note = ""
+    if was == "unsure" && !goes { note = v.tongue.says(t"The change is unconfirmed. Check Gmail first.") }
+    else if !goes && !under_way && i.pressed.contains(mail.id) && i.left_since(mail.id) is .Some(why) { note = v.tongue.says(why) }
+    else if !goes && last.is_none() && i.nothing.contains(mail.id) { note = v.tongue.says(t"Not sorted. It may have left the inbox.") }
+    let shown = MailShown {
+        key: mail.id.clone(), who: if mail.from.name.is_empty() { mail.from.address.clone() } else { mail.from.name.clone() }, address: mail.from.address.clone(), subject: mail.subject.clone(), at: mail.at.clone(), labels: chips, live: true,
+        to: gmail_at(if m.way("sort") is .Some(it) { web.or_empty(it.account) } else { "" }, mail.thread),
+        becomes: if goes || under_way || chips.is_empty() { .None } else if said.leaves { .Some(t"Out of the inbox") } else { .None },
+        state: if goes { .Some(t"On its way") } else { match was { "done" => .Some(t"Sorted"), "meant" | "going" => .Some(t"On its way"), "undoing" => .Some(t"Being undone"), _ => .None } },
+    }
+    mail_row(mut v, shown) { v =>
         if !free || past { return }
-        let hand = [part.Item { words: t"${v.tongue.word(it.name)}", act: picks(m, labels, [scope.sorting.Pick { message: mail.id.clone(), labels: .Some([it.key.clone()]), shown: .Some(shown_as(labels, [it.key.clone()], false)) }]).and(web.shuts()) } for it in labels if it.on]
-        if said.outcome == "labelled" { part.button(mut v, t"Sort it", picks(m, labels, [as_shown(labels, one, said)])) }
-        let more: Vec<part.Item> = [part.Item { words: t"Another label", act: web.nothing(), sign: .Down, body: .Lines, lines: hand }]
+        if said.outcome == "labelled" { part.button(mut v, t"Sort it", picks(m, labels, [as_shown(labels, one, said)]), kind: .Bare, sign: .Done, alone: true) }
+        let hand = [part.Item { words: t"${v.tongue.word(it.name)}", hue: part.label_hue(it.key), act: picks(m, labels, [scope.sorting.Pick { message: mail.id.clone(), labels: .Some([it.key.clone()]), shown: .Some(shown_as(labels, [it.key.clone()], false)) }]).and(web.shuts()) } for it in labels if it.on]
+        let more: Vec<part.Item> = [part.Item { words: t"Another label", act: web.nothing(), body: .Lines, lines: hand }]
         if !mail.from.address.is_empty() { more.push(part.Item { words: t"Always from them", act: web.opens("always ${mail.id}") }) }
-        part.actions(mut v, "mail ${mail.id}", more)
+        part.menu(mut v, "mail ${mail.id}", t"More", more)
         if v.open == "always ${mail.id}" { always(mut v, m, labels, one) }
     }
+    if note.is_empty() { return }
+    v.el("div", SORTED_NOTE, [.Key("note ${mail.id}")]) { v =>
+        v.el("p", part.PROSE, [.Role("status")]) { v => v.text(note) }
+        if was == "unsure" { part.button(mut v, t"Sorting history", web.go("/settings/sorted")) } else if past { part.button(mut v, t"Look again", web.say(SettingsSaid.Looks)) }
+    }
 }
+fn key_named(labels: Vec<scope.sorting.Label>, name: str) -> str { for it in labels { if it.name == name { return it.key.clone() } }; "" }
 const ALWAYS: web.Look = web.look("always", [.Stack(.S3), .Pad(.S5, .S5), .Wide(.Beside), .Across(.Start)])
 const COMES_OF: web.Look = web.look("comes-of", [.Row(.S3), .Wrap])
 /// What a label does with a mail, beside its name.
