@@ -1578,6 +1578,35 @@ const finger = async () => {
   await close(page.context())
 }
 
+const phone_menu = async () => {
+  const page = await opens('/people', { width: 411, touch: true }), cdp = await page.context().newCDPSession(page)
+  const touch = (type: string, ...points: [number, number, number][]) => cdp.send('Input.dispatchTouchEvent', { type: type as 'touchStart', touchPoints: points.map(([id, x, y]) => ({ id, x, y })) })
+  const does = async (what: string, input: object) => { const said = await page.request.post(`${at}/do`, { data: { id: crypto.randomUUID(), steps: [{ do: what, with: input }] } }); if (!said.ok()) throw new Error(await said.text()); return (await said.json()).answers[0] }
+  await tells(page, 'the menu of a phone', async () => {
+    const { member } = await does('me', {}), companies = (await does('find', { kind: 'company', fields: [], limit: 16 })).rows as { id: string }[]
+    await does('change', { changes: companies.map(({ id }, i) => ({ kind: 'entry', id: crypto.randomUUID(), make: true, set: { target: id, member, place: i + 1 } })) })
+    await page.getByRole('button', { name: 'More', exact: true }).tap()
+    const sheet = page.locator('[popover]:popover-open').first(), grips = sheet.locator('[data-grip]'), top = () => sheet.evaluate((it) => it.scrollTop)
+    await grips.nth(12).waitFor({ state: 'attached' })
+    const centre = async (on: Locator) => { const box = (await on.boundingBox())!; return [box.x + box.width / 2, box.y + box.height / 2] as const }
+    const order = (list: string) => sheet.evaluate((it, list) => [...it.querySelectorAll<HTMLElement>(`[data-list=${list}] [data-rides]`)].map((one) => one.dataset.rides!), list)
+    const held = () => page.locator('[data-lifted]').count(), moved = (list: string, was: string[]) => page.waitForFunction(([list, was]) => [...document.querySelectorAll<HTMLElement>(`[popover]:popover-open [data-list=${list}] [data-rides]`)].map((one) => one.dataset.rides).join() !== was, [list, was.join()] as const)
+    const was = await order('kept'), [x, y] = await centre(grips.nth(2))
+    await touch('touchStart', [1, x, y]); await touch('touchMove', [1, x, y + 8]); await painted(page)
+    is('a grip follows the finger at once', await held())
+    await touch('touchStart', [1, x, y + 8], [2, 120, 700]); for (let i = 1; i <= 8; i++) await touch('touchMove', [1, x, y + 8], [2, 120, 700 - i * 14])
+    await touch('touchMove', [1, x, y + 8]); await painted(page)
+    is(`a second finger scrolls meanwhile, and drops nothing when it goes (${await top()})`, (await top()) > 60 && await held())
+    await touch('touchMove', [1, x, y + 50]); await touch('touchEnd'); await moved('kept', was)
+    is('and it is put where the first lets go', (await order('kept')).indexOf(was[2]!) > 4 && !await held())
+    await sheet.evaluate((it) => { it.scrollTop = 0 })
+    const places = await order('pages'), squares = sheet.locator('[data-list=pages] [data-rides]'), [fx, fy] = await centre(squares.nth(0)), [tx, ty] = await centre(squares.nth(2))
+    await touch('touchStart', [1, fx, fy]); await page.locator('[data-lifted]').first().waitFor(); for (let i = 1; i <= 8; i++) await touch('touchMove', [1, fx + (tx + 30 - fx) * i / 8, fy + (ty - fy) * i / 8]); await touch('touchEnd'); await moved('pages', places)
+    is('a place that is held goes along too', (await order('pages'))[2] === places[0])
+    await grips.first().tap(); await page.getByRole('menuitem').first().waitFor(); is('a grip that is only pressed opens what can be done', await page.getByRole('menuitem').count())
+  })
+  await close(page.context())
+}
 /** A list that somebody saves, changes where it stands, puts in order and throws away, with a finger and at half a screen. */
 const saved = async () => {
   // As wide as it takes for what is saved to stand beside To do, Done and All.
@@ -3061,11 +3090,12 @@ const named = Object.entries({
   door,
   letter,
   finger,
+  phone_menu,
   saved,
   side,
 }), only = process.argv.slice(2)
 // These two hold a finger down and cut the line by Chromium's own tools.
-const all = (only.length ? only.map((name) => named.find(([one]) => one === name)!) : named).filter(([name]) => !['finger', 'saved'].includes(name) || engine === 'chromium')
+const all = (only.length ? only.map((name) => named.find(([one]) => one === name)!) : named).filter(([name]) => !['finger', 'phone_menu', 'saved'].includes(name) || engine === 'chromium')
 const plays = ([name, one]: [string, () => Promise<unknown>]) => current.run({ name, pages: new Set() }, async () => {
   const part = current.getStore()!
   try { await one() }

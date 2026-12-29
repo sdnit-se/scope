@@ -17,7 +17,9 @@ const riders = (list: HTMLElement, name: string, key: string) => list.querySelec
 export const hands = (root: HTMLElement, number: (node: Node) => number, tell: Tell) => {
   let held: Held | undefined, widens: { node: HTMLElement; step?: number; panel?: boolean; tracks: string[]; at: number; list: HTMLElement; name: string; x: number; from: number; now: number } | undefined
   let stirred = false
-  let down: { node: HTMLElement; x: number; y: number; touch: boolean; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
+  let down: { node: HTMLElement; x: number; y: number; touch: boolean; pointer: number; finger?: number; timer?: ReturnType<typeof setTimeout> } | undefined, dropped = 0
+  let at = { x: 0, y: 0 }, glides = 0
+  const others = new Map<number, { x: number; y: number; when: number; fast: number; pane: HTMLElement | undefined }>()
   // How wide the columns are while one of them is made wider.
   const sheet = document.head.appendChild(document.createElement('style'))
   const lets_go = () => { clearTimeout(down?.timer); down = undefined }
@@ -51,8 +53,16 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     }
     held!.before = to === at ? undefined : (all[to > at ? to + 1 : to]?.key ?? '')
   }
-  const stirs = (x: number, y: number) => { stirred ||= !down || Math.hypot(x - down.x, y - down.y) > MOVED; follows(x, y) }
+  const stirs = (x: number, y: number) => { stirred ||= !down || Math.hypot(x - down.x, y - down.y) > MOVED; at = { x, y }; follows(x, y) }
+  const pane_of = (from: Element | null) => { for (let one = from as HTMLElement | null; one; one = one.parentElement) if (one.scrollHeight > one.clientHeight && /auto|scroll/.test(getComputedStyle(one).overflowY)) return one; return undefined }
+  const rolls = (pane: HTMLElement | undefined, by: number) => {
+    if (!pane || !held) return false
+    const was = pane.scrollTop; pane.scrollTop += by
+    if (pane.scrollTop === was) return false
+    stirred = true; follows(at.x, at.y); return true
+  }
   const ends = (drops: boolean) => {
+    cancelAnimationFrame(glides); others.clear()
     if (held) {
       const { list, node } = held, before = held.travel ? held.travel.end(drops) : held.before
       if (!held.travel) {
@@ -73,6 +83,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
 
   root.addEventListener('pointerdown', (event) => {
     if (event.button || held || widens) return
+    if (down?.touch) { lets_go(); return }
     const target = event.target as Element, edge = target.closest<HTMLElement>('[data-widen]')
     if (edge) {
       const { name, list } = named(edge, 'widen'), panel = beside(edge)
@@ -93,13 +104,15 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     const node = target.closest<HTMLElement>('[data-drag]')
     // In a field one marks words, and what lies over a card is not the card.
     if (!node || node.contains(target.closest('input,textarea,[popover]'))) return
-    down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse' }
+    down = { node, x: event.clientX, y: event.clientY, touch: event.pointerType !== 'mouse', pointer: event.pointerId }
+    at = { x: down.x, y: down.y }
     stirred = false
     // A grip is held at the touch. After even the shortest wait a finger that moves at once would scroll the page.
     if (down.touch && target.closest('[data-grip]')) lifts(node, down.x, down.y)
     else if (down.touch) down.timer = setTimeout(() => { if (down) { lifts(down.node, down.x, down.y); navigator.vibrate?.(10) } }, LIFTED)
   })
   addEventListener('pointermove', (event) => {
+    if (down && event.pointerId !== down.pointer) return
     if (widens?.panel) {
       widens.now = Number(within(widens.node, widens.from + widens.x - event.clientX))
       sheet.textContent = `[data-panel]{width:${widens.now}px!important}`
@@ -112,7 +125,7 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
       const tracks = widens.tracks.map((one, i) => (i === widens!.at ? `${widens!.now}px` : one))
       sheet.textContent = `[data-list="${CSS.escape(widens.name)}"] [role=row]{grid-template-columns:${tracks.join(' ')}!important}`
     } else if (held) stirs(event.clientX, event.clientY)
-    else if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > (down.touch ? 2 * MOVED : MOVED)) {
+    else if (down && Math.hypot(event.clientX - down.x, event.clientY - down.y) > (down.touch ? 3 * MOVED : MOVED)) {
       // A finger that moves before it has been held still scrolls the page.
       if (down.touch) lets_go(); else { lifts(down.node, down.x, down.y); follows(event.clientX, event.clientY) }
     }
@@ -123,12 +136,39 @@ export const hands = (root: HTMLElement, number: (node: Node) => number, tell: T
     ends(!still)
     if (still) setTimeout(() => still.node.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: still.x, clientY: still.y })))
   }
-  addEventListener('pointerup', lets_off)
+  addEventListener('pointerup', (event) => { if (!down || event.pointerId === down.pointer) lets_off() })
   // A browser takes the pointer away from a finger that it has begun to do something with. What is lifted goes on with the finger itself.
-  addEventListener('pointercancel', () => { if (!held && !widens) lets_go() })
-  root.addEventListener('touchmove', (event) => { const one = event.touches[0]!; if (held) stirs(one.clientX, one.clientY); if (held || widens) event.preventDefault() }, { passive: false })
-  root.addEventListener('touchcancel', () => ends(false))
-  root.addEventListener('touchend', lets_off)
+  addEventListener('pointercancel', (event) => { if (!held && !widens && event.pointerId === down?.pointer) lets_go() })
+  const touched = (event: TouchEvent) => [...event.changedTouches].some((one) => down?.finger === undefined || one.identifier === down.finger)
+  root.addEventListener('touchstart', (event) => {
+    for (const one of event.changedTouches) {
+      if (down?.touch && down.finger === undefined) down.finger = one.identifier
+      else if (held && one.identifier !== down?.finger) { cancelAnimationFrame(glides); others.set(one.identifier, { x: one.clientX, y: one.clientY, when: event.timeStamp, fast: 0, pane: pane_of(one.target as Element) }) }
+    }
+    if (held && others.size) event.preventDefault()
+  }, { passive: false })
+  root.addEventListener('touchmove', (event) => {
+    if (held) for (const one of event.changedTouches) {
+      const other = others.get(one.identifier)
+      if (!other) { if (down?.finger === undefined || one.identifier === down.finger) stirs(one.clientX, one.clientY); continue }
+      const by = other.y - one.clientY, took = Math.max(1, event.timeStamp - other.when)
+      rolls(other.pane, by); Object.assign(other, { x: one.clientX, y: one.clientY, when: event.timeStamp, fast: .7 * by / took + .3 * other.fast })
+    }
+    if (held || widens) event.preventDefault()
+  }, { passive: false })
+  root.addEventListener('touchcancel', (event) => { if (touched(event)) ends(false); else for (const one of event.changedTouches) others.delete(one.identifier) })
+  root.addEventListener('touchend', (event) => {
+    if (touched(event)) { lets_off(); return }
+    event.preventDefault()
+    for (const one of event.changedTouches) {
+      const other = others.get(one.identifier)
+      others.delete(one.identifier)
+      if (!other || event.timeStamp - other.when > 60) continue
+      let { fast } = other, before = event.timeStamp
+      const glide = (now: number) => { const by = fast * Math.min(32, now - before); before = now; fast *= .95; if (Math.abs(fast) > .02 && rolls(other.pane, by)) glides = requestAnimationFrame(glide) }
+      glides = requestAnimationFrame(glide)
+    }
+  }, { passive: false })
   // The press that ends a drag is no press.
   root.addEventListener('click', (event) => { if (performance.now() - dropped < 50) { event.stopImmediatePropagation(); event.preventDefault() } }, true)
   // A lifted thing is not a menu, and a link that is dragged is not a file.
