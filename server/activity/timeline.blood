@@ -61,8 +61,7 @@ priv struct Linked { id: scope.Id, item: scope.Id, kind: str }
 @derive(std.Json, scope.Row)
 priv struct Kinds { kind: str }
 
-/// Changes that one person makes to one record within ten minutes are one.
-priv const TOGETHER: i64 = 600_000_000_000
+priv const PAUSE_BETWEEN_EDITS: i64 = 6 * 60 * 1_000_000_000
 
 @derive(std.Json, scope.Row)
 priv struct Figure { path: str }
@@ -76,8 +75,10 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
     // When a case was closed is when its stage was changed, which is told already.
     figures.push("application.closed_at")
     let entries: Vec<Entry> = []
+    let began: Vec<u64> = []
     for i in 0..told.len() {
-        let line: view scope.Told = told[told.len() - 1 - i]
+        let index = told.len() - 1 - i
+        let line: view scope.Told = told[index]
         let (made, gone) = (line.was.is_none(), said(line.now, "trashed_at"))
         let (kind, id, did): (str, scope.Id, Did) = if line.kind == "about" && line.id != ask.record {
             let .Some(at) = links.find_index({ one => one.id == line.id }) else { continue }
@@ -94,7 +95,10 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
         let at = entries.len()
         while at > 0 && entries[at - 1].id != id { at -= 1 }
         if at > 0 && joins(entries[at - 1], did, line) {
-            if did is .Changed { for field in fields { add(mut entries[at - 1].fields, field) } }
+            if did is .Changed {
+                entries[at - 1].at = line.at.clone()
+                for field in fields { add(mut entries[at - 1].fields, field) }
+            }
             if line.call is .Some(call) && !entries[at - 1].calls.contains(call) {
                 let calls: Vec<scope.Id> = [call]
                 calls.append_cloned(entries[at - 1].calls)
@@ -104,7 +108,12 @@ priv fn timeline(ask: Timeline) -> Happenings needs { scope.Records } fails { sc
         }
         // Each mail in a conversation is told of when it came, so that the conversation was linked says nothing more.
         if kind == "thread" && did is .Linked && line.rule.is_some() { continue }
+        began.push(index)
         entries.push(Entry { at: line.at.clone(), did, kind, id, name: .None, sort: .None, who: line.who.clone(), via: line.via.clone(), rule: line.rule.clone(), calls: if line.call is .Some(call) { [call] } else { [] }, fields })
+    }
+    for i in 0..entries.len() {
+        let first: view scope.Told = told[began[i]]
+        if entries[i].at != first.at { entries[i].at = first.at.clone() }
     }
     entries.retain { one => !(one.did is .Changed) || !one.fields.is_empty() }
     entries.append_move(mails(ask, if told.len() == 1_000 { .Some(told[told.len() - 1].n) } else { .None })?)
@@ -209,7 +218,9 @@ priv fn told_fields(line: scope.Told, figures: Vec<str>) -> Vec<Field> {
 /// Whether a line goes with the last that was told of its record: it is part of the same call, or soon after by the same hand.
 priv fn joins(last: Entry, did: Did, line: scope.Told) -> bool {
     if line.call is .Some(call) && last.calls.contains(call) { return did is .Changed || did == last.did }
-    did is .Changed && last.did is .Changed && last.who == line.who && last.via == line.via && last.rule == line.rule && moment_of(line.at) - moment_of(last.at) < TOGETHER
+    if !(did is .Changed && last.did is .Changed) || last.who != line.who || last.via != line.via || last.rule != line.rule { return false }
+    let pause = moment_of(line.at).saturating_sub(moment_of(last.at))
+    pause >= 0 && pause < PAUSE_BETWEEN_EDITS
 }
 
 /// A field that was changed more than once went from the first to the last, and one that was put back was not changed.

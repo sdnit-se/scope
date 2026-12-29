@@ -58,17 +58,43 @@ test "a rejected pair is remembered by an undoable record" {
     p.press("Undo")
     assert p.sent.any({ body => body.contains("\"do\":\"undo\"") && body.contains(call) })
 }
-test "merge is offered only for two to nine picked records with the merge grant" {
+test "merge is offered only for two to six picked records with the merge grant" {
     let k = scope.Kind { name: "company", words: "Companies", label: "name", may: ["see", "change", "trash", "merge"], fields: [] }
     let picked = part.On { r: web.Record { id: A, raw: "{}" }, opens: "", ids: [A, B] }
     assert part.can_one("merge", k, picked).is_some()
     picked.ids = [A]
     assert part.can_one("merge", k, picked).is_none()
-    picked.ids = [A, B, C, A, B, C, A, B, C, A]
+    picked.ids = ["00000000-0000-4000-8000-00000000000$i" for i in 1..=6]
+    assert part.can_one("merge", k, picked).is_some()
+    picked.ids.push("00000000-0000-4000-8000-000000000007")
+    let seven = alike_trial()
+    seven.goes("/doubles/company?ids=${std.text.join(picked.ids, ",")}")
+    assert seven.shows("These records can't be merged.") && seven.app.d.flights.is_empty()
     assert part.can_one("merge", k, picked).is_none()
     picked.ids = [A, B]
     k.may = ["see", "change", "trash"]
     assert part.can_one("merge", k, picked).is_none()
+}
+
+test "the sixth address can be read and chosen on a phone and in the comparison table" {
+    let ids = ["00000000-0000-4000-8000-00000000000$i" for i in 1..=6]
+    let rows = ["{\"id\":\"${ids[i]}\",\"name\":\"Fjord\",\"city\":\"Town ${i + 1}\"}" for i in 0..ids.len()]
+    for width in [390u64, 1280] {
+        let p = alike_trial()
+        p.wide(width)
+        p.goes("/doubles/company?ids=${std.text.join(ids, ",")}")
+        let first = p.app.d.flights[0].clone()
+        assert first.preview && first.steps.contains("\"limit\":6")
+        p.happens(web.Happened { what: "came", text: first.id, status: 200 }, "{\"answers\":[{\"rows\":[${std.text.join(rows, ",")}]},{},{\"rows\":[${rows[0]}]}],\"seen\":\"checked\"}")
+        if width == 390 {
+            assert p.node_called("h2", "Address") != 0 && p.node_called("button", "F Town 6") != 0
+        } else {
+            assert p.node_of("region", "Compare records") != 0 && p.node_called("th", "Address") != 0
+            assert p.node_called("th", "F Fjord") != 0 && p.node_called("td", "Town 6") != 0
+        }
+        p.press("Address, F, Town 6")
+        assert p.app.d.flights[0].steps.contains("\"field\":\"street\",\"record\":\"${ids[5]}\"")
+    }
 }
 
 test "the list offers likely doubles under Files and compares the two picked companies directly" {

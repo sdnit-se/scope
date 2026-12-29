@@ -857,3 +857,22 @@ test "the old company stops counting when another record of the writer is trashe
         }
     }
 }
+
+test "a filter adds a full mailing at once and one more leaves the list untouched" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, list, extra) = (hired("Sven", ["seller"])?, new_id(), new_id())
+            wrote(sven, [Change.make("list", list, [to("name", "Readers")]),
+                Change.make("person", extra, [to("given", "Kim"), to("family", "Berg")])])?
+            wrote(sven, [Change.make("person", new_id(), [to("given", "Reader $i"), to("family", "Berg")]) for i in 0..scope.audience.MOST])?
+            let ask = scope.audience.AddToList { list, fits: .Some(Where { field: .Some("family"), equals: .Some(to("family", "Berg").1) }) }
+            assert (try tried(sven, "list.add", ask)) is .Err(e) && e.code is .Invalid
+                && e.sentence == "At most ${scope.audience.MOST} people are put on a list at once."
+            assert count(sql"SELECT 1 FROM listed WHERE list = $list")? == "0"
+            wrote(sven, [Change.to("person", extra, [to("family", "Lund")])])?
+            assert at(tried(sven, "list.add", ask)?, "touched") == "${scope.audience.MOST}"
+            assert count(sql"SELECT 1 FROM listed WHERE list = $list")? == "${scope.audience.MOST}"
+            assert at(tried(sven, "list.add", ask)?, "touched") == "0"
+        }
+    }
+}
