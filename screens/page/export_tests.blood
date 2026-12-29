@@ -54,7 +54,7 @@ test "a list that has not come yet is not said to be empty" {
 }
 
 test "the file of one record has no column for what the record does not bring along" {
-    let made = scope.Field { common: true, ..scope.Field.plain("made_at", "Creation date", .Time) }
+    let made = scope.Field { common: true, ..scope.Field.plain("made_at", "Added", .Time) }
     let k = scope.Kind { name: "deal", words: "Deals", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), made] }
     assert [c.key.clone() for c in own_columns(k)] == ["name"]
 }
@@ -147,4 +147,18 @@ test "the picked bar exports only the selection and puts trash after copy" {
     assert p.downloaded.contains("$B,Switches") && !p.downloaded.contains("$C,Cameras") && !p.downloaded.contains("$A,")
     p.press("Clear selection")
     assert !p.shows("1 picked")
+}
+
+test "a list exports the headings the server gave the seller for adding and editing records" {
+    provide { std.sys.Host } {
+        let company = std.sys.Fs.read("screens/hand/company.json")?
+        let seller = std.json.Cursor.new(company).field("people")?.field("seller")?
+        let kinds = std.text.from_utf8_slice(seller.field("kinds")?.field("kinds")?.raw()?)?
+        let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
+        let rows = "[{\"id\":\"$A\",\"name\":\"Boats\",\"made_at\":\"2026-03-19T13:00:00Z\"}]"
+        let p = web.trial(site, "/deal?view=all&columns=name,made_at,made_by,made_via,changed_at,changed_by,changed_via", [("deal", rows)], kinds: kinds)
+        p.press("Display")
+        p.press("Export list as CSV")
+        assert p.downloaded.starts_with("\u{feff}Id,Name,Added,Added by Id,Added via,Last edited,Last edited by Id,Last edited via\r\n")
+    }
 }

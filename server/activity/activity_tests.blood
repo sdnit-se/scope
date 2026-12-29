@@ -411,3 +411,31 @@ test "clearing an imported activity type keeps the note in search and last in to
         }
     }
 }
+
+test "a conversation keeps the time of its first save and undo stops at a six minute pause" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, company) = (hired("Sven", ["seller"])?, new_id())
+            wrote(sven, [Change.make("company", company, [to("name", "Fjord")])])?
+            let now = Db.now()
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(now, "-20 minutes")} WHERE id = (SELECT made FROM record WHERE id = $company)")?
+            let edits: Vec<str> = []
+            let ask = scope.activity.Timeline { record: company }
+            let began = moment_after(now, "-718 seconds")
+            for (city, ago) in [("Lund", 1079u64), ("Oslo", 718), ("Umeå", 359), ("Kiruna", 0)] {
+                let call = at(called(sven, "change", these_changes([Change.to("company", company, [to("city", city)])]))?, "id")
+                let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(now, "-$ago seconds")} WHERE uid = $call")?
+                edits.push(call)
+                if ago == 718 { assert at(tried(sven, "timeline", ask)?, "entries.0.at") == began }
+            }
+            let told = tried(sven, "timeline", ask)?
+            let latest = value_at(told, "entries.0")
+            assert at(latest, "at") == began && at(told, "entries.1.at") == moment_after(now, "-1079 seconds")
+            assert at(latest, "calls.*") == "${edits[3]}|${edits[2]}|${edits[1]}" && at(told, "entries.1.calls.*") == edits[0]
+            assert at(latest, "fields.0.was") == "Lund" && at(latest, "fields.0.now") == "Kiruna"
+            let back = [uuid(id)? for id in at(latest, "calls.*").split("|")]
+            let _ = tried(sven, "undo", Undo { call: back[0], also: [back[1], back[2]] })?
+            assert Db.ask(sql"SELECT city FROM company WHERE id = $company")? == "Lund"
+        }
+    }
+}

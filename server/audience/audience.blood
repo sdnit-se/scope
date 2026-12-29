@@ -456,9 +456,6 @@ priv fn picked_by_hand(lists: Vec<scope.Id>) needs { scope.Records } fails { sco
     fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("list", no) }
 }
 
-/// The most that are added at once.
-priv const MOST_ADDED: u64 = 50_000
-
 priv fn add_to_list(ask: AddToList) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
     let _ = open_list(ask.list)?
     picked_by_hand([ask.list])?
@@ -475,18 +472,15 @@ priv fn add_to_list(ask: AddToList) -> scope.Touched needs { scope.Records } fai
     scope.Touched { touched: scope.Records.put(made)? }
 }
 
-/// Everybody who fits a test, a page at a time.
 priv fn all_who(fits: Option<scope.Where>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
     if fits.is_none() { fail scope.Refusal.new(.Invalid, "Say who with `where`, or name another list with `from`.") }
-    let ids: Vec<scope.Id> = []
-    loop {
-        let after = ids.get_cloned(if ids.is_empty() { 0 } else { ids.len() - 1 })
-        let ask = scope.Find { kind: "person", fields: .Some([]), fits: fits.clone(), after, limit: .Some(2_000) }
-        let page: Vec<scope.One> = scope.Records.find(ask)?.each()?
-        for one in page { ids.push(one.id) }
-        if page.len() < 2_000 { return ids }
-        if ids.len() >= MOST_ADDED {
-            fail scope.Refusal.new(.Invalid, "At most $MOST_ADDED people are put on a list at once.")
+    let ask = scope.Find { kind: "person", fields: .Some([]), fits: fits.clone(), limit: .Some(MOST) }
+    let people: Vec<scope.One> = scope.Records.find(ask)?.each()?
+    if people.len() == MOST {
+        let next = scope.Find { after: .Some(people[MOST - 1].id), limit: .Some(1), ..ask }
+        if !scope.Records.find(next)?.each<scope.One>()?.is_empty() {
+            fail scope.Refusal.new(.Invalid, "At most $MOST people are put on a list at once.")
         }
     }
+    [one.id for one in people]
 }

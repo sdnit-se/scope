@@ -4,6 +4,8 @@
 /// them, also what is closed to whoever merges.
 namespace scope.many
 
+pub const MOST_MERGED: u64 = 6
+
 /// The kinds that can be merged.
 priv const MERGED: Vec<str> = ["company", "person", "deal", "task", "note", "opening", "application", "list"]
 
@@ -39,7 +41,7 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     }
     b.rule("back-is-a-record-of-its-own", MERGED, ["trashed_at"], stands_alone)?
     b.right("seller", "merge", "do")
-    b.writes("merge", MERGES, merge, open: .Granted)?
+    b.writes("merge", "$MERGES Choose 1 to ${MOST_MERGED - 1} other records in `from`.", merge, open: .Granted)?
     b.reads("alike", MAY_BE_ONE, alike)?
     // What somebody has said of two that only seem to be the same, so that they are not named again.
     b.kind("unlike", "Pairs that are not the same", single: "Pair that is not the same", label: "id", whose: "nobody")
@@ -63,7 +65,6 @@ pub struct Merge {
     pub kind: str,
     /// The one that stays.
     pub into: scope.Id,
-    /// At most eight others.
     pub from: Vec<scope.Id>,
     /// Only a record in this merge can give a field. Its value may be empty. Name just one field of a group.
     @std.Json(omit_empty) pub take: Vec<Source> = [],
@@ -141,8 +142,8 @@ priv fn may_be_merged(ask: Merge, all: Vec<scope.Id>, open: Vec<scope.Kind>) -> 
     if !MERGED.contains(ask.kind) {
         fail scope.Refusal.on("kind", "Records of the kind ${ask.kind} cannot be merged.")
     }
-    if ask.from.is_empty() || ask.from.len() > 8 || ask.from.contains(ask.into) {
-        fail scope.Refusal.on("from", "Choose one to eight others.")
+    if ask.from.is_empty() || all.len() > MOST_MERGED || ask.from.contains(ask.into) {
+        fail scope.Refusal.on("from", "Choose 1 to ${MOST_MERGED - 1} other records.")
     }
     let .Some(at) = open.find_index({ kind => kind.name == ask.kind }) else {
         fail scope.Refusal.new(.Unknown, "There is no kind called ${ask.kind} that you may see.")

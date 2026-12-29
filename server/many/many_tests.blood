@@ -780,3 +780,25 @@ test "taking a closed stage does not start the time for keeping a case again" {
         }
     }
 }
+
+test "one company takes up to five others and a bad selection leaves them all alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let ids = [new_id() for _ in 0..7]
+            let _ = tried(sven, "change", these_changes([Change.make("company", id, [to("name", "Fjord")]) for id in ids]))?
+            let ask = scope.many.Merge { kind: "company", into: ids[0], from: ids.slice(1, 6) }
+            let before = whole("company")?
+            let invalid: Vec<Vec<Id>> = [[], [ids[0]], ids.slice(1, 7)]
+            for from in invalid {
+                let bad = scope.many.Merge { from: from.clone(), ..ask.clone() }
+                assert (try tried(sven, "merge", bad)) is .Err(e) && e.code is .Invalid
+                    && e.field == .Some("from") && e.sentence == "Choose 1 to 5 other records."
+                assert whole("company")? == before
+            }
+            assert refusal(sven, "merge", ask) == "done"
+            assert count(sql"SELECT 1 FROM company WHERE id IN ${these(ask.from)}")? == "0"
+            assert count(sql"SELECT 1 FROM company WHERE id IN ${these(ids)}")? == "2"
+        }
+    }
+}

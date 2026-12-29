@@ -37,7 +37,7 @@ fn Doubles.preview(mut s: Doubles, kind: str, ids: Vec<str>, mut d: web.Data) {
     let others: Vec<scope.Id> = []
     for id in ids { if id != s.keeper { others.push((try scope.Id.parse(id)).ok() ?? return) } }
     // Keep the address of the oldest record. Picking a value never moves that address.
-    let before = scope.Find { kind: kind.clone(), fits: one_of("id", ids.clone()), order: .Some(["made_at"]), limit: .Some(9) }
+    let before = scope.Find { kind: kind.clone(), fits: one_of("id", ids.clone()), order: .Some(["made_at"]), limit: .Some(scope.many.MOST_MERGED) }
     let merge = scope.many.Merge { kind: kind.clone(), into: keep, from: others, take: s.take.clone() }
     let show = scope.Find { kind: kind.clone(), fits: one_of("id", [s.keeper.clone()]), limit: .Some(1) }
     let steps: Vec<scope.Step> = [
@@ -66,7 +66,7 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
         let .Some(k) = d.kind(at.open) else { return }
         if !part.may_merge(k) { return }
         let ids = at.chosen()
-        if ids.len() > 9 { return }
+        if ids.len() > scope.many.MOST_MERGED { return }
         if ids.len() == 1 { d.find(mut s.picked, scope.Find { kind: at.open.clone(), fits: one_of("id", ids.clone()), limit: .Some(1) }) }
         if ids.len() < 2 {
             s.saving = false
@@ -283,7 +283,7 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
             v.says("h1", part.TOP_NAME, title)
             v.texts("span", part.QUIET, v.tongue.word(k.words))
         }
-        if !part.may_merge(k) || ids.len() > 9 { part.empty(mut v, t"These records can't be merged."); return }
+        if !part.may_merge(k) || ids.len() > scope.many.MOST_MERGED { part.empty(mut v, t"These records can't be merged."); return }
         if ids.len() < 2 { s.suggestions(at, k, ids, mut v); return }
         if !s.refusal.is_empty() { part.sorry(mut v, v.tongue.word(s.refusal)); part.button(mut v, t"Try again", web.say(DoublesSaid.Again)); return }
         let .Some(result) = s.after else { part.empty(mut v, t"Fetching ..."); return }
@@ -326,10 +326,15 @@ const VALUE_PICK: web.Look = web.look("merge-value", [.Row(.S3), .Wide(.Whole), 
 const EACH_FIELD: web.Look = web.look("merge-field", [.Keep, .Stack(.S1), .PadSide(.Bottom, .S3), .Edge(.Bottom, .Line)])
 const SAME: web.Look = web.look("merge-same", [.Row(.S3), .Ink(.Soft), .High(.Field), .Keep, .Hand, .Focus([.Ring(.ActInk)]), .Hover([.Ink(.ActInk)])])
 const TOGETHER: web.Look = web.look("merged-values", [.Row(.S3), .Keep, .Wrap, .Lines])
-const LETTERS: Vec<str> = ["A", "B", "C", "D", "E", "F", "G", "H", "I"]
+
+fn column_letter(col: u64) -> str {
+    let letter = ""
+    letter.push_char(std.text.Char('A' + col.to_u32()))
+    letter
+}
 
 fn mark_of(mut v: web.View, col: u64) {
-    v.el("span", MARK, [.IsIf("other", col % 2 == 1)]) { v => v.text(LETTERS[col]) }
+    v.el("span", MARK, [.IsIf("other", col % 2 == 1)]) { v => v.text(column_letter(col)) }
 }
 fn Doubles.head(s: Doubles, k: scope.Kind, col: u64, mut v: web.View) {
     let row = s.before[col]
@@ -377,7 +382,7 @@ fn Doubles.cell(s: Doubles, f: MergeField, ids: Vec<str>, col: u64, result: web.
     let chosen = if s.take.find_index({ one => one.field == f.name }) is .Some(i) {
         "${s.take[i].record}" == row.id
     } else { s.before.find_index({ r => f.same(r, result) }) == .Some(col) }
-    let letter = LETTERS[col]
+    let letter = column_letter(col)
     let name = v.tongue.word(f.words)
     v.el(if can { "button" } else { "div" }, VALUE_PICK, [
         .IsIf("can", can), .IsIf("on", chosen), .IsIf("empty", empty),
