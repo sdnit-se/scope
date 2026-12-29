@@ -18,6 +18,8 @@ pub struct World {
     past: Vec<str> = [], at: u64 = 0,
     /// What has the keyboard, as the browser knows it, and what stands in it.
     focus: u32 = 0, holds: str = "",
+    /// The last thing on the page that has been looked at for whether it takes the keyboard.
+    made: u32 = 0,
     wide: u64 = 1_440, up: bool = false,
     typed: Vec<Typed> = [],
     /// Every word that was typed at a record, and which.
@@ -48,6 +50,7 @@ fn World.begins(mut w: World, move was: Option<web.Saved>, fell: u64) {
     w.app.v.strict = true
     w.waits = []
     w.focus = 0
+    w.made = 0
     w.up = false
     let out = w.app.begin(w.site, web.Begins { address: w.past[w.at].clone(), wide: w.wide, touch: w.wide < 600, zone: "Europe/Stockholm", ahead: 3_600, home: "https://scope.example.test", kept: w.kept.clone(), checking: w.checks.values(), was, fell, dice: web.Dice { one: w.now.to_u64(), two: 77 } }, w.now.to_f64())
     w.does(out)
@@ -67,6 +70,7 @@ fn World.does(mut w: World, out: str) {
     let all = std.json.decode<ToDo_>(out) catch { bad => { w.says("what the browser is to do cannot be read: ${bad.format()}"); return } }
     // What had the keyboard may have gone.
     if w.focus != 0 && w.node(w.focus).is_none() { w.focus = 0; w.holds = "" }
+    w.first_ones()
     for one in all.then { match one {
         .Fetch { id, body } => { w.reviewed(body); if !w.app.v.knows { w.early.append_move(steps_of(body)) }; w.waits.push((id.clone(), body.clone())) },
         .Go { to, push } => {
@@ -93,6 +97,18 @@ fn World.does(mut w: World, out: str) {
         .Anew => { w.out = false; w.begins(.None, 0); return },
         _ => (),
     } }
+}
+
+/// A field that says so has the keyboard as soon as it is made, and the last of several keeps it.
+fn World.first_ones(mut w: World) {
+    let (first, made): (u32, u32) = (web.NONE, w.made)
+    for i in 0..w.app.drawn.nodes.len() {
+        let dom = w.app.drawn.nodes[i].dom
+        if dom > w.made && w.has(i.to_u32(), "autofocus") { first = i.to_u32() }
+        made = std.num.max(made, dom)
+    }
+    w.made = made
+    if first != web.NONE { w.turns_to(first) }
 }
 
 /// What goes to somebody outside goes only as it was shown to whoever sends it.
