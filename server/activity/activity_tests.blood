@@ -120,12 +120,58 @@ test "what concerns recruitment is on no account that nobody put it on, in whate
     }
 }
 
+@derive(std.Json)
+priv struct NoteLine { body: str, blocks: str = "", title: str, append: bool }
+
+test "a note gets the name the editor showed and text.change adds to the words alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            for one in std.json.decode<Vec<NoteLine>>(std.sys.Fs.read_text("screens/part/note_lines.json")?)? {
+                let id = new_id()
+                let fields = "{\"fields\":[\"title\",\"body\",\"blocks\"],\"where\":{\"field\":\"id\",\"is\":\"$id\"}}"
+                wrote(sven, [Change.make("note", id, [to("body", one.body), to("blocks", one.blocks)])])?
+                let before = tried(sven, "find", asking("note", fields))?
+                std.test.assert_eq_str(one.body, at(before, "rows.0.title"), if one.title.is_empty() { "null" } else { one.title.clone() })
+                let more = if one.body.is_empty() { "Mer" } else { "\nMer" }
+                let result = refusal(sven, "text.change", TextChange { kind: "note", id, field: "body", append: .Some(more.clone()) })
+                if one.append {
+                    std.test.assert_eq_str(one.body, result, "done")
+                    std.test.assert_eq_str(one.body, finds(sven, "note", fields, "rows.0.body")?, "${one.body}$more")
+                } else {
+                    assert result.contains("more set on it than words say")
+                    assert tried(sven, "find", asking("note", fields))? == before
+                }
+            }
+        }
+    }
+}
+
 test "a note is called by its first line until somebody names it, and what is written as text takes the place of what the editor kept" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             let id = new_id()
-            for (body, title) in [("\n\n## Called *Åsa*  \nand more", "Called *Åsa*"), ("- [ ] **Send** the \\[offer\\]", "Send the [offer]"), ("Met Anna \\& Erik \\<both\\>", "Met Anna & Erik <both>"), ("Ask [[record:person:0a0b0c0d-0000-4000-8000-000000000001:Kim Lund]] <u>now</u>", "Ask Kim Lund now"), ("_Urgent_ call ~~Kim~~ _Åsa_, the_name_of _it", "Urgent call Kim Åsa, the_name_of _it"), ("![](https://x.example/a.png)\nA boat", "A boat"), ("x".repeat(81), "${"x".repeat(79)}…"), ("å".repeat(80), "å".repeat(80)), ("", "null")] {
+            for (body, title) in [
+                ("\n\nHej Kim\nVi ses", "Hej Kim"), ("**Viktigt:** ring Kim\nVi ses", "Viktigt: ring Kim"),
+                ("<u>~~**_Viktigt:_**~~</u> ring Kim", "Viktigt: ring Kim"), ("ord***bok***en", "ordboken"),
+                ("Se [vår **hemsida**](https://kund.se) nu", "Se vår hemsida nu"), ("[<em>Viktigt:</em>](https://kund.se) ring Kim", "Viktigt: ring Kim"),
+                ("<strong>Viktigt: </strong>ring Kim", "Viktigt: ring Kim"), ("<em>Ring</em> <del>Kim</del>", "Ring Kim"),
+                ("_Viktigt:_ ring Kim", "Viktigt: ring Kim"), ("~~Viktigt:~~ ring Kim", "Viktigt: ring Kim"), ("[Viktigt:](https://kund.se) ring Kim", "Viktigt: ring Kim"),
+                ("<div>Hej</div>", "<div>Hej</div>"), ("[1]: https://kund.se", "[1]: https://kund.se"),
+                ("```\n\n  let x = 1\n```", "let x = 1"), ("```text\n# **as written**\n```", "# **as written**"),
+                ("~~~ sql\nSELECT * FROM notes\n~~~", "SELECT * FROM notes"), ("```\n```\n\n**Hej**", "Hej"),
+                ("> > ````\n> > > x\n> > ````", "> x"), ("> - **Ring Kim**", "Ring Kim"), ("> 4. Läs mer", "Läs mer"),
+                ("```a `` b```", "a `` b"), ("````\n```\n````", "```"),
+                ("2*3*4", "2*3*4"), ("a__b__c", "a__b__c"), ("~40 h~", "~40 h~"), ("`", "`"),
+                ("a ** b ** c", "a ** b ** c"), ("__Hej__ **Kim**", "Hej Kim"), ("~~då~~ ~~nu", "då ~~nu"),
+                ("A `**x**` B", "A **x** B"), ("``Hej ` Kim``", "Hej ` Kim"), ("_*x* and `ok", "_*x* and `ok"),
+                ("[Plan](https://example.test/a\\(b\\)c) nu", "Plan nu"), ("[Plan](https://example.test/a(b)c) nu", "Plan nu"),
+                ("[\\[Plan\\]](https://example.test/a\\)b) nu", "[Plan] nu"), ("[Plan](a\\)", "[Plan](a)"),
+                ("Lön & bonus, ~40 h", "Lön & bonus, ~40 h"), ("kim@kund.se", "kim@kund.se"), ("C# 5 > 3", "C# 5 > 3"),
+                ("https://kund.se/a_b?x=1&y=2", "https://kund.se/a_b?x=1&y=2"), ("avtal_2026_v2.pdf [prel.]", "avtal_2026_v2.pdf [prel.]"),
+                ("\n\n## Called *Åsa*  \nand more", "Called *Åsa*"), ("- [ ] **Send** the \\[offer\\]", "Send the [offer]"), ("Met Anna \\& Erik \\<both\\>", "Met Anna & Erik <both>"), ("Ask [[record:person:0a0b0c0d-0000-4000-8000-000000000001:Kim Lund]] <u>now</u>", "Ask Kim Lund now"), ("_Urgent_ call ~~Kim~~ _Åsa_, the_name_of _it", "Urgent call Kim Åsa, the_name_of _it"), ("![](https://x.example/a.png)\nA boat", "A boat"), ("x".repeat(81), "${"x".repeat(79)}…"), ("å".repeat(80), "å".repeat(80)), ("", "null"),
+            ] {
                 let note = new_id()
                 let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", body)])]))?
                 assert at(tried(sven, "find", asking("note", "{\"fields\":[\"title\"],\"where\":{\"field\":\"id\",\"is\":\"$note\"}}"))?, "rows.0.title") == title

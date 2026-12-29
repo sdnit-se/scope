@@ -79,9 +79,26 @@ priv fn titled(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
 }
 
 /// The first line with words in it, without marks and 80 characters at most.
-priv fn first_line(body: str) -> str {
+pub fn first_line(body: str) -> str {
+    let (fence, depth) = ("", 0u64)
     for line in body[..body.floor_char_boundary(5_000)].lines() {
-        let text = without_marks(line).trim().clone()
+        let row = line.trim()
+        let (at, quotes) = (0u64, 0u64)
+        while at < row.len() && row.byte(at) == '>' && (fence.is_empty() || quotes < depth) {
+            quotes += 1
+            at += 1
+            while at < row.len() && row.byte(at) is ' ' | '\t' { at += 1 }
+        }
+        let text = row[at..].clone()
+        if fence.is_empty() {
+            text = without_point(text)
+            fence = starts_code(text)
+            if !fence.is_empty() { depth = quotes; continue }
+            text = title_letters(text).trim()
+        } else if text.starts_with(fence) && text.trim_matches(fence[..1]).is_empty() {
+            fence = ""
+            continue
+        }
         if text.is_empty() { continue }
         if text.char_count() <= 80 { return text }
         let short: str = ""
@@ -91,13 +108,18 @@ priv fn first_line(body: str) -> str {
     ""
 }
 
-/// A line as somebody reads it: without what makes it a heading, a quote or a point in a list, a link as its words, and nothing bold.
-priv fn without_marks(line: str) -> str {
-    let rest = line.trim().clone()
+priv fn starts_code(text: str) -> str {
+    if !text.starts_with("```") && !text.starts_with("~~~") { return "" }
+    let n: u64 = 3
+    while n < text.len() && text.byte(n) == text.byte(0) { n += 1 }
+    if text.byte(0) == '`' && text[n..].contains("`") { "" } else { text[..n].clone() }
+}
+
+priv fn without_point(line: str) -> str {
+    let rest = line.clone()
     let marks: u64 = 0
     while marks < rest.len() && rest.byte(marks) == '#' { marks += 1 }
     if marks > 0 && marks <= 6 && marks < rest.len() && rest.byte(marks) is ' ' | '\t' { rest = rest[marks..].clone() }
-    else if rest.starts_with(">") { rest = rest[1..].clone() }
     else if rest.len() > 1 && rest.byte(0) is '-' | '*' | '+' && rest.byte(1) is ' ' | '\t' {
         rest = rest[1..].trim().clone()
         for box in ["[ ] ", "[x] ", "[X] "] { if rest.starts_with(box) { rest = rest[4..].clone() } }
@@ -106,38 +128,111 @@ priv fn without_marks(line: str) -> str {
         while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
         if digits > 0 && digits + 1 < rest.len() && rest.byte(digits) is '.' | ')' && rest.byte(digits + 1) == ' ' { rest = rest[digits + 1..].clone() }
     }
-    let (out, at, slants): (str, u64, bool) = ("", 0, false)
+    rest.trim_start()
+}
+
+priv fn title_letters(rest: str, label: bool = false) -> str {
+    let (out, at): (str, u64) = ("", 0)
+    let (parts, pending): (Vec<str>, Vec<u64>) = ([], [])
+    let links = !label && rest.contains("](")
     while at < rest.len() {
         let c = rest.byte(at)
-        // An escaped mark is the mark itself.
-        if c == '\\' && at + 1 < rest.len() && "\\`*_{}[]()#+.!<>|~&-".contains(rest[at + 1..at + 2 + (if rest.byte(at + 1) < 128 { 0 } else { rest.len() - at - 2 })]) { out.push(rest[at + 1..at + 2]); at += 2; continue }
-        if rest[at..].starts_with("**") || rest[at..].starts_with("__") || rest[at..].starts_with("~~") { at += 2; continue }
-        // Around words it slants them, and within one, as in `the_name`, it is a letter.
-        if c == '_' && (if slants { ends_word(rest, at) } else { (at == 0 || !in_word(rest.byte(at - 1))) && slants_from(rest, at) }) { slants = !slants; at += 1; continue }
-        if c == '`' { at += 1; continue }
-        // A line under words has no sign of its own.
-        if rest[at..].starts_with("<u>") { at += 3; continue }
-        if rest[at..].starts_with("</u>") { at += 4; continue }
+        if c == '\\' && at + 1 < rest.len() {
+            let sign = rest.byte(at + 1)
+            if sign >= 33 && sign <= 126 && !std.text.is_ascii_alnum(sign) { out.push(rest[at + 1..at + 2]); at += 2; continue }
+        }
+        if c is '`' | '*' | '_' | '~' {
+            let from = at
+            while at < rest.len() && rest.byte(at) == c { at += 1 }
+            let sign: view str = rest[from..at]
+            if c == '`' && closing_ticks(rest, at, at - from) is .Some(end) {
+                let code: view str = rest[at..end]
+                if code.starts_with(" ") && code.ends_with(" ") && !code.trim().is_empty() { out.push(code[1..code.len() - 1]) } else { out.push(code) }
+                at = end + sign.len()
+                continue
+            }
+            if sign is "**" | "***" | "__" | "_" | "~~" {
+                let (opens, closes) = mark_sides(rest, from, at)
+                if closes {
+                    let i = pending.len()
+                    while i > 0 && parts[pending[i - 1]] != sign { i -= 1 }
+                    if i > 0 { parts[pending[i - 1]] = ""; pending.truncate(i - 1); continue }
+                }
+                if opens {
+                    parts.push(std.mem.take(mut out))
+                    pending.push(parts.len())
+                    parts.push(sign.to_owned())
+                    continue
+                }
+            }
+            out.push(sign)
+            continue
+        }
+        if c == '<' {
+            let from = at
+            for tag in ["<u>", "</u>", "<strong>", "</strong>", "<em>", "</em>", "<del>", "</del>"] {
+                if rest[at..].starts_with(tag) { at += tag.len(); break }
+            }
+            if at > from { continue }
+        }
         // Whom or what somebody has named stands there by that name.
         if rest[at..].starts_with("[[record:") && (try rest.find_from("]]", at)).ok() is .Some(end) { let said = rest[at + 9..end].clone().splitn(":", 3); if said.len() == 3 { out.push(said[2]); at = end + 2; continue } }
-        let open = if c == '!' && rest[at..].starts_with("![") { at + 1 } else { at }
-        if rest.byte(open) == '[' && (try rest.find_from("](", open)).ok() is .Some(close) && (try rest.find_from(")", close)).ok() is .Some(end) && !rest[open + 1..close].contains("]") { out.push(rest[open + 1..close]); at = end + 1; continue }
-        let next = at + 1
-        while next < rest.len() && !rest.is_char_boundary(next) { next += 1 }
+        if links && (c == '[' || c == '!' && rest[at..].starts_with("![")) {
+            let open = if c == '!' { at + 1 } else { at }
+            if closing_bracket(rest, open, ']') is .Some(close) && close + 1 < rest.len() && rest.byte(close + 1) == '(' && closing_bracket(rest, close + 1, ')') is .Some(end) {
+                out.push(title_letters(rest[open + 1..close], true))
+                at = end + 1
+                continue
+            }
+        }
+        let next = at + std.text.decode_char(rest, at).len
         out.push(rest[at..next])
         at = next
     }
-    out
+    if parts.is_empty() { return out }
+    parts.push(out)
+    std.text.join(parts, "")
 }
 
-priv fn in_word(c: u8) -> bool { std.text.is_ascii_alnum(c) || c >= 128 }
-priv fn ends_word(text: str, at: u64) -> bool { at > 0 && !(text.byte(at - 1) is ' ' | '\\') && (at + 1 == text.len() || !in_word(text.byte(at + 1))) }
+@derive(Copy, Eq)
+priv enum Beside { Space, Letter, Sign }
 
-/// Whether another one ends what this one begins.
-priv fn slants_from(text: str, at: u64) -> bool {
-    if at + 1 < text.len() && text.byte(at + 1) == ' ' { return false }
-    for i in at + 2..text.len() { if text.byte(i) == '_' && ends_word(text, i) { return true } }
-    false
+priv fn beside(text: str, at: u64) -> Beside {
+    if at == text.len() { return .Space }
+    let one = std.text.decode_char(text, at)
+    if std.text.is_alphanumeric(one.c) { .Letter } else if text[at..at + one.len].trim().is_empty() { .Space } else { .Sign }
+}
+
+priv fn mark_sides(text: str, from: u64, to: u64) -> (bool, bool) {
+    let before: Beside = if from == 0 { .Space } else { beside(text, text.floor_char_boundary(from - 1)) }
+    let after = beside(text, to)
+    if text.byte(from) == '~' { return (after != .Space, before != .Space) }
+    let left = after != .Space && (after != .Sign || before != .Letter)
+    let right = before != .Space && (before != .Sign || after != .Letter)
+    if text.byte(from) == '_' { (left && (!right || before == .Sign), right && (!left || after == .Sign)) } else { (left, right) }
+}
+
+priv fn closing_ticks(text: str, from: u64, width: u64) -> Option<u64> {
+    let at = from
+    while at < text.len() {
+        if text.byte(at) != '`' { at += 1; continue }
+        let start = at
+        while at < text.len() && text.byte(at) == '`' { at += 1 }
+        if at - start == width { return .Some(start) }
+    }
+    .None
+}
+
+priv fn closing_bracket(text: str, open: u64, close: u8) -> Option<u64> {
+    let (depth, at) = (1u64, open + 1)
+    while at < text.len() {
+        let c = text.byte(at)
+        if c == '\\' { at += 2; continue }
+        if c == text.byte(open) { depth += 1 }
+        if c == close { depth -= 1; if depth == 0 { return .Some(at) } }
+        at += 1
+    }
+    .None
 }
 
 /// When what a link leads to happened, or nothing: a note when it was, or else when it was written, and a task when it was done. A mail that

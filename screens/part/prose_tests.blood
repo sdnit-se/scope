@@ -10,13 +10,58 @@ struct Made { name: str, blocks: str, body: str, @std.Json(rename: "isAllSaid") 
 struct Typed { name: str, text: str, blocks: str, body: str }
 fn corpus() -> Corpus needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed, std.json.Bad } { std.json.decode<Corpus>(std.sys.Fs.read_text("screens/part/written.json")?)? }
 
+priv fn in_markdown(one: Made, lines: Vec<Line>) -> Vec<Line> {
+    let want = lines.clone()
+    match one.name {
+        "plain lines" | "lines in a paragraph" => return lines_of(one.body),
+        "alignment" | "colours" | "files" => return read(Kept { blocks: one.again.clone() }).lines,
+        "tables" => return lines_of("| Boat | Price |\n| --- | --- |\n| Two | 5<br>kr |\n|  | a\\|b |\n\n| wide | tall |\n| --- | --- |\n| side | in a cell |"),
+        "marks in marks" => {
+            want[1].runs = [Run { text: "bold", marks: ["bold"] }, Run { text: "\n" }, Run { text: "over", marks: ["bold"] }]
+            for r in mut want[0].runs {
+                r.marks.retain({ m => !mark_is(m, "textStyle") })
+                for m in mut r.marks { if mark_is(m, "link") { m = link_to(web_address(held_text(held(m, "attrs"), "href"))) } }
+            }
+        },
+        "pictures" => {
+            for l in mut want {
+                let set = usual("image")
+                for name in ["src", "title", "href"] { set = held_with(set, name, l.has(name)) }
+                l.set = held_with(set, "alt", std.json.encode(held_text(l.set, "alt")))
+            }
+        },
+        "mentions" => return lines_of(one.body),
+        "indent" | "folds" | "lists" => {
+            if one.name == "folds" { want.retain({ l => !l.runs.is_empty() }) }
+            for l in mut want {
+                l.within.retain({ a => a.is != "toggle" })
+                if held_number(l.set, "indent") > 0 { l.set = set_with(l.is, l.set, "indent", "0") }
+                for a in mut l.within {
+                    if held_number(a.set, "indent") > 0 { a.set = set_with(a.is, a.set, "indent", "0") }
+                    if a.is == "orderedList" { a.set = set_with(a.is, a.set, "type", "null") }
+                }
+            }
+        },
+        "signs that look like marks" => {
+            for l in mut want { l.runs[0].text = trimmed(l.runs[0].text); l.runs = linked(l.runs) }
+        },
+        _ => (),
+    }
+    want
+}
+
 test "every block and mark of the old editor is written again byte for byte from what was read of it" {
     provide { std.sys.Host } {
         for one in corpus()?.documents {
-            let read = read(Kept { blocks: one.blocks.clone() })
-            std.test.assert_msg(!read.strange && !read.lines.any({ l => l.is == "kept" }), "${one.name} is known")
-            std.test.assert_eq_str(one.name, document(read.lines), one.blocks)
-            std.test.assert_eq_str(one.name, words(read.lines), one.body)
+            let from_doc = read(Kept { blocks: one.blocks.clone() })
+            std.test.assert_msg(!from_doc.strange && !from_doc.lines.any({ l => l.is == "kept" }), "${one.name} is known")
+            std.test.assert_eq_str(one.name, document(from_doc.lines), one.blocks)
+            let body = words(from_doc.lines)
+            let again = read(Kept { body: body.clone() })
+            std.test.assert_eq_str("${one.name} from $body", document(again.lines), document(in_markdown(one, from_doc.lines)))
+            let old = Kept { body: one.body.clone() }
+            std.test.assert_eq(one.name, kept(read(old).lines, old), old)
+            if one.all_said { std.test.assert_eq_str(one.name, document(read(old).lines), one.again) }
         }
     }
 }
@@ -25,10 +70,11 @@ test "the words alone are kept only where the old editor opens them as the same 
     provide { std.sys.Host } {
         for one in corpus()?.documents {
             let lines = read(Kept { blocks: one.blocks.clone() }).lines
-            let said = is_all_said(lines, all_blocks(lines), words(lines))
-            std.test.assert_msg(!said || one.all_said, "${one.name} would lose something")
-            // Where it does not, that costs only bytes, and these are all of them.
-            std.test.assert_msg(said == one.all_said, "${one.name}: $said and not ${one.all_said}")
+            let saved = kept(lines, Kept {})
+            std.test.assert_eq_str(one.name, document(read(saved).lines), one.blocks)
+            if is_all_said(lines, all_blocks(lines), words(lines)) {
+                std.test.assert_eq_str(one.name, document(read(Kept { body: words(lines) }).lines), one.blocks)
+            }
         }
     }
 }
@@ -94,4 +140,424 @@ test "what is no document of ours is shown by its words, and one that is a littl
     assert lines[1].is == "kept" && kept(lines, was) == was
     lines[0].runs.push(Run { text: "b" })
     assert kept(lines, was).blocks == was.blocks.replace("\"text\":\"a\"}]", "\"text\":\"a\"},{\"type\":\"text\",\"text\":\"b\"}]") && kept(lines, was).body == "ab\n\nSales"
+}
+
+priv fn draw(mut seed: u64, count: u64) -> u64 {
+    seed = (seed * 48_271) % 2_147_483_647
+    seed % count
+}
+
+@derive(std.Json)
+priv struct NoteLine { typed: Vec<str>, link: str = "", body: str, blocks: str = "", title: str, append: bool }
+
+test "what the editor leaves for the first line of a note and for text.change" {
+    provide { std.sys.Host } {
+        for one in std.json.decode<Vec<NoteLine>>(std.sys.Fs.read_text("screens/part/note_lines.json")?)? {
+            let lines: Vec<Line> = []
+            for text in one.typed {
+                let l = Line { id: lines.len() + 1 }
+                if !text.is_empty() { l.runs.push(Run { text: text.clone(), marks: if one.link.is_empty() { [] } else { [link_to(one.link)] } }) }
+                lines.push(l)
+            }
+            for was in [Kept { body: "Förut" }, Kept { body: "Förut", blocks: document(lines_of("Förut")) }] {
+                let saved = kept(lines, was)
+                std.test.assert_eq_str(one.title, saved.body, one.body)
+                std.test.assert_eq_str(one.title, saved.blocks, one.blocks)
+                assert saved.blocks.is_empty() == one.append
+                std.test.assert_eq_str(one.title, document(read(saved).lines), document(without_ends(lines)))
+                assert called(read(saved).lines) == one.title
+            }
+        }
+    }
+}
+
+test "ordinary Swedish and English come out as typed" {
+    for s in [
+        "kim@kund.se", "https://kund.se/a_b?x=1&y=2", "www.kund.se", "C#", "5 > 3", "~40 h", "lön & bonus",
+        "avtal_2026_v2.pdf", "2*3", "[prel.]", "1 | 2", "Caleb < Kim > Sam", "Pris: 1\u{a0}200 kr", "A & B: 1 + 1 = 2",
+        "10.30 på tisdag", "C:\\Filer\\avtal_1.pdf", "Bröd 2*3, 5 > 3", "Kostnad: 2 * 3 * 4", "Se #123", "Hej Kim\nVi ses",
+        "Utkast [prel.] | 3.14", "Look at www.kund.se and send a copy to kim@kund.se.", "Call me ~tomorrow", "a & b < c",
+    ] {
+        let lines: Vec<Line> = [Line { runs: [Run { text: s.clone() }] }]
+        std.test.assert_eq_str(s, words(lines), s)
+        let saved = kept(lines, Kept {})
+        std.test.assert_eq_str(s, saved.body, s)
+        std.test.assert_eq_str(s, document(read(saved).lines), document(lines))
+        std.test.assert_eq_str(s, words(lines_of(s)), s)
+    }
+    for s in ["<div>Hej</div>", "[1]: https://kund.se"] {
+        let lines = lines_of(s)
+        assert lines[0].is == "kept" && plain_text(lines) == s
+        std.test.assert_eq_str(s, words(lines), s)
+        std.test.assert_eq_str(s, kept(lines, Kept {}).body, s)
+    }
+    let link = link_to("https://kund.se")
+    for (mark, label) in [("bold", "**Viktigt:**"), ("italic", "_Viktigt:_"), ("strike", "~~Viktigt:~~"), ("underline", "<u>Viktigt:</u>"), (link.clone(), "[Viktigt:](https://kund.se)")] {
+        let hard = Line { runs: [Run { text: "\u{a0}Viktigt:\u{a0}", marks: [mark.clone()] }] }
+        std.test.assert_eq_str(mark, words([hard.clone()]), label)
+        assert kept([hard], Kept {}).blocks.is_empty()
+        for (before, marked, after, expect) in [("", "Viktigt: ", "ring Kim", "$label ring Kim"), ("Nu", "  Viktigt:\t", "ring Kim", "Nu  $label\tring Kim"), ("Nu", " \u{a0} ", "ring Kim", "Nu \u{a0} ring Kim")] {
+            let runs: Vec<Run> = []
+            if !before.is_empty() { runs.push(Run { text: before.clone() }) }
+            runs.push(Run { text: marked.clone(), marks: [mark.clone()] })
+            runs.push(Run { text: after.clone() })
+            let lines: Vec<Line> = [Line { runs }]
+            let saved = kept(lines, Kept {})
+            std.test.assert_eq_str(mark, words(lines), expect)
+            std.test.assert_eq_str(mark, saved.body, expect)
+            std.test.assert_eq_str(mark, saved.blocks, document(lines))
+            std.test.assert_eq_str(mark, document(read(saved).lines), document(lines))
+        }
+    }
+    let mixed = Line { runs: [Run { text: "Se" }, Run { text: " vår ", marks: [link.clone()] }, Run { text: "hemsida ", marks: [link, "bold"] }, Run { text: "nu" }] }
+    assert words([mixed]) == "Se [vår **hemsida**](https://kund.se) nu"
+}
+
+test "where the old reader might miss a mark the document stays beside the words" {
+    for s in ["Åsa 🙂**viktigt**", "100 %**x**", "_bra_~~nej~~", "***_(ring)_", "a**b**", "**b**å", "**b**🙂", "ett ` tecken och **fet**", "**fet** och ~40 h"] {
+        let lines = lines_of(s)
+        let body = words(lines)
+        std.test.assert_msg(lines[0].runs.any({ r => !r.marks.is_empty() }), s)
+        std.test.assert_eq_str(s, document(lines_of(body)), document(lines))
+        let saved = kept(lines, Kept {})
+        std.test.assert_eq_str(s, saved.body, body)
+        std.test.assert_eq_str(s, saved.blocks, document(lines))
+    }
+    for s in ["**Viktigt:** ring Kim", "(**ja**), _nej_!", "Fråga:**vem**?", "Hej\n**Kim**\nVi ses", "`kod` och ~~förr~~", "~40 h\n\n**Ring Kim**"] {
+        let saved = kept(lines_of(s), Kept {})
+        std.test.assert_eq_str(s, saved.body, s)
+        std.test.assert_eq_str(s, saved.blocks, "")
+    }
+}
+
+test "a mark uses its signs beside punctuation and a blank line has no tags" {
+    for s in ["**Viktigt:** ring Kim", "_Obs!_ 15.30", "~~Slut?~~ Nytt", "**From:** Kim\n**Logged from:** Gmail", "**Hi!**\n**Bye!**", "**_två_**", "~~**_tre_**~~", "<u>four</u>"] {
+        let lines = lines_of(s)
+        std.test.assert_eq_str(s, words(lines), s)
+        std.test.assert_eq_str(s, document(lines_of(words(lines))), document(lines))
+    }
+    let blank = Line {}
+    let hello = Line { runs: [Run { text: "Hej Kim\nVi ses" }] }
+    let lines: Vec<Line> = [blank.clone(), hello.clone(), blank.clone(), hello.clone(), blank]
+    let saved = kept(lines, Kept {})
+    assert words(lines) == "Hej Kim\nVi ses\n\n\n\nHej Kim\nVi ses" && saved.body == words(lines)
+    assert !saved.blocks.is_empty() && document(read(saved).lines) == document(lines)
+    let hard: Vec<Line> = [Line { runs: [Run { text: "\u{a0}a\u{a0}b\u{a0}" }] }]
+    assert words(hard) == "a\u{a0}b" && kept(hard, Kept {}).blocks.is_empty()
+}
+
+test "all fifteen sets of marks open as written, alone and within a word" {
+    let link = link_to("https://kund.se")
+    for pick in 1u64..16 {
+        let marks: Vec<str> = []
+        for (bit, mark) in [(1u64, "bold"), (2, "italic"), (4, "strike"), (8, "underline")] {
+            if pick & bit != 0 { marks.push(mark.clone()) }
+        }
+        for (left, word, right) in [("", "bok", ""), ("ord", "bok", "en"), ("(", "bok", ")"), ("ord", "(bok)", "en")] {
+            let runs: Vec<Run> = []
+            if !left.is_empty() { runs.push(Run { text: left.clone() }) }
+            runs.push(Run { text: word.clone(), marks: marks.clone() })
+            if !right.is_empty() { runs.push(Run { text: right.clone() }) }
+            let lines: Vec<Line> = [Line { runs: runs.clone() }]
+            let body = words(lines)
+            std.test.assert_eq_str("$pick in $body", document(lines_of(body)), document(lines))
+            if word == "bok" { assert !body.contains("<strong>") && !body.contains("<em>") && !body.contains("<del>") }
+            for r in mut runs { r.marks.push(link.clone()); r.marks = in_order(r.marks) }
+            let linked: Vec<Line> = [Line { runs }]
+            let with_link = words(linked)
+            assert with_link.split("](https://kund.se)").len() == 2
+            std.test.assert_eq_str("$pick in $with_link", document(lines_of(with_link)), document(linked))
+        }
+        for linked in [false, true] {
+            let set = marks.clone()
+            if linked { set.push(link.clone()); set = in_order(set) }
+            let lines: Vec<Line> = [Line { runs: [Run { text: "en\nbok", marks: set.clone() }] }]
+            let rows: Vec<Line> = [Line { runs: [Run { text: "en", marks: set.clone() }, Run { text: "\n" }, Run { text: "bok", marks: set }] }]
+            let saved = kept(lines, Kept {})
+            std.test.assert_eq_str("$pick in ${saved.body}", document(lines_of(saved.body)), document(rows))
+            std.test.assert_eq_str("$pick saved", document(read(saved).lines), document(lines))
+        }
+        for sample in ["# bok", "| bok | pris |\n| --- | --- |\n| bok | 12 |"] {
+            let lines = lines_of(sample)
+            for l in mut lines { if l.runs[0].text == "bok" { l.runs[0].marks = marks.clone() } }
+            let body = words(lines)
+            std.test.assert_eq_str("$pick in $body", document(lines_of(body)), document(lines))
+        }
+    }
+}
+
+test "each row has its own marks, even in a link with some words in bold" {
+    let link = link_to("https://kund.se")
+    for (mark, first, last) in [("bold", "**Viktigt**", "**Ring Kim**"), ("italic", "_Viktigt_", "_Ring Kim_"), ("strike", "~~Viktigt~~", "~~Ring Kim~~"), ("underline", "<u>Viktigt</u>", "<u>Ring Kim</u>"), ("code", "`Viktigt`", "`Ring Kim`"), (link.clone(), "[Viktigt](https://kund.se)", "[Ring Kim](https://kund.se)")] {
+        for gap in ["\n", "\n\n", "\n \u{a0}\t\n"] {
+            let lines: Vec<Line> = [Line { runs: [Run { text: "\u{a0}Viktigt\u{a0}$gap\u{a0}Ring Kim\u{a0}", marks: [mark.clone()] }] }]
+            let saved = kept(lines, Kept {})
+            std.test.assert_eq_str(mark, saved.body, if gap == "\n" { "$first\n$last" } else { "$first\n\n$last" })
+            std.test.assert_eq_str(mark, document(read(saved).lines), document(lines))
+            assert scope.activity.first_line(saved.body) == "Viktigt"
+        }
+    }
+    let separate = Line { runs: [Run { text: "\u{a0}", marks: ["italic"] }, Run { text: "Hej Kim," }, Run { text: "\u{a0}", marks: ["bold"] }] }
+    let saved = kept([separate], Kept {})
+    assert saved.body == "Hej Kim," && saved.blocks.is_empty()
+    let table = Line { runs: [Run { text: "a | b\n---|---", marks: ["bold"] }] }
+    assert words([table]) == "**a | b**\n**---|---**"
+    let linked = Line { runs: [Run { text: "Se ", marks: [link.clone()] }, Run { text: "planen\nRing", marks: [link.clone(), "bold"] }, Run { text: " Kim", marks: [link] }] }
+    assert words([linked]) == "[Se **planen**](https://kund.se)\n[**Ring** Kim](https://kund.se)"
+}
+
+priv fn in_quote(mut lines: Vec<Line>) {
+    let quote = Around { id: last_id(lines) + 1, is: "blockquote" }
+    for l in mut lines { let _ = try l.within.insert(0, quote.clone()) }
+}
+
+test "all of a list, a quote and code belong to their quote" {
+    for (inside, expected) in [
+        ("- ett\n- två\n  igen", "> - ett\n> - två\n>   igen"),
+        ("2. A\n3. B", "> 2. A\n> 3. B"),
+        ("> Ja\n> Nej\n>\n> Kanske", "> > Ja\n> > Nej\n> >\n> > Kanske"),
+        ("```sql\nSELECT id\nFROM notes\n```", "> ```sql\n> SELECT id\n> FROM notes\n> ```"),
+        ("- Ett\n\n  > Två\n  > Tre", "> - Ett\n>\n>   > Två\n>   > Tre"),
+        ("# Hej\n\n- ett\n- två\n\n```\nA\nB\n```", "> # Hej\n>\n> - ett\n> - två\n>\n> ```\n> A\n> B\n> ```"),
+    ] {
+        let lines = lines_of(inside)
+        in_quote(mut lines)
+        let saved = kept(lines, Kept {})
+        std.test.assert_eq_str(inside, saved.body, expected)
+        std.test.assert_eq_str(inside, document(read(saved).lines), document(lines))
+    }
+}
+
+const RED_INK: str = "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":\"red\",\"backgroundColor\":null}}"
+
+test "only a box at the front of a point can turn it into a task" {
+    let choices: Vec<(Vec<str>, str)> = [([RED_INK], "\\[x] Ring Kim"), ([RED_INK, "bold"], "**[x] Ring Kim**"), (["code"], "`[x] Ring Kim`"), ([link_to("https://kund.se")], "[[x] Ring Kim](https://kund.se)")]
+    for (marks, expected) in choices {
+        let lines = lines_of("- en")
+        lines[0].runs = [Run { text: "[x] Ring Kim", marks: marks.clone() }]
+        let saved = kept(lines, Kept {})
+        std.test.assert_eq_str(expected, saved.body, "- $expected")
+        assert lines_of(saved.body)[0].within[0].is == "bulletList"
+        std.test.assert_eq_str(expected, document(read(saved).lines), document(lines))
+    }
+    let split = lines_of("1. ett")
+    split[0].runs = [Run { text: "[", marks: [RED_INK] }, Run { text: " ] Klar" }]
+    assert words(split) == "1. \\[ ] Klar"
+}
+
+test "pasted notes have their first words as a name once, with only the signs the reader needs" {
+    let seed: u64 = 7049
+    let beginnings = ["Hej Kim,", "Important: call Sam", "Viktigt", "Möte kl. 10.30", "1\u{a0}200 kr exkl. moms", "Call +46 70 123 45 67", "Fråga Åsa om offerten", "kim@kund.se", "https://kund.se/a_b?x=1&y=2", "Besök www.kund.se", "Uppföljning [prel.]", "avtal_2026_v2.pdf", "Lön & bonus", "Pris < 500 kr", "Order #123", "C:\\Filer\\avtal.pdf"]
+    let details = ["Boka mötesrum", "Next Tuesday at 3 pm", "Svar till sam@example.org", "Återkom på +46 8 123 45", "Pris 12\u{a0}500 kr", "Läs mer på https://kund.se", "Send the signed copy"]
+    let edges = ["", "\u{a0}", " \u{a0}", "\u{a0} ", "\u{a0}\u{a0}", "\u{202f}"]
+    let forms = ["Text", "Text", "Text", "# Rubrik", "## Heading", "- En punkt", "1. A point", "- [ ] Ring"]
+    let names = ["Åsa Lind", "Kim Lund", "Alex Smith", "Nils Ek"]
+    let literal = [("# Förslag", "\\# Förslag"), ("1. Ring Kim", "1\\. Ring Kim"), ("> From Sam", "\\> From Sam"), ("- Återkom i maj", "\\- Återkom i maj")]
+    for (typed, guarded) in literal {
+        let line = Line { runs: [Run { text: typed.clone() }] }
+        assert document(lines_of(typed)) != document([line.clone()]) && document(lines_of(guarded)) == document([line])
+    }
+    for round in 0..4_000 {
+        let form = forms[draw(mut seed, forms.len())]
+        let lines = lines_of(form)
+        let first = beginnings[draw(mut seed, beginnings.len())].clone()
+        let next = details[draw(mut seed, details.len())]
+        let left = edges[draw(mut seed, edges.len())]
+        let right = edges[draw(mut seed, edges.len())]
+        let rest = "$right\n$left$next$right"
+        let how = draw(mut seed, 15)
+        let runs: Vec<Run> = []
+        let expected = first.clone()
+        if how == 0 {
+            let name = names[draw(mut seed, names.len())]
+            first = "Fråga $name"
+            let id = "0a0b0c0d-0000-4000-8000-000000000001"
+            expected = "Fråga [[record:person:$id:$name]]"
+            runs.push(Run { text: "${left}Fråga " })
+            runs.push(Run { text: THING, thing: mention("person", id, name) })
+            runs.push(Run { text: rest })
+        } else if how == 1 && form == "Text" {
+            let one = literal[draw(mut seed, literal.len())]
+            first = one.0.clone()
+            expected = one.1.clone()
+            runs.push(Run { text: "$left$first$rest" })
+        } else if how == 2 {
+            runs.push(Run { text: "$left$first$right", marks: ["bold"] })
+            runs.push(Run { text: "\n$left$next$right" })
+            expected = "**$first**"
+        } else {
+            let marks: Vec<str> = match how { 3 | 4 | 5 => ["bold"], 6 => [link_to("https://kund.se")], 7 => ["code"], 10 => ["strike"], 11 => [RED_INK], _ => [] }
+            runs.push(Run { text: "$left$first$rest", marks })
+        }
+        let code = how == 12 || how == 14
+        if code { lines = lines_of("```text\n$first\n$next\n```") } else {
+            if how == 13 { lines = lines_of("- Punkt") }
+            lines[0].runs = runs
+        }
+        if how >= 13 { in_quote(mut lines) }
+        if draw(mut seed, 3) == 0 { let _ = try lines.insert(0, Line { id: 100, runs: [Run { text: "\u{a0} " }] }) }
+        let saved = kept(lines, Kept {})
+        let name = scope.activity.first_line(saved.body)
+        let what = "round $round, ${saved.body}"
+        std.test.assert_eq_str(what, name, first)
+        std.test.assert_eq_str(what, called(lines), first)
+        let shown = part.read_text(name, saved, true)
+        let seen = "${shown.title}\n${plain_text(shown.lines)}"
+        std.test.assert_msg((shown.title.is_empty() || shown.title == first) && seen.split(first).len() == (if code { 3u64 } else { 2u64 }) && seen.contains(next), "$what shown as $seen")
+        if shown.title.is_empty() {
+            let (opened, below) = part.first_row(shown.lines)
+            std.test.assert_eq_str(what, opened, first)
+            std.test.assert_msg(plain_text(below).contains(first), "$what lost its first row")
+        }
+        std.test.assert_msg(saved.body.contains(expected), "$what, expected $expected")
+        for sign in ["&#", "<", "\\"] {
+            std.test.assert_msg(saved.body.split(sign).len() == expected.split(sign).len(), "$what, unexpected $sign")
+        }
+    }
+}
+
+test "a sign that really changes what the reader sees stays a letter" {
+    for s in ["## C#", "## Bilaga \\#", "- \\[x] available", "1. \\[ ] to choose"] {
+        let lines = lines_of(s)
+        std.test.assert_eq_str(s, words(lines), s)
+        std.test.assert_eq_str(s, document(lines_of(words(lines))), document(lines))
+    }
+    for s in ["# Rubrik", "- kök", "1. Alfa", "> svar", "___", "~~~", "a\n- b", "a\n# b", "a\n> b", "<!-- test -->", "&amp;", "&#39;", "<b>x</b>", "[a](b)", "[a]: b", "![a](/b)", "[[record:a:b:c]]", "_ja_", "`test`", "~~nu~~", "**hej**", "2*3*4", "a\\*b", "a | b\n---|---"] {
+        let lines: Vec<Line> = [Line { runs: [Run { text: s.clone() }] }]
+        let body = words(lines)
+        std.test.assert_eq_str("$s as $body", document(lines_of(body)), document(lines))
+    }
+}
+
+test "random words and marks that Markdown can say keep their letters and marks in Markdown alone" {
+    let seed: u64 = 4267
+    let words_in = ["Kim", "Viktigt:", "2*3", "Åsa 🙂", "C#", "5 > 3", "ön", "lön & bonus", "avtal_2026_v2.pdf", "[prel.]", "a | b", "_bok_", "昨日", "2\u{a0}kr", "`s`", "Hej!", "a [b](c)", "A &amp; B", "x <u> y", "**ok**", "x + y"]
+    let examples = ["Hej", "# En", "> a\n>\n> b", "- a\n\n  b\n  - x\n- c", "99. a\n100. b\n\n     - c", "- [ ] a\n  - [x] b\n- [x] c", "| x | y |\n| :- | -: |\n| a | b |", "a\n\n---\n\n```ts\nx\n```"]
+    for round in 0..2_000 {
+        let lines = lines_of(examples[draw(mut seed, examples.len())])
+        for l in mut lines {
+            if !has_letters(l.is) { continue }
+            l.runs = []
+            let many = 1 + draw(mut seed, 5)
+            for i in 0..many {
+                let text = words_in[draw(mut seed, words_in.len())].clone()
+                let marks: Vec<str> = []
+                if l.is != "codeBlock" {
+                    let pick = draw(mut seed, 36)
+                    if pick >= 32 { marks.push("code") } else {
+                        if pick >= 16 { marks.push(link_to("https://kund.se/a_b?x=1&y=2")) }
+                        for (bit, mark) in [(1u64, "bold"), (2, "italic"), (4, "strike"), (8, "underline")] { if pick & bit != 0 { marks.push(mark.clone()) } }
+                    }
+                }
+                if i > 0 { adds(mut l.runs, Run { text: " " }) }
+                adds(mut l.runs, Run { text, marks })
+            }
+        }
+        let body = words(lines)
+        std.test.assert_eq_str("round $round, $body", document(lines_of(body)), document(lines))
+        std.test.assert_eq_str("saved round $round", document(read(kept(lines, Kept {})).lines), document(lines))
+    }
+}
+
+test "random texts keep their letters, marks and blocks after saving" {
+    let seed: u64 = 183
+    let parts = ["x", "Åsa 🙂", "昨日", "3. a", "4) b", "- x", "---", "# x", "> x", "+ y", "[x] q", "![a](/b)", "***", "~~a~~", "`", "```", "`x`", "<u>", "&amp;", "&#41;", "[a](b)", "\\", "a|b", "|---|", "\n", "a\n\nb", "\n# h", "www.a.example", "a@b.example", "https://a.example/x_y", "!", "(", "]", "[[record:a:b:c]]", "\u{a0}", "a #", "a\n- y", "`` x ``"]
+    let examples = ["x", "# a\n\n###### b", "> a\n>\n> b", "- a\n\n  b\n  - x\n- c", "99. a\n100. b\n\n     - c", "- [ ] a\n  - [x] b\n- [x] c", "| x | y |\n| :- | -: |\n| a | b |", "a\n\n---\n\n```ts\nx\n```", "1. x\n\n3) y\n\n- p\n\n+ q"]
+    for round in 0..2_000 {
+        let lines = lines_of(examples[draw(mut seed, examples.len())])
+        for l in mut lines {
+            if !has_letters(l.is) { continue }
+            l.runs = []
+            let many = 1 + draw(mut seed, 6)
+            for _ in 0..many {
+                let text: str = ""
+                let n = 1 + draw(mut seed, 4)
+                for _ in 0..n { text.push(parts[draw(mut seed, parts.len())]) }
+                let marks: Vec<str> = []
+                if l.is != "codeBlock" {
+                    let pick = draw(mut seed, 40)
+                    if pick >= 36 { marks.push("code") } else if pick < 32 {
+                        if pick >= 16 { marks.push(link_to("https://a.example/(test)%20x?i=1&j=2", "It’s \"good\"")) }
+                        for (bit, mark) in [(1u64, "bold"), (2, "italic"), (4, "strike"), (8, "underline")] { if pick & bit != 0 { marks.push(mark.clone()) } }
+                    }
+                }
+                adds(mut l.runs, Run { text, marks })
+            }
+        }
+        let body = words(lines)
+        let saved = kept(lines, Kept {})
+        let want = if saved.blocks.is_empty() && lines.any({ l => l.runs.any({ r => r.text.contains("\u{a0}") }) }) { without_ends(lines) } else { lines.clone() }
+        std.test.assert_eq_str("round $round, $body", document(read(saved).lines), document(want))
+    }
+}
+
+test "addresses stay inside their brackets and the marks in a label stay on their own letters" {
+    let a = "https://café.example/a )]([<x>\\b?c=&amp;\u{a0}\t\u{3000}d"
+    let title = "A \"title\" [here] &amp; | there"
+    assert escaped("") == "" && destination("") == ""
+    assert destination(a).contains("%C2%A0%09%E3%80%80")
+    let runs: Vec<Run> = [Run { text: "!", marks: [] }, Run { text: "[x] ", marks: [link_to(a, title)] }, Run { text: "*two*", marks: [link_to(a, title), "bold"] }, Run { text: " after" }]
+    let body = words([Line { runs: runs.clone() }])
+    let again = lines_of(body)
+    assert again.len() == 1
+    for i in 1..3 { runs[i].marks[0] = link_to(web_address(a), title) }
+    std.test.assert_eq_str(body, std.json.encode(again[0].runs), std.json.encode(runs))
+    let label = "![here] &amp; \\there |"
+    let set = set_with("image", "", "src", std.json.encode(a))
+    set = held_with(set, "alt", std.json.encode(label))
+    set = held_with(set, "title", std.json.encode(title))
+    set = held_with(set, "href", std.json.encode(a))
+    let picture: Vec<Line> = [Line { is: "image", set }]
+    std.test.assert_eq_str(words(picture), document(lines_of(words(picture))), document(picture))
+}
+
+test "a long marked paragraph takes space in proportion to its rows" {
+    let lines: Vec<Line> = [Line { runs: [Run { text: "Viktigt: ring Kim\u{a0}\n".repeat(2_000), marks: ["bold"] }] }]
+    let before = std.perf.heap_bytes()
+    let body = words(lines)
+    let used = std.perf.heap_bytes() - before
+    assert body == "**Viktigt: ring Kim**\n".repeat(2_000).trim()
+    std.test.assert_msg(used < body.len() * 64, "$used bytes for ${body.len()} letters")
+}
+
+test "a long line of punctuation and a long list take space in proportion to what is written" {
+    let lines: Vec<Line> = [Line { runs: [Run { text: "a*<&[Å`".repeat(4_000) }] }]
+    for i in 0..1_000 { lines.push(Line { runs: [Run { text: "one" }], within: [Around { id: 1, is: "bulletList" }, Around { id: i + 2, is: "listItem" }] }) }
+    let before = std.perf.heap_bytes()
+    let body = words(lines)
+    let used = std.perf.heap_bytes() - before
+    assert body.ends_with("\n- one\n- one") && body.len() > 40_000
+    std.test.assert_msg(used < body.len() * 64, "$used bytes for ${body.len()} letters")
+}
+
+test "a literal line stays a paragraph even after enough blanks to start code" {
+    assert words([Line { runs: [Run { text: "  \t " }] }]) == ""
+    for s in ["    # title", "   - [x] a", "\t1) x", "  ---", "  <div>", "  - - -", "  > x", "   + y", "    |---|"] {
+        let body = words([Line { runs: [Run { text: s.clone() }] }])
+        std.test.assert_eq_str(s, document(lines_of(body)), document([Line { runs: [Run { text: s.trim() }] }]))
+    }
+}
+
+test "a field and an unknown block have their letters without the rest of their data" {
+    let own = Run { text: THING, thing: r#"{"type":"field","attrs":{"label":"[Name]","field":"given"}}"# }
+    let unknown = Line { is: "kept", set: r#"{"type":"widget","attrs":{"text":"hidden"},"content":[{"type":"group","content":[{"type":"text","text":"One "},{"type":"text","text":"& two"}]}]}"# }
+    let lines: Vec<Line> = [Line { runs: [own] }, unknown]
+    assert plain_text(lines) == "[Name]\n\nOne & two"
+    assert plain_text(lines_of(words(lines))) == plain_text(lines)
+}
+
+test "a new mention keeps only the record, its kind and its name" {
+    let (kind, id, name) = ("person", "31b79eab-aa67-41d9-b2e1-01fcb70c358a", "Zoë \"Z\" [西]: A & B")
+    let one = mention(kind, id, name)
+    let attrs = std.json.decode<Map<str, str>>(held(one, "attrs"))?
+    assert type_of(one)? == "mentionTag" && attrs.len() == 3
+    assert attrs.get("recordId")? == id && attrs.get("objectNameSingular")? == kind && attrs.get("label")? == name
+    let body = "[[record:$kind:$id:$name]]"
+    let lines = lines_of(body)
+    assert lines[0].runs[0].thing == one && words(lines) == body
+    let old = held_with(one, "attrs", held_with(held(one, "attrs"), "extra", "[1,true]"))
+    let before = Kept { blocks: document([Line { runs: [Run { text: THING, thing: old.clone() }] }, Line {}]) }
+    let changed = read(before).lines
+    changed[1].runs.push(Run { text: "Edit" })
+    assert kept(changed, before).blocks.contains(old)
 }

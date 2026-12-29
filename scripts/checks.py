@@ -31,7 +31,7 @@ def reached(paths):
     for path in paths:
         if path.endswith("/package.blood"):
             return None
-        if path == "screens/hand/company.json":
+        if path in ("screens/hand/company.json", "screens/part/note_lines.json"):
             parts.update(("screens", "server"))
         elif path.startswith("screens/"):
             parts.add("screens")

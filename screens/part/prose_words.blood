@@ -1,168 +1,512 @@
-/// The words of a text with Markdown's marks, as `body` has them: what is searched, what gives a note its title and what agents read and write. They are written letter for letter as the old
-/// editor does, and read as it does: a line ends where somebody ended it, dashes under a line make no heading of it, and `<on Friday>` is something that somebody wrote.
+/// The words of a text with Markdown's marks, as `body` has them: what is searched, what gives a note its title and what agents read and write.
 namespace prose
 
-pub fn words(lines: Vec<Line>) -> str {
-    let out: str = ""
-    says(mut out, lines, 0, lines.len(), 0)
-    trimmed(out)
-}
-/// One block by itself, without the empty line after it.
+pub fn words(lines: Vec<Line>) -> str { if is_empty(lines) { "" } else { trimmed(words_of(lines, 0, lines.len())) } }
+
 priv fn words_of(lines: Vec<Line>, from: u64, to: u64) -> str {
     let out: str = ""
-    says(mut out, lines, from, to, 0)
-    if out.ends_with("\n\n") { out[..out.len() - 2].clone() } else { out }
+    paragraphs_in(mut out, lines, from, to, 0, "")
+    out
 }
-priv fn says(mut out: str, lines: Vec<Line>, from: u64, to: u64, depth: u64) {
-    let i = from
+
+priv fn paragraphs_in(mut out: str, lines: Vec<Line>, from: u64, to: u64, depth: u64, prefix: str) {
+    let (i, previous, alternate): (u64, str, bool) = (from, "", false)
     while i < to {
-        let end = block_end(lines, i, depth)
-        if lines[i].within.len() > depth { says_around(mut out, lines, i, end, depth) } else { says_line(mut out, lines[i]) }
+        let end = std.num.min(to, block_end(lines, i, depth))
+        if i > from { out.push("\n"); out.push(prefix.trim_end()); out.push("\n"); out.push(prefix) }
+        if depth == lines[i].within.len() {
+            line_words(mut out, lines[i], prefix, false, i == from && depth > 0 && lines[i].within[depth - 1].is == "listItem")
+            previous = ""
+        } else {
+            let a = lines[i].within[depth]
+            alternate = previous == a.is && !alternate
+            match a.is {
+                "bulletList" | "orderedList" | "taskList" => list_words(mut out, lines, i, end, depth, prefix, alternate),
+                "blockquote" => {
+                    out.push("> ")
+                    paragraphs_in(mut out, lines, i, end, depth + 1, "$prefix> ")
+                },
+                "table" => table_words(mut out, lines, i, end, depth + 1, prefix),
+                _ => paragraphs_in(mut out, lines, i, end, depth + 1, prefix),
+            }
+            previous = a.is.clone()
+        }
         i = end
     }
 }
-priv fn inside(lines: Vec<Line>, from: u64, to: u64, depth: u64) -> str {
-    let out: str = ""
-    says(mut out, lines, from, to, depth)
-    out
-}
-priv fn says_around(mut out: str, lines: Vec<Line>, from: u64, to: u64, depth: u64) {
-    let a = lines[from].within[depth]
-    match a.is {
-        "bulletList" | "taskList" | "orderedList" => {
-            let (i, n) = (from, if a.is == "orderedList" { (try std.json.decode<u64>(a.has("start"))).ok() ?? 1 } else { 0 })
-            while i < to {
-                let end = block_end(lines, i, depth + 1)
-                let marker = if a.is == "orderedList" { "$n. " } else { "- " }
-                let box = if a.is != "taskList" { "" } else if lines[i].within.len() > depth + 1 && lines[i].within[depth + 1].has("checked") == "true" { "[x] " } else { "[ ] " }
-                let first = true
-                for line in trimmed(inside(lines, i, end, depth + 2)).split("\n") {
-                    if first { out.push("$marker$box$line") } else { out.push(if line.is_empty() { "\n" } else { "\n${" ".repeat(marker.len())}$line" }) }
-                    first = false
-                }
-                out.push("\n")
-                i = end
-                n += 1
-            }
-            out.push("\n")
-        },
-        "blockquote" => out.push("${std.text.join([if line.is_empty() { ">" } else { "> $line" } for line in trimmed(inside(lines, from, to, depth + 1)).split("\n")], "\n")}\n\n"),
-        "table" => {
-            let (i, first) = (from, true)
-            while i < to {
-                let (end, cells, at): (u64, Vec<str>, u64) = (block_end(lines, i, depth + 1), [], i)
-                while at < end {
-                    let next = block_end(lines, at, depth + 2)
-                    cells.push(on_one_line(trimmed(inside(lines, at, next, depth + 3))))
-                    at = next
-                }
-                out.push("| ${std.text.join(cells, " | ")} |\n")
-                if first { out.push("| ${std.text.join(["---" for _ in cells], " | ")} |\n") }
-                first = false
-                i = end
-            }
-            out.push("\n")
-        },
-        _ => says(mut out, lines, from, to, depth + 1),
+
+priv fn list_words(mut out: str, lines: Vec<Line>, from: u64, to: u64, depth: u64, prefix: str, alternate: bool) {
+    let list = lines[from].within[depth]
+    let number = if list.is == "orderedList" { (try std.json.decode<u64>(list.has("start"))).ok() ?? 1 } else { 0 }
+    let i = from
+    while i < to {
+        let end = std.num.min(to, block_end(lines, i, depth + 1))
+        if i > from { out.push("\n"); out.push(prefix) }
+        let sign = if list.is == "orderedList" { "$number${if alternate { ")" } else { "." }} " } else if alternate { "+ " } else { "- " }
+        out.push(sign)
+        let next = "$prefix${" ".repeat(sign.len())}"
+        if lines[i].within.len() > depth + 1 {
+            let item = lines[i].within[depth + 1]
+            if list.is == "taskList" { out.push(if item.has("checked") == "true" { "[x] " } else { "[ ] " }) }
+            paragraphs_in(mut out, lines, i, end, depth + 2, next)
+        } else { line_words(mut out, lines[i], next) }
+        if number < 999_999_999 { number += 1 }
+        i = end
     }
 }
-priv fn on_one_line(text: str) -> str {
-    let out: str = ""
-    for part in text.split("\n") { if !part.is_empty() { if !out.is_empty() { out.push(" ") }; out.push(part) } }
-    out
+
+priv fn table_words(mut out: str, lines: Vec<Line>, from: u64, to: u64, row: u64, prefix: str) {
+    let (i, next) = (from, "\n$prefix|")
+    while i < to {
+        let end = std.num.min(to, block_end(lines, i, row))
+        let (j, columns): (u64, str) = (i, "")
+        if i == from { out.push("|") } else { out.push(next) }
+        while j < end {
+            let last = std.num.min(end, block_end(lines, j, row + 1))
+            if i == from {
+                let align = if lines[j].within.len() > row + 1 { held_text(lines[j].within[row + 1].set, "align") } else { "" }
+                columns.push(match align { "left" => " :--- |", "right" => " ---: |", "center" => " :---: |", _ => " --- |" })
+            }
+            out.push(" ")
+            for k in j..last {
+                if k > j { out.push("<br>") }
+                if !lines[k].runs.is_empty() || lines[k].is != "paragraph" {
+                    let cell: str = ""
+                    line_words(mut cell, lines[k], "", true)
+                    out.push(cell.replace("|", "\\|").replace("\n", "<br>"))
+                }
+            }
+            out.push(" |")
+            j = last
+        }
+        if i == from { out.push(next); out.push(columns) }
+        i = end
+    }
 }
-priv fn says_line(mut out: str, l: Line) {
+
+priv fn line_words(mut out: str, l: Line, prefix: str, cell: bool = false, point: bool = false) {
     match l.is {
-        "paragraph" => out.push("${says_runs(l.runs)}\n\n"),
-        "heading" => out.push("${"#".repeat(std.num.clamp(held_number(l.set, "level"), 1, 6))} ${says_runs(l.runs)}\n\n"),
+        "divider" => out.push("---"),
         "codeBlock" => {
-            let code = std.text.join([r.text.clone() for r in l.runs], "")
-            let fence = "`".repeat(std.num.max(3, ticks_in(code)))
-            out.push("$fence${held_text(l.set, "language")}\n$code\n$fence\n\n")
+            let code = text_of(l.runs)
+            if cell { out.push(code_span(code)); return }
+            let language = held_text(l.set, "language").split("\n")[0].clone()
+            let sign = if language.contains("`") { '~' } else { '`' }
+            let fence = std.text.from_scalar(sign.to_u32()).repeat(std.num.max(3, longest(code, sign) + 1))
+            let next = "\n$prefix"
+            out.push(fence)
+            if sign == '~' { out.push(" ") }
+            out.push(language)
+            out.push(next)
+            out.push(if prefix.is_empty() { code } else { code.replace("\n", next) })
+            out.push(next)
+            out.push(fence)
         },
-        "image" => {
-            let (alt, src) = (escaped(held_text(l.set, "alt")), held_text(l.set, "src"))
-            out.push(if src.is_empty() { alt } else { "![$alt](${destination(src)})\n\n" })
+        "file" | "image" => attachment(mut out, l),
+        "kept" => {
+            let text = if l.set.starts_with("{") { escaped(texts_in(l.set)) } else { l.set.clone() }
+            out.push(if prefix.is_empty() { text } else { text.replace("\n", "\n$prefix") })
         },
-        "file" => {
-            let (name, url) = (held_text(l.set, "name"), held_text(l.set, "url"))
-            if !url.is_empty() { out.push("[${escaped(if name.is_empty() { url.clone() } else { name })}](${destination(url)})\n\n") }
+        _ => {
+            if l.is == "heading" { out.push("#".repeat(std.num.clamp(held_number(l.set, "level"), 1, 6))); out.push(" ") }
+            let closing = l.is == "heading" && !l.runs.is_empty() && l.runs[l.runs.len() - 1].text.ends_with("#")
+            let box = point && l.is == "paragraph" && l.runs.any({ r => r.text.contains("[") })
+            if !cell && (closing || box || !prefix.is_empty() && l.runs.any({ r => r.text.contains("\n") })) {
+                let body: str = ""
+                inline_words(mut body, l.runs, false)
+                if box && (body is "[ ]" | "[x]" || body.starts_with("[ ] ") || body.starts_with("[x] ") || body.starts_with("[X] ") || body.starts_with("[ ]\n") || body.starts_with("[x]\n")) { out.push("\\") }
+                if closing && body.ends_with("#") && (without_signs(body).ends_with(" ") || without_signs(body).is_empty()) {
+                    body = "${body[..body.len() - 1]}\\#"
+                }
+                out.push(if prefix.is_empty() { body } else { body.replace("\n", "\n$prefix") })
+            } else { inline_words(mut out, l.runs, cell) }
         },
-        "divider" => out.push("---\n\n"),
-        _ => { if l.set.starts_with("{") { out.push(texts_in(l.set)) } else { out.push("${l.set}\n\n") } },
     }
 }
-/// The letters in a part of a document that we do not know.
-priv fn texts_in(node: str) -> str {
-    let out: str = ""
-    out.push(held_text(node, "text"))
-    for one in (try elements(node, "content")).ok() ?? [] { out.push(texts_in(one)) }
-    out
+
+priv fn attachment(mut out: str, l: Line) {
+    let picture = l.is == "image"
+    let to = held_text(l.set, if picture { "src" } else { "url" })
+    let label = held_text(l.set, if picture { "alt" } else { "name" })
+    if !is_safe(to) { out.push(escaped(if label.is_empty() { to } else { label })); return }
+    let href = held_text(l.set, "href")
+    let linked = picture && is_safe(href)
+    if linked { out.push("[") }
+    if picture { out.push("!") }
+    out.push("[")
+    out.push(if picture { literal(label, .Attribute) } else { literal(if label.is_empty() { to.clone() } else { label.clone() }, .Label) })
+    out.push("](")
+    out.push(if picture { address(to, true) } else { destination(to) })
+    title_words(mut out, held_text(l.set, "title"))
+    out.push(")")
+    if linked { out.push("](${address(href, true)})") }
 }
-pub fn says_runs(runs: Vec<Run>) -> str {
-    let out: str = ""
+
+priv fn title_words(mut out: str, title: str) {
+    if title.is_empty() { return }
+    out.push(" \"")
+    out.push(literal(title, .Attribute).replace("\"", "&quot;"))
+    out.push("\"")
+}
+
+priv fn longest(text: str, sign: u8) -> u64 {
+    let (most, n) = (0u64, 0u64)
+    for i in 0..text.len() {
+        if text.byte(i) == sign { n += 1; most = std.num.max(most, n) } else { n = 0 }
+    }
+    most
+}
+
+priv fn code_span(text: str) -> str {
+    if text.contains("\n") { return "<code>${literal(text, .Text)}</code>" }
+    let ticks = "`".repeat(longest(text, '`') + 1)
+    let pad = if text.starts_with("`") || text.ends_with("`") || text.starts_with(" ") && text.ends_with(" ") && !is_blank(text) { " " } else { "" }
+    "$ticks$pad$text$pad$ticks"
+}
+
+priv struct WordRow { runs: Vec<Run> = [], offset: u64 = 0, after: Vec<str> = [] }
+
+priv fn needs_rows(runs: Vec<Run>) -> bool {
+    if runs.is_empty() { return false }
+    let first = runs[0].text
+    let last = runs[runs.len() - 1].text
+    first.is_empty() || last.is_empty() || blank_at(first, 0) > 0 || blank_at(last, last.floor_char_boundary(last.len() - 1)) > 0 || runs.any({ r => r.text.contains("\n") })
+}
+
+priv fn hard_blank(blanks: str) -> bool {
+    for c in blanks.chars() { if c >= 128 { return true } }
+    false
+}
+
+priv fn word_rows(runs: Vec<Run>, saving: bool = false) -> Vec<WordRow> {
+    let (rows, row, at): (Vec<WordRow>, WordRow, u64) = ([], WordRow {}, 0)
     for r in runs {
-        if !r.thing.is_empty() { out.push(says_thing(r.thing)); continue }
-        for part in pieces(r.text) {
-            if part.is_empty() { continue }
-            if part == "\n" { out.push("\n"); continue }
-            if r.is("code") {
-                let fence = "`".repeat(std.num.max(1, ticks_in(part)))
-                let space = if part.starts_with("`") || part.ends_with("`") { " " } else { "" }
-                out.push("$fence$space$part$space$fence")
-                continue
+        let parts = r.text.split("\n")
+        for i in 0..parts.len() {
+            if i > 0 {
+                if saving { row.after = r.marks.clone() }
+                rows.push(row)
+                at += 1
+                row = WordRow { offset: at }
             }
-            let text = escaped(part)
-            for (name, sign) in [("underline", "u"), ("bold", "**"), ("italic", "_"), ("strike", "~~")] { if r.is(name) { text = if sign == "u" { "<u>$text</u>" } else { "$sign$text$sign" } } }
-            for mark in r.marks { if mark_is(mark, "link") && held(held(mark, "attrs"), "href").starts_with("\"") { text = "[$text](${destination(held_text(held(mark, "attrs"), "href"))})" } }
-            out.push(text)
+            if !parts[i].is_empty() {
+                row.runs.push(Run { text: parts[i].clone(), marks: r.marks.clone(), thing: r.thing.clone() })
+                at += parts[i].len()
+            }
         }
     }
-    out
+    rows.push(row)
+    for one in mut rows {
+        let (first, end) = (0u64, one.runs.len())
+        while first < end {
+            let text = one.runs[first].text
+            let from = nonblank(text).0
+            if from < text.len() {
+                if from > 0 && hard_blank(text[..from]) {
+                    one.runs[first].text = text[from..].clone()
+                    one.offset += from
+                }
+                break
+            }
+            one.offset += text.len()
+            first += 1
+        }
+        while end > first {
+            let text = one.runs[end - 1].text
+            let (from, to) = nonblank(text)
+            if from < to {
+                if to < text.len() && (saving && !one.runs[end - 1].is("code") || hard_blank(text[to..])) { one.runs[end - 1].text = text[..to].clone() }
+                break
+            }
+            end -= 1
+        }
+        if first > 0 || end < one.runs.len() { one.runs = one.runs.slice(first, end) }
+    }
+    rows
 }
-priv fn says_thing(node: str) -> str {
-    let a = held(node, "attrs")
-    let label = held_text(a, "label")
-    if held(a, "objectNameSingular").starts_with("\"") && held(a, "recordId").starts_with("\"") { "[[record:${held_text(a, "objectNameSingular")}:${held_text(a, "recordId")}:$label]]" } else if held(a, "label").starts_with("\"") { "@$label" } else { "" }
+
+priv fn inline_words(mut out: str, runs: Vec<Run>, cell: bool) {
+    if runs.is_empty() { return }
+    let signs: Vec<bool> = if runs.len() == 1 { signs_in(runs[0].text) } else if runs.any({ r => has_signs(r.text) }) { signs_in(text_of(runs)) } else { [] }
+    if !needs_rows(runs) { inline_row(mut out, runs, cell, signs, 0); return }
+    let rows = word_rows(runs)
+    for i in 0..rows.len() {
+        if i > 0 { out.push("\n") }
+        if i > 0 && rows[i - 1].runs.any({ r => r.text.contains("|") }) {
+            let row: str = ""
+            inline_row(mut row, rows[i].runs, cell, signs, rows[i].offset)
+            if !columns_of(row).is_empty() { out.push("\\") }
+            out.push(row)
+        } else { inline_row(mut out, rows[i].runs, cell, signs, rows[i].offset) }
+    }
 }
-/// One more than the longest row of ticks in it.
-priv fn ticks_in(text: str) -> u64 {
-    let (most, now): (u64, u64) = (0, 0)
-    for c in std.bytes.of_str(text) { now = if c == '`' { now + 1 } else { 0 }; most = std.num.max(most, now) }
-    if most == 0 { 0 } else { most + 1 }
+
+priv fn inline_row(mut out: str, runs: Vec<Run>, cell: bool, signs: Vec<bool>, start: u64) {
+    let (i, offset) = (0u64, start)
+    while i < runs.len() {
+        let link = runs[i].marks.find_index({ m => mark_is(m, "link") })
+        if link is .Some(at) {
+            let mark = runs[i].marks[at].clone()
+            let a = held(mark, "attrs")
+            let to = held_text(a, "href")
+            let safe = is_safe(to)
+            let end = i + 1
+            while end < runs.len() && runs[end].marks.contains(mark) { end += 1 }
+            if safe && end == i + 1 && runs[i].marks.len() == 1 && runs[i].text.len() <= to.len() && held_text(a, "title").is_empty() &&
+                address_at(runs[i].text) is .Some(found) && found.0 == runs[i].text.len() && found.1 == to {
+                out.push(runs[i].text)
+                offset += runs[i].text.len()
+                i = end
+                continue
+            }
+            let label: str = ""
+            for j in i..end {
+                marked_words(mut label, runs, j, cell, safe, signs, offset)
+                offset += runs[j].text.len()
+            }
+            let (first, last) = nonblank(label)
+            out.push(label[..first])
+            if !safe { out.push(label[first..last]) } else if first < last {
+                out.push("[")
+                out.push(label[first..last])
+                out.push("](")
+                out.push(destination(to))
+                title_words(mut out, held_text(a, "title"))
+                out.push(")")
+            }
+            out.push(label[last..])
+            i = end
+        } else {
+            marked_words(mut out, runs, i, cell, false, signs, offset)
+            offset += runs[i].text.len()
+            i += 1
+        }
+    }
 }
-/// Letters that would be marks are none. At the front of it a list, a quote and a row of dashes would begin.
-priv fn escaped(text: str) -> str {
-    let (out, at): (str, u64) = ("", 0)
-    let blanks: u64 = 0
-    while at < text.len() && blanks < 3 && blank_at(text, at) > 0 { at += blank_at(text, at); blanks += 1 }
-    if at < text.len() {
-        let (c, digits) = (text.byte(at), at)
-        while digits < text.len() && std.text.is_ascii_digit(text.byte(digits)) { digits += 1 }
-        if c is '>' | '+' && ends_at(text, at + 1) || c == '-' && (ends_at(text, at + 1) || text[at + 1..].starts_with("--")) { if c != '>' { out.push("${text[..at]}\\${text[at..at + 1]}"); at += 1 } else { out.push(text[..at]) } }
-        else if digits > at && digits < text.len() && text.byte(digits) is '.' | ')' && ends_at(text, digits + 1) { out.push("${text[..digits]}\\${text[digits..digits + 1]}"); at = digits + 1 }
-        else { at = 0 }
-    } else { at = 0 }
-    while at < text.len() {
-        let size = std.text.decode_char(text, at).len
-        if text.byte(at) is '\\' | '`' | '*' | '_' | '[' | ']' | '{' | '}' | '<' | '>' | '~' | '|' | '#' | '&' { out.push("\\") }
-        out.push(text[at..at + size])
-        at += size
+
+priv fn marked_words(mut out: str, runs: Vec<Run>, i: u64, cell: bool, linked: bool, signs: Vec<bool>, offset: u64) {
+    let r = runs[i]
+    if !r.thing.is_empty() {
+        let a = held(r.thing, "attrs")
+        let name = held_text(a, "label")
+        if held_text(r.thing, "type") == "mentionTag" {
+            out.push("[[record:${held_text(a, "objectNameSingular")}:${held_text(a, "recordId")}:$name]]")
+        } else { out.push(escaped(if name.is_empty() { texts_in(r.thing) } else { name })) }
+        return
+    }
+    if r.is("code") { out.push(code_span(r.text)); return }
+    let (bold, italic, strike, under) = (r.is("bold"), r.is("italic"), r.is("strike"), r.is("underline"))
+    let marked = bold || italic || strike || under
+    let place: Spelling = if linked { .Label } else if i == 0 && !marked && !cell { .Start } else { .Text }
+    let (from, to) = if marked { nonblank(r.text) } else { (0u64, r.text.len()) }
+    if from > 0 { out.push(r.text[..from]) }
+    if from == to { return }
+    let text = row_words(r.text[from..to], place, signs, offset + from)
+    if r.text.ends_with("!") && i + 1 < runs.len() && runs[i + 1].is("link") {
+        text = "${text[..text.len() - 1]}\\!"
+    }
+    if marked {
+        let before: Sort = if under || strike || from > 0 || i == 0 { .Blank } else { beside(runs[i - 1], linked, true) }
+        let after: Sort = if under || strike || to < r.text.len() || i + 1 == runs.len() { .Blank } else { beside(runs[i + 1], linked, false) }
+        let inside = before == .Letter || after == .Letter
+        let tight = before == .Letter && sort_at(text, 0, false) == .Sign || after == .Letter && sort_at(text, text.len(), true) == .Sign
+        let stars = text.starts_with("*") || text.ends_with("*")
+        let strong = bold && (tight || !strike && !under && out.ends_with("*") || stars && (!italic || inside))
+        if italic {
+            text = if !bold && tight { "<em>$text</em>" }
+                else if inside && !strong || !bold && !under && !strike && out.ends_with("_") || text.starts_with("_") || text.ends_with("_") { "*$text*" } else { "_${text}_" }
+        }
+        if bold { text = if strong { "<strong>$text</strong>" } else { "**$text**" } }
+        if strike { text = if !under && out.ends_with("~") || text.starts_with("~") || text.ends_with("~") { "<del>$text</del>" } else { "~~$text~~" } }
+        if under { text = "<u>$text</u>" }
+    }
+    out.push(text)
+    if to < r.text.len() { out.push(r.text[to..]) }
+}
+
+priv fn beside(r: Run, linked: bool, before: bool) -> Sort {
+    if linked && !r.is("link") { return .Blank }
+    if r.marks.len() > (if linked { 1 } else { 0 }) { return .Sign }
+    sort_at(r.text, if before { r.text.len() } else { 0 }, before)
+}
+
+priv fn escaped(text: str) -> str { literal(text, .Start) }
+
+@derive(Copy, Eq)
+priv enum Spelling { Start, Text, Label, Attribute }
+
+priv fn literal(text: str, place: Spelling) -> str {
+    if place == .Attribute { return row_words(text, place, [], 0) }
+    let signs = signs_in(text)
+    if !text.contains("\n") { return row_words(text, place, signs, 0) }
+    let (rows, out, at) = (text.split("\n"), "", 0u64)
+    for i in 0..rows.len() {
+        if i > 0 { out.push("\n") }
+        let how: Spelling = if i == 0 || place == .Label { place } else { .Start }
+        if i > 0 && rows[i - 1].contains("|") && !columns_of(rows[i]).is_empty() { out.push("\\") }
+        out.push(row_words(rows[i], how, signs, at))
+        at += rows[i].len() + 1
     }
     out
 }
+
+priv fn block_sign(text: str) -> u64 {
+    if text.is_empty() { return 0 }
+    let c = text.byte(0)
+    if c == '>' || c == '#' && heading_of(text) > 0 || c is '-' | '_' | '*' && is_rule(text) ||
+        c is '`' | '~' && !fence_of(text).is_empty() || c is '-' | '+' | '*' && point_of(text).is_some() { return 0 }
+    if std.text.is_ascii_digit(c) && point_of(text).is_some() {
+        let n: u64 = 1
+        while std.text.is_ascii_digit(text.byte(n)) { n += 1 }
+        return n
+    }
+    if c == '[' && !text.starts_with("[[") && (try text.find("]: ")).ok() is .Some(i) && !text[1..i].contains("]") { return 0 }
+    text.len()
+}
+
+priv fn entity_at(text: str, at: u64) -> bool {
+    let limit = std.num.min(at + 10, text.len())
+    for i in at + 1..limit {
+        if text.byte(i) == ';' { return entity(text[at + 1..i]).is_some() }
+        if text.byte(i) >= 128 { return false }
+    }
+    false
+}
+
+priv fn tag_at(text: str, at: u64) -> bool {
+    let from = at + 1
+    let end = from
+    while end < text.len() && !(text.byte(end) is '<' | '>') { end += 1 }
+    if end == text.len() || text.byte(end) == '<' { return false }
+    let inner: view str = text[from..end]
+    !tag_of(text[at..end + 1]).0.is_empty() || !inner.contains(" ") && (is_scheme(inner) || is_mail(inner))
+}
+
+priv fn has_signs(text: str) -> bool { text.contains("*") || text.contains("_") || text.contains("~") || text.contains("`") }
+
+priv fn signs_in(text: str) -> Vec<bool> {
+    if !has_signs(text) { return [] }
+    let first = Vec.filled(4 + longest(text, '`'), std.u64.MAX)
+    let both = Vec.filled(text.len(), false)
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if !(c is '*' | '_' | '~' | '`') { at += 1; continue }
+        let start = at
+        while at < text.len() && text.byte(at) == c { at += 1 }
+        let n = at - start
+        if c == '~' && n >= 3 { continue }
+        let key = match c { '*' => 0u64, '_' => 1, '~' => 1 + n, _ => 3 + n }
+        let (before, after) = (sort_at(text, start, true), sort_at(text, at, false))
+        let left = after != .Blank && (after != .Sign || before != .Letter)
+        let right = before != .Blank && (before != .Sign || after != .Letter)
+        let opens = match c { '`' => true, '~' => after != .Blank, '_' => left && (!right || before == .Sign), _ => left }
+        let closes = match c { '`' => true, '~' => before != .Blank, '_' => right && (!left || after == .Sign), _ => right }
+        if closes && first[key] != std.u64.MAX { both[first[key]] = true; both[start] = true }
+        if opens { first[key] = start }
+    }
+    both
+}
+
+priv fn balanced_label(text: str) -> bool {
+    if text.contains("[[record:") { return false }
+    let depth: u64 = 0
+    for c in std.bytes.of_str(text) {
+        if c == '[' { depth += 1 }
+        if c == ']' {
+            if depth == 0 { return false }
+            depth -= 1
+        }
+    }
+    depth == 0
+}
+
+priv fn row_words(row: str, place: Spelling, signs: Vec<bool>, offset: u64) -> str {
+    let start: u64 = 0
+    if place == .Start { while start < row.len() && row.byte(start) is ' ' | '\t' { start += 1 } }
+    let text: view str = row[start..]
+    let block = if place == .Start { block_sign(text) } else { text.len() }
+    let (out, from, at) = ("", 0u64, 0u64)
+    let guard_brackets = place == .Attribute || place == .Label && !balanced_label(text)
+    let (brackets, close, mention) = (0u64, 0u64, 0u64)
+    while at < text.len() {
+        let c = text.byte(at)
+        if std.text.is_ascii_alnum(c) || c == ' ' { at += 1; continue }
+        let n = if c >= 128 { std.text.decode_char(text, at).len } else { 1 }
+        let guard = at == block
+        if c is '*' | '_' | '`' | '~' && place != .Attribute {
+            let to = at + 1
+            while to < text.len() && text.byte(to) == c { to += 1 }
+            if !signs.is_empty() && signs[offset + start + at] { guard = true }
+            n = to - at
+        } else if c is '[' | ']' {
+            if place is .Label | .Attribute { guard = guard_brackets }
+            else if c == '[' {
+                brackets += 1
+                let rest: view str = text[at..]
+                if rest.starts_with("[[record:") {
+                    if mention == 0 { mention = (last_of(text, "]]") ?? 0) + 1 }
+                    guard = guard || at + 1 < mention
+                }
+            } else if brackets > 0 {
+                brackets -= 1
+                if at + 1 < text.len() && text.byte(at + 1) == '(' {
+                    if close == 0 { close = (last_of(text, ")") ?? 0) + 1 }
+                    guard = at + 2 < close
+                }
+            }
+        } else if c == '<' && place != .Attribute { guard = tag_at(text, at) || at == 0 && place == .Start && text.starts_with("<!--") }
+        else if c == '\\' { guard = at + 1 == text.len() || is_sign(text.byte(at + 1)) }
+        else if c == '&' && entity_at(text, at) { guard = place != .Attribute }
+        if guard {
+            out.push(text[from..at])
+            for i in at..at + n { out.push("\\"); out.push(text[i..i + 1]) }
+            from = at + n
+        } else if c == '\r' || place == .Attribute && (c == '\n' || c == '&' && entity_at(text, at)) {
+            out.push(text[from..at])
+            out.push("&#${std.text.decode_char(text, at).c.to_u64()};")
+            from = at + n
+        }
+        at += n
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn destination(to: str) -> str { address(to, false) }
+
+priv fn address(to: str, picture: bool) -> str {
+    let (out, at): (str, u64) = ("", 0)
+    while at < to.len() {
+        let c = std.text.decode_char(to, at)
+        if c.c < 32 || c.c == 127 || c.c == 0x85 || blank_at(to, at) > 0 {
+            if picture { out.push("&#${c.c.to_u64()};") } else { for i in at..at + c.len { percent(mut out, to.byte(i)) } }
+        } else if c.c == '&' && entity_at(to, at) { out.push("&amp;") }
+        else {
+            if c.c is '\\' | '(' | ')' | '[' | ']' | '<' | '>' | '`' | '"' { out.push("\\") }
+            out.push(to[at..at + c.len])
+        }
+        at += c.len
+    }
+    out
+}
+
+priv fn texts_in(node: str) -> str {
+    let out: str = ""
+    collect_text(mut out, std.json.decode<std.json.Value>(node) ?? return "")
+    out
+}
+
+priv fn collect_text(mut out: str, node: std.json.Value) {
+    if node.get_view("text") is .Some(one) && one.as_str() is .Some(text) { out.push(text) }
+    if node.get_view("content") is .Some(.List { items }) {
+        for i in 0..items.len() { collect_text(mut out, items.get(i)) }
+    }
+}
+
 priv fn percent(mut out: str, c: u8) {
     out.push("%")
     for one in [c >> 4, c & 15] { out.push_scalar(std.enc.hex_digit_upper(one.to_u64()).to_u32()) }
-}
-priv fn destination(to: str) -> str {
-    let (out, at): (str, u64) = ("", 0)
-    while at < to.len() {
-        let size = std.text.decode_char(to, at).len
-        if to.byte(at) is '\\' | '(' | ')' | '<' | '>' || blank_at(to, at) > 0 { for i in at..at + size { percent(mut out, to.byte(i)) } } else { out.push(to[at..at + size]) }
-        at += size
-    }
-    out
 }
 
 /// How many bytes the blank there has, or none. A browser's scripts take all of these for one.
@@ -171,7 +515,7 @@ priv fn blank_at(text: str, at: u64) -> u64 {
     if c.c is 9 | 10 | 11 | 12 | 13 | 32 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff || c.c >= 0x2000 && c.c <= 0x200a { c.len } else { 0 }
 }
 priv fn ends_at(text: str, at: u64) -> bool { at >= text.len() || blank_at(text, at) > 0 }
-pub fn trimmed(text: str) -> str {
+priv fn nonblank(text: str) -> (u64, u64) {
     let (from, to) = (0u64, text.len())
     while from < to && blank_at(text, from) > 0 { from += blank_at(text, from) }
     while to > from {
@@ -180,5 +524,9 @@ pub fn trimmed(text: str) -> str {
         if blank_at(text, last) == 0 { break }
         to = last
     }
+    (from, to)
+}
+pub fn trimmed(text: str) -> str {
+    let (from, to) = nonblank(text)
     text[from..to].clone()
 }

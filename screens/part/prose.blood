@@ -300,32 +300,64 @@ pub fn is_empty(lines: Vec<Line>) -> bool { lines.all({ l => l.runs.is_empty() &
 
 pub fn stands_in(l: Line, id: u64) -> bool { l.within.any({ a => a.id == id }) }
 
+priv fn clear_of_mark(neighbour: Run, before: bool) -> bool {
+    if !neighbour.marks.is_empty() { return false }
+    if neighbour.text.is_empty() { return true }
+    let at = if before { neighbour.text.floor_char_boundary(neighbour.text.len() - 1) } else { 0u64 }
+    blank_at(neighbour.text, at) > 0 || neighbour.text.byte(at) is '.' | ',' | ':' | ';' | '!' | '?' | '(' | ')'
+}
+
 /// Whether the old editor opens the words alone as this very text. Then they are all that is kept of it. What it reads otherwise than it wrote it is named here, and the rest is tried.
 priv fn is_all_said(lines: Vec<Line>, now: Vec<str>, body: str) -> bool {
+    if !lines.any({ l => needs_rows(l.runs) }) { return stands_alone(lines) && opened_blocks(body) == now }
+    let bare = without_ends(lines)
+    if !stands_alone(bare) { return false }
+    let opened = opened_blocks(body)
+    opened == now || opened == all_blocks(bare)
+}
+
+priv fn opened_blocks(body: str) -> Vec<str> {
+    if body.is_empty() { all_blocks([Line {}]) } else { all_blocks(lines_of(body)) }
+}
+
+priv fn stands_alone(lines: Vec<Line>) -> bool {
     for i in 0..lines.len() {
         let l = lines[i]
         let deep = l.within.len()
+        if lines.len() > 1 && l.is == "paragraph" && l.runs.is_empty() && l.within.is_empty() { return false }
         if l.is is "image" | "file" | "kept" || l.is == "codeBlock" && !l.runs.is_empty() || l.within.any({ a => a.is is "taskList" | "toggle" }) { return false }
         // It takes a point with nothing in it for a dash when it is the first and something follows, or when more stands in it,
         if l.runs.is_empty() && i + 1 < lines.len() && deep > 1 && l.within[deep - 1].is == "listItem" && (i == 0 || !stands_in(lines[i - 1], l.within[deep - 2].id) || stands_in(lines[i + 1], l.within[deep - 1].id)) { return false }
-        for r in l.runs {
+        let marked = l.runs.len() > 1 && l.runs.any({ r => !r.marks.is_empty() })
+        for j in 0..l.runs.len() {
+            let r = l.runs[j]
             if !r.thing.is_empty() || r.is("textStyle") { return false }
+            if marked {
+                if r.marks.is_empty() {
+                    if r.text.contains("`") || r.text.contains("~") { return false }
+                } else if j > 0 && !clear_of_mark(l.runs[j - 1], true) || j + 1 < l.runs.len() && !clear_of_mark(l.runs[j + 1], false) { return false }
+            }
             // several blanks in code for one, and an address for one in the middle of a word too.
             if r.is("code") && (r.text.contains("  ") || r.text.starts_with(" ") || r.text.ends_with(" ")) { return false }
-            if !r.is("code") && !r.is("link") && ["http://", "https://", "www."].any({ one => r.text.lower().contains(one) }) { return false }
+            if !r.is("code") && !r.is("link") {
+                let low = r.text.lower()
+                if low.contains("http://") || low.contains("https://") || low.contains("www.") || low.contains("@") && low.contains(".") { return false }
+            }
         }
     }
-    let (again, trims) = (all_blocks(lines_of(body)), without_ends(lines))
-    if again.is_empty() { is_empty(trims) && trims.len() == 1 } else { again == now || again == all_blocks(trims) }
+    true
 }
-/// Without the spaces that a line ends with. Nobody sees them, and whoever stops to think has mostly just written one.
+
 fn without_ends(lines: Vec<Line>) -> Vec<Line> {
     let out = lines.clone()
     for l in mut out {
-        let n = l.runs.len()
-        if n == 0 || l.is == "codeBlock" { continue }
-        while l.runs[n - 1].text.ends_with(" ") { l.runs[n - 1].text = l.runs[n - 1].text[..l.runs[n - 1].text.len() - 1].clone() }
-        if l.runs[n - 1].text.is_empty() { l.runs.truncate(n - 1) }
+        if l.is == "codeBlock" || !needs_rows(l.runs) { continue }
+        let rows = word_rows(l.runs, true)
+        l.runs = []
+        for i in 0..rows.len() {
+            for r in rows[i].runs { adds(mut l.runs, r.clone()) }
+            if i + 1 < rows.len() { adds(mut l.runs, Run { text: "\n", marks: rows[i].after.clone() }) }
+        }
     }
     out
 }

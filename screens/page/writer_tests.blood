@@ -27,6 +27,13 @@ fn in_note(body: str, blocks: str = "null") -> str { "[{\"id\":\"$K\",\"body\":$
 fn saves(p: web.Trial) -> u64 { p.sent.filter({ one => one.contains("\"do\":\"change\"") }).len() }
 fn last_saved(p: web.Trial) -> str { let all = p.sent.filter({ one => one.contains("\"do\":\"change\"") }); all[all.len() - 1].clone() }
 
+test "a block from Markdown is drawn as it stands" {
+    for s in ["<div>Hej</div>", "[1]: https://kund.se"] {
+        let p = a_text(s)
+        assert p.app.drawn.nodes.any({ one => one.text == s })
+    }
+}
+
 test "a text saves itself when one rests, says so, and says what it goes on from" {
     let p = a_text("Called Kim")
     p.writes("Text", " today")
@@ -263,6 +270,17 @@ test "what was saved and is taken back again is gone here too, and one writes on
     p.rests("Text")
     p.settles()
     assert p.holds("Text") == "abd" && last_saved(p).contains("\"body\":\"abd\"") && last_saved(p).contains("\"from\":{\"body\":\"ab\"")
+}
+
+test "a phone's last blank leaves only words, and clearing the text clears both fields" {
+    let p = a_text("Ring")
+    p.writes("Text", " Kim ")
+    p.rests("Text")
+    assert saves(p) == 1 && last_saved(p).contains("\"set\":{\"body\":\"Ring Kim\",\"blocks\":null}")
+    p.settles()
+    p.empties("Text")
+    p.rests("Text")
+    assert saves(p) == 2 && last_saved(p).contains("\"set\":{\"body\":null,\"blocks\":null}")
 }
 
 test "a blank at the end that nobody keeps is not taken for something that was written" {

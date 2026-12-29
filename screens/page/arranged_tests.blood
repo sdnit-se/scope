@@ -377,3 +377,19 @@ test "who has applied for a job stands in the middle of its page, and is nothing
     assert std.text.join(s.sheet().order(s.lists(job)), " ") == "people details"
     assert std.text.join(s.sheet().order(s.lists(scope.Kind { name: "person", ..job })), " ") == "applications people details"
 }
+
+test "the plain text boxes show the words as typed even when the reader links an address" {
+    let said = "Hej Kim\n5 > 3 | C# och lön & bonus. Skriv till kim@kund.se."
+    let body = prose.document([prose.Line { runs: [prose.Run { text: said.clone() }] }])
+    let layout = r#"{"tabs":[{"id":"home","title":"This week","blocks":[{"id":"t","type":"text","title":"","body":BODY}]}]}"#.replace("BODY", body)
+    let p = a_page(layout)
+    begins_page(mut p)
+    std.test.assert_eq_str("arrange", p.holds("Text"), said)
+    let q = dashboard(["see", "change"])
+    q.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":LAYOUT}]"#.replace("LAYOUT", layout))
+    q.press("This week")
+    q.settles()
+    q.press("Settings for Text")
+    q.press("Edit block")
+    std.test.assert_eq_str("block", q.holds("Text"), said)
+}
