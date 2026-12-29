@@ -28,14 +28,16 @@ pub struct On {
     pub writes: str = "", pub letters: Vec<str> = [],
     /// In a list it can be picked, or is.
     pub picks: web.Act = web.Act {}, pub picked: bool = false,
+    /// It is among the favorites of whoever looks, where that is asked.
+    pub kept: bool = false,
     /// It lies in the trash. Then nothing else is done with it than what is done there.
     pub trashed: bool = false,
     /// The kinds that whoever sits here may make something new of.
     pub makes: Vec<str> = [],
 }
 pub fn may_make(kinds: Vec<scope.Kind>) -> Vec<str> { [k.name.clone() for k in kinds if asks_new(k, "", []) is .Some(_)] }
-/// What is pressed, or what it has to know first. `words` when it is called something else just now.
-pub struct How { pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
+/// What is pressed, or what it has to know first. `words` when it is called something else just now, and `back` when it does the opposite then.
+pub struct How { pub back: bool = false, pub act: web.Act = web.Act {}, pub body: Body = .None, pub out: str = "", pub words: Option<web.Words> = .None }
 
 /// All that it is done with, and what follows when what is open goes with them.
 fn On.which(on: On) -> Vec<str> { if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() } }
@@ -113,7 +115,7 @@ pub fn deeds() -> Vec<Deed> {
         Deed { name: "runs_on", words: t"Runs on", sign: .Time, key: "R", undo: .Back, how: { k, on =>
             if k.name != "assignment" || !k.may.contains("change") || !k.fields.any({ f => f.name == "runs_on" && f.sets }) { return .None }
             let runs = !on.many() && on.r.field("runs_on") == "true"
-            .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None } })
+            .Some(How { act: web.does(Do.Ends { ids: if on.ids.is_empty() { [on.r.id.clone()] } else { on.ids.clone() }, day: "", runs_on: !runs, quiet: false }), words: if runs { .Some(t"Does not run on") } else { .None }, back: runs })
         } },
         Deed { name: "open", words: t"Open beside", sign: .Beside, key: "Enter", apart: true, how: { _k, on => if on.many() { .None } else { .Some(How { act: web.go(on.opens) }) } } },
         Deed { name: "link", words: t"Copy link", sign: .Link, how: { k, on => if on.many() || SETTLED.contains(k.name) { .None } else { .Some(How { act: web.copies_place(address_of(k.name, on.r.id)) }) } } },
@@ -123,8 +125,8 @@ pub fn deeds() -> Vec<Deed> {
         } },
         Deed { name: "favorite", words: t"Favorite", sign: .Favorite, key: "F", undo: .Back, how: { k, on =>
             if SETTLED.contains(k.name) { return .None }
-            if on.many() { let rows = on.all(); return if rows.is_empty() { .None } else { .Some(How { act: keeps_all(k.name, k.label, rows) }) } }
-            .Some(How { act: keeps_it(k.name, on.r.id, on.r.text(k.label)) })
+            if on.many() { let rows = on.all(); return if rows.is_empty() { .None } else { .Some(How { act: keeps_all(k.name, k.label, rows), words: if on.kept { .Some(t"Remove from favorites") } else { .None }, back: on.kept }) } }
+            .Some(How { act: keeps_it(k.name, on.r.id, on.r.text(k.label)), words: if on.kept { .Some(t"Remove from favorites") } else { .None }, back: on.kept })
         } },
         Deed { name: "pick", words: t"Select", sign: .Done, key: "X", how: { k, on =>
             if on.many() || on.picks.is_nothing() || SETTLED.contains(k.name) { .None } else { .Some(How { act: on.picks.clone(), words: if on.picked { .Some(t"Deselect") } else { .None } }) }
@@ -178,7 +180,7 @@ pub fn deeds() -> Vec<Deed> {
 
 fn Deed.fits(one: Deed, on: On) -> bool { one.in_trash == on.trashed || one.name is "open" | "pick" | "everything" }
 fn Deed.item(one: Deed, how: How) -> Item {
-    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
+    Item { words: if how.words is .Some(words) { words.clone() } else { one.words.clone() }, deed: if how.back { "${one.name} back" } else { one.name.clone() }, act: how.act.clone(), body: how.body.clone(), out: how.out.clone(), sign: one.sign, key: one.key.clone(), quick: one.quick, apart: one.apart, bad: one.bad }
 }
 /// What can be done with this now.
 pub fn can(k: scope.Kind, on: On) -> Vec<Item> {

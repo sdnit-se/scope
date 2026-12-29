@@ -405,10 +405,15 @@ const SIDE_ROW_ALL: web.Look = web.look("side-all", [.Holds, .Keep, .Stack(.None
 const SIDE_PANEL: web.Look = web.look("side-panel", [.Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Wide(.Beside), .Pad(.S1, .S3), .PadSide(.Bottom, .S3), .Scrolls, .LowAtMost(.Paper)])
 
 /// Whether somebody keeps this.
-pub fn is_kept(mut v: web.View, id: str) -> bool {
+pub fn is_kept(mut v: web.View, id: str) -> bool { are_kept(mut v, [id.clone()]) }
+/// Whether somebody keeps every one of these. The menu is read once for all of them.
+pub fn are_kept(mut v: web.View, ids: Vec<str>) -> bool {
     if v.kind("entry").is_none() { return false }
     let .Some(rows) = v.rows<Kept>(entries_ask(v.kinds)) else { return false }
-    rows.any({ one => one.member.is_some() && one.target is .Some(to) && "${to.id}" == id })
+    let kept: Set<str> = Set.new()
+    for one in rows { if one.member.is_some() { if one.target is .Some(to) { let _ = kept.insert("${to.id}") } } }
+    for id in ids { if !kept.contains(id) { return false } }
+    true
 }
 /// All of these, as records of one kind called by this field.
 pub fn keeps_all(kind: str, label: str, rows: Vec<web.Record>) -> web.Act {

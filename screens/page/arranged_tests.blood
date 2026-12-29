@@ -131,10 +131,10 @@ test "a field that two groups name stands in the first, and goes with neither al
     }
 }
 
-test "a page that nobody has arranged is today's own, and its fields are written down when one of them moves" {
+test "a page that nobody has arranged is Scope's own, and its fields are written down when one of them moves" {
     let kinds: Vec<scope.Kind> = [scope.Kind { name: name.clone(), words: name.clone(), label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { links: .Some("person"), ..scope.Field.plain("people", "People", .Links) }, scope.Field.plain("notes", "Notes", .Links)] } for name in ["company", "about", "task", "note", "file"]]
     let usual = usual_page(kinds[0], kinds)
-    assert usual.encode() == "{\"tabs\":[{\"id\":\"home\",\"title\":\"Home\",\"icon\":\"IconHome\",\"blocks\":[{\"id\":\"fields\",\"type\":\"fields\",\"title\":\"Fields\"},{\"id\":\"people\",\"type\":\"field\",\"title\":\"People\",\"field\":\"people\",\"looks\":\"cards\"}]},{\"id\":\"mail\",\"title\":\"Mail\",\"icon\":\"IconMail\",\"blocks\":[{\"id\":\"mail\",\"type\":\"mail\",\"title\":\"Mail\"}]},{\"id\":\"timeline\",\"title\":\"Timeline\",\"icon\":\"IconTimelineEvent\",\"blocks\":[{\"id\":\"timeline\",\"type\":\"timeline\",\"title\":\"Timeline\"}]},{\"id\":\"tasks\",\"title\":\"Tasks\",\"icon\":\"IconCheckbox\",\"blocks\":[{\"id\":\"tasks\",\"type\":\"tasks\",\"title\":\"Tasks\"}]},{\"id\":\"notes\",\"title\":\"Notes\",\"icon\":\"IconNotes\",\"blocks\":[{\"id\":\"notes\",\"type\":\"notes\",\"title\":\"Notes\"}]},{\"id\":\"files\",\"title\":\"Files\",\"icon\":\"IconPaperclip\",\"blocks\":[{\"id\":\"files\",\"type\":\"files\",\"title\":\"Files\"}]}]}"
+    assert usual.encode() == "{\"tabs\":[{\"id\":\"home\",\"title\":\"Overview\",\"icon\":\"IconList\",\"blocks\":[{\"id\":\"fields\",\"type\":\"fields\"},{\"id\":\"people\",\"type\":\"field\",\"title\":\"People\",\"field\":\"people\",\"looks\":\"cards\"}]},{\"id\":\"tasks\",\"title\":\"Tasks and notes\",\"icon\":\"IconCheckbox\",\"blocks\":[{\"id\":\"tasks\",\"type\":\"tasks\",\"title\":\"Tasks\"},{\"id\":\"notes\",\"type\":\"notes\",\"title\":\"Notes\"}]},{\"id\":\"mail\",\"title\":\"Mail\",\"icon\":\"IconMail\",\"blocks\":[{\"id\":\"mail\",\"type\":\"mail\"}]},{\"id\":\"timeline\",\"title\":\"History\",\"icon\":\"IconClock\",\"blocks\":[{\"id\":\"timeline\",\"type\":\"timeline\"}]},{\"id\":\"files\",\"title\":\"Files\",\"icon\":\"IconFiles\",\"blocks\":[{\"id\":\"files\",\"type\":\"files\"}]}]}"
     let s = sheet_of(usual.clone()) ?? fail std.NotFound {}
     assert s.layout().encode() == usual.encode() && grouped(s) == ": name,city"
     // Nothing that today's page shows goes from it because one field was moved here. Only this page folds the others.
@@ -145,6 +145,24 @@ test "a page that nobody has arranged is today's own, and its fields are written
     assert grouped(s) == ": name,city | Mer: zone"
     s.drops_group("fields 0")
     assert grouped(s) == "Mer: zone" && s.layout().encode().contains("\"fields\":[\"zone\",\"owner\"]") && s.layout().encode().contains("\"more\":[\"name\",\"city\"]")
+}
+
+fn fresh_kind(name: str, fields: Vec<str>) -> scope.Kind { scope.Kind { name: name.clone(), words: name.clone(), label: "name", may: [], fields: [scope.Field.plain(one, one, if one == "body" { .Prose } else { .Text }) for one in fields] } }
+test "a fresh page has what its kind can have, reads as it was written, and is the same each time" {
+    let every: Vec<scope.Kind> = [fresh_kind(name, []) for name in ["about", "task", "note", "file"]]
+    for (kind, kinds, has) in [
+        (fresh_kind("person", ["name"]), every.clone(), "fields / tasks notes / mail / timeline / files"), (fresh_kind("deal", ["name"]), every.clone(), "fields / tasks notes / mail / timeline / files"),
+        (fresh_kind("file", ["name"]), every.clone(), "preview fields / tasks notes / timeline / files"), (fresh_kind("mailing", ["name"]), every.clone(), "mailing fields / tasks notes / timeline / files"),
+        (fresh_kind("note", ["title", "body"]), every.clone(), "fields body / timeline / files"), (fresh_kind("task", ["title", "body"]), every.clone(), "fields body / timeline / files"),
+        (fresh_kind("c_boat", []), [fresh_kind("about", []), fresh_kind("note", [])], "fields / notes / timeline"), (fresh_kind("c_boat", []), [fresh_kind("about", []), fresh_kind("task", [])], "fields / tasks / timeline"),
+        (fresh_kind("c_boat", []), [fresh_kind("task", []), fresh_kind("note", [])], "fields / timeline"), (fresh_kind("c_boat", []), [], "fields / timeline"),
+    ] {
+        let usual = usual_page(kind, kinds)
+        let s = sheet_of(usual.clone()) ?? fail std.NotFound {}
+        std.test.assert_msg(in_tabs(s) == has, "${kind.name}: ${in_tabs(s)}")
+        assert s.layout().encode() == usual.encode() && usual_page(kind, kinds).encode() == usual.encode()
+        for tab in s.layout.tabs { assert part.sign_named(tab.text("icon")) != .None }
+    }
 }
 
 // ── On the page ──

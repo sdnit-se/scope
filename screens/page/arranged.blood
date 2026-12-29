@@ -291,20 +291,29 @@ fn every_field(k: scope.Kind) -> Vec<str> {
     [f.name.clone() for f in k.fields if !f.common && f.name != k.label && !(f.name is "merged_into" | "place") && !(f.holds is .Secret | .Data | .Prose | .Links | .Id) && !(f.links == .Some("file") && !f.sets) && f.links != .Some("address") && !parts.contains(f.name)]
 }
 
-/// The page of a kind that nobody has arranged, as today's Scope has it: its fields and what leads to it on the first tab, and then a tab for each of the rest.
+/// The page of a kind that nobody has arranged. What the record is stands first, with what leads to it, then what is to be done and was noted, what was written to them, what has happened, and its files.
+/// Two that are long never share a tab. A block has a title only where its tab does not say what it is.
 fn usual_page(k: scope.Kind, kinds: Vec<scope.Kind>) -> std.json.Value {
-    let has: Vec<str> = [one.name.clone() for one in kinds]
-    let home: Vec<UsualBlock> = [UsualBlock { id: "fields", type: "fields", title: .Some("Fields") }]
-    for f in k.fields { if f.holds is .Links && f.links.is_some() { home.push(UsualBlock { id: f.name.clone(), type: "field", title: .Some(f.words.clone()), field: .Some(f.name.clone()), looks: .Some("cards") }) } }
-    let tabs: Vec<UsualTab> = [UsualTab { id: "home", title: "Home", icon: "IconHome", blocks: home }]
-    if k.fields.any({ f => f.name == "body" }) { tabs.push(UsualTab { id: "text", title: "Text", icon: "IconNotes", blocks: [UsualBlock { id: "body", type: "field", field: .Some("body"), looks: .Some("editor") }] }) }
-    let more: Vec<(str, str, str, bool)> = [
-        ("mail", "Mail", "IconMail", k.name is "person" | "company" | "deal"), ("preview", "Preview", "IconEye", k.name == "file"), ("mailing", "Mail", "IconMail", k.name == "mailing"), ("timeline", "Timeline", "IconTimelineEvent", true),
-        ("tasks", "Tasks", "IconCheckbox", has.contains("about") && has.contains("task") && !(k.name is "note" | "task")), ("notes", "Notes", "IconNotes", has.contains("about") && has.contains("note") && !(k.name is "note" | "task")), ("files", "Files", "IconPaperclip", has.contains("file")),
-    ]
-    for (id, title, icon, is_there) in more { if is_there { tabs.push(UsualTab { id: id.clone(), title: title.clone(), icon: icon.clone(), blocks: [UsualBlock { id: id.clone(), type: id.clone(), title: .Some(title.clone()) }] }) } }
+    let first: Vec<UsualBlock> = []
+    // What the record holds is what somebody opens it for.
+    if k.name is "file" { first.push(usual_block("preview")) }
+    if k.name is "mailing" { first.push(usual_block("mailing")) }
+    first.push(usual_block("fields"))
+    if k.fields.any({ f => f.name == "body" }) { first.push(UsualBlock { id: "body", type: "field", field: .Some("body"), looks: .Some("editor") }) }
+    for f in k.fields { if f.holds is .Links && f.links.is_some() { first.push(UsualBlock { id: f.name.clone(), type: "field", title: .Some(f.words.clone()), field: .Some(f.name.clone()), looks: .Some("cards") }) } }
+    let tabs: Vec<UsualTab> = [UsualTab { id: "home", title: "Overview", icon: "IconList", blocks: first }]
+    let joins = !(k.name is "note" | "task") && kinds.any({ one => one.name == "about" })
+    let (tasks, notes) = (joins && kinds.any({ one => one.name == "task" }), joins && kinds.any({ one => one.name == "note" }))
+    if tasks && notes { tabs.push(UsualTab { id: "tasks", title: "Tasks and notes", icon: "IconCheckbox", blocks: [UsualBlock { title: .Some("Tasks"), ..usual_block("tasks") }, UsualBlock { title: .Some("Notes"), ..usual_block("notes") }] }) }
+    else if tasks { tabs.push(usual_tab("tasks", "Tasks", "IconCheckbox")) }
+    else if notes { tabs.push(usual_tab("notes", "Notes", "IconNotes")) }
+    if k.name is "company" | "person" | "deal" { tabs.push(usual_tab("mail", "Mail", "IconMail")) }
+    tabs.push(usual_tab("timeline", "History", "IconClock"))
+    if kinds.any({ one => one.name == "file" }) { tabs.push(usual_tab("files", "Files", "IconFiles")) }
     as_value(UsualPage { tabs })
 }
+fn usual_block(what: str) -> UsualBlock { UsualBlock { id: what.clone(), type: what.clone() } }
+fn usual_tab(what: str, title: str, icon: str) -> UsualTab { UsualTab { id: what.clone(), title: title.clone(), icon: icon.clone(), blocks: [usual_block(what)] } }
 @derive(std.Json)
 struct UsualPage { tabs: Vec<UsualTab> }
 @derive(std.Json)
