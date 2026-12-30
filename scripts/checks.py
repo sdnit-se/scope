@@ -24,6 +24,10 @@ def reached(paths):
             parts.add("server")
         elif path.startswith("server/") and (path.endswith("/rights.txt") or path == "server/designer/room.json"):
             parts.update(("server", "screens"))
+        elif path == "stand/certificates.sh":
+            parts.add("own")
+        elif path in ("stand/doors.blood", "stand/tls.blood"):
+            parts.update(("server", "own"))
         elif path.startswith("stand/") or path in ("server/layout.sql", "server/kleer/nights.json"):
             parts.add("server")
         else:

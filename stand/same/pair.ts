@@ -360,7 +360,7 @@ export async function tools(folder: string) {
   await Promise.all([
     said(["./try", "program", "stand", stand]),
     said([process.env.BLOOD_CC ?? "clang", "-O2", "-shared", "-fPIC", "-o", mover, "stand/clock.c"]),
-    existsSync(`${folder}/cert.pem`) ? "" : said(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-not_before", "20240101000000Z", "-not_after", "20400101000000Z", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost", "-out", `${folder}/cert.pem`, "-keyout", `${folder}/cert.pem.key`]),
+    existsSync(`${folder}/cert.pem`) ? "" : said(["openssl", "req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-not_before", "20240101000000Z", "-not_after", "20400101000000Z", "-subj", "/CN=localhost", "-addext", "basicConstraints=critical,CA:FALSE", "-addext", "subjectAltName=DNS:localhost", "-out", `${folder}/cert.pem`, "-keyout", `${folder}/cert.pem.key`]),
   ])
   return { clock, mover, stand }
 }

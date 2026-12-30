@@ -1,46 +1,73 @@
 namespace stand
 
-pub shareable extern service Tls {
-    fn method() -> u64 = "TLS_server_method"
-    fn ctx_new(method: u64) -> u64 = "SSL_CTX_new"
-    fn ctx_free(ctx: u64) = "SSL_CTX_free"
-    fn ctx_ctrl(ctx: u64, cmd: i32, larg: i64, parg: u64) -> i64 = "SSL_CTX_ctrl"
-    fn ctx_cert(ctx: u64, path: std.ffi.CStr) -> i32 = "SSL_CTX_use_certificate_chain_file"
-    fn ctx_key(ctx: u64, path: std.ffi.CStr, kind: i32) -> i32 = "SSL_CTX_use_PrivateKey_file"
-    fn new(ctx: u64) -> u64 = "SSL_new"
-    fn free(ssl: u64) = "SSL_free"
-    fn set_fd(ssl: u64, fd: i32) -> i32 = "SSL_set_fd"
-    fn accept(ssl: u64) -> i32 = "SSL_accept"
-    fn read(ssl: u64, @ptr mut into: [u8], max: i32) -> i32 = "SSL_read"
-    fn write(ssl: u64, @ptr from: [u8], len: i32) -> i32 = "SSL_write"
-    fn shutdown(ssl: u64) -> i32 = "SSL_shutdown"
-    fn error(ssl: u64, ret: i32) -> i32 = "SSL_get_error"
-    fn clear_errors() = "ERR_clear_error"
+priv fn seal_with(cert: str) -> tls.Server needs { std.sys.Fs, tls.Tls } fails { Wrong } {
+    try {
+        let id = tls.ServerIdentity.from_pem(std.sys.Fs.read(cert)?, std.sys.Fs.read("$cert.key")?, [])?
+        tls.Tls.open_server(tls.ServerConfig { identities: [id], fallback: .Some(0) })?
+    } catch {
+        _ => fail Wrong { why: "$cert and $cert.key are not a certificate and its key." },
+    }
 }
 
-priv const CTRL_MODE: i32 = 33
-priv const MODE_PARTS: i64 = 3
-priv const PEM: i32 = 1
-priv const WANT_READ: i32 = 2
-priv const WANT_WRITE: i32 = 3
-
-priv fn seal_with(cert: str) -> u64 needs { Tls } fails { Wrong } {
-    let ctx = Tls.ctx_new(Tls.method())
-    let fits: bool = provide { std.mem.Arena } {
-        try { Tls.ctx_cert(ctx, std.ffi.CStr.from_str(cert)?) == 1 && Tls.ctx_key(ctx, std.ffi.CStr.from_str("$cert.key")?, PEM) == 1 } catch { std.Malformed { .. } => false }
+priv fn hang_up(move line: Option<tls.io.Drive>, clean: bool) needs { tls.Tls, std.sys.Net } {
+    if move line is .Some(state) {
+        match move state {
+            .Waiting { hs } => hs.close(),
+            .Open { stream } => if clean { let _ = stream.shutdown_write().close() } else { stream.close() },
+        }
     }
-    if !fits {
-        Tls.ctx_free(ctx)
-        fail Wrong { why: "$cert and $cert.key are not a certificate and its key." }
-    }
-    let _ = Tls.ctx_ctrl(ctx, CTRL_MODE, MODE_PARTS, 0)
-    ctx
 }
 
-@derive(Copy)
-priv enum Went { Bytes(u64), Later, Left }
+priv fn keep_line(mut c: Conn, move state: tls.io.Drive) needs { tls.Tls, std.sys.Net } {
+    hang_up(std.mem.replace(mut c.line, .Some(state)), false)
+    c.wants_out = match c.line { .Some(.Waiting { hs }) => hs.wants_write(), .Some(.Open { stream }) => stream.wants_write(), .None => false }
+}
 
-priv fn went(ssl: u64, n: i32) -> Went needs { Tls } {
-    if n > 0 { return .Bytes(n.to_u64()) }
-    if Tls.error(ssl, n) is WANT_READ | WANT_WRITE { .Later } else { .Left }
+pub fn Conn.seals(mut c: Conn, ctx: Option<tls.Server>) -> bool needs { tls.Tls, std.sys.Net } {
+    let .Some(server) = ctx else { return false }
+    let seed: [u8; 32] = [0; 32]
+    let opened = try tls.io.Handshake.server_manual(server, std.os.from_raw(c.fd), seed)
+    match move opened {
+        .Ok(hs) => keep_line(mut c, .Waiting { hs }),
+        .Err(_) => { c.fd = -1; return false },
+    }
+    true
+}
+
+pub fn Conn.shakes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net } {
+    if move c.line.take() is .Some(state) {
+        match move state {
+            .Waiting { hs } => {
+                let next = try hs.advance()
+                match move next {
+                    .Ok(drive) => keep_line(mut c, move drive),
+                    .Err(_) => { c.fd = -1; return false },
+                }
+            },
+            .Open { stream } => keep_line(mut c, .Open { stream }),
+        }
+    }
+    true
+}
+
+pub fn Conn.transfers(mut c: Conn, write: bool) -> tls.io.Flow needs { tls.Tls, std.sys.Net } {
+    if move c.line.take() is .Some(state) {
+        match move state {
+            .Open { stream } => {
+                let (next, flow) = if write {
+                    stream.write(c.tx.view_of()[c.sent..std.num.min(c.sent + BLOCK, c.tx.len())])
+                } else { stream.read(mut c.rx) }
+                keep_line(mut c, .Open { stream: next })
+                return flow
+            },
+            .Waiting { hs } => { keep_line(mut c, .Waiting { hs }); return .Blocked },
+        }
+    }
+    let fd = std.os.from_raw(c.fd)
+    let n = if write { try std.sys.Net.send_from(fd, c.tx, c.sent) } else { try std.sys.Net.recv_upto(fd, mut c.rx, BLOCK) }
+    let _ = std.os.into_raw(move fd)
+    match n {
+        .Ok(count) => if count == 0 { .Ended } else { .Moved { n: count } },
+        .Err(e) => if e.kind is std.sys.IoKind.WouldBlock { .Blocked } else { .Ended },
+    }
 }

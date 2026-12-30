@@ -3,20 +3,27 @@ namespace stand
 @derive(Copy, std.Json)
 pub struct Ports { pub http: u16 = 0, pub https: u16 = 0, pub smtp: u16 = 0, pub smtps: u16 = 0, pub control: u16 = 0 }
 
-pub struct Doors { pub ports: Ports, priv all: Vec<Door>, priv ctx: u64 }
+pub struct Doors { pub ports: Ports, priv all: Vec<Door>, priv ctx: Option<tls.Server> }
 priv struct Door { fd: i32, talk: Talk, sealed: bool }
 
-pub fn opened_doors(at: std.sys.Ipv4Addr, ports: Ports, cert: str) -> Doors needs { std.sys.Net, Tls } fails { Wrong, std.sys.IoError } {
-    let ctx: u64 = if cert.is_empty() { 0 } else { seal_with(cert)? }
-    let d = Doors { ports: if ctx == 0 { Ports { https: 0, smtps: 0, ..ports } } else { ports }, all: [], ctx }
+pub fn opened_doors(at: std.sys.Ipv4Addr, ports: Ports, cert: str) -> Doors needs { std.sys.Net, std.sys.Fs, tls.Tls } fails { Wrong, std.sys.IoError } {
+    let ctx: Option<tls.Server> = if cert.is_empty() { .None } else { .Some(seal_with(cert)?) }
+    let d = Doors { ports: if ctx.is_none() { Ports { https: 0, smtps: 0, ..ports } } else { ports }, all: [], ctx }
+    errdefer d.close()
     d.ports.http = d.listens(at, ports.http, .Web, false)?
     d.ports.smtp = d.listens(at, ports.smtp, .Mail, false)?
     d.ports.control = d.listens(std.sys.Ipv4Addr.LOCALHOST, ports.control, .Control, false)?
-    if ctx != 0 {
+    if d.ctx.is_some() {
         d.ports.https = d.listens(at, ports.https, .Web, true)?
         d.ports.smtps = d.listens(at, ports.smtps, .Mail, true)?
     }
     d
+}
+
+pub fn Doors.close(move d: Doors) needs { std.sys.Net, tls.Tls } {
+    let Doors { all, ctx, .. } = move d
+    for one in all { std.sys.Net.close_quiet(std.os.from_raw(one.fd)) }
+    if move ctx is .Some(server) { tls.Tls.close_server(move server) }
 }
 
 priv fn Doors.listens(mut d: Doors, at: std.sys.Ipv4Addr, port: u16, talk: Talk, sealed: bool) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
@@ -33,7 +40,7 @@ priv enum Talk { Web, Mail, Control, Tells(Call) }
 priv enum Then { Stay, Leave, Vanish, Seal }
 
 priv struct Conn {
-    fd: i32, ssl: u64, shaking: bool, talk: Talk, since: i64,
+    fd: i32, line: Option<tls.io.Drive>, talk: Talk, since: i64,
     stirred: i64,
     rx: std.bytes.Bytes, at: u64, left: bool,
     tx: std.bytes.Bytes, sent: u64, going: bool, due: i64, then: Then, wants_out: bool,
@@ -49,16 +56,17 @@ priv const PATIENCE: i64 = 15_000
 
 priv fn Conn.new(fd: i32, talk: Talk, now: i64, seal: Seal) -> Conn {
     Conn {
-        fd, ssl: 0, shaking: false, talk: talk.clone(), since: now, stirred: now, rx: std.bytes.Bytes.new(), at: 0, left: false, tx: std.bytes.Bytes.new(), sent: 0, going: false, due: 0, then: .Stay, wants_out: false,
+        fd, line: .None, talk: talk.clone(), since: now, stirred: now, rx: std.bytes.Bytes.new(), at: 0, left: false, tx: std.bytes.Bytes.new(), sent: 0, going: false, due: 0, then: .Stay, wants_out: false,
         guest: .None, keeps: true, continued: false, dialog: Dialog.new(seal), greeted: false, world: 0,
     }
 }
 
-pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { Tls, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { tls.Tls, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
     std.sys.Process.ignore_sigpipe()
     let poller = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut poller) }
-    let conns: Vec<Conn> = []
+    let conns = Vec.new_linear<Conn>()
+    defer hang_up_all(move conns)
     for one in d.all { std.sys.Poll.register(mut poller, one.fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))? }
     let events: Vec<std.sys.PollEvent> = []
     while !stops() {
@@ -71,23 +79,23 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { Tls, std.
                 match move come {
                     .Ok(line) => {
                         let fd = std.os.into_raw(move line)
-                        let c = Conn.new(fd, one.talk, now, if one.sealed { .Done } else if d.ctx != 0 { .Offered } else { .Never })
-                        if one.sealed { c.seals(d.ctx) }
-                        std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
-                        conns.push(move c)
+                        let c = Conn.new(fd, one.talk, now, if one.sealed { .Done } else if d.ctx.is_some() { .Offered } else { .Never })
+                        if one.sealed && !c.seals(d.ctx) { c.hangs_up(); continue }
+                        std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch { e => { c.hangs_up(); fail e } }
+                        conns.push_linear(move c)
                     },
                     .Err(_) => break,
                 }
             }
         }
         while w.has_to_tell(now) is .Some(call) {
-            if calls(call, now) is .Some(c) {
-                std.sys.Poll.register(mut poller, c.fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable))?
-                conns.push(c.clone())
+            if move calls(call, now) is .Some(c) {
+                std.sys.Poll.register(mut poller, c.fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch { e => { c.hangs_up(); fail e } }
+                conns.push_linear(move c)
             } else { w.was_told(call, 0, now) }
         }
         let i: u64 = 0
-        while i < conns.len() {
+        while i < conns.len_linear() {
             let wanted_out = conns[i].wants_out
             if conns[i].goes_on(mut w, d.ctx, now) {
                 if conns[i].wants_out != wanted_out {
@@ -96,47 +104,38 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { Tls, std.
                 }
                 i += 1
             } else {
-                std.sys.Poll.deregister(mut poller, conns[i].fd)?
+                if conns[i].fd >= 0 { std.sys.Poll.deregister(mut poller, conns[i].fd)? }
                 if conns[i].talk is .Tells(call) { w.was_told(call, status_in(conns[i].rx) ?? 0, now) }
-                conns[i].hangs_up()
-                let _ = conns.swap_remove(i) ?? break
+                let done = conns.swap_remove(i) ?? break
+                done.hangs_up()
             }
         }
         let _ = std.sys.Poll.wait(mut poller, mut events, .Some(pause(conns, now)))?
     }
-    for c in mut conns { c.hangs_up() }
-    for one in d.all { std.sys.Net.close_quiet(std.os.from_raw(one.fd)) }
-    if d.ctx != 0 { Tls.ctx_free(d.ctx) }
+}
+
+priv fn hang_up_all(move conns: Vec<Conn>) needs { tls.Tls, std.sys.Net } {
+    for c in move conns { Conn.hangs_up(move c) }
 }
 
 priv fn pause(conns: Vec<Conn>, now: i64) -> u64 {
     let ms: i64 = 200
-    for c in conns {
+    for c in conns.view_linear() {
         if c.guest.is_some() { ms = std.num.min(ms, 50) }
         if c.going { ms = std.num.min(ms, std.num.max(c.due - now, 1)) }
     }
     ms.to_u64() * 1_000_000
 }
 
-pub fn Conn.seals(mut c: Conn, ctx: u64) needs { Tls } {
-    c.ssl = Tls.new(ctx)
-    let _ = Tls.set_fd(c.ssl, c.fd)
-    c.shaking = true
+priv fn Conn.hangs_up(move c: Conn) needs { tls.Tls, std.sys.Net } {
+    let Conn { fd, line, then, .. } = move c
+    if line.is_none() && fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(fd)) }
+    hang_up(move line, !(then is .Vanish))
 }
 
-pub fn Conn.hangs_up(mut c: Conn) needs { Tls, std.sys.Net } {
-    if c.ssl != 0 {
-        if !(c.then is .Vanish) { let _ = Tls.shutdown(c.ssl) }
-        Tls.free(c.ssl)
-    }
-    std.sys.Net.close_quiet(std.os.from_raw(c.fd))
-}
-
-pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: u64, now: i64) -> bool needs { Tls, std.sys.Net } {
-    if c.shaking {
-        Tls.clear_errors()
-        match went(c.ssl, Tls.accept(c.ssl)) { .Bytes(_) => { c.shaking = false }, .Later => return true, .Left => return false }
-    }
+pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: Option<tls.Server>, now: i64) -> bool needs { tls.Tls, std.sys.Net } {
+    if c.line is .Some(.Waiting { .. }) && !c.shakes() { return false }
+    if c.line is .Some(.Waiting { .. }) { return true }
     let before = c.rx.len()
     c.reads()
     if c.rx.len() != before || c.going { c.stirred = now }
@@ -146,7 +145,7 @@ pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: u64, now: i64) -> bool needs
         if c.going {
             if now < c.due { break }
             if !c.writes() { return false }
-            if c.sent < c.tx.len() { break }
+            if c.sent < c.tx.len() || c.wants_out { break }
             c.going = false
             c.tx.clear()
             c.sent = 0
@@ -156,8 +155,7 @@ pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: u64, now: i64) -> bool needs
                 .Seal => {
                     c.rx.clear()
                     c.at = 0
-                    c.seals(ctx)
-                    return true
+                    return c.seals(ctx)
                 },
             }
         }
@@ -181,39 +179,24 @@ pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: u64, now: i64) -> bool needs
     !c.left && c.rx.len() <= LARGEST_INPUT
 }
 
-pub fn Conn.reads(mut c: Conn) needs { Tls, std.sys.Net } {
+pub fn Conn.reads(mut c: Conn) needs { tls.Tls, std.sys.Net } {
     while !c.left && c.rx.len() <= LARGEST_INPUT {
-        let came: Went = if c.ssl != 0 {
-            let into: Vec<u8> = Vec.filled(BLOCK, 0)
-            Tls.clear_errors()
-            let n = Tls.read(c.ssl, mut into.items.slice_mut(0, BLOCK), BLOCK.to_i32())
-            let how = went(c.ssl, n)
-            if how is .Bytes(count) { c.rx.push_bytes(into.view_of()[..count]) }
-            how
-        } else {
-            let fd = std.os.from_raw(c.fd)
-            let n = try std.sys.Net.recv_upto(fd, mut c.rx, BLOCK)
-            let _ = std.os.into_raw(move fd)
-            match n { .Ok(count) => if count == 0 { .Left } else { .Bytes(count) }, .Err(e) => if e.kind is std.sys.IoKind.WouldBlock { .Later } else { .Left } }
+        match c.transfers(false) {
+            .Moved { .. } => (),
+            .Blocked => return,
+            .Ended | .Failed { .. } => { c.left = true },
         }
-        match came { .Bytes(_) => (), .Later => return, .Left => { c.left = true } }
     }
 }
 
-pub fn Conn.writes(mut c: Conn) -> bool needs { Tls, std.sys.Net } {
-    c.wants_out = false
+pub fn Conn.writes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net } {
+    if c.line.is_none() { c.wants_out = false }
     while c.sent < c.tx.len() {
-        let how: Went = if c.ssl != 0 {
-            let part = c.tx.view_of()[c.sent..std.num.min(c.sent + BLOCK, c.tx.len())]
-            Tls.clear_errors()
-            went(c.ssl, Tls.write(c.ssl, part, part.len().to_i32()))
-        } else {
-            let fd = std.os.from_raw(c.fd)
-            let n = try std.sys.Net.send_from(fd, c.tx, c.sent)
-            let _ = std.os.into_raw(move fd)
-            match n { .Ok(count) => .Bytes(count), .Err(e) => if e.kind is std.sys.IoKind.WouldBlock { .Later } else { .Left } }
+        match c.transfers(true) {
+            .Moved { n } => { c.sent += n },
+            .Blocked => { c.wants_out = true; return true },
+            .Ended | .Failed { .. } => return false,
         }
-        match how { .Bytes(count) => { c.sent += count }, .Later => { c.wants_out = true; return true }, .Left => return false }
     }
     true
 }
@@ -228,7 +211,7 @@ pub fn Conn.sends(mut c: Conn, end: End, then: Then, due: i64, half: u64 = 0) {
 
 pub fn Conn.asks(mut c: Conn, mut w: World, now: i64) -> bool {
     let guest: Guest = if c.guest is .Some(waiting) { waiting.clone() } else {
-        match request_in(c.rx.view_of()[c.at..], c.ssl != 0) {
+        match request_in(c.rx.view_of()[c.at..], c.line.is_some()) {
             .Partly { waits } => {
                 if !waits || c.continued { return false }
                 c.continued = true
