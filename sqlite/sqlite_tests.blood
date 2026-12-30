@@ -86,3 +86,31 @@ test "when SQLite has taken an errand back by itself, nothing that comes after i
         assert said("SELECT group_concat(n) FROM a", []) == "4"
     } }
 }
+
+test "the authorizer still guards cached statements and checks pragma arguments" {
+    provide { Trying } { provide { Database.File("", "") } {
+        for text in ["PRAGMA page_size=4096", "PRAGMA foreign_keys=maybe", "PRAGMA optimize='-'", "PRAGMA table_info", "ATTACH ':memory:' AS other", "SELECT * FROM _Cf_METADATA"] {
+            assert (try host.Database.reads(text)).is_err()
+            assert (try host.Database.rows(text, [])).is_err()
+        }
+        let _ = host.Database.rows("PRAGMA optimize=-1", [])?
+        let _ = host.Database.rows("PRAGMA foreign_keys=ON", [])?
+        let _ = host.Database.text("CREATE VIEW visible AS SELECT 1 AS n", [])?
+        assert said("SELECT n FROM visible", []) == "1"
+        let _ = host.Database.text("DROP VIEW visible", [])?
+        let _ = host.Database.text("CREATE VIEW visible AS SELECT key AS n FROM _cf_METADATA", [])?
+        assert (try host.Database.rows("SELECT n FROM visible", [])).is_err()
+    } }
+}
+
+test "empty, binary and invalid text values survive reuse of a statement" {
+    provide { Trying } { provide { Database.File("", "") } {
+        let q = "SELECT ?, ?, CAST(x'ff' AS TEXT)"
+        let rows = host.Database.rows(q, [sql.text(""), sql.bytes(b"")])?
+        let _ = try host.Database.rows(q, [sql.text("incomplete")])
+        let _ = host.Database.rows(q, [sql.text("gone"), sql.bytes(b"\x00")])?
+        assert rows.items[0].vals == [sql.text(""), sql.bytes(b""), sql.text("�")]
+        assert said("SELECT CAST(x'ff' AS TEXT)", []) == "Why.Wrong The database sent text that is not UTF-8."
+        assert said("SELECT 1\0;SELECT 2", []) == "Why.Wrong One statement at a time"
+    } }
+}
