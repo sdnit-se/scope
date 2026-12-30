@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ${1:-} = --built ]]; then
+quick=; if [[ ${1:-} = --quick ]]; then
+  quick=1; shift; mkdir -p .look/plays; screens/make quick > .look/plays/make || { tail -n 20 .look/plays/make; exit 1; }
+elif [[ ${1:-} = --built ]]; then
   shift
   [[ -f screens/dist/customers.first ]] || { echo 'Build the release with screens/play first.' >&2; exit 1; }
 else
@@ -10,6 +12,12 @@ fi
 bun install --cwd screens --silent --frozen-lockfile --ignore-scripts
 unset START_PORT
 export SCREENS_TRIAL=1
+if [ -n "$quick" ]; then
+  runs=(); for one; do ./start company -- screens/dev.ts play "$one" > ".look/plays/$one" 2>&1 & runs+=($!); done
+  fell=0; for i in "${!runs[@]}"; do wait "${runs[i]}" || fell=1; done
+  for one; do echo "== $one"; grep "^$one — \|did not, in\|rror:" ".look/plays/$one" | sort -u | cut -c1-500; done
+  exit $fell
+fi
 [[ ${1:-} = --each ]] || exec ./start company -- screens/dev.ts play "$@"
 shift; parts=("$@") fell=0
 if [[ ${1:-} = */* ]]; then
