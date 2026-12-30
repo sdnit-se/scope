@@ -1,0 +1,427 @@
+namespace scope.mailbox
+
+priv fn replies(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.kind("reply", "Replies", single: "Reply to a message", label: "recipient", on: "thread")
+    b.field("thread", "Conversation", .Link, to: "thread", needed: true, fixed: true, program: true)
+    b.field("answers", "The message it answers", .Link, to: "message", fixed: true, program: true)
+    b.field("body", "Text", .Prose, needed: true, searched: true, fixed: true, program: true)
+    b.field("letter", "Letter", .Link, to: "letter", needed: true, fixed: true, program: true)
+    b.field("recipient", "To", .Email, formula: of_letter("l.recipient"), reads: "letter letter.*")
+    b.field("copies", "Copies to", .Emails, formula: of_letter("l.copies"), reads: "letter letter.*")
+    b.field("sender", "From", .Email, formula: of_letter("l.sender"), reads: "letter letter.*")
+    b.field("sender_name", "Name of the sender", .Text, formula: of_letter("l.sender_name"), reads: "letter letter.*")
+    let moves = "letter letter.* job.*"
+    b.field("state", "State", .Choice, choices: scope.letters.STATES, formula: STANDS, reads: moves)
+    b.field("handed_at", "Handed over", .Time, formula: of_letter("l.handed_at"), reads: "letter letter.*")
+    b.field("held", "Why it did not leave", .Text, formula: of_letter("l.held"), reads: "letter letter.*")
+    b.field("after", "The latest message when it was written", .Time, fixed: true, program: true)
+    b.field("automatic", "Sent by Scope at once", .Flag, fixed: true, program: true)
+
+    for role_does in ["reply.write", "reply.settle"] { b.right("seller", role_does, "do") }
+    b.right("seller", "reply", "see")
+    b.reads("reply.senders", "Whom you may answer as in the shared inbox. The first is the usual one.", my_senders)?
+    let writes = "Answers the latest message in a conversation. Look first with `preview`: what you see is what goes."
+    let takes = "It takes a conversation that somebody has written in."
+    b.writes("reply.write", writes, write_reply, open: .Granted, untried: takes)?
+    let sends = "Sends a reply, if it still may go."
+    b.sends("reply.send", sends, take_reply, scope.letters.hand_over, scope.letters.went, open: .Inside)?
+    let unsure = "It takes a reply that nobody knows the end of."
+    b.writes("reply.settle", SETTLES, settle_reply, open: .Granted, untried: unsure)?
+}
+
+priv const LOOKED: str = "once somebody has looked for the copy that the shared address gets"
+priv const SETTLES: str = "Says how a reply ended that nobody knew the end of, $LOOKED."
+
+priv fn of_letter(what: str) -> str { "(SELECT $what FROM letter_all l WHERE l.id = t.letter)" }
+
+priv const STANDS: str = """
+    (SELECT l.state FROM (SELECT t.id, ${scope.letters.STATE} AS state FROM letter_all t) l WHERE l.id = t.letter)
+    """
+
+pub fn copy_of(m: str) -> str {
+    """
+    (SELECT r.id FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.letter
+      WHERE NOT ($m.direction = 'received' AND $m.answer_to IS NOT NULL) AND r.thread = $m.thread
+        AND coalesce(l.known_as, k.uid) = substr($m.message_id, 1, instr($m.message_id || '@', '@') - 1) LIMIT 1)
+    """
+}
+
+priv const REPLY_MARK: str = "x-scope-reply"
+
+@derive(std.Json, scope.Ts)
+pub struct Senders { pub senders: Vec<As> }
+
+@derive(std.Json, scope.Ts)
+pub struct As {
+    pub address: str,
+    pub name: str,
+    /// Whether it is your own, and signed with your name.
+    pub own: bool,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Colleague { name: Option<str>, email: str }
+
+priv fn my_senders(_ask: scope.Nothing) -> Senders needs { scope.Records } fails { scope.Refusal } {
+    let shared = scope.letters.senders()?.filter { one => one.address.contains("@") }
+    let i = scope.it(scope.Records.by().member)
+    let asks = sql"SELECT r.name, m.email FROM member m JOIN record r ON r.id = m.id WHERE m.id = $i"
+    let me: Vec<Colleague> = scope.known_unseen("Their own name and address.", asks)?
+    let out: Vec<As> = []
+    if me.get_cloned(0) is .Some(who) && who.name is .Some(name) && scope.letters.own_sender(who.email)? is .Some(own) {
+        if !shared.any({ one => scope.same_mail(one.address, own) }) { out.push(As { address: own, name: name.clone(), own: true }) }
+    }
+    for one in shared { out.push(As { address: one.address.clone(), name: one.name.clone(), own: false }) }
+    Senders { senders: out }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct WriteReply {
+    pub thread: scope.Id,
+    /// One of the addresses in `reply.senders`.
+    pub from: str,
+    pub text: str,
+    /// Others in the message who get it too. Nobody else can be written to from here.
+    pub also: Vec<str> = [],
+    /// Files that you have put on the conversation. They go with it, and stand on the reply from then on.
+    pub files: Vec<scope.Id> = [],
+    /// Whether it goes though a colleague was the last to answer the message, or you have just sent the same text. Without this it is refused as `taken`, with
+    /// who that was and when.
+    pub once_more: bool = false,
+}
+
+@derive(std.Json, scope.Row)
+priv struct File { id: scope.Id, name: str, type: str }
+
+priv fn File.as_enclosed(f: File) -> scope.letters.File {
+    scope.letters.File { of: f.id, name: f.name.clone(), kind: f.type.clone() }
+}
+
+/// The reply as it goes.
+@derive(std.Json, scope.Ts)
+pub struct WrittenReply {
+    pub reply: scope.Id,
+    pub from: scope.mail.Person,
+    pub to: scope.mail.Person,
+    pub also: Vec<scope.mail.Person>,
+    pub answers_go_to: str,
+    pub subject: str,
+    pub html: str,
+    pub text: str,
+    pub files: Vec<str>,
+    /// Who was the last to answer the message and when, in a sentence, when somebody has.
+    @std.Json(omit_empty) pub answered: Option<str>,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Answers {
+    id: scope.Id, came: bool, message_id: str, refers: Option<Vec<str>>, at: str, answer_to: Option<str>,
+    answer_name: Option<str>, others: Option<Vec<scope.mail.Person>>, body: Option<str>, subject: Option<str>,
+    about: Option<str>, address: str, latest: str,
+    at_once: Option<str>,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Open { state: str }
+
+priv const LONGEST_REPLY: u64 = 10_000
+
+priv fn write_reply(ask: WriteReply) -> WrittenReply needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if !scope.sees("thread", ask.thread)? {
+        fail scope.Refusal.new(.Unknown, "That conversation is gone, or closed to you.")
+    }
+    let body = ask.text.replace("\r\n", "\n").trim().clone()
+    if body.is_empty() { fail scope.Refusal.on("text", "Write a reply.") }
+    if body.char_count() > LONGEST_REPLY { fail scope.Refusal.on("text", "A reply has 10,000 characters at most.") }
+    let senders = my_senders(scope.Nothing {})?.senders
+    let from = senders.filter({ one => scope.same_mail(one.address, ask.from) }).get_cloned(0)
+        ?? fail scope.Refusal.on("from", "You cannot answer as ${ask.from}.")
+    nobody_answers(ask.thread)?
+    let last = answered_in(ask.thread)?
+    let to = last.answer_to.clone()
+        ?? fail scope.Refusal.new(.Invalid, "The message has no address outside the company to answer.")
+    let also = [among(last, address)? for address in scope.once_each([scope.mail_spellings(item)[0].clone() for item in ask.also])]
+    let copies = [person.address.clone() for person in also]
+    if unreachable(both([to.clone()], copies))? is .Some(why) { fail scope.Refusal.new(.Invalid, why) }
+    let recipient = scope.mail.Person { address: to.clone(), name: (last.answer_name ?? "").clone() }
+    let (html, text) = drawn(body, from, scope.designer.brand()?, quoted(last, recipient, scope.Records.by().zone))
+    let files = files_of(ask)?
+    let before = answered_already(ask.thread, last.id)?
+    if before is .Some(one) && !ask.once_more {
+        let just: Option<str> = if one.mine && files.is_empty() { sent_just_now(ask.thread, last.id, to, body)? } else { .None }
+        if !one.mine || just.is_some() {
+            let next = "Read that answer first. Only when your person wants to write once more all the same, send this with once_more true."
+            let why = if just is .Some(at) { "You sent the same text at $at." } else { one.said() }
+            fail scope.Refusal { code: .Taken, record: .Some(one.id), next: .Some(next), ..scope.Refusal.on("once_more", why) }
+        }
+    }
+    let back = if scope.same_mail(from.address, last.address) { "" } else { last.address.clone() }
+    let subject = answered(if (last.subject ?? "").is_empty() { last.about ?? "" } else { last.subject ?? "" })
+    let (reply, letter) = (scope.Records.fresh()?, scope.Records.fresh()?)
+    scope.letters.write([scope.letters.Letter {
+        id: letter, goes_by: "reply.send", to, copies, hidden_copy: last.address.clone(), subject: subject.clone(),
+        text: text.clone(), html: html.clone(), pictures: scope.letters.pictures_of(html)?,
+        files: [one.as_enclosed() for one in files], from: from.address.clone(), from_name: from.name.clone(),
+        reply_to: back.clone(), headers: marks_of(reply, last),
+    }])?
+    let changes: Vec<scope.Change> = [scope.Change.make("reply", reply, [
+        scope.to("thread", ask.thread), scope.to("answers", last.id), scope.to("body", body),
+        scope.to("letter", letter), scope.to("after", last.latest),
+    ])]
+    for one in files { changes.push(scope.Change.to("file", one.id, [scope.to("on", reply)])) }
+    let _ = scope.Records.put(changes)?
+    WrittenReply {
+        reply, from: scope.mail.Person { address: from.address.clone(), name: from.name.clone() }, to: recipient, also,
+        answers_go_to: if back.is_empty() { from.address.clone() } else { back }, subject,
+        html: html.replace("src=\"cid:", "src=\"${scope.designer.PICTURES}/"), text,
+        files: [one.name.clone() for one in files], answered: if before is .Some(one) { .Some(one.said()) } else { .None },
+    }
+}
+
+pub const THROWN_WITH_IT: str = "The conversation was thrown away before it left."
+
+pub const TOO_LATE: str = "It could not leave within an hour."
+
+priv const WITH_IT: str = "It stands with what they were just asked to see."
+
+priv fn nobody_answers(thread: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let open: Vec<Open> = scope.known_unseen(WITH_IT, sql"""
+        SELECT ${sql.frag(scope.letters.STATE)} AS state FROM reply_all r JOIN letter_all t ON t.id = r.letter
+        WHERE r.thread = $thread AND t.sent_at IS NULL AND t.held IS NULL AND NOT coalesce(r.automatic, false)
+        """)?
+    if open.any({ one => one.state == "unsure" }) {
+        let look = "Look, and say so, before it is answered again."
+        fail scope.Refusal.new(.Taken, "Nobody knows whether an earlier reply in this conversation has gone. $look")
+    }
+    if open.all({ one => one.state == "stopped" }) { return }
+    fail scope.Refusal.new(.Taken, "Another reply in this conversation is on its way.")
+}
+
+priv fn answered_in(thread: scope.Id) -> Answers needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<Answers> = scope.known_unseen(WITH_IT, sql"""
+        SELECT m.id, m.direction = 'received' AND ${sql.frag(copy_of("m"))} IS NULL AS came, m.message_id, m.refers,
+          m.at, m.answer_to, m.answer_name, m.others, m.body, m.subject, t.subject AS about, b.address,
+          ${sql.frag(LATEST)} AS latest,
+          (SELECT c.message_id FROM message_all c WHERE c.thread = t.id AND c.direction = 'sent' AND c.machine AND ${sql.frag(copy_of("c"))} IS NOT NULL ORDER BY c.id LIMIT 1) AS at_once
+        FROM thread_all t JOIN thread_now w ON w.id = t.id JOIN message_all m ON m.id = w.last
+        JOIN mailbox_all b ON b.id = t.mailbox WHERE t.id = $thread
+        """)?
+    if found.get_cloned(0) is .Some(last) && last.came { return last }
+    fail scope.Refusal.new(.Invalid, "Nobody has written in this conversation, so there is nothing to answer.")
+}
+
+priv fn answered_already(thread: scope.Id, last: scope.Id) -> Option<scope.mail.HasAnswer> needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
+    let found: Vec<scope.mail.HasAnswer> = scope.known_unseen(WITH_IT, sql"""
+        SELECT r.id, coalesce(o.name, a.via, '') AS who, coalesce(a.by = $me, false) AS mine, l.sent_at AS at
+          FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
+          LEFT JOIN record o ON o.id = a.by WHERE r.thread = $thread AND r.id > $last AND l.sent_at IS NOT NULL AND NOT coalesce(r.automatic, false)
+        UNION ALL SELECT m.id, coalesce(m.sender_name, m.sender, ''),
+          EXISTS (SELECT 1 FROM member_all e WHERE e.id = $me AND lower(e.email) = lower(m.sender)), m.at FROM message m
+          WHERE m.thread = $thread AND m.id > $last AND m.direction = 'sent' AND NOT coalesce(m.machine, false)
+            AND ${sql.frag(copy_of("m"))} IS NULL
+        ORDER BY 4 DESC LIMIT 1
+        """)?
+    found.get_cloned(0)
+}
+
+@derive(std.Json, scope.Row)
+priv struct JustNow { at: str }
+
+priv fn sent_just_now(thread: scope.Id, last: scope.Id, to: str, body: str) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let by = scope.Records.by()
+    let found: Vec<JustNow> = scope.known_unseen(WITH_IT, sql"""
+        SELECT l.sent_at AS at FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
+        WHERE r.thread = $thread AND r.id > $last AND r.body = $body AND lower(l.recipient) IN ${scope.listed(scope.mail_spellings(to))} AND a.by = ${scope.it(by.member)}
+          AND l.sent_at > ${scope.moment_after(scope.moment(), "-10 minutes")} ORDER BY r.id DESC LIMIT 1
+        """)?
+    if found.is_empty() { .None } else { .Some(scope.clock_in(by.zone, found[0].at)[11..16].clone()) }
+}
+
+priv fn among(last: Answers, address: str) -> scope.mail.Person fails { scope.Refusal } {
+    for one in last.others ?? [] { if scope.same_mail(one.address, address) { return one.clone() } }
+    fail scope.Refusal.on("also", "$address did not get the message, so a reply does not go there.")
+}
+
+priv fn files_of(ask: WriteReply) -> Vec<File> needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
+    let files: Vec<File> = scope.known_unseen(WITH_IT, sql"""
+        SELECT id, name, type FROM file
+        WHERE id IN ${scope.these(ask.files)} AND type IS NOT NULL AND (
+          ("on" IS NULL AND id IN (SELECT k.id FROM record k JOIN act a ON a.id = k.made WHERE k.id = file.id AND a.by = $me))
+          OR "on" = ${ask.thread} OR "on" IN
+          (SELECT r.id FROM reply_all r JOIN letter_all t ON t.id = r.letter WHERE r.thread = ${ask.thread}
+             AND (${sql.frag(scope.letters.STATE)}) IN ('held', 'stopped')))
+        ORDER BY id
+        """)?
+    if files.len() == scope.once_each(["$one" for one in ask.files]).len() { return files }
+    fail scope.Refusal.on("files", "A file is gone, or has gone with another reply. Look at which are here.")
+}
+
+priv fn marks_of(reply: scope.Id, last: Answers) -> Vec<scope.Header> {
+    let out: Vec<scope.Header> = [scope.Header { name: "X-Scope-Reply", value: "$reply" }]
+    let known = if scope.mail.is_real(last.message_id) { last.message_id.clone() } else { (last.at_once ?? "").clone() }
+    if !scope.mail.is_real(known) { return out }
+    let line: Vec<str> = ["<$id>" for id in last.refers ?? []]
+    line.push("<$known>")
+    out.push(scope.Header { name: "In-Reply-To", value: "<$known>" })
+    out.push(scope.Header { name: "References", value: std.text.join(line, " ") })
+    out
+}
+
+priv fn both(some: Vec<str>, more: Vec<str>) -> Vec<str> {
+    let all = some.clone()
+    all.append_cloned(more)
+    all
+}
+
+priv fn answered(subject: str) -> str {
+    let first = subject.trim().split(":")[0].lower()
+    if first is "re" | "sv" { subject.trim().clone() } else { "Re: ${subject.trim()}" }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Shut { key: str }
+
+pub fn unreachable(addresses: Vec<str>) -> Option<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys = [scope.address_keys(one) for one in addresses]
+    let all: Vec<str> = []
+    for both in keys { all.append_cloned(both) }
+    let there = scope.listed(all)
+    let asks = sql"SELECT key FROM address WHERE lower(key) IN $there AND stopped_at IS NOT NULL"
+    let shut: Vec<Shut> = scope.known_unseen("It says no more than that nothing arrives there.", asks)?
+    let why = "a mail came back from there, or somebody complained of one"
+    for i in 0..keys.len() {
+        if shut.any({ one => keys[i].contains(one.key.lower()) }) { return .Some("${addresses[i]} cannot be reached: $why.") }
+    }
+    .None
+}
+
+priv struct Quote { head: str, text: str }
+
+priv fn quoted(last: Answers, who: scope.mail.Person, zone: str) -> Option<Quote> {
+    let all = without_footer(last.body ?? "", last.address)
+    let text = all[..all.floor_char_boundary(std.num.min(4_000, all.len()))].trim().clone()
+    if text.is_empty() { return .None }
+    let there = scope.clock_in(zone, last.at)
+    let day = "${std.num.parse_u64(there[8..10]) ?? 0} ${scope.swedish_month(there)} ${there[..4]} kl. ${there[11..16]}"
+    let bare = who.name.is_empty() || who.name.contains("@")
+    let name = if bare { who.address.clone() } else { "${who.name} <${who.address}>" }
+    .Some(Quote { head: "Den $day skrev $name:", text })
+}
+
+priv const FONT: str = "font-family:Arial,Helvetica,sans-serif"
+priv const WIDE: str = "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+priv fn page_in(lang: str) -> str {
+    "<!DOCTYPE html><html${if lang.is_empty() { "" } else { " lang=\"$lang\"" }}><head><meta charset=\"utf-8\">$WIDE</head>"
+}
+
+priv fn drawn(body: str, from: As, brand: scope.designer.Brand, quote: Option<Quote>, lang: str = "sv") -> (str, str) {
+    let html = "${page_in(lang)}<body style=\"margin:0;$FONT\"><div style=\"max-width:640px\">${paragraph(body)}"
+    let text = body.clone()
+    if from.own {
+        let site = from.address.split("@")[1].clone()
+        html.push(signature(from, brand, site))
+        text.push("\n\n—\n${from.name}\n${brand.name}\n${from.address}\n$site")
+    }
+    if quote is .Some(old) {
+        let line = "margin:0 0 0 0.8ex;padding:0 0 0 1ex;border-left:1px solid #cccccc"
+        html.push("<div style=\"margin:20px 0 0\">${paragraph(old.head)}")
+        html.push("<blockquote style=\"$line\">${paragraph(old.text)}</blockquote></div>")
+        text.push("\n\n${old.head}\n${std.text.join(["> $line" for line in old.text.split("\n")], "\n")}")
+    }
+    html.push("</div></body></html>")
+    (html, text)
+}
+
+priv fn signature(from: As, brand: scope.designer.Brand, site: str) -> str {
+    let (name, address, place) = (in_page(brand.name), in_page(from.address), in_page(site))
+    let out = "<div style=\"margin:26px 0 0\"><p style=\"margin:0 0 16px;font-size:16px\">—</p>"
+    if brand.logo is .Some(logo) {
+        let style = "height:32px;width:auto;border:0"
+        out.push(
+            "<p style=\"margin:0 0 16px\"><img src=\"cid:$logo\" alt=\"$name\" height=\"32\" style=\"$style\"></p>"
+        )
+    }
+    out.push("<div style=\"font-size:24px;font-weight:700;line-height:1.2\">${in_page(from.name.upper())}</div>")
+    out.push("<div style=\"font-size:14px;line-height:1.6\">${in_page(brand.name.upper())}</div>")
+    out.push("<p style=\"margin:14px 0 0;font-size:16px;line-height:1.5\"><a href=\"mailto:$address\">$address</a>")
+    out.push("<br><a href=\"https://$place/\">$place</a></p></div>")
+    out
+}
+
+priv fn in_page(text: str) -> str { scope.designer.html(text) }
+priv fn paragraph(text: str) -> str {
+    "<p style=\"margin:0 0 12px;font-size:14px;line-height:1.5\">${in_page(text).replace("\n", "<br>")}</p>"
+}
+
+@derive(std.Json, scope.Row)
+priv struct Leaving { recipient: str, copies: Option<Vec<str>>, thrown: bool, late: bool, newer: bool, old: bool, automatic: bool }
+
+priv fn take_reply(ask: scope.letters.SendLetter) -> scope.letters.Envelope
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let found: Option<Leaving> = scope.known_one(sql"""
+        SELECT l.recipient, l.copies, t.trashed <> 0 AS thrown,
+          EXISTS (SELECT 1 FROM reply_all o WHERE o.thread = r.thread AND o.id > r.id) AS late,
+          coalesce((SELECT w.last > r.answers FROM thread_now w WHERE w.id = r.thread), false) AS newer,
+          coalesce((SELECT max(a.at) FROM job j JOIN act a ON a.id = j.act WHERE j.record = l.id AND j.does = l.goes_by)
+            < ${scope.moment_after(scope.moment(), "-1 hour")}, false) AS old, coalesce(r.automatic, false) AS automatic
+        FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN thread_all t ON t.id = r.thread
+        WHERE r.letter = ${ask.letter}
+        """)?
+    let one = found ?? fail scope.Refusal.new(.Unknown, "That reply is gone.")
+    if one.thrown { return scope.letters.taken(ask, .Some(THROWN_WITH_IT))? }
+    if one.late { return scope.letters.taken(ask, .Some("Somebody has answered in its place."))? }
+    if one.newer { return scope.letters.taken(ask, .Some("The customer wrote again before it left."))? }
+    if one.old { return scope.letters.taken(ask, .Some(TOO_LATE))? }
+    if one.automatic { return scope.letters.taken(ask, scope.forms.why_not_now(ask.letter)?)? }
+    scope.letters.taken(ask, unreachable(both([one.recipient.clone()], one.copies ?? []))?)?
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct SettleReply {
+    pub reply: scope.Id,
+    /// Whether it went. If not, it is sent again.
+    pub arrived: bool,
+    /// The `handed_at` that it had when you looked. Refused as `moved` when it has been handed over once more since.
+    @std.Json(omit_empty) pub handed_at: Option<str> = .None,
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Own { reply: scope.Id, letter: scope.Id, left: bool }
+
+@derive(std.Json, scope.Row)
+priv struct Sent { letter: scope.Id, state: str }
+
+priv fn settle_reply(ask: SettleReply) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let gone = scope.Refusal.new(.Unknown, "That reply is gone, or closed to you.")
+    if !scope.sees("reply", ask.reply)? { fail gone }
+    let found: Vec<Sent> = scope.known_unseen(WITH_IT, sql"""
+        SELECT t.id AS letter, ${sql.frag(scope.letters.STATE)} AS state FROM reply_all r
+        JOIN letter_all t ON t.id = r.letter WHERE r.id = ${ask.reply}
+        """)?
+    let reply = found.get_cloned(0) ?? fail gone
+    if reply.state is "waiting" | "sending" { fail scope.Refusal.new(.Taken, "That reply is on its way again already.") }
+    if reply.state != "unsure" { fail scope.Refusal.new(.Invalid, "Everybody knows how that reply ended.") }
+    scope.letters.settled(reply.letter, ask.arrived, ask.handed_at)?
+    scope.Nothing {}
+}
+
+priv fn own_reply(message_id: str, marked: str) -> Option<Own> needs { scope.Records } fails { scope.Refusal } {
+    let (mark, name) = (marked.trim().lower(), message_id.split("@")[0].clone())
+    scope.known_one(sql"""
+        SELECT r.id AS reply, r.letter, ${sql.frag(scope.letters.MAY_HAVE_LEFT)} AS left FROM (
+          SELECT id FROM record WHERE uid = $mark AND kind = 'reply'
+          UNION ALL SELECT r.id FROM letter_all l JOIN reply_all r ON r.letter = l.id
+            WHERE l.${sql.frag(scope.letters.REPLIES)} AND l.known_as = $name
+          UNION ALL SELECT r.id FROM record k JOIN reply_all r ON r.letter = k.id WHERE k.uid = ${name.lower()}) x
+        JOIN reply_all r ON r.id = x.id JOIN letter_all t ON t.id = r.letter LIMIT 1
+        """)?
+}
+
+priv fn came_back(own: Own, message_id: str) needs { scope.Records } fails { scope.Refusal } {
+    if own.left { scope.letters.arrived(own.letter, "The copy of it came back.", message_id.split("@")[0])? }
+}

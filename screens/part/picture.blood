@@ -1,0 +1,25 @@
+namespace part
+
+const FACE: web.Look = web.look("face", [.Hand, .Keep, .Round(.Corner), .Hover([.Back(.Press)])])
+const COMING: web.Look = web.look("coming", [.Row(.None), .Centered, .Square(.WhoLarge), .Round(.Full), .Back(.Point), .Hand, .Hover([.Back(.Press)])])
+
+@inline
+pub fn picture(mut v: web.View, of: scope.Id, has: bool, body: (mut web.View) -> ()) {
+    let what = "picture $of"
+    let coming: Option<web.Sending> = .None
+    for one in v.files { if one.picture && one.on == of { coming = .Some(one.clone()) } }
+    v.el("div", AROUND, [.Key(what.clone()), .Files(web.does(Do.Picture { of, picked: web.TYPED }).and(web.shuts()))]) { v =>
+        if coming is .Some(one) {
+            let words = t"Stop uploading ${one.name}"
+            v.el("button", COMING, [.Key("coming"), .Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .Press(web.does(Do.StopFile { id: one.id }))]) { v => waits(mut v) }
+            return
+        }
+        let (open, words) = (v.open == what, if has { t"Change the picture" } else { t"Choose a picture" })
+        v.el("button", FACE, [.Key("face"), .Attr("type", "button"), .Label(words.clone()), .Attr("title", v.tongue.says(words)), if has { .Press(if open { web.shuts() } else { web.opens(what) }) } else { .Chooses }, if has { .Aria("expanded", "$open") } else { .None }, if has { .Aria("haspopup", "menu") } else { .None }]) { v => body(mut v) }
+        if has { menu_of(mut v, what, words, [
+            Item { words: t"Another picture", act: web.nothing(), sign: .Picture, chooses: true },
+            Item { words: t"Remove picture", act: web.nothing(), sign: .Trash, bad: true, body: .Sure { asks: t"Erase the picture for good?", stays: .None, act: web.does(Do.Unpicture { of }) } },
+        ]) }
+    }
+}
+pub fn our_logo(mut v: web.View, look: web.Look) { if v.house.logo.is_empty() { v.el("svg", look, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) } } else { v.leaf("img", look, [.Is("drawn"), .Attr("src", "/logo?v=${v.house.logo}"), .Attr("alt", "")]) } }

@@ -1,0 +1,123 @@
+#!/usr/bin/env bun
+type Fields = { fields: string[] | null; title?: string }
+type Block = { type: string; title?: string; rest?: "more" | "shown"; groups?: Fields[]; more?: string[]; field?: string; looks?: "cards" | "table" | "editor"; only?: "phone" | "screen"; columns?: { field: string; width: number }[] }
+export type Act = (name: string, input: object) => Promise<any>
+
+const fields = (groups: Record<string, string[]>): Block => ({ type: "fields", title: "Fields", rest: "shown", groups: Object.entries(groups).map(([title, fields]) => ({ title, fields })) })
+const CALLED: Record<string, string> = { people: "Personer", deal_list: "Affärer", assignments: "Uppdrag", company: "Företag", contact: "Kontaktperson", owner: "Ansvarig", lists: "Listor", body: "Text", timeline: "Timeline", tasks: "Tasks", notes: "Notes", files: "Files", mail: "Emails" }
+const linked = (field: string, looks: Block["looks"], ...columns: string[]): Block => ({ type: "field", title: CALLED[field], field, looks, ...(columns.length > 0 && { columns: columns.map((field, n) => ({ field, width: n ? 180 : 240 })) }) })
+const tab = (type: string): Block => ({ type, title: CALLED[type] })
+const DEALS = linked("deal_list", "table", "name", "stage", "closes", "amount", "owner")
+const text = (only: Block["only"]): Block => ({ ...linked("body", "editor"), only })
+
+const FORMS: Record<string, string[] | null> = {
+  task: ["title", "body", "due", "state", "owner"],
+  note: ["title", "body", "happened", "sort"],
+  person: ["name", "email", "phone", "company", "title", "linkedin", "known_as", "competences", "subcontractor"],
+  company: ["name", "domain", "address", "linkedin", "revenue", "owner", "parent", "customer", "sort", "technologies", "interests", "talks", "kleer_numbers"],
+  deal: ["name", "company", "contact", "amount"],
+  application: ["name", "stage", "review", "why_not", "person", "opening", "owner", "closed_on"],
+  opening: ["name", "state", "company", "owner"],
+  form: ["name", "source", "made_in", "sort", "state", "days", "deal_stage", "stage", "makes_people", "yes_field", "yes_words", "owner", "opening"],
+  list: ["name"], listed: ["list", "person"], mailing: ["name"], dashboard: ["name"], entry: null,
+}
+
+const PAGES: Record<string, Record<string, Block[]>> = {
+  company: {
+    Home: [
+      fields({ Relation: ["customer", "owner", "latest", "sort"], "Att prata om": ["talks", "interests", "technologies"], Hitta: ["domain", "address", "parent"], Fakturerat: ["invoiced_this_year", "invoiced_last_year", "invoiced_three_months", "trend", "last_invoice", "buys", "invoiced_via"], Betalning: ["unpaid", "unpaid_count", "overdue", "overdue_count", "overdue_since", "pays_after"] }),
+      linked("deal_list", "cards"), linked("people", "cards"),
+    ],
+    "På plats": [linked("assignments", "table", "name", "role", "until", "state", "area", "via"), linked("people", "table", "name", "title", "phone", "email", "responsible")],
+    Affärer: [DEALS], "Att göra": [tab("tasks"), tab("notes")], Mejl: [tab("mail")], Historik: [tab("timeline")], Filer: [tab("files")],
+  },
+  person: {
+    Home: [fields({ Nå: ["phone", "email", "linkedin"], Arbete: ["company", "title", "buys_as", "responsible"], "Bra att veta": ["interests", "competences", "subcontractor", "last_ordered"], Utskick: ["blocked_at", "blocked_why"] }), linked("company", "cards")],
+    Anteckningar: [tab("notes"), tab("tasks")], Mejl: [tab("mail"), linked("lists", "cards")], Affärer: [DEALS], Historik: [tab("timeline")], Filer: [tab("files")],
+  },
+  deal: {
+    Home: [fields({ "Nästa steg": ["stage", "closes", "owner", "latest"], Värde: ["amount", "chance", "weighted", "sort"], Vilka: ["contact", "company", "account"], Efteråt: ["invoiced_since_won", "months_since_won"], Bakgrund: ["origin_owner", "made_by", "made_at"] }), linked("contact", "cards"), linked("company", "cards")],
+    "Att göra": [tab("tasks"), tab("notes")], Mejl: [tab("mail")], Historik: [tab("timeline")], Filer: [tab("files")],
+  },
+  task: { Home: [fields({ General: ["due", "state", "owner", "about"] }), text("phone")], Text: [text("screen")] },
+  note: { Home: [text("phone"), fields({ General: ["about", "sort"] })], Text: [text("screen")] },
+}
+
+const OPEN = { field: "stage", is: ["qualification", "meeting", "proposal", "negotiation"] }, MINE = { field: "owner", is: ["me"] }, UNDONE = { field: "state", not: ["done"] }
+type View = { name: string; looks?: "table" | "board"; ask: { kind: string; where?: object; order?: string[] }; columns: string[]; groups?: object }
+const VIEWS: View[] = [
+  { name: "Mina uppgifter nu", ask: { kind: "task", where: { all: [MINE, UNDONE] }, order: ["due"] }, columns: ["title", "about", "due", "state"] },
+  { name: "Mina försenade", ask: { kind: "task", where: { all: [{ field: "due", before: "now" }, MINE, UNDONE] }, order: ["due"] }, columns: ["title", "about", "due", "state", "owner", "origin"] },
+  { name: "Mina efter status", ask: { kind: "task", where: MINE }, columns: ["title", "about", "made_by", "due", "owner", "body", "made_at"], groups: { by: "state", shown: ["todo", "doing", "done", null] } },
+  { name: "Uppgifter efter status", looks: "board", ask: { kind: "task" }, columns: ["title", "state", "due", "owner", "made_at"], groups: { by: "state", shown: ["todo", "doing", "done"] } },
+  { name: "Affärer i år", looks: "board", ask: { kind: "deal", where: { all: [{ field: "made_at", from: "-90d" }] } }, columns: ["name", "company", "owner", "amount", "weighted", "closes", "chance"], groups: { by: "stage", shown: ["qualification", "meeting", "proposal", "negotiation", "won", "lost", null], total: { field: "weighted", total: "sum" } } },
+  { name: "Mina konsultaffärer nu", looks: "board", ask: { kind: "deal", where: { all: [{ field: "sort", is: ["consulting"] }, MINE] } }, columns: ["name", "company", "amount", "weighted", "closes"], groups: { by: "stage", shown: ["qualification", "meeting", "proposal", "negotiation", null], total: { field: "weighted", total: "sum" } } },
+  { name: "Affärer efter sin dag", ask: { kind: "deal", where: { all: [OPEN, { field: "closes", before: "now" }] }, order: ["closes"] }, columns: ["name", "closes", "stage", "owner", "origin_owner", "company", "amount"] },
+  { name: "Mina kontakter nu", ask: { kind: "person", where: { field: "responsible", is: ["me"] }, order: ["-latest"] }, columns: ["name", "company", "latest", "title", "email", "phone"] },
+  { name: "Kollegor och andra", ask: { kind: "person", where: { any: [{ field: "email", has: "example" }, { field: "more_emails", has: "example" }] } }, columns: ["name", "email"] },
+  { name: "Kunder utan ansvarig", ask: { kind: "company", where: { all: [{ field: "owner", empty: true }, { field: "parent", empty: true }] }, order: ["name"] }, columns: ["name", "domain", "owner"] },
+  { name: "Sparade mejl", ask: { kind: "note", where: { field: "sort", is: ["email"] }, order: ["-happened"] }, columns: ["title", "happened", "direction", "sender", "about", "made_by"] },
+]
+
+const odd = (made: (kind: string, set: object, id?: string) => object, companies: string[]) => {
+  const note = crypto.randomUUID()
+  return [
+    ...["info", "faktura", "order"].map((one) => made("person", { email: `${one}@grown.example.test` })),
+    made("company", { name: "Föreningen för Nätverk, Drift och Säkerhet i Norra Älvdalens Kommuner" }),
+    made("deal", { name: "Något med nätverk?" }), made("deal", { name: "Licenser från utlandet", stage: null, amount: { amount: 12_000, currency: "USD" } }),
+    made("task", { title: "Kolla upp" }),
+    made("note", { body: "En lös tanke som inte handlar om någon." }),
+    made("note", { sort: "email", body: "Hej!\n\nTack för senast. Vi hörs om offerten.\n\n".repeat(550) }, note), ...companies.map((target) => made("about", { item: note, target })),
+  ]
+}
+
+export async function arrange(act: Act) {
+  const { rows: pages } = await act("find", { kind: "page", fields: ["kind", "sort"], limit: 1_000 }), { rows: views } = await act("find", { kind: "view", fields: ["name"], limit: 1_000 }), { rows: entries } = await act("find", { kind: "entry", fields: ["name"], limit: 1_000 })
+  const made = (kind: string, set: object, id = crypto.randomUUID()) => ({ kind, id, make: true, set })
+  const changes: object[] = []
+  const page = (sort: string, kind: string, tabs: { title: string; blocks: Block[] }[]) => {
+    const layout = { tabs: tabs.map((one) => ({ id: crypto.randomUUID(), title: one.title, blocks: one.blocks.map((block) => ({ id: crypto.randomUUID(), ...block })) })) }
+    const there = pages.find((one: any) => one.sort === sort && one.kind === kind)
+    changes.push(there ? { kind: "page", id: there.id, set: { layout } } : made("page", { sort, kind, layout }))
+  }
+  for (const [kind, asked] of Object.entries(FORMS)) page("form", kind, [{ title: "New", blocks: [{ type: "fields", rest: "more", groups: [{ fields: asked }] }] }])
+  for (const [kind, tabs] of Object.entries(PAGES)) page("record", kind, Object.entries(tabs).map(([title, blocks]) => ({ title, blocks })))
+  const folder = crypto.randomUUID()
+  if (!entries.some((one: any) => one.name === "Vardag")) {
+    const { rows: companies } = await act("find", { kind: "company", fields: [], limit: 7 })
+    changes.push(made("entry", { name: "Vardag", place: 50 }, folder), ...odd(made, companies.map(({ id }: { id: string }) => id)))
+  }
+  for (const [place, { name, looks = "table", ask, columns, groups }] of VIEWS.entries()) {
+    if (views.some((one: any) => one.name === name)) continue
+    const id = crypto.randomUUID()
+    changes.push(made("view", { name, looks, ask, columns: columns.map((field) => ({ field, width: 180 })), groups: groups ?? null, place: 50 + place }, id), made("entry", { target: id, folder, place }))
+  }
+  await act("change", { changes })
+}
+
+export async function grow() {
+  const [cookie] = (await fetch(`${process.env.CONTROL}/in?pass=start-admin&to=/`, { redirect: "manual" })).headers.getSetCookie().map((one) => one.split(";")[0])
+  await arrange(async (name, input) => {
+    const answer = await fetch(`${process.env.SCREENS}/do`, { method: "POST", headers: { cookie, origin: process.env.SCREENS!, "content-type": "application/json" }, body: JSON.stringify({ id: crypto.randomUUID(), steps: [{ do: name, with: input }] }) })
+    if (!answer.ok) throw new Error(await answer.text())
+    return ((await answer.json()) as any).answers[0]
+  })
+}
+
+async function written() {
+  let made = 0
+  crypto.randomUUID = () => `0a0b0c0d-0000-4000-80ff-${String(made++).padStart(12, "0")}`
+  const companies = Array.from({ length: 7 }, (_, n) => ({ id: `0a0b0c0d-0000-4000-800c-${String(n).padStart(12, "0")}` }))
+  let lines: string[] = []
+  await arrange(async (_, input: any) => (input.changes ? void (lines = input.changes.map((one: object) => JSON.stringify(one))) : { rows: input.kind === "company" ? companies : [] }))
+  const mark = new Bun.CryptoHasher("sha256").update(await Bun.file(import.meta.path).text()).digest("hex")
+  await Bun.write(`${import.meta.dir}/arranged.json`, `{"of":"${mark}","changes":[\n${lines.join(",\n")}\n]}\n`)
+}
+
+if (import.meta.main) {
+  if (process.argv[2] === "write") await written()
+  else {
+    await grow()
+    console.log("The company is arranged as one that has worked with Scope for years.")
+  }
+}

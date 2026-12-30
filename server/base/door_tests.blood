@@ -1,0 +1,292 @@
+namespace scope
+
+test "a visit gives what came with it" {
+    let visit = Visit {
+        method: "GET", names: [], query: "code=a%2Fb&state=x", head: "Host: x\r\nX-Key:  k \r\n", content: "aGk=",
+    }
+    assert visit.header("x-key") == .Some("k") && visit.header("host") == .Some("x") && visit.header("y").is_none()
+        && visit.asked("code") == .Some("a/b") && visit.asked("nothing").is_none() && visit.bytes() == b"hi"
+    let both = "Cookie: x=y; twenty-session=a; __Host-twenty-session=b\r\n"
+    assert session_in(both, false) == .Some("b") && session_in(both, true) == .Some("a")
+        && session_in("Cookie: twenty-session=a\r\n", false).is_none()
+        && session_in("Cookie: xtwenty-session=a\r\n", true).is_none()
+}
+
+priv fn agent_says(by: Actor, method: str, params: str) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    let (book, message) = (whole_book()?, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}")
+    decoded(as_a_call({ => try spoken(book, by, std.bytes.of_str(message)) })?)?
+}
+
+test "an agent finds out what there is, reads the types of what it needs, and has it done as its person" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let claude = Actor { via: .Some("Claude"), ..hired("Sven", ["seller"])? }
+            assert at(agent_says(claude, "tools/list", "{}")?, "result.tools.*.name") == "scope_types|scope_do"
+                && at(agent_says(claude, "nonsense", "{}")?, "error.code") == "-32601"
+            let index = at(
+                agent_says(claude, "tools/call", r#"{"name":"scope_types","arguments":{}}"#)?, "result.content.0.text"
+            )
+            assert index.contains("find: Rows of one kind") && index.contains("deal: Deals, with name, company")
+                && !index.contains("job.again") && !index.contains("calls.tidy") && !index.contains("revenue")
+            let some = at(
+                agent_says(claude, "tools/call", r#"{"name":"scope_types","arguments":{"names":["total","deal"]}}"#)?,
+                "result.content.0.text"
+            )
+            assert some.contains("export interface Total ") && some.contains("export interface Where ")
+                && some.contains("weighted: number | null") && !some.contains("interface Since")
+                && some.len() * 3 < types(whole_book()?, claude)?.len()
+            let id = new_id()
+            let told = agent_says(
+                claude,
+                "tools/call",
+                "{\"name\":\"scope_do\",\"arguments\":{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"deal\",\"id\":\"$id\",\"make\":true,\"set\":{\"name\":\"By Claude\"}}]}}]}}"
+            )?
+            let via = Db.ask(sql"SELECT a.via FROM deal d JOIN record r ON r.id = d.id JOIN act a ON a.id = r.made")?
+            assert at(told, "result.isError") == "false" && via == "Claude"
+            let wrong = agent_says(
+                claude, "tools/call",
+                r#"{"name":"scope_do","arguments":{"steps":[{"do":"find","with":{"kind":"deal","colour":"red"}}]}}"#
+            )?
+            assert at(wrong, "result.isError") == "true" && at(wrong, "result.content.0.text").contains("colour")
+        }
+    }
+}
+
+priv fn tool_gives(by: Actor, name: str, arguments: str) -> (str, bool) needs { Db, Vault, Outside } fails { Refusal } {
+    let said = agent_says(by, "tools/call", "{\"name\":\"$name\",\"arguments\":$arguments}")?
+    (at(said, "result.content.0.text"), at(said, "result.isError") == "true")
+}
+
+test "an agent that is refused is told what to do next, and a name that is not there comes with the nearest ones" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let claude = Actor { via: .Some("Claude"), ..hired("Sven", ["seller"])? }
+            let asked: Vec<(str, str, str)> = [
+                (r#"{"steps":[{"do":"fin","with":{"kind":"deal"}}]}"#, "There is nothing called fin to do.\"", "Nearest to fin: find. See what there is: scope_types lists"),
+                (r#"{"steps":[{"do":"find","with":{"kind":"compny"}}]}"#, "called compny that you may see.\"", "Nearest to compny: company. See what"),
+                (r#"{"steps":[{"do":"find","with":{"kind":"deal","fields":["ammount"]}}]}"#, "called ammount that you may see.\"", r#"Nearest to ammount: amount, account. Read what it takes, scope_types with names [\"find\",\"deal\"]"#),
+                (r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","set":{"name":"x"}}]}}]}"#, "Say which record", r#""next":"Read what it takes, scope_types with names [\"change\",\"deal\"]"#),
+                (r#"{"step":[]}"#, "The call cannot be read", r#"scope_types with names [\"find\"]"#),
+                (r#"{"expect":"0a1b","steps":[{"do":"change","with":{"changes":[{"kind":"company","id":"0a0b0c0d-1111-4222-8333-444455556666","make":true,"set":{"name":"x"}}]}}]}"#, "Something changed since you looked.", "One from another call, other steps or another id never fits. Send this call with preview true and an id that you choose"),
+            ]
+            for (call, sentence, next) in asked {
+                let (text, refused) = tool_gives(claude, "scope_do", call)?
+                std.test.assert_msg(refused && text.contains(sentence) && text.contains("\"next\":\"") && text.contains(next), text)
+            }
+            let look = tool_gives(claude, "scope_do", r#"{"expect":"0a1b","preview":true,"steps":[{"do":"change","with":{"changes":[{"kind":"company","id":"0a0b0c0d-1111-4222-8333-444455556666","make":true,"set":{"name":"x"}}]}}]}"#)?
+            std.test.assert_msg(!look.1 && look.0.contains("\"seen\":\""), look.0)
+            let linked = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"note\",\"id\":\"${new_id()}\",\"make\":true,\"set\":{\"body\":\"x\",\"about\":[]}}]}}]}"
+            let (worked_out, _) = tool_gives(claude, "scope_do", linked)?
+            std.test.assert_msg(worked_out.contains("\"field\":\"about\"") && worked_out.contains("Leave that field out") && !worked_out.contains("Tell your person"), worked_out)
+            let theirs = with_next(Refusal { code: .Forbidden, ..Refusal.on("gmail", "Connect your Gmail first.") }, ["mail.write"])
+            let merged = with_next(Refusal { code: .Forbidden, ..Refusal.on("merged_into", "Merged into is filled in by Scope or closed to your role.") }, ["undo"])
+            for one in [theirs, merged] { assert (one.next ?? "").contains("Tell your person") && !(one.next ?? "").contains("Leave that field out") }
+            let view = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"view\",\"id\":\"${new_id()}\",\"make\":true,\"set\":{\"name\":\"Large\",\"kind\":\"company\",\"ask\":{\"where\":{\"field\":\"revenu\",\"empty\":false}}}}]}}]}"
+            let (closed, _) = tool_gives(claude, "scope_do", view)?
+            std.test.assert_msg(closed.contains("\"code\":\"") && !closed.contains("revenue"), closed)
+            let deal = new_id()
+            let _ = tried(claude, "change", these_changes([Change.make("deal", deal, [to("name", "One")])]))?
+            let stale = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"deal\",\"id\":\"$deal\",\"set\":{\"name\":\"Two\"},\"from\":{\"name\":\"Other\"}}]}}]}"
+            let (moved, _) = tool_gives(claude, "scope_do", stale)?
+            std.test.assert_msg(moved.contains("\"code\":\"moved\"") && moved.contains("Read it again with find") && !moved.contains("preview"), moved)
+            let make = r#"{"steps":[{"do":"change","with":{"changes":[{"kind":"deal","id":"11111111-1111-4111-8111-111111111111","make":true,"set":{"name":"x"}}]}}]}"#
+            let (no, _) = tool_gives(Actor { narrow: .Some("looks"), ..claude.clone() }, "scope_do", make)?
+            std.test.assert_msg(no.contains("\"code\":\"forbidden\"") && no.contains("Tell your person"), no)
+            assert !refusal(claude, "find", asking("compny", "{}")).contains("next")
+            let (some, _) = tool_gives(claude, "scope_types", r#"{"names":["fin","deal"]}"#)?
+            assert some.contains("// There is nothing called fin. Nearest to fin: find.") && some.contains("weighted: number | null")
+        }
+    }
+}
+
+test "a seller can discover the job, see what is read only and recover a missing connection" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = Actor { via: .Some("Trial"), ..hired("Sven", ["seller"])? }
+            let book = whole_book()?
+            for pair in [("summary", "prepared"), ("reply draft", "prepared"), ("vacancy", "opening"), ("delivery", "report"), ("duplicate", "person")] {
+                let found = index(book, by, pair.0)?
+                std.test.assert_msg(found.contains("${pair.1}:"), found)
+            }
+            let types = types_of(book, by, ["page", "view"])?
+            assert types.contains("Pages. You may see */") && types.contains("Keep other tabs") && types.contains("Set kind here.")
+            let (why, refused) = tool_gives(by, "scope_do", r#"{"steps":[{"do":"sort.list"}]}"#)?
+            std.test.assert_msg(refused && why.contains("gmail.connect with purpose sort"), why)
+        }
+    }
+}
+
+test "a long undo gives the count once, with the full history on preview or request" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = Actor { via: .Some("Trial"), ..hired("Sven", ["seller"])? }
+            let changes = [Change.make("note", new_id(), [to("body", "A note $i")]) for i in 0..25]
+            let made = called(by, "change", these_changes(changes))?
+            let call = Call { id: .Some(new_id()), steps: [step("undo", Undo { call: uuid(at(made, "id"))? })] }
+            let (preview, _) = tool_gives(by, "scope_do", std.json.encode(Call { preview: true, ..call.clone() }))?
+            let (short, _) = tool_gives(by, "scope_do", std.json.encode(call))?
+            let (all, _) = tool_gives(by, "scope_do", std.json.encode(Call { whole: true, ..call.clone() }))?
+            for full in [preview, all] { std.test.assert_msg(at(decoded(full)?, "changes.24.kind") == "note", full) }
+            std.test.assert_msg(at(decoded(short)?, "answers.0.touched") == "25" && short.contains("whole true") && short.len() < 2000, short)
+        }
+    }
+}
+
+test "an agent looks for what there is by words, and reads the beginning of a long text unless it asks for all of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note) = (hired("Sven", ["seller"])?, new_id())
+            let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            let (me, _) = tool_gives(claude, "scope_types", r#"{"words":"Me"}"#)?
+            std.test.assert_msg(me.contains("me: Who you are") && me.len() < 200, me)
+            let (small, _) = tool_gives(claude, "scope_types", r#"{"names":["me"]}"#)?
+            assert small.contains("interface Me ") && !small.contains("interface Call ") && !small.contains("interface Told ")
+            let (both, _) = tool_gives(claude, "scope_types", r#"{"names":["Call","Answer"]}"#)?
+            assert both.contains("interface Step ") && both.contains("interface Told ") && !both.contains("nothing called")
+            let (back, _) = tool_gives(claude, "scope_types", r#"{"words":"takes back"}"#)?
+            assert back.contains("undo: Takes back") && !back.contains("erase:") && !back.contains("deal:")
+            let (amount, _) = tool_gives(claude, "scope_types", r#"{"words":"Weighted"}"#)?
+            assert amount.contains("deal: Deals, with") && !amount.contains("company:")
+            let (any, _) = tool_gives(claude, "scope_types", r#"{"words":"undo zzz"}"#)?
+            assert any.contains("undo: Takes back") && tool_gives(claude, "scope_types", r#"{"words":"zzz"}"#)?.0.starts_with("Nothing here has")
+            let long = "Vi möttes på Östra kajen. ".repeat(80)
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", long), to("heading", "Kajen")])]))?
+            let find = r#""steps":[{"do":"find","with":{"kind":"note","fields":["heading","body"]}}]"#
+            let (begins, _) = tool_gives(claude, "scope_do", "{$find}")?
+            let cut = "… [${long.char_count()} characters. Send whole true for all of it.]"
+            assert begins.contains(cut) && begins.len() < 900 && begins.contains("\"heading\":\"Kajen\"")
+            let (all, _) = tool_gives(claude, "scope_do", "{$find,\"whole\":true}")?
+            assert all.contains(long) && !all.contains("Send whole true")
+            let put = "{\"steps\":[{\"do\":\"change\",\"with\":{\"changes\":[{\"kind\":\"note\",\"id\":\"$note\",\"set\":{\"body\":\"Vi möttes$cut\"}}]}}]}"
+            let (said, refused) = tool_gives(claude, "scope_do", put)?
+            assert refused && said.contains("is an excerpt") && Db.ask(sql"SELECT length(body) FROM note_text")? == "${long.char_count()}"
+            let sought = tool_gives(claude, "scope_do", "{\"steps\":[{\"do\":\"find\",\"with\":{\"kind\":\"note\",\"fields\":[\"heading\"],\"where\":{\"words\":\"x$cut\"}}}]}")?
+            std.test.assert_msg(!sought.1 && sought.0.contains("\"rows\":[]"), sought.0)
+            let tools = agent_says(claude, "tools/list", "{}")?
+            assert at(tools, "result.tools.*.annotations.readOnlyHint") == "true|false"
+                && at(tools, "result.tools.1.annotations.destructiveHint") == "true"
+                && at(tools, "result.tools.*.annotations.openWorldHint") == "false|true"
+                && std.json.encode(tools).len() < 1_500
+        }
+    }
+}
+
+priv fn text_call(note: Id, field: str, how: str, more: str = "") -> str {
+    "{\"steps\":[{\"do\":\"text.change\",\"with\":{\"kind\":\"note\",\"id\":\"$note\",\"field\":\"$field\",$how}}]$more}"
+}
+
+test "an agent changes a part of a long text that it has read the beginning of, shown first, written down and taken back like any change" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note) = (hired("Sven", ["seller"])?, new_id())
+            let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            let long = "${"Vi möttes på Östra kajen. ".repeat(80)}Kim ringer på tisdag."
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", long), to("heading", "Kajen")])]))?
+            let (body, heading) = (sql"SELECT body FROM note_text", sql"SELECT heading FROM note")
+            let adds = r#""append":" Beslutat på fredag.""#
+            let (look, _) = tool_gives(claude, "scope_do", text_call(note, "body", adds, ",\"preview\":true"))?
+            assert look.contains("\"kind\":\"note\"") && Db.ask(body)? == long
+            let (done, refused) = tool_gives(claude, "scope_do", text_call(note, "body", adds))?
+            assert !refused && !tool_gives(claude, "scope_do", text_call(note, "body", r#""prepend":"Protokoll. ""#))?.1
+            std.test.assert_msg(Db.ask(body)? == "Protokoll. $long Beslutat på fredag.", done)
+            let (_, no) = tool_gives(claude, "scope_do", text_call(note, "body", r#""replace":"på tisdag","with":"i morgon""#))?
+            let now = "Protokoll. $long Beslutat på fredag.".replace("på tisdag", "i morgon")
+            assert !no && Db.ask(body)? == now && !tool_gives(claude, "scope_do", text_call(note, "heading", r#""replace":"Kajen","with":"Östra kajen""#))?.1
+                && Db.ask(heading)? == "Östra kajen"
+            for (field, how, says) in [
+                ("body", r#""replace":"Östra kajen","with":"x""#, "stand in body 80 times"), ("body", r#""replace":"på onsdag","with":"x""#, "do not stand in body"),
+                ("about", r#""append":"x""#, "holds none"), ("revenue", r#""append":"x""#, "no field called revenue"), ("body", r#""with":"x""#, "Say one thing to do"),
+                ("body", r#""replace":"i morgon","with":"x","append":" i morgon""#, "Say one thing to do"), ("body", r#""prepend":"Utkast: ","replace":"Utkast","with":"x""#, "Say one thing to do"),
+            ] {
+                let (said, refused) = tool_gives(claude, "scope_do", text_call(note, field, how))?
+                std.test.assert_msg(refused && said.contains(says) && said.contains("\"next\":") && Db.ask(body)? == now, said)
+            }
+            let (rich, kept) = (new_id(), r#"{"type":"doc","content":[{"type":"paragraph","content":[{"type":"text","text":"She wants two "},{"type":"mention","attrs":{"recordId":"x","label":"Kim Lund"}}]}]}"#)
+            let _ = tried(sven, "change", these_changes([Change.make("note", rich, [to("body", "She wants two [[record:person:x:Kim Lund]]"), to("blocks", kept)])]))?
+            for how in [r#""append":" boats""#, r#""replace":"Kim Lund","with":"Ola Berg""#] {
+                let (said, refused) = tool_gives(claude, "scope_do", text_call(rich, "body", how))?
+                std.test.assert_msg(refused && said.contains("more set on it than words say") && said.contains("\"next\":\"Tell your person") && !said.contains("scope_types with names"), said)
+            }
+            assert Db.ask(sql"SELECT t.blocks || t.body FROM note_text t JOIN record r ON r.id = t.id WHERE r.uid = ${"$rich"}")? == "${kept}She wants two [[record:person:x:Kim Lund]]"
+            let last = at(decoded(tool_gives(claude, "scope_do", text_call(note, "body", r#""append":" Slut.""#))?.0)?, "id")
+            assert Db.ask(body)?.ends_with(" Slut.") && refusal(claude, "undo", Undo { call: uuid(last)? }) == "done" && Db.ask(body)? == now
+            let (closed, _) = tool_gives(Actor { narrow: .Some("looks"), ..claude.clone() }, "scope_do", text_call(note, "body", r#""append":"x""#))?
+            assert closed.contains("\"code\":\"forbidden\"") && Db.ask(body)? == now
+            let _ = tried(sven, "change", these_changes([Change { kind: "note", id: .Some(note), trash: .Some(true) }]))?
+            assert tool_gives(claude, "scope_do", text_call(note, "body", r#""append":"x""#))?.0.contains("\"code\":\"unknown\"")
+        }
+    }
+}
+
+test "a field that somebody has just made is in the types at once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, book) = (olga()?, whole_book()?)
+            assert !types(book, olga)?.contains("c_budget")
+            let _ = tried(olga, "change", these_changes([
+                Change.make(
+                    "field", new_id(),
+                    [to("kind", "deal"), to("words", "Budget"), to("type", "number"), to("name", "c_budget")]
+                ),
+            ]))?
+            assert types(book, olga)?.contains("c_budget: number | null") && index(book, olga)?.contains("c_budget")
+            let (deal, setting) = (types_of(book, olga, ["deal"])?, types_of(book, olga, ["setting"])?)
+            for part in ["c_budget", "export interface Linked", "export interface Money"] { assert deal.contains(part) }
+            assert setting.contains("export type Secret")
+        }
+    }
+}
+
+test "what the front end is written against, which no database is asked for, is all that a new Scope has" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let book = whole_book()?
+            let all = first_types(book)
+            let (here, there) = (
+                all.replace("readonly ", "").lines(), types(book, Actor.scope())?.replace("readonly ", "").lines()
+            )
+            for i in 0..there.len() {
+                std.test.assert_msg(i < here.len() && here[i] == there[i], "there it is ${there[i]}")
+            }
+            assert here.len() == there.len()
+            let lines: Set<str> = Set.new()
+            for line in all.lines() { let _ = lines.insert(line.clone()) }
+            for line in types(book, olga()?)?.lines() {
+                std.test.assert_msg(lines.contains(line), "the owner has $line")
+            }
+        }
+    }
+}
+
+test "everything in the types has a name of its own, or TypeScript would make one thing of two" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let names: Set<str> = Set.new()
+            for line in types(whole_book()?, olga()?)?.lines() {
+                let words = line.replace("<", " ").replace("(", " ").split(" ")
+                if words[0] == "export" {
+                    std.test.assert_msg(names.insert(words[2].clone()), "${words[2]} is there twice")
+                }
+            }
+            assert names.contains("Kinds") && names.contains("Operations") && names.contains("ColleaguesLeave")
+        }
+    }
+}
+
+test "a session is no key, and a key is let in as what it is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, book) = (hired("Sven", ["seller"])?, whole_book()?)
+            let _ = as_scope([
+                Change.make("pass", new_id(), [to("hash", hashed("sess_sven")), to("member", sven.member)]),
+                Change.make(
+                    "pass", new_id(),
+                    [to("hash", hashed("scope_claude")), to("member", sven.member), to("name", "Claude")]
+                ),
+            ])?
+            assert (try caller(book, "Authorization: Bearer sess_sven\r\n", "POST")) is .Err(e) && e.code is .SignedOut
+            let claude = caller(book, "Authorization: Bearer scope_claude\r\n", "POST")?
+            assert claude.via == .Some("Claude") && claude.member == sven.member && admitted("sess_sven")?.in_person()
+        }
+    }
+}

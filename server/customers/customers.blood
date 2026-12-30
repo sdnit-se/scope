@@ -1,0 +1,278 @@
+namespace scope.customers
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    for kind in ["company", "person", "deal"] { b.right("seller", kind, "see make change trash erase") }
+    b.right("recruiter", "company", "see")
+    b.right("recruiter", "person", "see make change")
+
+    b.kind("company", "Companies", single: "Company", whose: "nobody")
+    b.field("name", "Name", .Text, searched: true)
+    b.field("domain", "Domain name", .Web, one: true, searched: true, shown: "as=web")
+    b.field("street", "Street", .Text)
+    b.field("street2", "Street, second line", .Text)
+    b.field("postcode", "Postcode", .Text)
+    b.field("city", "City", .Text)
+    b.field("region", "Region", .Text)
+    b.field("country", "Country", .Text)
+    b.field("address", "Address", .Text, formula: ADDRESS, reads: "street street2 postcode city region country", shown: "as=parts")
+    b.field("linkedin", "LinkedIn", .Text, shown: "as=web")
+    b.field("owner", "Account owner", .Link, to: "member", given: "me")
+    b.field("sort", "Type of company", .Choice, choices: "public=Public sector, private=Private, telecom=Telecom")
+    b.field("customer", "Type of customer", .Choice, choices: "desired=Desired customer, current=Current customer, former=Former customer")
+    b.goes_by("company.customer", "current", "A company that somebody wins a deal with becomes one.")
+    b.field("parent", "Master account", .Link, to: "company")
+    b.field("revenue", "Annual revenue", .Money, closed: true, beside: "money")
+    b.field("technologies", "Technologies", .Choices)
+    b.field("interests", "Areas of interest", .Choices)
+    b.field("talks", "Ongoing discussions", .Choices)
+    b.field("deals", "Number of deals", .Number, shown: "measure=count", formula: DEALS, reads: "parent deal.company deal.trashed_at", says: "All deals of the account, with those of the companies below it. Empty on a company that belongs to another.")
+    b.field("latest", "Latest activity", .Time, formula: kept_within("latest"), reads: LATEST_READS, shown: "as=relative", says: "The latest note, call, meeting, mail or finished task. What is planned counts when it has happened.")
+    b.field("last_said", "Last in touch", .Time, formula: kept_within("last_said", ONLY_SAID), reads: LAST_SAID_READS, shown: "as=relative", says: "When somebody last wrote of them: a note, a call, a meeting or a mail. What a system logged by itself does not count, nor does a finished task.")
+    b.field("people", "People", .Links, to: "person", formula: scope.linking("person", "company"), reads: "person.company")
+    b.field("deal_list", "Deals", .Links, to: "deal", formula: scope.linking("deal", "company"), reads: "deal.company")
+    b.field("below", "Account entities", .Links, to: "company", formula: scope.linking("company", "parent"), reads: "parent")
+    b.field("origin_owner", "HubSpot owner", .Text, program: true)
+
+    b.kind("person", "People", hint: " (contacts, check email and more_emails for duplicates before import)", single: "Person", whose: "id")
+    b.field("given", "First name", .Text, searched: true)
+    b.field("family", "Last name", .Text, searched: true)
+    b.field("name", "Name", .Text, formula: scope.CALLED, reads: "given family", shown: "as=name or=email")
+    b.called("person", "given family")
+    b.field("email", "E-mail", .Email, one: true, searched: true, shown: "more=more_emails")
+    b.field("more_emails", "More e-mail addresses", .Emails, searched: true)
+    b.field("phone", "Phone", .Phone, searched: true, shown: "as=phone more=more_phones")
+    b.field("more_phones", "More phone numbers", .Phones, searched: true, shown: "as=phone")
+    b.field("title", "Job title", .Text, searched: true)
+    b.field("linkedin", "LinkedIn", .Text, shown: "as=web")
+    b.field("company", "Company", .Link, to: "company", searched: true)
+    b.field("account", "Account", .Link, to: "company", formula: ITS_ACCOUNT, reads: "company company.parent", says: "The company at the top of the group.")
+    b.field("picked", "Picked seller", .Link, to: "member", says: "Empty means that the contact follows the account owner.")
+    b.field("responsible", "Responsible", .Link, to: "member", formula: RESPONSIBLE, reads: "picked company company.parent company.owner", says: "The picked seller, or else the account owner.")
+    b.field("known_as", "Type of contact", .Choices, choices: "customer=Customer, recruitment=Recruitment, broker=Consultant broker")
+    b.field("buys_as", "Role (classification)", .Choice, choices: "it_manager=IT manager, ceo=CEO, cfo=CFO, cio=CIO, purchasing_manager=Purchasing manager, sales_manager=Sales manager, consultant=Consultant")
+    b.field("interests", "Areas of interest", .Choices)
+    b.field("subcontractor", "Subcontractor", .Flag)
+    b.field("skills", "Skills (consultant)", .Choices)
+    b.field("competences", "Areas of competence (consultant)", .Choices)
+    b.field("latest", "Latest activity", .Time, formula: kept_in("latest"), reads: LATEST_READS, shown: "as=relative", says: "The latest note, call, meeting, mail or finished task. What is planned counts when it has happened.")
+    b.field("last_said", "Last in touch", .Time, formula: kept_in("last_said", ONLY_SAID), reads: LAST_SAID_READS, shown: "as=relative", says: "When somebody last wrote of them: a note, a call, a meeting or a mail. What a system logged by itself does not count, nor does a finished task.")
+    b.field("deal_list", "Deals", .Links, to: "deal", formula: scope.linking("deal", "contact"), reads: "deal.contact")
+    b.field("origin_owner", "HubSpot owner", .Text, program: true)
+
+    b.kind("deal", "Deals", single: "Deal", whose: "company")
+    b.field("name", "Name", .Text, searched: true)
+    b.field("company", "Company", .Link, to: "company", searched: true)
+    b.field("account", "Account", .Link, to: "company", formula: ITS_ACCOUNT, reads: "company company.parent", says: "The company at the top of the group.")
+    b.field("contact", "Contact person", .Link, to: "person", searched: true)
+    b.field("owner", "Seller", .Link, to: "member", given: "me")
+    b.field("sort", "Engagement type", .Choice, choices: "*consulting=Consulting, recruitment=Recruitment, other=Other")
+    b.field("stage", "Sales stage", .Choice, choices: "*qualification=Qualification, meeting=Meeting, proposal=Proposal, negotiation=Negotiation, won=Won, lost=Lost")
+    b.goes_by("deal.stage", "won", "A deal that is won makes its company a customer.")
+    b.goes_by("deal.stage", "lost", "A deal that is lost is closed, and nobody is reminded of it.")
+    b.goes_by("deal.sort", "recruitment", "A recruitment is no sale, so it makes nobody a customer.")
+    b.field("amount", "Amount", .Money)
+    b.field("chance", "Win probability", .Number, shown: "as=percent", says: "Your own estimate. Empty means what is usual for the stage.")
+    b.field("closes", "Closes", .Date)
+    b.field("place", "Place", .Number, given: "first")
+    b.field("weighted", "Weighted amount (SEK)", .Number, shown: "as=short measure=amount", formula: WEIGHTED, reads: "amount stage chance", says: "The amount times the chance, or times what is usual for the stage. Only for kronor.")
+    b.field("latest", "Latest activity", .Time, formula: kept_in("latest"), reads: LATEST_READS, shown: "as=relative", says: "The latest note, call, meeting, mail or finished task. What is planned counts when it has happened.")
+    b.field("last_said", "Last in touch", .Time, formula: kept_in("last_said", ONLY_SAID), reads: LAST_SAID_READS, shown: "as=relative", says: "When somebody last wrote of them: a note, a call, a meeting or a mail. What a system logged by itself does not count, nor does a finished task.")
+    b.field("origin_owner", "HubSpot owner", .Text, program: true)
+    b.rule("won-deal-makes-customer", ["deal"], ["stage"], won)?
+    b.rule("a-deal-is-with-the-company-of-its-contact", ["deal"], ["contact"], with_company)?
+    b.reads("customers.standing", "Where we stand with each customer, from what is known and never from a guess: who wrote last, who works there, what was invoiced and what was noted last.", standing)?
+    b.once("works out person_email", PERSON_EMAIL)
+    b.once("both spellings of old addresses", "customers.spellings", job: true)
+    b.writes("customers.spellings", "Completes the address index for people from before both spellings were kept.",
+        complete_addresses, open: .Inside)?
+    b.rule("whose-an-address-is", ["person"], ["email", "more_emails"], addresses_kept, checks: true, keeps: true)?
+    b.works_out("latest", "at TEXT, again TEXT, candidate INTEGER NOT NULL", "When something last happened with each contact, company and deal, and `again` when something that is still to come will be the latest. What happens with a `candidate` does not date their company")
+    b.once("works out last_said", LAST_SAID)
+    b.rule("the-latest-is-kept", ["about", "note", "task", "person", "deal", "application"], ["item", "target", "trashed_at", "happened", "went", "state", "finished_at", "candidate", "known_as", "sort", "origin", "person"], latest_kept, checks: true, keeps: true)?
+    b.writes("person.introduce", "Adds a person and, if needed, a company, and links a website submission in the same call.", introduce, untried: "Needs an address that nobody has yet.")?
+}
+
+priv const PERSON_EMAIL: str = """
+    CREATE TABLE person_email (/* Every address of every person, by which somebody who writes is known, and its hash. */ email TEXT NOT NULL, person INTEGER NOT NULL REFERENCES record ON DELETE CASCADE, hash TEXT NOT NULL, PRIMARY KEY (email, person)) STRICT, WITHOUT ROWID;
+    CREATE INDEX person_email_person ON person_email (person);
+    CREATE INDEX person_email_hash ON person_email (hash);
+    """
+
+@derive(std.Json, scope.Row)
+priv struct Reached { id: i64, email: Option<str>, more_emails: Vec<str> }
+
+priv fn addresses_kept(people: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    index_addresses(scope.these([line.record for line in people]))?
+}
+
+@derive(Copy, std.Json, scope.Ts)
+priv struct CheckAddresses { after: u64 = 0 }
+
+@derive(std.Json, scope.Row)
+priv struct Indexed { nr: u64, emails: Vec<str> }
+
+priv fn complete_addresses(ask: CheckAddresses) -> scope.Nothing
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    scope.Records.acting("both spellings of old addresses")?
+    let some: Vec<Indexed> = scope.known(sql"""
+        SELECT person AS nr, json_group_array(email) AS emails FROM person_email
+        WHERE person > ${ask.after} GROUP BY person ORDER BY person LIMIT 40
+        """)?
+    let emails: Vec<str> = []
+    for one in some { emails.append_cloned(one.emails) }
+    recognise(emails)?
+    if some.len() == 40 {
+        let after = some[39].nr
+        scope.later("customers.spellings", CheckAddresses { after }, "customers.spellings $after")?
+    }
+    scope.Nothing {}
+}
+
+pub fn recognise(emails: Vec<str>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let pairs: Vec<Vec<str>> = []
+    for email in emails {
+        let both = scope.mail_spellings(email)
+        if both.len() == 2 { pairs.push(move both) }
+    }
+    if pairs.is_empty() { return }
+    index_addresses(sql"""
+        (SELECT e.person FROM json_each(${std.json.encode(pairs)}) pair CROSS JOIN person_email e
+          ON e.email IN (pair.value ->> 0, pair.value ->> 1)
+        WHERE NOT EXISTS (SELECT 1 FROM person_email o WHERE o.person = e.person
+          AND o.email IN (pair.value ->> 0, pair.value ->> 1) AND o.email <> e.email)
+        )
+        """)?
+}
+
+priv fn index_addresses(ids: sql.Query) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let rows: Vec<Vec<sql.Val>> = []
+    let asks = sql"SELECT id, email, coalesce(more_emails, '[]') AS more_emails FROM person_all WHERE id IN $ids"
+    let people: Vec<Reached> = scope.known(asks)?
+    let emails: Vec<str> = []
+    let owners: Vec<i64> = []
+    for one in people {
+        let all: Vec<str> = []
+        if one.email is .Some(first) { all.push(first.clone()) }
+        all.append_cloned(one.more_emails)
+        rows.push([sql.int(one.id)])
+        let seen: Set<str> = Set.new()
+        for email in all {
+            if !seen.insert(scope.mail_spellings(email)[0].clone()) { continue }
+            emails.push(email.clone())
+            owners.push(one.id)
+        }
+    }
+    let chosen = scope.audience.keys_for(emails)?
+    for i in 0..emails.len() {
+        let email = emails[i].clone()
+        let key = chosen[i].clone()
+        rows.push([sql.int(owners[i]), sql.text(email), sql.text(key)])
+        let both = scope.mail_spellings(email)
+        if both.len() != 2 { continue }
+        let keys = scope.address_keys(email)
+        let other = if email == both[0] { both[1].clone() } else { both[0].clone() }
+        let opposite = if key == keys[0] { keys[1].clone() } else { keys[0].clone() }
+        rows.push([sql.int(owners[i]), sql.text(other), sql.text(opposite)])
+    }
+    scope.Records.keep("person_email", ["person", "email", "hash"], rows)?
+}
+
+priv const ADDRESS: str = "nullif(concat_ws(', ', t.street, t.street2, nullif(concat_ws(' ', t.postcode, t.city), ''), t.region, t.country), '')"
+
+priv const WEIGHTED: str = """
+    CASE WHEN t.amount_in = 'SEK' THEN round(t.amount * CASE t.stage WHEN 'won' THEN 1 WHEN 'lost' THEN 0 ELSE
+      CASE WHEN t.chance IS NULL THEN CASE t.stage WHEN 'qualification' THEN 0.2 WHEN 'meeting' THEN 0.35 WHEN 'proposal' THEN 0.65 WHEN 'negotiation' THEN 0.8 END
+        WHEN t.chance BETWEEN 0 AND 1 THEN t.chance END END) / 100.0 END
+    """
+
+pub fn account(one: str) -> str {
+    "(WITH RECURSIVE up (id, parent, n) AS (SELECT id, parent, 0 FROM company_all WHERE id = $one UNION ALL SELECT c.id, c.parent, n + 1 FROM up JOIN company_all c ON c.id = up.parent WHERE n < 5) SELECT coalesce((SELECT id FROM up WHERE parent IS NULL), $one))"
+}
+priv const ITS_ACCOUNT: str = "(SELECT CASE WHEN c.parent IS NULL THEN c.id ELSE ${account("c.id")} END FROM company_all c WHERE c.id = t.company)"
+priv const RESPONSIBLE: str = "coalesce(t.picked, (SELECT CASE WHEN c.parent IS NULL THEN c.owner ELSE (SELECT a.owner FROM company_all a WHERE a.id = ${account("c.id")}) END FROM company_all c WHERE c.id = t.company))"
+priv const DEALS: str = """
+    CASE WHEN t.parent IS NULL AND NOT EXISTS (SELECT 1 FROM company_all c WHERE c.parent = t.id) THEN (SELECT count(*) FROM deal d WHERE d.company = t.id)
+      WHEN t.parent IS NULL OR ${account("t.id")} = t.id THEN (WITH RECURSIVE below (one, n) AS (SELECT t.id, 0 UNION SELECT c.id, n + 1 FROM below JOIN company_all c ON c.parent = one WHERE n < 5)
+        SELECT count(*) FROM deal d WHERE d.company IN (SELECT one FROM below) AND ${account("d.company")} = t.id) END
+    """
+
+priv fn latest_with(one: str, only: str = "") -> str {
+    "(SELECT max(d.at) FROM dated d WHERE d.target = $one AND d.at <= :now$only AND ${may_date(one, "d.item")})"
+}
+priv fn may_date(one: str, item: str) -> str { "(NOT EXISTS (SELECT 1 FROM apart x WHERE x.item = $item) OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = $one) OR EXISTS (SELECT 1 FROM deal_all x WHERE x.id = $one AND x.sort = 'recruitment'))" }
+priv const ONLY_SAID: str = " AND EXISTS (SELECT 1 FROM note n WHERE n.id = d.item AND ${scope.activity.by_somebody("n")})"
+priv fn kept_in(table: str, only: str = "") -> str { "(SELECT CASE WHEN l.again <= :now THEN ${latest_with("l.id", only)} ELSE l.at END FROM $table l WHERE l.id = t.id)" }
+priv fn kept_within(table: str, only: str = "") -> str { """
+    (WITH RECURSIVE below (one, n) AS (SELECT t.id, 0 UNION SELECT c.id, n + 1 FROM below JOIN company c ON c.parent = one WHERE n < 5)
+      SELECT max(CASE WHEN l.again <= :now THEN ${latest_with("l.id", only)} ELSE l.at END) FROM $table l
+        WHERE l.id IN (SELECT one FROM below) OR NOT l.candidate AND l.id IN (SELECT p.id FROM person p WHERE p.company IN (SELECT one FROM below)))
+    """ }
+priv const LATEST_READS: str = "clock.* note.happened note.made_at note.went task.state task.finished_at about.item about.target person.company person.candidate person.known_as company.parent deal.sort application.person"
+priv const LAST_SAID_READS: str = "$LATEST_READS note.sort note.origin"
+
+pub const LAST_SAID: str = """
+    CREATE TABLE "last_said" (/* When somebody last said something about each contact, company and deal, as `latest` but without finished tasks and without what a system logged by itself. */ id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, at TEXT, again TEXT, candidate INTEGER NOT NULL) STRICT;
+    INSERT INTO last_said (id, at, again, candidate)
+      WITH candidates (id) AS MATERIALIZED (SELECT id FROM person_all WHERE NOT trashed AND (candidate IS NOT NULL OR instr(known_as, '"recruitment"') > 0) UNION SELECT person FROM application_all WHERE person IS NOT NULL),
+        recruitments (id) AS MATERIALIZED (SELECT id FROM deal_all WHERE sort = 'recruitment'),
+        aside (item) AS MATERIALIZED (SELECT a.item FROM about_all a JOIN record r ON r.id = a.target WHERE NOT a.trashed AND (r.kind NOT IN ('company', 'person', 'deal') OR r.id IN (SELECT id FROM candidates) OR r.id IN (SELECT id FROM deal_all WHERE sort = 'recruitment' AND NOT trashed))),
+        told (target, item, at) AS MATERIALIZED (SELECT a.target, a.item, coalesce(n.happened, (SELECT m.at FROM record r JOIN act m ON m.id = r.made WHERE r.id = n.id)) FROM about_all a JOIN note_all n ON n.id = a.item
+          WHERE NOT a.trashed AND NOT n.trashed AND (n.sort IS NOT NULL OR n.origin IS NULL) AND (SELECT x.went FROM note_mail x WHERE x.id = n.id) IS NOT 'not_sent')
+      SELECT t.target, max(CASE WHEN t.at <= strftime('%Y-%m-%dT%H:%M:%f000Z', 'now') THEN t.at END), min(CASE WHEN t.at > strftime('%Y-%m-%dT%H:%M:%f000Z', 'now') THEN t.at END), t.target IN (SELECT id FROM candidates)
+        FROM told t JOIN record r ON r.id = t.target WHERE r.kind IN ('company', 'person', 'deal') AND (t.item NOT IN (SELECT item FROM aside) OR t.target IN (SELECT id FROM candidates) OR t.target IN (SELECT id FROM recruitments)) GROUP BY t.target;
+    """
+
+@derive(std.Json, scope.Row)
+priv struct Latest { id: i64, at: Option<str>, again: Option<str>, said: Option<str>, said_again: Option<str>, candidate: bool }
+
+priv fn latest_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let (items, targets): (Vec<scope.Id>, Vec<scope.Id>) = ([], [])
+    for line in lines {
+        match line.kind {
+            "about" => {
+                for end in [line.value("target"), line.before("target")] { if (try scope.Id.parse(end)) is .Ok(id) { targets.push(id) } }
+                for end in [line.value("item"), line.before("item")] { if (try scope.Id.parse(end)) is .Ok(id) { items.push(id) } }
+            },
+            "note" | "task" => items.push(line.record),
+            "application" => for end in [line.value("person"), line.before("person")] { if (try scope.Id.parse(end)) is .Ok(id) { targets.push(id) } },
+            _ => targets.push(line.record),
+        }
+        if line.kind == "about" { items.push(line.record) }
+    }
+    let of = sql"""
+        SELECT id FROM record WHERE +kind IN ('person', 'company', 'deal') AND id IN (SELECT id FROM ${scope.these(targets)} UNION SELECT a.target FROM about_all a WHERE a.item IN ${scope.these(items)} OR a.id IN ${scope.these(items)}
+          UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.target IN ${scope.these(targets)} UNION SELECT o.target FROM about_all a JOIN about_all o ON o.item = a.item WHERE a.id IN ${scope.these(items)})
+        """
+    let new: Vec<Latest> = scope.known(sql"""
+        WITH o AS MATERIALIZED ($of), told AS MATERIALIZED (SELECT o.id, d.item, d.at FROM o CROSS JOIN dated d ON d.target = o.id WHERE d.at IS NOT NULL),
+          these AS MATERIALIZED (SELECT t.id, t.at, t.at > :now OR ${sql.frag(may_date("t.id", "t.item"))} AS dates, EXISTS (SELECT 1 FROM note n WHERE n.id = t.item AND ${sql.frag(scope.activity.by_somebody("n"))}) AS said FROM told t)
+        SELECT o.id, max(t.at) FILTER (WHERE t.dates AND t.at <= :now) AS at, min(t.at) FILTER (WHERE t.at > :now) AS again, max(t.at) FILTER (WHERE t.dates AND t.said AND t.at <= :now) AS said, min(t.at) FILTER (WHERE t.said AND t.at > :now) AS said_again,
+          EXISTS (SELECT 1 FROM candidate c WHERE c.id = o.id) AS candidate FROM o LEFT JOIN these t ON t.id = o.id GROUP BY o.id
+        """)?
+    scope.Records.keep("latest", ["id", "at", "again", "candidate"], [dates_row(one.id, one.at, one.again, one.candidate) for one in new])?
+    scope.Records.keep("last_said", ["id", "at", "again", "candidate"], [dates_row(one.id, one.said, one.said_again, one.candidate) for one in new])?
+}
+
+priv fn dates_row(id: i64, at: Option<str>, again: Option<str>, candidate: bool) -> Vec<sql.Val> { if at.is_none() && again.is_none() { [sql.int(id)] } else { [sql.int(id), said(at), said(again), sql.bool(candidate)] } }
+priv fn said(text: Option<str>) -> sql.Val { if text is .Some(one) { sql.text(one) } else { sql.null() } }
+
+priv fn won(deals: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.by().in_person() { return }
+    let wins = [deal.record for deal in deals if deal.value("stage") == "won"]
+    if wins.is_empty() { return }
+    let companies: Vec<scope.One> = scope.known(sql"""
+        SELECT DISTINCT c.id FROM deal d JOIN company c ON c.id IN (d.company, ${sql.frag(account("d.company"))}) WHERE d.id IN ${scope.these(wins)} AND d.sort IS NOT 'recruitment' AND c.customer IS NOT 'current'
+        """)?
+    let _ = scope.Records.put([scope.Change.to("company", company.id, [scope.to("customer", "current")]) for company in companies])?
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct With { id: scope.Id, company: scope.Id }
+
+priv fn with_company(deals: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.by().in_person() { return }
+    let new = [deal.record for deal in deals if deal.is_new() && deal.rule.is_none()]
+    let bare: Vec<With> = scope.known(sql"SELECT d.id, p.company FROM deal d JOIN person p ON p.id = d.contact WHERE d.id IN ${scope.these(new)} AND d.company IS NULL AND p.company IS NOT NULL")?
+    let _ = scope.Records.put([scope.Change.to("deal", one.id, [scope.to("company", one.company)]) for one in bare])?
+}

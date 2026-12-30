@@ -1,0 +1,403 @@
+namespace scope.measuring
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    b.bring("setting", "measuring", [
+        scope.to("name", "measuring"), scope.to("words", SWITCH), scope.to(
+            "type", scope.Holds.Flag
+        ), scope.to("value", true),
+    ])
+    b.setting("measuring.key", KEY, .Text)
+    for role in ["seller", "recruiter"] { b.right(role, "measured", "see") }
+    b.kind("measured", "Measured mail", single: "Measured mail", label: "id", whose: "address")
+    b.field("note", "Mail", .Link, to: "note", program: true)
+    b.field("mailed", "Copy of a mailing", .Link, to: "mailed", program: true)
+    b.field("address", "Mail address", .Link, to: "address", needed: true, fixed: true, program: true)
+    b.field("opened_at", "Perhaps opened", .Time, program: true)
+    b.field("clicks", "Clicked on", .Data, program: true)
+    let first = "(SELECT min(k.value ->> 'at') FROM json_each(t.clicks) k WHERE k.type = 'object')"
+    b.field("clicked_at", "Clicked", .Time, formula: first, reads: "clicks")
+    b.field("scanned_at", "A program followed its links", .Time, closed: true, program: true)
+    b.rule("no-is-not-measured", ["consent", "person"], ["said", "not_measured"], no_ends_it)?
+    b.rule("what-is-measured-is-counted", ["measured"], ["mailed", "opened_at", "clicks"], counted)?
+
+    b.more("mailing")
+    b.field("measured", "Measured", .Number, formula: scope.mailings.result("measured"), reads: READS)
+    b.field("opened", "Unique opens", .Number, formula: scope.mailings.result("opened"), reads: READS)
+    b.field("clicked", "Unique clicks", .Number, formula: scope.mailings.result("clicked"), reads: READS)
+    let links = "nullif(${scope.mailings.result("links")}, '[]')"
+    b.field("links", "What they clicked on", .Data, formula: links, reads: READS)
+    doors(mut b)?
+}
+
+priv const READS: str = "measured.*"
+priv const SWITCH: str = "Whether opens and clicks in mail are counted for those who have said yes to it"
+priv const KEY: str = std.text.join([
+    "The word that links in mail were signed with by the program before this one, as the secret value.",
+    "Without it those links lead nowhere",
+], " ")
+
+priv fn doors(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    for part in ["", "s/"] {
+        b.door("GET", "/marketing/e/${part}c/{mail}/{link}/{mark}", "measuring.click")
+        b.door("GET", "/marketing/e/${part}o/{mail}/{mark}", "measuring.open")
+    }
+    let clicks = "Leads on whoever clicks on a link in a mail, and counts it if they have agreed to that."
+    let opens = "Gives a mail its picture that nobody sees, and counts that it was fetched if they have agreed to that."
+    let forgets = "Forgets who opened and clicked more than 90 days ago. What a mailing came to stays."
+    b.writes("measuring.click", clicks, click, open: .Inside)?
+    b.writes("measuring.open", opens, open, open: .Inside)?
+    b.writes("measuring.forget", forgets, forget, open: .Inside, every: "03:40")?
+}
+
+priv fn is_on() -> bool needs { scope.Records } fails { scope.Refusal } {
+    scope.setting_or("measuring", true)?
+}
+
+priv fn left_alone(keys: sql.Query) -> sql.Query {
+    sql"""
+    EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash IN $keys
+      AND (p.not_measured
+      OR p.blocked_at IS NOT NULL OR EXISTS (SELECT 1 FROM candidate c WHERE c.id = p.id)))
+    """
+}
+
+priv fn may(keys: sql.Query, about: str) -> sql.Query {
+    sql"${scope.audience.last_word(keys, about)} IS 'yes' AND NOT ${left_alone(keys)}"
+}
+
+@derive(std.Json, scope.Row)
+pub struct Standing { pub says: Option<str> = .None, pub asked_at: Option<str> = .None }
+
+priv const TOLD: str = "Whoever writes to somebody is told whether they may be measured, and no more."
+
+pub fn standing(email: str, about: scope.Id) -> Standing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let recruits = sql"SELECT id FROM deal WHERE id = $about AND sort = 'recruitment'"
+    if !is_on()? || !scope.known_unseen<scope.One>(TOLD, recruits)?.is_empty() { return Standing {} }
+    let keys = scope.listed(scope.address_keys(email))
+    let chosen = scope.audience.keys_for([email.clone()])?[0].clone()
+    let left = left_alone(keys)
+    let found: Vec<Standing> = scope.known_unseen(TOLD, sql"""
+        SELECT CASE WHEN EXISTS (SELECT 1 FROM person_email e JOIN person p ON p.id = e.person WHERE e.hash IN $keys)
+          AND NOT $left THEN coalesce(${scope.audience.last_word(keys, "personal")}, 'ask') END AS says, a.asked_at
+        FROM (SELECT $chosen AS key) k LEFT JOIN address_all a ON lower(a.key) = k.key
+        """)?
+    found.get_cloned(0) ?? fail scope.Refusal.broken()
+}
+
+pub fn agreed(addresses: Vec<scope.Id>, keys: Vec<Vec<str>>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    if !is_on()? { return [] }
+    let both = sql"(k.value ->> 0, k.value ->> 1)"
+    let asks = sql"""
+        SELECT DISTINCT a.id FROM json_each(${std.json.encode(keys)}) k CROSS JOIN address_all a ON lower(a.key) IN $both
+          WHERE a.id IN ${scope.these(addresses)} AND ${may(both, "measuring")}
+        """
+    [one.id for one in scope.known<scope.One>(asks)?]
+}
+
+pub fn known_as(mail: scope.Id) -> scope.Id needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.id_for("measured:$mail")?
+}
+
+pub fn begin(field: str, mails: Vec<scope.Id>, addresses: Vec<scope.Id>)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let ids = [known_as(mail)? for mail in mails]
+    let asks = sql"SELECT id FROM measured_all WHERE id IN ${scope.these(ids)}"
+    let there = [one.id for one in scope.known<scope.One>(asks)?]
+    let _ = scope.Records.put([
+        scope.Change.make("measured", ids[i], [scope.to(field, mails[i]), scope.to("address", addresses[i])])
+        for i in 0..mails.len() if !there.contains(ids[i])
+    ])?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Mailbox { email: str }
+
+@derive(std.Json, scope.Row)
+priv struct No { address: scope.Id, about: str }
+
+priv fn no_ends_it(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let said = [one.record for one in lines if one.value("said") == "no" || one.value("not_measured") == "true"]
+    if said.is_empty() { return }
+    let ids = scope.these(said)
+    let emails: Vec<Mailbox> = scope.known(sql"SELECT email FROM person_email WHERE person IN $ids")?
+    scope.customers.recognise([one.email.clone() for one in emails])?
+    let theirs: Vec<scope.One> = scope.known(sql"""
+        SELECT x.id FROM person p JOIN person_email e ON e.person = p.id
+          JOIN address_all a ON lower(a.key) = lower(e.hash)
+          JOIN measured_all x ON x.address = a.id WHERE p.id IN $ids AND p.not_measured
+        """)?
+    let noes: Vec<No> = scope.known(sql"""
+        SELECT DISTINCT address, about FROM consent_all WHERE id IN $ids AND said = 'no' AND about IN ('personal', 'measuring')
+        """)?
+    for no in noes {
+        let keys = scope.listed(scope.audience.keys_of(no.address)?)
+        theirs.append_move(scope.known(sql"""
+            SELECT x.id FROM address_all a JOIN measured_all x ON x.address = a.id WHERE lower(a.key) IN $keys
+              AND (${no.about} = 'personal' AND x.mailed IS NULL OR ${no.about} = 'measuring' AND x.note IS NULL)
+            """)?)
+    }
+    scope.Records.erase_all([one.id for one in theirs])?
+}
+
+@derive(std.Json)
+pub struct Marks { priv home: str }
+
+pub fn marks() -> Marks needs { scope.Records } fails { scope.Refusal } { Marks { home: scope.Records.address() } }
+
+priv fn mark_of(text: str) -> str needs { scope.Vault } { shortened(scope.Vault.name("measured: $text")) }
+
+priv fn shortened(mark: [u8]) -> str { std.enc.base64_str(mark, .UrlNoPad)[..32].clone() }
+
+priv fn marks_fit(text: str, mark: str) -> bool needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if scope.Vault.same(mark_of(text), mark) { return true }
+    let sealed = scope.secret_of("measuring.key") catch { scope.Refusal { code: .Unset, .. } => return false, _ => ? }
+    let key = std.bytes.of_str(scope.Vault.open(sealed)?.trim())
+    !key.is_empty() && scope.Vault.same(shortened(scope.Vault.hmac(.Sha256, key, text)), mark)
+}
+
+priv const LONGEST: u64 = 2_048
+
+priv fn part(personal: bool) -> str { if personal { "s/" } else { "" } }
+
+pub fn Marks.link(m: Marks, mail: scope.Id, personal: bool, url: str) -> str needs { scope.Vault } {
+    let encoded = std.enc.base64_str(url, .UrlNoPad)
+    if !leads_out(url) || encoded.len() > LONGEST || !m.home.is_empty() && url.starts_with(m.home)
+        || url.starts_with(scope.designer.WAY_OUT) {
+        return url.clone()
+    }
+    let mark = mark_of("$mail\n${if personal { "sales-link:" } else { "" }}$url")
+    "${m.home}/marketing/e/${part(personal)}c/$mail/$encoded/$mark"
+}
+
+pub fn Marks.links(m: Marks, mail: scope.Id, personal: bool, html: str) -> str needs { scope.Vault } {
+    let parts = html.split("href=\"")
+    let out = std.bytes.Bytes.new()
+    out.push_str(parts[0])
+    for i in 1..parts.len() {
+        let end = parts[i].find("\"") ?? 0
+        let url = parts[i][..end].clone().replace("&#39;", "'").replace("&amp;", "&")
+        let leads = m.link(mail, personal, url)
+        out.push_str("href=\"${if leads == url { parts[i][..end].clone() } else { leads }}${parts[i][end..]}")
+    }
+    out.into_str_lossy()
+}
+
+pub fn Marks.picture(m: Marks, mail: scope.Id, personal: bool) -> str needs { scope.Vault } {
+    let mark = mark_of("$mail\n${if personal { "sales-open" } else { "open" }}")
+    let url = scope.designer.html("${m.home}/marketing/e/${part(personal)}o/$mail/$mark")
+    "<img src=\"$url\" alt=\"\" width=\"1\" height=\"1\" style=\"display:block\">"
+}
+
+priv fn leads_out(url: str) -> bool {
+    (url.starts_with("https://") || url.starts_with("http://"))
+        && std.bytes.of_str(url).all({ c => c > ' ' && c != 127 && c != '"' && c != '<' && c != '>' })
+}
+
+priv fn plain(status: u64) -> scope.Page {
+    let head: Vec<scope.Header> = [
+        scope.Header { name: "cache-control", value: "no-store, private" },
+        scope.Header { name: "referrer-policy", value: "no-referrer" },
+        scope.Header { name: "x-robots-tag", value: "noindex, nofollow" },
+    ]
+    scope.Page { status, kind: "text/plain; charset=utf-8", head, regardless: true }
+}
+
+priv fn click(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let gone = scope.Page { content: "There is nothing at this address.", ..plain(404) }
+    let bytes = std.enc.base64_decode_vec(visit.names[1], .UrlNoPad) ?? return gone
+    let url = std.text.from_utf8(bytes) ?? return gone
+    let mail = visit.names[0].lower()
+    if !leads_out(url)
+        || !["$mail\n$url", "$mail\nsales-link:$url"].any({ text => marks_fit(text, visit.names[2]) ?? false }) {
+        return gone
+    }
+    if visit.method == "GET" { count(mail, .Some(url.clone()), visit) ?? () }
+    let page = plain(302)
+    page.head.push(scope.Header { name: "location", value: in_ascii(url) })
+    page
+}
+
+priv fn in_ascii(url: str) -> str {
+    let out = ""
+    for c in url.chars() {
+        if c < 128 {
+            out.push(std.text.from_scalar(c))
+        } else {
+            std.url.encode_component(mut out, std.text.from_scalar(c))
+        }
+    }
+    out
+}
+
+/// https://www.w3.org/Graphics/GIF/spec-gif89a.txt
+priv const DOT: Vec<Vec<u8>> = [
+    ['G', 'I', 'F', '8', '9', 'a'],
+    [1, 0, 1, 0, 0x80, 0, 0],
+    [255, 255, 255, 255, 255, 255],
+    [0x21, 0xf9, 4, 1, 0, 0, 0, 0],
+    [0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0],
+    [2, 2, 0x44, 1, 0],
+    [0x3b],
+]
+
+priv fn dot() -> str {
+    let all: Vec<u8> = []
+    for part in DOT { for byte in part { all.push(byte) } }
+    std.enc.base64_str(all, .Standard)
+}
+
+priv fn open(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let mail = visit.names[0].lower()
+    if visit.method == "GET"
+        && ["$mail\nopen", "$mail\nsales-open"].any({ text => marks_fit(text, visit.names[1]) ?? false }) {
+        count(mail, .None, visit) ?? ()
+    }
+    scope.Page { kind: "image/gif", content: dot(), packed: true, ..plain(200) }
+}
+
+priv const SAYS_SO: Vec<str> = ["bot", "crawl", "spider", "slurp", "scan", "monitor", "+http"]
+priv const LOOKS_AHEAD: Vec<str> = ["preview", "prefetch", "facebookexternalhit", "whatsapp/", "embedly"]
+priv const GUARDS_MAIL: Vec<str> = ["proofpoint", "mimecast", "barracuda", "forcepoint", "fireeye", "safelink", "defense"]
+priv const IS_CODE: Vec<str> = [
+    "curl", "wget", "python", "aiohttp", "scrapy", "java/", "httpclient", "http-client", "okhttp", "libwww", "guzzle",
+    "axios", "node-fetch", "undici", "powershell",
+]
+priv const IS_DRIVEN: Vec<str> = ["headless", "phantomjs", "puppeteer", "playwright", "selenium", "lighthouse"]
+
+priv const NAMED_WITHOUT_VERSION: Vec<str> = ["msie ", "trident/", "outlook", "ms-office", "mailproxy"]
+
+/// https://www.rfc-editor.org/rfc/rfc9110#section-10.1.5
+priv fn names_itself(said: str) -> bool {
+    if NAMED_WITHOUT_VERSION.any({ one => said.contains(one) }) { return true }
+    let parts = said.split("(")
+    for i in 0..parts.len() {
+        let pieces = parts[i].split(")")
+        if i > 0 && pieces.len() == 1 { continue }
+        for word in pieces[pieces.len() - 1].split(" ") { if is_versioned(word) { return true } }
+    }
+    false
+}
+
+priv fn is_versioned(word: str) -> bool {
+    let two = word.split("/")
+    let letters = std.bytes.of_str(two[0]).filter({ c => std.text.is_ascii_lower(c) }).len()
+    two.len() > 1 && letters > 1 && !(two[0] is "mozilla" | "unknown")
+        && !two[1].is_empty() && std.text.is_ascii_digit(two[1].byte(0))
+}
+
+priv fn is_program(agent: str) -> bool {
+    let said = agent.lower().replace("cubot", "")
+    if !names_itself(said) { return true }
+    [SAYS_SO, LOOKS_AHEAD, GUARDS_MAIL, IS_CODE, IS_DRIVEN].any({ marks => marks.any({ one => said.contains(one) }) })
+}
+
+@derive(std.Json)
+priv struct Click { @std.Json(omit_empty) link: Option<str> = .None, at: str }
+
+@derive(std.Json, scope.Row)
+priv struct Counts {
+    id: scope.Id, address: scope.Id, personal: bool, opened: bool, clicks: Vec<Click>, scanned_at: Option<str>,
+}
+
+priv const TOO_MANY: u64 = 3
+priv const SO_FEW: str = "-5 seconds"
+
+priv fn measured_as(id: scope.Id) -> Option<Counts> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let before = scope.moment_after(scope.moment(), "-1 minute")
+    let found: Option<Counts> = scope.known_one(sql"""
+        SELECT x.id, x.address, x.note IS NOT NULL AS personal, x.opened_at IS NOT NULL AS opened,
+          coalesce(x.clicks, '[]') AS clicks, x.scanned_at
+        FROM (SELECT id, note, address, opened_at, clicks, scanned_at, (SELECT n.mailed_at FROM note_mail n
+              WHERE n.id = m.note AND n.went = 'sent') AS went FROM measured_all m WHERE m.id = $id
+                AND m.note IS NOT NULL
+            UNION ALL SELECT m.id, NULL, m.address, m.opened_at, m.clicks, m.scanned_at, l.sent_at FROM letter_all l
+              JOIN mailed_all c ON c.letter = l.id JOIN measured_all m ON m.mailed = c.id WHERE l.id = $id) x
+        WHERE x.went < $before
+        """)?
+    let .Some(one) = found else { return .None }
+    let keys = scope.listed(scope.audience.keys_of(one.address)?)
+    let asks = sql"SELECT x.id FROM measured_all x WHERE x.id = ${one.id} AND ${may(keys, if one.personal { "personal" } else { "measuring" })}"
+    if scope.known<scope.One>(asks)?.is_empty() { .None } else { .Some(one.clone()) }
+}
+
+priv fn count(mail: str, link: Option<str>, visit: scope.Visit) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if is_program(visit.header("user-agent") ?? "") { return }
+    if visit.cookie(scope.SESSION).is_some() || !is_on()? { return }
+    let id = scope.Id.parse(mail) ?? return
+    let .Some(one) = measured_as(id)? else { return }
+    let set: Vec<(str, std.json.Value)> = match link {
+        .Some(url) => clicked(one, url),
+        .None => if one.opened { [] } else { [scope.to("opened_at", scope.moment())] },
+    }
+    if set.is_empty() { return }
+    scope.Records.acting("measuring")?
+    let _ = scope.Records.put([scope.Change.to("measured", one.id, set)])?
+}
+
+priv fn clicked(one: Counts, url: str) -> Vec<(str, std.json.Value)> needs { scope.Records } {
+    let (now, lately) = (scope.moment(), scope.moment_after(scope.moment(), SO_FEW))
+    if one.scanned_at is .Some(at) && at > lately { return [scope.to("scanned_at", now)] }
+    if one.clicks.any({ each => each.link == .Some(url.clone()) }) { return [] }
+    let all = one.clicks.clone()
+    all.push(Click { link: .Some(url.clone()), at: now.clone() })
+    if all.filter({ each => each.link.is_some() && each.at > lately }).len() < TOO_MANY {
+        return [scope.to("clicks", all)]
+    }
+    all.retain({ each => each.link.is_none() || each.at <= lately })
+    [scope.to("clicks", all), scope.to("scanned_at", now)]
+}
+
+@derive(std.Json, scope.Row)
+priv struct OfMailing { id: scope.Id, mailing: i64, opened: bool, clicks: Vec<Click> }
+
+priv fn counted(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<OfMailing> = scope.known(sql"""
+        SELECT x.id, c.mailing, x.opened_at IS NOT NULL AS opened, coalesce(x.clicks, '[]') AS clicks
+        FROM measured_all x JOIN mailed_all c ON c.id = x.mailed
+          WHERE x.id IN ${scope.these([one.record for one in lines])}
+        """)?
+    let news: Vec<scope.mailings.More> = []
+    for one in all { for line in lines {
+        if line.record != one.id { continue }
+        let (before, now) = (one.clicks.clone(), one.clicks.clone())
+        if line.touched("clicks") {
+            before = std.json.decode(line.before("clicks")) ?? []
+            now = std.json.decode(line.value("clicks")) ?? []
+        }
+        let open = if line.touched("opened_at") { !line.before("opened_at").is_empty() } else { one.opened }
+        let is_open = if line.touched("opened_at") { !line.value("opened_at").is_empty() } else { one.opened }
+        let new = line.is_new()
+        news.push(scope.mailings.More {
+            mailing: one.mailing, measured: if new { 1 } else { 0 },
+            opened: scope.mailings.turned(!new && (open || !before.is_empty()), is_open || !now.is_empty()),
+            clicked: scope.mailings.turned(!before.is_empty(), !now.is_empty()), links: links_turned(before, now),
+        })
+    } }
+    scope.mailings.adds(news)?
+}
+
+priv fn links_turned(before: Vec<Click>, now: Vec<Click>) -> Vec<scope.mailings.Linked> {
+    let out: Vec<scope.mailings.Linked> = []
+    for one in before {
+        if one.link is .Some(link) { out.push(scope.mailings.Linked { link: link.clone(), people: -1 }) }
+    }
+    for one in now { if one.link is .Some(link) { out.push(scope.mailings.Linked { link: link.clone(), people: 1 }) } }
+    out
+}
+
+priv const PART: u64 = 400
+
+priv fn forget(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let before = scope.moment_after(scope.moment(), "-90 days")
+    let old: Vec<scope.One> = scope.known(sql"""
+        SELECT x.id FROM (SELECT id FROM measured_all ORDER BY id LIMIT $PART) x JOIN record r ON r.id = x.id
+          JOIN act a ON a.id = r.made WHERE a.at < $before
+        """)?
+    scope.Records.acting("measuring")?
+    scope.Records.erase_all([one.id for one in old])?
+    if old.len() == PART {
+        scope.later("measuring.forget", scope.Nothing {}, "measuring.forget ${scope.Records.fresh()?}")?
+    }
+    scope.Nothing {}
+}

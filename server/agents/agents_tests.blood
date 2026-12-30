@@ -1,0 +1,408 @@
+namespace scope
+
+priv fn registers(content: str) -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    browsed("POST", "/oauth/register", "", "", content)?
+}
+
+priv fn comes_with(form: str) -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    browsed("POST", "/oauth/token", "", "", form)?
+}
+
+priv fn token_of(secret: str) -> Actor needs { Db, Vault } fails { Refusal } { as_a_call({ => try admitted(secret) })? }
+
+priv fn asked_here(by: Actor, ask: scope.agents.AgentAsks) -> str needs { Db, Vault, Outside } {
+    let book = working_book("https://scope.example.test") catch { e => return said_no(e) }
+    match (try as_a_call({ => try done(book, Call { steps: [step("agent.asks", ask)] }, by) })) { .Ok(_) => "done", .Err(e) => said_no(e) }
+}
+
+priv fn let_in_by(by: Actor, looks: bool) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let agent: std.json.Value = decoded(registers(
+        "{\"client_name\":\"Claude\",\"redirect_uris\":[\"http://localhost:4100/callback\"]}"
+    )?.content)?
+    let (client, proof) = (at(agent, "client_id"), "p".repeat(43))
+    let to_there = at(tried(by, "agent.let", scope.agents.AgentLet {
+        client_id: client.clone(), redirect_uri: "http://localhost:5200/callback", code_challenge: std.enc.base64_str(
+            Vault.hash(proof), .UrlNoPad
+        ),
+        code_challenge_method: "S256", state: .Some("s 1"), looks,
+    })?, "to")
+    assert to_there.starts_with("http://localhost:5200/callback?code=") && query_of(to_there, "state") == "s 1"
+    let back = "http%3A%2F%2Flocalhost%3A5200%2Fcallback"
+    let code = query_of(to_there, "code")
+    "grant_type=authorization_code&code=$code&client_id=$client&redirect_uri=$back&code_verifier=$proof"
+}
+
+priv fn agent_in(by: Actor, looks: bool = false) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    at(decoded(comes_with(let_in_by(by, looks)?)?.content)?, "access_token")
+}
+
+test "an agent is let in by a colleague, does what they may do in both their names, and is out when either ends it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let form = let_in_by(sven, false)?
+            for wrong in [
+                form.replace("=ppp", "=qqq"), form.replace("5200", "5201"), form.replace("client_id=", "client_id=x"),
+                form.replace("code=", "code=x"), "code=1",
+            ] {
+                assert comes_with(wrong)?.status == 400
+            }
+            let given = comes_with(form)?
+            let secret = at(decoded(given.content)?, "access_token")
+            assert given.status == 200 && secret.starts_with("scope_") && !given.content.contains("expires")
+            let claude = token_of(secret)?
+            assert claude.member == sven.member && claude.via == .Some("Claude") && claude.narrow.is_none()
+                && !claude.in_person()
+            let _ = tried(claude, "change", these_changes([Change.make("company", new_id(), [to("name", "Fjäll")])]))?
+            let who = Db.ask(sql"""
+                SELECT a.via || ' ' || b.uid FROM company c JOIN record r ON r.id = c.id JOIN act a ON a.id = r.made
+                  JOIN record b ON b.id = a.by
+                """)?
+            assert who == "Claude ${whose(sven)}"
+            assert at(tried(sven, "ways", Nothing {})?, "ways.*.name") == "Claude"
+                && at(tried(claude, "ways", Nothing {})?, "ways.*.name") == "Claude"
+            let another = scope.agents.AgentLet {
+                client_id: "x", redirect_uri: "x", code_challenge: "x", code_challenge_method: "x",
+            }
+            assert refusal(claude, "agent.let", another).starts_with("forbidden")
+            assert browsed("POST", "/oauth/revoke", "", "", "token=nothing")?.status == 200
+                && (try token_of(secret)).is_ok()
+            assert browsed("POST", "/oauth/revoke", "", "", "token=$secret")?.status == 200
+                && (try token_of(secret)).is_err()
+            let second = agent_in(sven)?
+            let _ = as_scope([Change.to("member", sven.member ?? new_id(), [to("left_at", "2026-01-01T00:00:00Z")])])?
+            assert (try token_of(second)).is_err()
+        }
+    }
+}
+
+test "an agent that has lain unused for too long is out, and a key of the company's own is not" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, secret) = (whole_book()?, agent_in(hired("Sven", ["seller"])?)?)
+            let own = as_a_call({ => try commanded(book, ["key", "Website", "seller"], "") })?
+            assert token_of(secret)?.via == .Some("Claude") && token_of(own)?.via == .Some("Website")
+            assert count(sql"SELECT 1 FROM pass WHERE name = 'Claude' AND ends_at IS NULL")? == "1"
+            for (days, comes) in [(AGENT_UNUSED_DAYS - 1, true), (AGENT_UNUSED_DAYS + 1, false)] {
+                used_ago("$days days")?
+                assert (try token_of(secret)).is_ok() == comes && (try token_of(own)).is_ok()
+            }
+            used_ago("${AGENT_UNUSED_DAYS + ENDED_DAYS + 1} days")?
+            let _ = as_it_does("signin.tidy")?
+            assert count(sql"SELECT 1 FROM pass WHERE name = 'Claude'")? == "0" && (try token_of(own)).is_ok()
+        }
+    }
+}
+
+test "the code for an agent is good for a minute" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            for (seconds, comes) in [(AGENT_CODE_SECONDS - 5, 200u64), (AGENT_CODE_SECONDS + 5, 400)] {
+                let form = let_in_by(sven, false)?
+                Turned.it_is(moment_after(Db.now(), "$seconds seconds"))
+                assert comes_with(form)?.status == comes
+            }
+            assert AGENT_CODE_SECONDS <= 600
+            assert comes_with("grant_type=refresh_token&refresh_token=x")?.content.contains("until somebody ends it, or nobody has used it for $AGENT_UNUSED_DAYS days.")
+        }
+    }
+}
+
+test "a code that comes twice was stolen by one of the two, so neither goes on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let form = let_in_by(hired("Sven", ["seller"])?, true)?
+            let secret = at(decoded(comes_with(form)?.content)?, "access_token")
+            assert token_of(secret)?.narrow == .Some("looks")
+            let code = form.split("&code=")[1].split("&")[0].clone()
+            let again = comes_with(form.replace(code, code.replace("-", "%2B").replace("_", "%2F")))?
+            assert again.status == 400 && again.content.contains("invalid_grant") && (try token_of(secret)).is_err()
+        }
+    }
+}
+
+test "a code that comes twice ends what it gave, whatever else is wrong with the second try" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            for what in ["another verifier", "another agent", "another address", "another place", "no grant", "too late"] {
+                let form = let_in_by(sven, false)?
+                let secret = at(decoded(comes_with(form)?.content)?, "access_token")
+                assert (try token_of(secret)).is_ok()
+                if what == "too late" { Turned.it_is(moment_after(Db.now(), "3 minutes")) }
+                let second = comes_with(match what {
+                    "another verifier" => form.replace("=ppp", "=qqq"),
+                    "another agent" => form.replace("client_id=", "client_id=x"),
+                    "another address" => form.replace("5200", "5201"),
+                    "another place" => "$form&resource=https%3A%2F%2Fother.test%2Fmcp",
+                    "no grant" => form.replace("grant_type=authorization_code", "grant_type=password"),
+                    _ => form.clone(),
+                })?
+                std.test.assert_msg(second.status == 400 && (try token_of(secret)).is_err(), what)
+            }
+            let form = let_in_by(sven, false)?
+            assert comes_with(form.replace("=ppp", "=qqq"))?.status == 400 && comes_with(form)?.status == 200
+        }
+    }
+}
+
+test "a code of an agent is good for as long as whoever said yes is still in" {
+    for what in ["still in", "signed out", "ended elsewhere", "another session ends", "recovery", "left", "thrown away"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                let sven = hired("Sven", ["seller"])?
+                let (session, other) = (session_from(through_google("sven@example.test", "g-1")?), session_from(through_google("sven@example.test", "g-1")?))
+                let (by, id) = (who_comes(session)?, sven.member ?? new_id())
+                let form = let_in_by(by, false)?
+                match what {
+                    "signed out" => { let _ = browsed("POST", "/auth/out", "", session)? },
+                    "ended elsewhere" | "another session ends" => {
+                        let its = uuid(Db.ask(sql"SELECT r.uid FROM pass p JOIN record r ON r.id = p.id WHERE p.hash = ${if what == "ended elsewhere" { by.pass } else { who_comes(other)?.pass }}")?)?
+                        let _ = tried(by, "ways.end", scope.signin.EndWays { ways: [its] })?
+                    },
+                    "recovery" => { let _ = Db.ask(sql"UPDATE pass_all SET ends_at = ${Db.now()}, why = 'second'")? },
+                    "left" => { let _ = as_scope([Change.to("member", id, [to("left_at", Db.now())])])? },
+                    "thrown away" => { let _ = as_scope([Change { kind: "member", id: .Some(id), trash: .Some(true) }])? },
+                    _ => (),
+                }
+                let given = comes_with(form)?
+                let good = what is "still in" | "another session ends"
+                std.test.assert_msg(given.status == (if good { 200 } else { 400 }) && given.content.contains("invalid_grant") == !good, "$what: ${given.status}")
+                assert count(sql"SELECT 1 FROM pass WHERE name = 'Claude'")? == (if good { "1" } else { "0" })
+            }
+        }
+    }
+}
+
+test "an agent that may only look sees what its person sees and writes nothing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let looker = Actor { via: .Some("Claude"), narrow: .Some("looks"), ..hired("Sven", ["seller"])? }
+            let company = new_id()
+            let _ = as_scope([Change.make("company", company, [to("name", "Fjäll")])])?
+            assert at(tried(looker, "find", asking("company", r#"{"fields":["name"]}"#))?, "rows.*.name") == "Fjäll"
+            assert refusal(looker, "find", asking("company", r#"{"fields":["revenue"]}"#)) != "done"
+            assert refusal(
+                looker, "change", these_changes([Change.make("company", new_id(), [to("name", "x")])])
+            ).starts_with("forbidden")
+            assert refusal(looker, "erase", Erase { id: company }).starts_with("forbidden")
+                && refusal(looker, "undo", Undo { call: new_id() }) != "done"
+        }
+    }
+}
+
+test "an agent, a session and an invitation go with the colleague who is erased, and open nothing any more" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let _ = tried(olga()?, "change", inviting("nils@else.test", "seller"))?
+            let session = session_from(through_google("nils@else.test", "g-1")?)
+            let nils = who_comes(session)?
+            let form = let_in_by(nils, true)?
+            let secret = at(decoded(comes_with(form)?.content)?, "access_token")
+            assert token_of(secret)?.narrow == .Some("looks") && refusal(olga()?, "erase", Erase { id: nils.member ?? new_id() }) == "done"
+            assert (try token_of(secret)).is_err() && who_is(session) == "nobody"
+            assert count(sql"SELECT 1 FROM pass_all")? == "0" && count(sql"SELECT 1 FROM invitation_all")? == "0"
+            assert sent_on(through_google("nils@else.test", "g-1")?).contains("sorry=That%20address")
+        }
+    }
+}
+
+test "an agent says where it wants its answer, and it is nowhere that a browser runs something" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            for good in [
+                "https://claude.ai/api/mcp/auth_callback", "http://127.0.0.1:9999/x", "http://[::1]/x",
+                "example.lyktan.desk://desk.lyktan/let-in",
+            ] {
+                std.test.assert_msg(registers("{\"redirect_uris\":[\"$good\"]}")?.status == 201, good)
+            }
+            for bad in [
+                "http://evil.test/x", "http://localhost.evil.test/x", "http://localhost:1@evil.test/x",
+                "javascript://%0aalert(1)",
+                "data://x", "//x", "",
+                "https://x/#y", "https://claude.ai@evil.test/x",
+                "https:///evil.test/cb", "https:///claude.ai@evil.test/cb", "https://EVIL.test/x", "HTTPS://evil.test/x", "https://evil.test:/x",
+                "http://localhost:/x", "http://localhost:x/y", "https://evil.test:1234567/x", "https://2130706433/x", "https://0x7f.1/x", "https://evil.test./x",
+                "https://%65vil.test/x", "myapp:///cb", "https://.evil.test/x", "https://?x", "https://",
+                "https://[::1]@0/cb", "https://[::1]@99999/cb", "https://[::1]x123/cb", "http://[::1]@0/cb", "http://[::1]1/cb",
+            ] { std.test.assert_msg(registers("{\"redirect_uris\":[\"$bad\"]}")?.status == 400, bad) }
+            let app = at(decoded(registers("{\"redirect_uris\":[\"notthebank://bank.example/back\",\"http://localhost/callback\"]}")?.content)?, "client_id")
+            assert at(tried(sven, "agent.asks", scope.agents.AgentAsks { client_id: app.clone(), redirect_uri: "notthebank://bank.example/back" })?, "host") == "notthebank://bank.example"
+                && at(tried(sven, "agent.asks", scope.agents.AgentAsks { client_id: app.clone(), redirect_uri: "http://localhost:4100/callback" })?, "host") == "localhost:4100"
+            assert refusal(sven, "agent.asks", scope.agents.AgentAsks { client_id: app.clone(), redirect_uri: "http://localhost:/callback" }).starts_with("invalid")
+            let client = at(
+                decoded(registers("{\"client_name\":\"Robot\",\"redirect_uris\":[\"https://a.test/b\"]}")?.content)?,
+                "client_id"
+            )
+            let ask = scope.agents.AgentAsks { client_id: client.clone(), redirect_uri: "https://a.test/b" }
+            assert at(tried(sven, "agent.asks", ask)?, "name") == "Robot"
+                && at(tried(sven, "agent.asks", ask)?, "host") == "a.test"
+            for other in ["https://a.test/c", "https://evil.test/b", "http://localhost/b"] {
+                assert refusal(
+                    sven, "agent.asks", scope.agents.AgentAsks { redirect_uri: other.clone(), ..ask.clone() }
+                ).starts_with("invalid")
+            }
+            assert refusal(
+                sven, "agent.asks", scope.agents.AgentAsks { client_id: "${client}x", ..ask.clone() }
+            ).starts_with("unknown")
+            for here in ["https://scope.example.test/mcp", "https://SCOPE.example.test/", "https://scope.example.test"] {
+                std.test.assert_msg(asked_here(sven, scope.agents.AgentAsks { resource: .Some(here.clone()), ..ask.clone() }) == "done", here)
+            }
+            assert asked_here(sven, scope.agents.AgentAsks { resource: .Some("https://other.test/mcp"), ..ask.clone() }).starts_with("invalid: The agent asks to be let in somewhere else")
+            let elsewhere = comes_with("grant_type=authorization_code&code=x&resource=https%3A%2F%2Fother.test%2Fmcp")?
+            assert elsewhere.status == 400 && elsewhere.content.contains("invalid_target")
+                && comes_with("grant_type=authorization_code&code=x&resource=https%3A%2F%2Fscope.example.test%2Fmcp")?.content.contains("invalid_grant")
+            assert browsed("GET", "/mcp", "", "")?.status == 405
+            let (door, way) = (
+                browsed("GET", "/.well-known/oauth-protected-resource", "", "")?,
+                browsed("GET", "/.well-known/oauth-authorization-server", "", "")?
+            )
+            assert at(decoded(door.content)?, "authorization_servers.0") == "https://scope.example.test"
+                && at(decoded(way.content)?, "issuer") == "https://scope.example.test"
+        }
+    }
+}
+
+test "an agent may ask for whatever scope it knows, and is told the one that its person said yes to" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, book) = (hired("Sven", ["seller"])?, working_book("https://scope.example.test")?)
+            for asks in ["", "acts looks", "looks", "api profile", "something-that-never-was"] {
+                for (looks, told, narrow) in [(false, "acts", Option<str>.None), (true, "looks", .Some("looks"))] {
+                    let given = comes_with("${let_in_by(sven, looks)?}&scope=${escaped(asks)}")?
+                    assert given.status == 200
+                    let said: std.json.Value = decoded(given.content)?
+                    std.test.assert_msg(at(said, "scope") == told && token_of(at(said, "access_token"))?.narrow == narrow, asks)
+                }
+            }
+            assert registers("{\"client_name\":\"Old\",\"scope\":\"api profile\",\"redirect_uris\":[\"http://localhost/x\"]}")?.status == 201
+            for of in ["oauth-protected-resource", "oauth-authorization-server"] {
+                assert at(decoded(browsed("GET", "/.well-known/$of", "", "")?.content)?, "scopes_supported") == "[\"acts\",\"looks\"]"
+            }
+            let no = run(book, .Agent { head: "", input: [], id: "" })
+            assert no.status == 401 && no.head.any { one => one.0 == "www-authenticate" && one.1.ends_with("/.well-known/oauth-protected-resource\", scope=\"acts looks\"") }
+        }
+    }
+}
+
+test "an agent that calls itself by an address is asked there who it is, and comes for its token as that" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (id, at_home, back) = ("https://agent.example.test/oauth/client.json", "agent.example.test/oauth/client.json", "http://127.0.0.1:7777/callback")
+            let ask = scope.agents.AgentAsks { client_id: id.clone(), redirect_uri: back.clone() }
+            let who = "\"client_id\":\"$id\",\"client_name\":\"Robot\""
+            Posted.answers(at_home, 200, "{$who,\"redirect_uris\":[\"http://127.0.0.1/callback\"],\"token_endpoint_auth_method\":\"private_key_jwt\",\"jwks_uri\":\"https://agent.example.test/jwks.json\"}")
+            let said = tried(sven, "agent.asks", ask)?
+            assert at(said, "name") == "Robot" && at(said, "host") == "127.0.0.1:7777"
+            let proof = "p".repeat(43)
+            let to_there = at(tried(sven, "agent.let", scope.agents.AgentLet {
+                client_id: at(said, "client_id"), redirect_uri: back.clone(), code_challenge: std.enc.base64_str(Vault.hash(proof), .UrlNoPad),
+                code_challenge_method: "S256",
+            })?, "to")
+            let form = "grant_type=authorization_code&code=${query_of(to_there, "code")}&code_verifier=$proof&client_id="
+            assert comes_with("${form}https%3A%2F%2Fevil.test%2Fclient.json")?.status == 400
+            let given = comes_with("$form${escaped(id)}")?
+            assert given.status == 200 && token_of(at(decoded(given.content)?, "access_token"))?.via == .Some("Robot")
+            let once = scope.agents.AgentAsks { client_id: at(said, "client_id"), redirect_uri: back.clone() }
+            assert at(tried(sven, "agent.asks", once)?, "name") == "Robot"
+            Turned.it_is(moment_after(Db.now(), "+11 minutes"))
+            assert refusal(sven, "agent.asks", once).starts_with("unknown: Nobody here has given that agent an id")
+                && at(tried(sven, "agent.asks", ask)?, "name") == "Robot"
+            for wrong in [
+                "{\"client_id\":\"https://agent.example.test/other.json\",\"client_name\":\"Robot\",\"redirect_uris\":[\"http://127.0.0.1/callback\"]}",
+                "{$who,\"redirect_uris\":[\"http://127.0.0.1/callback\"],\"token_endpoint_auth_method\":\"client_secret_post\"}",
+                "{\"client_id\":\"$id\",\"redirect_uris\":[\"http://127.0.0.1/callback\"]}",
+                "{$who,\"redirect_uris\":[\"https://evil.test/callback\"]}", "<html>",
+            ] {
+                Posted.answers(at_home, 200, wrong)
+                std.test.assert_msg(refusal(sven, "agent.asks", ask).starts_with("invalid"), wrong)
+            }
+            Posted.answers(at_home, 404, "")
+            assert refusal(sven, "agent.asks", ask).starts_with("unknown")
+            Posted.next(.Refused)
+            assert refusal(sven, "agent.asks", ask).ends_with("an address that cannot be reached.")
+            let before = Posted.posted().len()
+            for none in ["https://agent.example.test", "https://agent.example.test/", "https://agent.example.test/a/../b", "http://agent.example.test/client.json"] {
+                assert refusal(sven, "agent.asks", scope.agents.AgentAsks { client_id: none.clone(), ..ask.clone() }).starts_with("unknown")
+            }
+            assert Posted.posted().len() == before
+            let way = browsed("GET", "/.well-known/oauth-authorization-server", "", "")?
+            assert at(decoded(way.content)?, "client_id_metadata_document_supported") == "true"
+        }
+    }
+}
+
+test "an agent does what is its person's own, but for what makes a way in, and one that may only look has none of it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (ada, sven) = (hired("Ada", ["admin"])?, hired("Sven", ["seller"])?)
+            let (claude, hers) = (Actor { via: .Some("Claude"), ..sven.clone() }, Actor { via: .Some("Claude"), ..ada.clone() })
+            let looker = Actor { narrow: .Some("looks"), ..hers.clone() }
+            let key = scope.agents.KeyMake { id: new_id(), name: "Kleer", role: "seller", hash: hashed("scope_a key that nobody can guess") }
+            let _ = tried(ada, "key.make", key)?
+            let (no_ways, tells, ends) = (scope.signin.EndWays { ways: [] }, scope.production.Tells { page: "agent" }, scope.agents.KeyEnd { key: key.id })
+            let named: scope.signin.ProfileChange = decoded(r#"{"title":"Seller"}"#)?
+            assert at(tried(claude, "profile", Nothing {})?, "given") == "Sven" && refusal(claude, "profile.change", named) == "done"
+                && at(tried(claude, "profile", Nothing {})?, "title") == "Seller" && refusal(claude, "ways.end", no_ways) == "done"
+                && refusal(claude, "wrong.tell", tells) == "done" && count(sql"SELECT 1 FROM wrong")? == "1"
+            assert refusal(claude, "key.end", ends).starts_with("forbidden: Your role") && refusal(looker, "key.end", ends).starts_with("forbidden")
+            for (name, asked) in [("profile", "{}"), ("ways", "{}"), ("profile.change", std.json.encode(named)), ("ways.end", std.json.encode(no_ways)), ("wrong.tell", std.json.encode(tells))] {
+                let said = try calls(looker, Call { steps: [Step { name: name.clone(), input: asked.clone() }] })
+                std.test.assert_msg(said is .Err(e) && e.code is .Forbidden, name)
+            }
+            assert count(sql"SELECT 1 FROM wrong")? == "1"
+            assert refusal(hers, "key.end", ends) == "done" && (try token_of("scope_a key that nobody can guess")).is_err()
+            for name in ["agent.let", "key.make", "key.role", "email.ask", "domain.ask", "second.begin", "second.prove", "second.drop", "second.recover"] {
+                std.test.assert_msg(refusal(hers, name, Nothing {}).contains("signed in as themselves"), name)
+            }
+            let program = Actor { member: .None, via: .Some("Kleer"), roles: ["admin"], ..ada.clone() }
+            for name in ["profile", "ways", "wrong.tell"] { std.test.assert_msg(refusal(program, name, Nothing {}).starts_with("forbidden"), name) }
+            let list = index(whole_book()?, hers)?
+            assert list.contains("profile.change: ") && list.contains("key.end: ") && !list.contains("key.make") && !list.contains("second.")
+            assert !index(whole_book()?, program)?.contains("profile") && !index(whole_book()?, looker)?.contains("profile")
+        }
+    }
+}
+
+test "a key opens what its role opens, never more than whoever makes it, and its secret never comes here" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, ada, sven) = (olga()?, hired("Ada", ["admin"])?, hired("Sven", ["seller"])?)
+            let (secret, claude) = ("scope_a key that nobody can guess", Actor { via: .Some("Claude"), ..olga.clone() })
+            let ask = scope.agents.KeyMake { id: new_id(), name: "Kleer", role: "seller", hash: hashed(secret) }
+            for by in [sven.clone(), claude.clone()] { assert refusal(by, "key.make", ask).starts_with("forbidden") }
+            for role in ["confidential", "scope", "looks", "king"] {
+                assert refusal(
+                    ada, "key.make", scope.agents.KeyMake { role: role.clone(), ..ask.clone() }
+                ).starts_with("invalid")
+            }
+            let _ = tried(ada, "key.make", ask)?
+            let key = token_of(secret)?
+            assert key.via == .Some("Kleer") && key.member.is_none() && key.roles == ["seller"]
+            assert at(
+                tried(
+                    ada, "find",
+                    asking("pass", r#"{"fields":["name","role"],"where":{"field":"member","empty":true}}"#)
+                )?,
+                "rows.*.name"
+            ) == "Kleer"
+            let _ = tried(ada, "key.role", scope.agents.KeyRole { key: ask.id, role: "recruiter" })?
+            assert token_of(secret)?.roles == ["recruiter"]
+            let _ = tried(ada, "key.role", scope.agents.KeyRole { key: ask.id, role: "admin" })?
+            let on = these_changes([Change.to("pass", ask.id, [to("ends_at", Option<str>.None)])])
+            assert refusal(token_of(secret)?, "change", on).starts_with("forbidden")
+            let end = called(ada, "key.end", scope.agents.KeyEnd { key: ask.id })?
+            for by in [ada.clone(), claude] {
+                assert refusal(by, "change", on).starts_with("forbidden")
+                    && refusal(by, "undo", Undo { call: uuid(at(end, "id"))? }).starts_with("forbidden")
+            }
+            assert (try token_of(secret)).is_err()
+                && refusal(ada, "key.end", scope.agents.KeyEnd { key: ask.id }).starts_with("unknown")
+        }
+    }
+}

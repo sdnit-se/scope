@@ -1,0 +1,25 @@
+namespace part
+
+const STEPS_ROW: web.Look = web.look("steps-row", [.Row(.S3), .Shrink])
+const STEPS_BARS: web.Look = web.look("steps-bars", [.Keep, .High(.Sign)])
+fn bar_width(of: u64) -> u64 { if of == 0 { 0 } else { of * 9 - 2 } }
+fn steps_width(bars: u64, how: End) -> u64 { if how == .Lost { bars + 12 } else { bars } }
+pub fn steps(mut v: web.View, words: str, passed: u64, of: u64, how: End, named: bool = true) {
+    v.el("span", STEPS_ROW, []) { v =>
+        let bars = bar_width(of)
+        let wide = steps_width(bars, how)
+        v.el("svg", STEPS_BARS, [.Attr("viewBox", "0 0 $wide 16"), .Attr("width", "$wide"), if named { .Aria("hidden", "true") } else { .Role("img") }, if named { .None } else { .Called(words.clone()) }]) { v =>
+            if !named { v.texts("title", web.PLAIN, words) }
+            for i in 0..of { v.leaf("rect", web.PLAIN, [.Attr("x", "${i * 9}"), .Attr("y", "5"), .Attr("width", "7"), .Attr("height", "6"), .Attr("rx", "2"), .Attr("style", "fill:${if how == .Won { "var(--good)" } else if how == .Open && i < passed { "var(--soft)" } else { "var(--edge)" }}")]) }
+            if how == .Lost { v.leaf("path", web.PLAIN, [.Attr("d", "M${bars + 4} 5l6 6m0 -6l-6 6"), .Attr("stroke", "var(--faint)"), .Attr("stroke-width", "1.5")]) }
+        }
+        if named { v.texts("span", NAMED, words) }
+    }
+}
+fn steps_shown(mut v: web.View) {
+    for (passed, name) in [(1u64, "Application"), (2u64, "Interview 1"), (6u64, "Offer")] { steps(mut v, name, passed, 6, .Open) }
+    steps(mut v, "Hired", 6, 6, .Won)
+    steps(mut v, "On hold", 0, 6, .Open)
+    steps(mut v, "Lost", 0, 6, .Lost)
+    steps(mut v, "Interview 1", 2, 6, .Open, false)
+}

@@ -1,0 +1,164 @@
+namespace scope
+
+priv enum Outcome { Ended(str), Away(Away) }
+
+@derive(Copy, Eq, std.Json)
+priv enum Way { Only, First, Second }
+
+@derive(std.Json)
+priv struct Away {
+    call: Id,
+    by: Actor,
+    does: str,
+    area: str,
+    taken: str,
+    way: Way,
+    writes: bool,
+    marks: bool = false,
+    job: Option<Due> = .None,
+    door: bool = false,
+    agent: Option<str> = .None,
+    brief: bool = false,
+}
+
+priv fn taken_up(book: Book, call: Call, by: Actor, inside: bool = false) -> Outcome
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    if call.steps.len() > 200 { fail Refusal.new(.Invalid, "That is too much for one call. Do it in parts.") }
+    let how: How = .Reads
+    for step in call.steps {
+        let does = allowed(book, step.name, by, inside)?
+        if step.name == "file.upload" && call.steps.len() != 1 {
+            fail Refusal.new(.Invalid, "Ask for file.upload in a call of its own after making the file.")
+        }
+        if does.how is .Asks || inside && does.how is .Sends {
+            if call.steps.len() != 1 { fail Refusal.new(.Invalid, "${step.name} asks somebody outside, so it goes alone.") }
+            if does.keeps && call.preview {
+                fail Refusal.new(.Invalid, "${step.name} asks somebody outside and writes down what came, so it cannot be shown first.")
+            }
+            if is_late(call)? { fail late() }
+            let w = worked(book, if inside { still(by, true)? } else { by }, call.id)
+            let away = decided(book, w, does, step.input)?
+            if step.name == "file.read" && scope.files.without_bytes(away.taken) is .Some(answer) {
+                return kept_from_outside(book, away, .Ok(answer.clone()))?
+            }
+            return .Away(away)
+        }
+        if !(does.how is .Reads) { how = .Writes }
+    }
+    let w = worked(book, by, call.id)
+    let said = closed(try { in_steps(book, call, w, how is .Writes, inside)? }, !call.preview, w, std.json.encode(call.steps))?
+    .Ended(said)
+}
+
+priv fn decided(book: Book, w: Work, does: Does, input: str) -> Away needs { Db, Vault, Outside } fails { Refusal } {
+    let writes = does.keeps || does.how is .Sends
+    let taken = closed(try { part_done(book, w, Book.open(.Take, does.area, does.name, input), writes)? }, true, w, input)?.said
+    let marks = does.how is .Sends && !does.harmless
+    if marks { let _ = Db.ask(sql"UPDATE job SET began = :now WHERE uid = ${"${w.call}"}")? }
+    let way = if does.twice { Way.First } else { Way.Only }
+    Away { call: w.call, by: w.by.clone(), does: does.name.clone(), area: does.area.clone(), taken, way, writes, marks }
+}
+
+priv fn went_out(away: Away, reach: Reach) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    if away.does == RUN { return Outside.run(away.taken)? }
+    let run = Book.open(if away.way is .Second { .SendAgain } else { .Send }, away.area, away.does, "", away.taken)
+    let w = Work { by: away.by.clone(), call: away.call, home: "", alone: false, reach: reach.clone(), rule: .None, side: .Out }
+    provide { Working.Live(move w), Records.Live, Outside.WhenOut } { areas(mut run)? }
+    run.answer.clone()
+}
+
+priv const SECOND_PART: u64 = 1_000_000
+
+priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) -> Outcome
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    if away.agent is .Some(number) {
+        let said = try back_from_outside(book, Away { agent: .None, ..away.clone() }, went)
+        return match said {
+            .Ok(.Away(more)) => .Away(Away { agent: .Some(number.clone()), ..more.clone() }),
+            .Ok(.Ended(text)) if away.does == "file.read" => .Ended(answered_to(number, file_answer(text, away.brief)?)),
+            .Ok(.Ended(text)) => .Ended(answered_to(number, shown_to_agent(.Ok(if away.brief { briefly(text) } else { text.clone() })))),
+            .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(if away.does == RUN { run_next(e) } else { with_next(e, [away.does.clone()]) })))),
+        }
+    }
+    match try whoever_waits(book, away) {
+        .Ok(by) => kept_from_outside(book, Away { by: by.clone(), ..away.clone() }, went)?,
+        .Err(e) => kept_from_outside(book, away, .Err(e.clone()))?,
+    }
+}
+
+priv fn whoever_waits(book: Book, away: Away) -> Actor needs { Db } fails { Refusal } {
+    let .Some(hash) = away.by.pass else { return away.by.clone() }
+    if away.job.is_some() { return away.by.clone() }
+    if away.door { return still_let_in(hash) catch { Refusal { .. } => Actor.nobody(away.does) } }
+    let by = still_let_in(hash)?
+    if away.does != RUN { let _ = allowed(book, away.does, by, false)? }
+    by
+}
+
+priv fn takes_something(does: str) -> bool { does is "file.put" | "mail.month" | "mail.import" }
+
+priv fn given_back(book: Book, away: Away) needs { Db, Vault, Outside } {
+    provide { Working.Live(worked(book, away.by, .Some(away.call))), Records.Live } {
+        if away.does == "file.put" { scope.files.not_stored(away.taken) } else { scope.sorting.not_read(away.taken) }
+    }
+}
+
+priv fn kept_from_outside(book: Book, away: Away, went: Result<str, Refusal>) -> Outcome
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    let answer = match went { .Ok(said) => said.clone(), .Err(e) => {
+        if away.marks && !(e.code is .Unsure) {
+            let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE uid = ${"${away.call}"}")?
+        }
+        if takes_something(away.does) { given_back(book, away) }
+        fail e.clone()
+    } }
+    if away.does == RUN { return .Ended(answer) }
+    let part: u64 = if away.way is .Second { 2 } else { 1 }
+    let w = Work { made: SECOND_PART * part, ..worked(book, away.by, .Some(away.call)) }
+    let run = Book.open(if away.way is .First { .Look } else { .Keep }, away.area, away.does, answer, away.taken)
+    let kept = closed(try { part_done(book, w, run, away.writes)? }, true, w, away.taken)?
+    if kept.goes { return .Away(Away { taken: kept.said, way: .Second, ..away.clone() }) }
+    if away.door || away.job.is_some() { return .Ended(kept.said) }
+    .Ended(std.json.encode(Answer { id: w.call, answers: "[${kept.said}]", changes: [], later: [], seen: .None }))
+}
+
+priv fn done(book: Book, call: Call, by: Actor, inside: bool = false) -> str
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    waited(book, taken_up(book, call, by, inside)?)?
+}
+
+priv fn waited(book: Book, came: Outcome) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    match came { .Ended(said) => said.clone(), .Away(away) => waited(book, back_from_outside(book, away, try went_out(away, book.reach))?)? }
+}
+
+priv fn opened_to(book: Book, by: Actor, does: str, visit: str) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
+    let (it, w) = ((book.operation(does) ?? fail Refusal.broken()).to_owned(), worked(book, by, .None))
+    if it.how is .Asks | .Sends { return .Away(Away { door: true, ..decided(book, w, it, visit)? }) }
+    let run = Book.open(.Run, it.area, does, visit)
+    .Ended(closed(try { part_done(book, w, run, it.how is .Writes)? }, true, w, visit)?.said)
+}
+
+priv fn attended(book: Book, by: Actor, does: str, visit: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    waited(book, opened_to(book, by, does, visit)?)?
+}
+
+priv struct Part { said: str, goes: bool = false }
+
+priv fn part_done(book: Book, w: Work, move run: Book, writes: bool) -> Part
+    needs { Db, Vault, Outside } fails { Refusal }
+{
+    let does = book.operation(run.want) ?? fail Refusal.broken()
+    let before = Db.writes()
+    provide { Working.Live(Work { unput: Db.knows(), ..w.clone() }), Records.Live, Outside.WhenOut } {
+        its_turn(does)
+        areas(mut run)?
+        if writes { let _ = followed(book)? }
+        if Working.again() is .Some(unput) { Db.ends(.Again(unput)); return Part { said: "" } }
+    }
+    if !writes && Db.writes() != before { fail Refusal.new(.Broken, "This was only to look, and a look writes nothing.") }
+    Part { said: run.answer.clone(), goes: run.goes }
+}

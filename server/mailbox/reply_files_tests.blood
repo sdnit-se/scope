@@ -1,0 +1,116 @@
+namespace scope
+
+test "a reply takes files along, and what is signed has the company's logo" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let (_, sha) = a_picture(b"PNG")?
+            let kit = scope.designer.PLAIN_BRAND.replace("\"logo\":null", "\"logo\":\"$sha\"")
+            let _ = as_scope([
+                Change.to("brand", id_of("brand:brand"), [to("kit", decoded<std.json.Value>(kit)?)]),
+            ])?
+            let files: Vec<Id> = []
+            for (name, text) in [("Offert å.pdf", "%PDF-1"), ("x.txt", "hi")] {
+                let file = sent_in(sven, name, std.slice.to_vec(std.bytes.of_str(text)))?
+                let _ = tried(sven, "file.done", done_with(file, thread, text.len()))?
+                files.push(file)
+            }
+            let mine = "sven@boats.test"
+            let ask = scope.mailbox.WriteReply { files: files.clone(), ..reply_to(thread, mine, "Here it is.") }
+            let once = Call { id: .Some(new_id()), preview: true, steps: [step("reply.write", ask)] }
+            let look = calls(sven, once)?
+            assert at(look, "answers.0.files.*") == "Offert å.pdf|x.txt"
+                && at(look, "answers.0.html").contains("src=\"${scope.designer.PICTURES}/$sha\"")
+            let sent = tried(sven, "reply.write", ask)?
+            assert worked_off()? == 1
+            let letter = latest_letter()
+            assert letter.contains("Content-Type: multipart/mixed;") && letter.contains("Content-ID: <$sha>")
+            let name = "Content-Disposition: attachment; filename*=UTF-8''Offert%20%C3%A5.pdf"
+            assert letter.contains("Content-Type: application/pdf\n") && bytes_after(letter, name)? == b"%PDF-1"
+            let reply = uuid(at(sent, "reply"))?
+            assert finds(sven, "file", "{\"where\":{\"field\":\"on\",\"is\":\"$reply\"}}", "rows.*.name")?
+                == "Offert å.pdf|x.txt"
+            let again = scope.mailbox.WriteReply { files, ..reply_to(thread, mine, "Again") }
+            assert refusal(sven, "reply.write", again).starts_with("invalid: A file is gone")
+            let heavy = new_id()
+            let _ = as_scope([Change.make("file", heavy, [
+                to("name", "big.bin"), to("on", thread), to("type", "application/octet-stream"),
+                to("size", 11 * PART_OF_FILE),
+            ])])?
+            let much = scope.mailbox.WriteReply { files: [heavy], ..reply_to(thread, mine, "Again") }
+            let weigh = "The files weigh 11 MB together, and a mail takes 10 MB. Send a link to them instead."
+            assert refusal(sven, "reply.write", much) == "invalid: $weigh"
+        }
+    }
+}
+
+test "a draft upload is private until Send and discard can never remove a colleague's or a sent file" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, asa, thread) = (hired("Sven", ["seller"])?, hired("Asa", ["seller"])?, kim_writes()?)
+            let file = sent_in(sven, "private.txt", b"mine")?
+            let wrong = sent_in(sven, "wrong.txt", b"no")?
+            let part = sent_in(sven, "unfinished.txt", b"no")?
+            for (id, size) in [(file, 4u64), (wrong, 2u64)] {
+                let _ = tried(sven, "file.done", scope.files.Finish { id, on: thread, size, draft: true })?
+            }
+            assert fetched(sven, file).bytes == b"mine" && fetched(asa, file).status == 404
+            let _ = tried(asa, "file.discard", scope.files.Gone { files: [file, wrong] })?
+            assert fetched(sven, file).status == 200 && fetched(sven, wrong).status == 200
+            let _ = tried(sven, "file.discard", scope.files.Gone { files: [wrong, part] })?
+            assert fetched(sven, wrong).status == 404
+            assert refusal(sven, "file.done", done_with(part, thread, 2)).starts_with("unknown")
+            let other = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "asa@boats.test", "Hi") }
+            assert refusal(asa, "reply.write", other).starts_with("invalid: A file is gone")
+            let ask = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "sven@boats.test", "Attached") }
+            let _ = calls(sven, Call { id: .Some(new_id()), preview: true, steps: [step("reply.write", ask)] })?
+            assert fetched(asa, file).status == 404
+            let _ = tried(sven, "reply.write", ask)?
+            let _ = tried(sven, "file.discard", scope.files.Gone { files: [file] })?
+            assert fetched(asa, file).bytes == b"mine"
+        }
+    }
+}
+
+test "the files of a stopped reply can go with its replacement and no earlier" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let file = sent_in(sven, "x.txt", b"Hi")?
+            let _ = tried(sven, "file.done", done_with(file, thread, 2))?
+            let ask = scope.mailbox.WriteReply { files: [file], ..reply_to(thread, "sven@boats.test", "Hi") }
+            let _ = tried(sven, "reply.write", ask)?
+            assert refusal(sven, "reply.write", ask).starts_with("taken")
+            let _ = Db.ask(sql"UPDATE job SET due = NULL, tries = 8 WHERE does = 'reply.send'")?
+            let again = tried(sven, "reply.write", ask)?
+            assert at(again, "files.0") == "x.txt"
+        }
+    }
+}
+
+test "finished drafts of a reply and of a note expire after a month, while what was sent or stands in a note stays" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let draft = sent_in(sven, "draft.txt", b"Hi")?
+            let sent = sent_in(sven, "sent.txt", b"Hi")?
+            for id in [draft, sent] {
+                let _ = tried(sven, "file.done", scope.files.Finish { id, on: thread, size: 2, draft: true })?
+            }
+            let _ = tried(sven, "reply.write", scope.mailbox.WriteReply { files: [sent], ..reply_to(thread, "sven@boats.test", "Hi") })?
+            let (company, note) = (a_company(sven, "Fjäll")?, new_id())
+            let left = sent_in(sven, "left.txt", b"Hi")?
+            let stands = sent_in(sven, "stands.txt", b"Hi")?
+            for id in [left, stands] { let _ = tried(sven, "file.done", scope.files.Finish { id, on: company, size: 2, draft: true })? }
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "[stands.txt](/file/$stands)")])]))?
+            let _ = tried(sven, "file.done", scope.files.Finish { id: stands, on: note, size: 2 })?
+            for days in ["-29 days", "-31 days"] {
+                let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), days)} WHERE id IN (SELECT made FROM record WHERE uid IN (${"$draft"}, ${"$sent"}, ${"$left"}, ${"$stands"}))")?
+                scope_does("files.tidy", Nothing {})?
+                assert fetched(sven, sent).bytes == b"Hi"
+                assert (fetched(sven, draft).status == 200) == (days == "-29 days")
+                assert (fetched(sven, left).status == 200) == (days == "-29 days") && fetched(sven, stands).bytes == b"Hi"
+            }
+        }
+    }
+}

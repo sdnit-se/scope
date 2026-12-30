@@ -1,0 +1,434 @@
+namespace scope.shape
+
+pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+    b.reads("uses", USES, uses, open: .Granted, knows: "It counts, and names what goes by a field.")?
+    b.writes("choice.drop", DROPS, drop_choice, open: .Granted, untried: "It takes a choice that a field has.")?
+    b.rule("a-choice-that-scope-goes-by-stays", ["field"], ["choices"], choices_stay, checks: true)?
+    b.rule("nothing-goes-by-a-field-that-is-off", ["field"], ["trashed_at"], nothing_goes_by, checks: true)?
+}
+
+priv const USES: str = "$COUNTS, and which views and pages show or go by it. For whoever shapes Scope."
+priv const COUNTS: str = "How many records have a value in each field of a kind"
+priv const DROPS: str = "$TAKES, and from the views and pages that go by it. The records can get another one instead."
+priv const TAKES: str = "Takes a choice away: from the field, from every record that has it"
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Uses {
+    pub kind: str,
+    /// Only this field, and then its choices one by one.
+    @std.Json(omit_empty) pub field: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Used {
+    /// How many records of the kind there are, without those in the trash.
+    pub records: u64,
+    pub fields: Vec<FieldUse>,
+    /// The fields of other kinds that lead to this one, such as `deal.company`.
+    pub links: Vec<str>,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct FieldUse {
+    pub field: str,
+    /// How many records have a value in it.
+    pub filled: u64,
+    /// Views and pages that show it, sort or test by it. Those of somebody's own are only counted.
+    pub used_in: Vec<str>,
+    pub private: u64,
+    pub choices: Vec<ChoiceUse>,
+}
+
+@derive(std.Json, scope.Ts, scope.Row)
+pub struct ChoiceUse { @std.Json(rename: "is") pub value: str, pub records: u64 }
+
+@derive(std.Json, scope.Row)
+priv struct Counts { records: u64, filled: Vec<Vec<u64>> }
+
+priv fn kind_seen(name: str) -> scope.Kind needs { scope.Records } fails { scope.Refusal } {
+    let kinds = scope.Records.kinds()?
+    let .Some(at) = kinds.find_index({ one => one.name == name }) else {
+        fail scope.Refusal.new(.Unknown, "There is no kind of record called $name that you may see.")
+    }
+    kinds[at].clone()
+}
+
+priv fn uses(ask: Uses) -> Used needs { scope.Records } fails { scope.Refusal } {
+    let kind = kind_seen(ask.kind)?
+    if ask.field is .Some(name) { let _ = kind.field(name)? }
+    let fields = kind.fields.filter { one =>
+        !one.common && one.reads.is_none() && (ask.field.is_none() || ask.field == .Some(one.name.clone()))
+    }
+    let (records, filled) = counted(kind.name, fields)?
+    let (links, places, out): (Vec<Leads>, Vec<Place>, Vec<FieldUse>) = (leads()?, asking_places()?, [])
+    for i in 0..fields.len() {
+        let field: view scope.Field = fields[i]
+        let (used_in, private): (Vec<str>, u64) = ([], 0)
+        for place in places {
+            if !place.names(links).any({ one => one.kind == kind.name && one.field == field.name }) { continue }
+            if place.own { private += 1 } else { used_in.push(place.called()) }
+        }
+        let choices: Vec<ChoiceUse> = if ask.field.is_some() { chosen(kind.name, field)? } else { [] }
+        out.push(FieldUse { field: field.name.clone(), filled: filled[i], used_in, private, choices })
+    }
+    let links = ["${one.kind}.${one.field}" for one in links if one.to == kind.name]
+    Used { records, fields: out, links }
+}
+
+priv fn counted(
+    kind: str, fields: Vec<scope.Field>
+) -> (u64, Vec<u64>) needs { scope.Records } fails { scope.Refusal } {
+    let (records, filled): (u64, Vec<u64>) = (0, [0u64 for _ in fields])
+    let tables: Vec<str> = [""]
+    for one in fields { tables.push(one.stands_in() ?? "") }
+    for table in scope.once_each(tables) {
+        let here = [i for i in 0..fields.len() if (fields[i].stands_in() ?? "") == table]
+        let counts = counted_in(kind, table, [fields[i].name.clone() for i in here])?
+        if table.is_empty() { records = counts.records }
+        for n in 0..here.len() { filled[here[n]] = counts.filled[n / AT_ONCE][n % AT_ONCE] }
+    }
+    (records, filled)
+}
+
+priv const AT_ONCE: u64 = 30
+
+priv fn counted_in(kind: str, table: str, names: Vec<str>) -> Counts needs { scope.Records } fails { scope.Refusal } {
+    let beside = !table.is_empty()
+    let of = sql.ident(if beside { "x" } else { "t" })
+    let each = [
+        sql"count(*) FILTER (WHERE coalesce($of.${sql.ident(one)}, '') NOT IN ('', '{}', '[]'))" for one in names
+    ]
+    let (some, from): (Vec<sql.Query>, u64) = ([], 0)
+    while from < each.len() {
+        let to = std.num.min(from + AT_ONCE, each.len())
+        some.push(sql"json_array(${sql.join_queries(each.slice(from, to), ", ")})")
+        from = to
+    }
+    let rows = sql"${sql.ident(kind)} t"
+    let all = if beside { sql"${sql.ident(table)} x JOIN $rows ON t.id = x.id" } else { rows }
+    let found: Option<Counts> = scope.known_one(sql"""
+        SELECT count(*) AS records, json_array(${sql.join_queries(some, ", ")}) AS filled FROM $all
+        """)?
+    found ?? fail scope.Refusal.broken()
+}
+
+priv fn chosen(kind: str, field: scope.Field) -> Vec<ChoiceUse> needs { scope.Records } fails { scope.Refusal } {
+    let (from, value) = match field.holds {
+        .Choice => (sql"${sql.ident(kind)} t", field.at()),
+        .Choices => (sql"${sql.ident(kind)} t JOIN json_each(${field.at()}) v", sql"v.value"),
+        _ => return [],
+    }
+    scope.known(sql"""
+        SELECT value AS "is", count(*) AS records FROM (SELECT $value AS value FROM $from) WHERE value IS NOT NULL
+        GROUP BY value ORDER BY records DESC, value
+        """)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Leads { kind: str, field: str, to: str }
+
+priv fn leads() -> Vec<Leads> needs { scope.Records } fails { scope.Refusal } {
+    scope.known(sql"""
+        SELECT kind, name AS field, links AS "to" FROM field_all WHERE links IS NOT NULL
+        UNION ALL SELECT k.name, c.value, 'member' FROM kind_all k JOIN json_each('["made_by","changed_by"]') c
+        """)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Place { id: scope.Id, kind: str, name: Option<str>, own: bool, holds: std.json.Value }
+
+priv fn asking_places() -> Vec<Place> needs { scope.Records } fails { scope.Refusal } {
+    scope.known(sql"""
+        SELECT * FROM (
+          SELECT id, 'view' AS kind, name, owner IS NOT NULL AS own, json_object('kind', ask ->> 'kind',
+            'ask', json(ask), 'columns', json(columns), 'groups', json(groups)) AS holds FROM view
+          UNION ALL SELECT id, 'page', name, false, json_object('kind', kind, 'layout', json(layout)) FROM page
+          UNION ALL SELECT id, 'dashboard', name, false, json_object('layout', json(layout)) FROM dashboard
+          WHERE layout IS NOT NULL) ORDER BY name IS NULL, ${scope.sorted_as(sql"name")}, id
+        """)?
+}
+
+priv fn Place.called(p: Place) -> str { p.name.clone() ?? "${p.kind} ${p.id}" }
+
+priv struct Named { kind: str, field: str, goes: bool }
+
+priv fn Place.names(p: Place, links: Vec<Leads>) -> Vec<Named> {
+    let out: Vec<Named> = []
+    named_in(p.holds, "", "", links, mut out)
+    out
+}
+
+priv fn named_in(value: std.json.Value, key: str, kind: str, links: Vec<Leads>, mut out: Vec<Named>) {
+    match value {
+        .Object { .. } => {
+            let here = kind_said(value, kind)
+            let .Object { keys, values } = value else { return }
+            for i in 0..keys.len() {
+                named_in(
+                    values.get(i),
+                    if keys.get(i) == "field" && !key.is_empty() && !(key is "all" | "any" | "where") {
+                        "shown"
+                    } else {
+                        keys.get(i).clone()
+                    },
+                    here, links, mut out
+                )
+            }
+        },
+        .List { items } => for i in 0..items.len() { named_in(items.get(i), key, kind, links, mut out) },
+        .Str { value: text } if key is "field" | "by" | "order" | "fields" | "sum" | "shown" => {
+            let at = kind.clone()
+            for step in text.replace("-", "").split(".") {
+                out.push(Named { kind: at.clone(), field: step.clone(), goes: key is "field" | "by" | "order" })
+                let .Some(link) = links.find_index({ one => one.kind == at && one.field == step }) else { break }
+                at = links[link].to.clone()
+            }
+        },
+        _ => (),
+    }
+}
+
+priv fn kind_said(value: std.json.Value, kind: str) -> str {
+    if value.get_view("kind") is .Some(.Str { value: name }) { name.clone() } else { kind.clone() }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Off { kind: str, name: str, words: str }
+
+priv fn nothing_goes_by(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if line.value("trashed_at").is_empty() { continue }
+        let there = sql"SELECT kind, name, words FROM field_all WHERE id = ${line.record}"
+        let off = scope.known_one<Off>(there)? ?? continue
+        let (links, called, own): (Vec<Leads>, Vec<str>, u64) = (leads()?, [], 0)
+        for place in asking_places()? {
+            let goes = place.names(links).any({ one => one.goes && one.kind == off.kind && one.field == off.name })
+            if !goes { continue }
+            if place.own { own += 1 } else { called.push(place.called()) }
+        }
+        if own > 0 { called.push(if own == 1 { "a view of somebody's own" } else { "$own views of somebody's own" }) }
+        if called.is_empty() { continue }
+        let why = "These sort, group or choose by ${off.words}: ${std.text.join(called, ", ")}. Change them first."
+        fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.new(.Invalid, why) }
+    }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Shaped {
+    kind: str, name: str, words: str, type: scope.Holds, choices: Option<Vec<scope.Choice>>,
+    goes_by: Option<std.json.Value>,
+}
+
+priv fn choices_stay(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if line.touched("erased") { continue }
+        let there = sql"SELECT kind, name, words, type, choices, goes_by FROM field_all WHERE id = ${line.record}"
+        let field = scope.known_one<Shaped>(there)? ?? continue
+        let before = line.before("choices")
+        let had: Vec<scope.Choice> = if before.is_empty() { [] } else { scope.decoded(before)? }
+        let why = needed_by_scope(field, had) ?? still_had(field, had)? ?? continue
+        fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on("choices", why) }
+    }
+}
+
+priv fn needed_by_scope(field: Shaped, had: Vec<scope.Choice>) -> Option<str> {
+    let .Some(.Object { keys, values }) = field.goes_by else { return .None }
+    for i in 0..keys.len() {
+        let name = keys.get(i).clone()
+        if (field.choices ?? []).any({ one => one.value == name && !(one.retired ?? false) }) { continue }
+        let at = had.find_index({ one => one.value == name })
+        let choice = if at is .Some(n) { (had[n].words ?? name).clone() } else { name }
+        let why = scope.text_of(values.get(i))
+        return .Some("${field.words} needs the choice $choice. $why You can give it another name.")
+    }
+    .None
+}
+
+priv fn still_had(
+    field: Shaped, had: Vec<scope.Choice>
+) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let has = field.choices.clone() ?? return .None
+    for gone in had {
+        if has.any({ one => one.value == gone.value }) { continue }
+        let many = having(field.kind, field.name, field.type, gone.value)?.len()
+        if many == 0 { continue }
+        let otherwise = "Retire it, or take it away with choice.drop, which gives them something else."
+        return .Some("${field.words} is ${gone.words ?? gone.value} on $many records. $otherwise")
+    }
+    .None
+}
+
+@derive(std.Json, scope.Row)
+priv struct Having { id: scope.Id, value: std.json.Value }
+
+priv fn having(kind: str, field: str, holds: scope.Holds, choice: str) -> Vec<Having>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let (at, all) = (sql.ident(field), sql.ident("${kind}_all"))
+    if holds is .Choices {
+        return scope.known(sql"SELECT id, $at AS value FROM $all WHERE ${scope.holds(at, choice)} ORDER BY id")?
+    }
+    scope.known(sql"SELECT id, json_quote($at) AS value FROM $all WHERE $at = $choice ORDER BY id")?
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct DropChoice {
+    pub kind: str,
+    pub field: str,
+    @std.Json(rename: "is") pub value: str,
+    /// What the records that have it get instead. When left out they get nothing.
+    @std.Json(omit_empty) pub becomes: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Dropped {
+    pub records: u64,
+    /// The views and pages that went by it.
+    pub changed: Vec<str>,
+    /// How many views of somebody's own did.
+    pub private: u64,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Stored { id: scope.Id, words: str, type: scope.Holds, choices: Option<Vec<scope.Choice>>, needed: bool }
+
+priv fn drop_choice(ask: DropChoice) -> Dropped needs { scope.Records } fails { scope.Refusal } {
+    let kind = kind_seen(ask.kind)?
+    scope.Records.acting("choice.drop")?
+    let found: Option<Stored> = scope.known_one(sql"""
+        SELECT id, words, type, choices, needed FROM field
+        WHERE kind = ${kind.name} AND name = ${ask.field} AND formula IS NULL
+        """)?
+    let .Some(field) = found else {
+        fail scope.Refusal.on("field", "${kind.words} has no field called ${ask.field} with choices.")
+    }
+    let rows = having(kind.name, ask.field, field.type, ask.value)?
+    let choices: Vec<scope.Choice> = field.choices.clone() ?? []
+    may_go(ask, field, choices, rows.len())?
+
+    let gone = Gone {
+        kind: kind.name.clone(), field: ask.field.clone(), value: ask.value.clone(), becomes: ask.becomes.clone(),
+        links: leads()?,
+    }
+    let changes: Vec<scope.Change> = []
+    for row in rows {
+        changes.push(scope.Change.to(kind.name, row.id, [(ask.field.clone(), left_of(row.value, gone))]))
+    }
+    let _ = scope.Records.put(changes)?
+
+    let (changed, private): (Vec<str>, u64) = ([], 0)
+    for place in asking_places()? {
+        let now = without(place.holds, "", gone)
+        if std.json.encode(now) == std.json.encode(place.holds) { continue }
+        let parts = if place.kind == "view" { scope.words_of("ask columns groups") } else { scope.words_of("layout") }
+        let set: Vec<(str, std.json.Value)> = [(part.clone(), now.get(part) ?? .Null) for part in parts]
+        let _ = scope.Records.put([scope.Change.to(place.kind, place.id, set)])?
+        if place.own { private += 1 } else { changed.push(place.called()) }
+    }
+    let left = choices.filter { one => one.value != ask.value }
+    let _ = scope.Records.put([scope.Change.to("field", field.id, [scope.to("choices", left)])])?
+    Dropped { records: rows.len(), changed, private }
+}
+
+priv fn may_go(ask: DropChoice, field: Stored, choices: Vec<scope.Choice>, records: u64) fails { scope.Refusal } {
+    if !choices.any({ one => one.value == ask.value }) {
+        fail scope.Refusal.on("is", "${field.words} has no choice called ${ask.value}.")
+    }
+    if ask.becomes is .Some(other) {
+        if other == ask.value || !choices.any({ one => one.value == other && !(one.retired ?? false) }) {
+            fail scope.Refusal.on("becomes", "${field.words} has no other choice called $other.")
+        }
+        return
+    }
+    if records == 0 || !field.needed || !(field.type is .Choice) { return }
+    let why = "${field.words} cannot be empty, and $records records have this. Say what they get instead."
+    fail scope.Refusal.on("becomes", why)
+}
+
+priv struct Gone { kind: str, field: str, value: str, becomes: Option<str>, links: Vec<Leads> }
+
+priv fn Gone.is_at(g: Gone, kind: str, path: str) -> bool {
+    let (at, parts) = (kind.clone(), path.split("."))
+    for i in 0..parts.len() {
+        if i + 1 == parts.len() { return at == g.kind && parts[i] == g.field }
+        let .Some(link) = g.links.find_index({ one => one.kind == at && one.field == parts[i] }) else { return false }
+        at = g.links[link].to.clone()
+    }
+    false
+}
+
+priv fn without(value: std.json.Value, kind: str, g: Gone) -> std.json.Value {
+    match value {
+        .List { items } => {
+            let all: buf<std.json.Value> = std.buf.new()
+            for i in 0..items.len() { all.push(without(items.get(i), kind, g)) }
+            .List { items: all }
+        },
+        .Object { .. } => {
+            let here = kind_said(value, kind)
+            let .Object { keys, values } = value else { return value.clone() }
+            let tests = value.get_view("field") is .Some(.Str { value: path }) && g.is_at(here, path)
+            let groups = value.get_view("by") is .Some(.Str { value: path }) && g.is_at(here, path)
+            let (out, asks) = (std.json.object(), false)
+            for i in 0..keys.len() {
+                let key = keys.get(i).clone()
+                let old: view std.json.Value = values.get(i)
+                if tests && key is "is" | "not" || groups && key == "shown" {
+                    let left = left_of(old, g)
+                    if key == "not" && (left is .Null && !(old is .Null) || left is .List(some) && some.len() == 0) {
+                        continue
+                    }
+                    out.push(
+                        key,
+                        if key == "is" && left is .Null && !(old is .Null) {
+                            std.json.Value.parse("[]") ?? .Null
+                        } else {
+                            left
+                        }
+                    )
+                    asks = true
+                } else if tests && key == "has" && old is .Str(text) && text == g.value {
+                    if g.becomes is .Some(other) {
+                        out.push("has", .Str { value: other.clone() })
+                    } else {
+                        out.push("is", std.json.Value.parse("[]") ?? .Null)
+                    }
+                    asks = true
+                } else {
+                    out.push(key, without(old, here, g))
+                    if key is "is" | "not" | "has" | "from" | "before" | "empty" { asks = true }
+                }
+            }
+            if tests && !asks && (value.get_view("not").is_some()) {
+                return std.json.Value.parse("{\"all\":[]}") ?? .Null
+            }
+            out.finish()
+        },
+        _ => value.clone(),
+    }
+}
+
+priv fn left_of(value: std.json.Value, g: Gone) -> std.json.Value {
+    if value is .Str(text) {
+        return if text != g.value {
+            value.clone()
+        } else if g.becomes is .Some(other) {
+            .Str { value: other.clone() }
+        } else {
+            .Null
+        }
+    }
+    let .List { items } = value else { return value.clone() }
+    let all: Vec<Option<str>> = []
+    for i in 0..items.len() {
+        let now: Option<str> = if items.get(i) is .Str(one) {
+            .Some(if one == g.value { g.becomes.clone() ?? continue } else { one.clone() })
+        } else {
+            .None
+        }
+        if !all.contains(now) { all.push(now) }
+    }
+    std.json.decode(std.json.encode(all)) ?? .Null
+}

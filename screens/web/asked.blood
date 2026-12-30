@@ -1,0 +1,70 @@
+namespace web
+
+pub enum Answer<T> { Waits, Sorry(str), Here(T) }
+pub fn View.answer<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> Answer<T> {
+    let age = Age {}
+    match move v.refresh<I, T>(name, input, mut age) {
+        .Waits => .Waits, .Sorry(why) => .Sorry(why), .Here(value) => if age.updating || age.since > 0 { .Waits } else { .Here(value) },
+    }
+}
+pub fn View.rows<T: Row + std.Json>(mut v: View, ask: scope.Find) -> Option<Vec<T>> {
+    let text = step("find", ask)
+    uses(mut v.answers, text, v.hears_turn)
+    let .Some(k) = v.answers.get_view(text) else { return .None }
+    if k.version == 0 { return .None }
+    rows_now(k, v.pending, ask)
+}
+@derive(Copy)
+pub struct Age { pub updating: bool = false, pub since: i64 = 0 }
+pub fn View.refresh<I: std.Json, T: std.Json>(mut v: View, name: str, input: I, mut age: Age) -> Answer<T> {
+    let ask = step(name, input)
+    uses(mut v.answers, ask, v.hears_turn)
+    let .Some(k) = v.answers.get_view(ask) else { return .Waits }
+    if !k.sorry.is_empty() && !(v.offline && k.sorry == AWAY) { return .Sorry(k.sorry.clone()) }
+    if k.version == 0 { return .Waits }
+    let reply = std.json.decode<T>(k.text) catch { bad => return .Sorry("The answer cannot be read: ${bad.format()}") }
+    if v.offline {
+        if age.since == 0 || age.since > k.came { age.since = k.came }
+    } else if k.old || k.flies { age.updating = true }
+    .Here(reply)
+}
+pub fn View.asked_at<I: std.Json>(v: View, name: str, input: I) -> u64 { if v.answers.get_view(step(name, input)) is .Some(k) { k.knows } else { 0 } }
+pub fn View.now_at(v: View) -> u64 { v.hears_turn }
+pub fn View.looks<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (bool, Option<T>) { v.looks_at(step(name, input)) }
+pub fn View.looks_before<I: std.Json, T: std.Json>(mut v: View, name: str, input: I) -> (Option<T>, str, str) {
+    let ask = "$WOULD${step(name, input)}"
+    if v.looks_at<Before<T>>(ask).1 is .Some(it) { return (.Some(it.says), "", "") }
+    if v.answers.get_view(ask) is .Some(known) { (.None, known.sorry.clone(), known.sorry_for.clone()) } else { (.None, "", "") }
+}
+@derive(std.Json)
+struct Before<T> { says: T }
+priv fn View.looks_at<T: std.Json>(mut v: View, ask: str) -> (bool, Option<T>) {
+    let before = v.own("asked", ask.clone())
+    let now = looked<T>(mut v.answers, ask, v.hears_turn).1
+    if now is .Some(_) {
+        v.slots.insert(before.slot, Slot { value: std.json.encode(ask), turn: v.turn })
+        return (false, now)
+    }
+    (true, if before.now == ask { .None } else { looked<T>(mut v.answers, before.now, v.hears_turn).1 })
+}
+pub fn View.is_fresh<I: std.Json>(v: View, name: str, input: I) -> bool { v.answers.get_view(step(name, input)) is .Some(k) && k.version > 0 && !k.old && !k.flies }
+pub fn View.when_still(mut v: View, ask: Act) {
+    if ask.steps.len() == 1 && ask.steps[0] is .Say(what) { v.question = what.clone() }
+}
+pub fn View.send_after(mut v: View, key: str, ask: Act, checked: Act, pending: bool, caution: bool, focus_on_warning: str = "") -> Act {
+    if !v.may_send() { return nothing() }
+    if v.offline { return tells(not_sent().key) }
+    if !v.pressed_for.is_empty() {
+        if v.pressed_for == key {
+            v.waiting_here = pending
+            if !pending && !caution { v.approved = checked.clone() }
+            if !pending && caution && !focus_on_warning.is_empty() { v.approved = focus(focus_on_warning).and(tells(not_sent().key)) }
+        }
+        return nothing()
+    }
+    if !pending { return checked.clone() }
+    Act { steps: [.AwaitPreview(key.clone())] }.and(ask.clone())
+}
+pub fn View.awaiting_preview(v: View) -> bool { !v.pressed_for.is_empty() }
+pub fn View.waiting_to_send(v: View) -> bool { v.waiting_here }
+fn not_sent() -> Words { t"Not sent. Your draft is still here." }

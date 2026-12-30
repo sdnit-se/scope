@@ -1,0 +1,293 @@
+namespace part
+
+const POPUP: web.Look = web.look("popup", [.AsPage, .Back(.Near), .Round(.Large), .Float, .Ink(.Ink), .Type(.Text), .Weight(.Plain), .LowAtMost(.InScreen), .Scrolls])
+pub const AROUND: web.Look = web.look("around", [.Holds, .Keep, .Row(.None), .AtMost(.Whole)])
+@inline
+pub fn popup(mut v: web.View, label: web.Words, role: str, shuts: web.Act, body: (mut web.View) -> ()) { v.el("div", POPUP, [.Popup(shuts.clone()), escape_to_menu(v), .Role(role.clone()), .Label(label.clone()), if v.sheet && v.narrow { .Attr("data-sheet", "") } else { .None }], body) }
+
+fn escape_to_menu(v: web.View) -> web.Set {
+    let .Some(row) = v.from_menu else { return .None }
+    if v.open.is_empty() { return .None }
+    let back = if row.slot is .Some(slot) { web.Own<str> { slot, now: "" }.set(row.menu.clone()) } else { web.opens(row.menu) }
+    let at = web.Own<u64> { slot: row.at, now: 0 }
+    .Keys("Escape", web.shuts().and(back).and(item_goes(at, row.index)))
+}
+
+pub struct Item {
+    pub words: web.Words, pub act: web.Act,
+    pub deed: str = "",
+    pub sign: Sign = .None, pub sign_last: bool = false, pub key: str = "", pub bad: bool = false, pub on: bool = false,
+    pub to: Option<web.Link> = .None, pub more: str = "",
+    pub hue: str = "",
+    pub sketch: Option<Sketch> = .None,
+    pub level: bool = false,
+    pub marks: Marks = .None,
+    pub apart: bool = false, pub quick: bool = false,
+    pub out: str = "",
+    pub body: Body = .None, pub day: Option<std.time.Date> = .None,
+    pub lines: Vec<Item> = [],
+    pub rides: str = "", pub drop: web.Act = web.Act {},
+    pub chooses: bool = false,
+}
+
+@derive(Copy, Eq)
+pub enum Marks { None, One, Any }
+pub enum Body { None, Days(web.Act), Plan { id: str, likely: web.Words }, Value { field: scope.Field, now: str, writes: web.Act, makes: Option<web.Act> = .None, many: Option<Many> = .None }, Calls { company: str, writes: str }, Lines,
+    Hues,
+    Few,
+    Sure { asks: web.Words, stays: Option<web.Words>, act: web.Act },
+    Stops { ids: Vec<str>, name: str },
+    New(Newly),
+}
+pub fn Item.opens(one: Item) -> bool { !(one.body is .None) }
+pub fn is_open(v: web.View, what: str, words: web.Words) -> bool { v.open == "$what does ${words.key}" }
+fn Item.hears(one: Item) -> str { if one.key.len() == 1 { one.key.lower() } else if one.key == "Ctrl C" { "Mod+c" } else { "" } }
+pub fn Item.does(one: Item, what: str) -> web.Act { if !one.out.is_empty() { web.leaves(one.out) } else if !one.opens() { one.act.clone() } else { web.opens("$what does ${one.words.key}") } }
+pub fn bodied(mut v: web.View, what: str, one: Item) {
+    if !one.opens() || v.open != "$what does ${one.words.key}" { return }
+    if one.body is .Lines {
+        let typed = v.own("finds", "")
+        let words = sorts_as(typed.now.trim())
+        finds(mut v, one.words, typed, [it.clone() for it in one.lines if sorts_as(v.tongue.says(it.words)).contains(words)], false, web.shuts())
+        return
+    }
+    match one.body {
+        .None | .Lines => (),
+        .Hues => popup(mut v, one.words, "menu", web.shuts()) { v => hues_of(mut v, one.lines) },
+        .Few => popup(mut v, one.words, "menu", web.shuts()) { v => v.el("div", web.PLAIN, [.Key("few"), .Role("presentation")]) { v => items_of(mut v, one.lines, web.shuts()) } },
+        .Days(act) => popup(mut v, one.words, "dialog", web.shuts()) { v => calendar(mut v, one.day, web.shuts().and(act.clone()), .None, true) },
+        .Plan { id, likely } => plans(mut v, id, likely, one.words),
+        .Value { field, now, writes, makes, many } => changes(mut v, field, now, writes, one.words, makes, many),
+        .Calls { company, writes } => calls(mut v, company, writes, one.words),
+        .New(new) => asks_newly(mut v, one.words, new),
+        .Stops { ids, name } => stops(mut v, ids, name, one.words),
+        .Sure { asks, stays, act } => popup(mut v, one.words, "dialog", web.shuts()) { v => sure(mut v, asks, t"Keep it", t"Erase for good", act, true, stays) },
+    }
+}
+const SURE: web.Look = web.look("sure", [.Stack(.S5), .Wide(.Beside), .Pad(.S5, .S5)])
+pub fn sure(mut v: web.View, asks: web.Words, no: web.Words, yes: web.Words, act: web.Act, bad: bool = true, below: Option<web.Words> = .None, leads: str = "") {
+    v.el("div", SURE, []) { v =>
+        v.el("p", STRONG, []) { v => v.say(asks) }
+        if below is .Some(line) { v.el("p", web.PLAIN, []) { v => if leads.is_empty() { v.say(line) } else { v.el("a", LINKED, [.To(leads.clone()), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(line) } } } }
+        buttons(mut v) { v =>
+            v.el("button", BUTTON, [.Attr("type", "button"), .Is("edged"), .Press(web.shuts()), .First]) { v => v.say(no) }
+            button(mut v, yes, web.shuts().and(act.clone()), kind: if bad { .Edged } else { .Main }, sign: if bad { .Trash } else { .None }, wrong: bad)
+        }
+    }
+}
+@derive(std.Json)
+struct Reached { rows: Vec<Callee> = [] }
+@derive(std.Json)
+struct Callee { id: scope.Id, name: Option<str>, phone: Option<str>, title: Option<str> }
+const WHICH_DAY: web.Look = web.look("which-day", [.Weight(.Firm), .Pad(.S4, .S5), .PadSide(.Bottom, .None)])
+struct Planning { on: str, likely: str, words: Begun, day: web.Own<str>, kept: web.Own<str>, asked: web.Own<bool> }
+fn Planning.goes(p: Planning, words: str, day: str) -> web.Act { web.shuts().and(web.sends_along(p.kept, "", p.words.goes(web.does(Do.Plan { id: p.on.clone(), name: words.trim().clone(), day: day.clone() })))) }
+fn Planning.named(p: Planning, words: str) -> str { if words.trim().is_empty() { p.likely.clone() } else { words.trim().clone() } }
+fn Planning.asks_day(p: Planning) -> web.Act { p.asked.set(true) }
+fn Planning.types(p: Planning) -> web.Act { p.words.types().and(p.kept.set(p.day.now.clone())) }
+fn Planning.is_whole(p: Planning) -> bool { !p.day.now.is_empty() && !p.words.written().trim().is_empty() }
+fn Planning.on_day(p: Planning) -> web.Act { p.day.set(web.TYPED).and(web.focus("plan")) }
+fn plans(mut v: web.View, id: str, likely: web.Words, label: web.Words) {
+    popup(mut v, label, "dialog", web.shuts()) { v =>
+        let (day, kept) = (v.own("on", ""), v.kept("form plan day $id", ""))
+        let what = begun(mut v, "plan $id", v.tongue.says(likely))
+        let opened = v.own("opened", false)
+        if !opened.now {
+            v.becomes(opened, true)
+            if day.now.is_empty() && !kept.now.is_empty() && !what.written().trim().is_empty() { day.now = if web.day(kept.now) is .Some(was) && iso(was) < iso(v.tongue.today()) { "passed" } else { kept.now.clone() }; v.becomes(day, day.now.clone()) }
+        }
+        let it = Planning { on: id.clone(), likely: v.tongue.says(likely), asked: v.own("asked", false), day, kept, words: what }
+        let (what, begun) = (it.words.clone(), it.words.written().trim().clone())
+        let picked = web.day(it.day.now)
+        if !begun.is_empty() && picked.is_none() && (it.asked.now || it.is_whole()) { v.el("p", WHICH_DAY, [.Role("status")]) { v => v.say(t"$begun: on which day?") } }
+        sorry(mut v, what.sorry)
+        let picks = it.on_day()
+        calendar(mut v, picked, picks, .None, true, .Some(it))
+    }
+}
+fn calls(mut v: web.View, company: str, writes: str, label: web.Words) {
+    let id = scope.Id.parse(company) catch { std.Malformed { .. } => return }
+    let ask = scope.Find { kind: "person", fields: .Some(["name", "phone", "title"]), order: .Some(["name"]), limit: .Some(20), fits: .Some(scope.Where { all: .Some([web.is("company", id), scope.Where { field: .Some("phone"), empty: .Some(false) }]) }) }
+    let (waits_, found) = v.looks<scope.Find, Reached>("find", ask)
+    let items: Vec<Item> = []
+    if found is .Some(all) { for one in all.rows {
+        let name = web.or_empty(one.name)
+        items.push(Item { words: t"$name", act: rings(note_of_call(writes, "${one.id}"), web.or_empty(one.phone)), to: .Some(web.Link { id: one.id, name: .Some(name), kind: .Some("person") }), more: phone_said(web.or_empty(one.phone), "SE") })
+    } }
+    popup(mut v, label, "menu", web.shuts()) { v => if items.is_empty() { if waits_ { waits(mut v) } else { empty(mut v, t"Nobody there has a phone number.") } } else { items_of(mut v, items, web.shuts()) } }
+}
+pub fn assign_face(mut v: web.View, what: str, action: Item, owner: Option<web.Link>) {
+    v.el("div", AROUND, []) { v =>
+        v.el("button", BUTTON, [.Attr("type", "button"), .Label(action.words.clone()), .Attr("title", v.tongue.says(action.words)), .Press(action.does(what)), .Is("bare"), .Aria("expanded", if is_open(v, what, action.words) { "true" } else { "false" })]) { v =>
+            if owner is .Some(who) { colleague(mut v, who, named: !v.narrow) } else { nobody(mut v) }
+        }
+        bodied(mut v, what, action)
+    }
+}
+
+pub fn actions(mut v: web.View, what: str, items: Vec<Item>, alone: bool = false, main: bool = false, bare: bool = false) {
+    for one in items { v.el("div", AROUND, [.Key("$what ${one.words.key}")]) { v =>
+        let open = v.open == "$what does ${one.words.key}"
+        if one.out.is_empty() { button(mut v, one.words, one.does(what), kind: if main { .Main } else if alone || bare { .Bare } else { .Edged }, sign: one.sign, sign_last: one.sign_last, alone: alone, key: if alone { one.key.clone() } else { "" }, on: one.on, wrong: one.bad && !alone, opens: if one.opens() { .Some(open) } else { .None }, name: "$what does ${one.words.key}") } else { v.el("a", BUTTON, [.To(one.out.clone()), .Is("bare"), .IsIf("alone", alone), shortcut(v, one.key), .Label(one.words.clone())]) { v => sign(mut v, one.sign) } }
+        bodied(mut v, what, one)
+    } }
+}
+
+const ITEMS: web.Look = web.look("items", [.Stack(.None), .Wide(.Menu), .Pad(.S2, .S2), .Is("more", [.Wide(.Beside)])])
+const ITEM: web.Look = web.look("item", [
+    .Row(.S4), .High(.Field), .Keep, .Pad(.None, .S4), .Round(.Corner), .Wide(.Whole), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Focus([.Back(.Point), .Ring(.ActInk)]), .Is("on", [.Back(.Chosen), .Weight(.Strong)]), .Is("bad", [.Ink(.Late)]), .Touch([.High(.Catch)]),
+])
+const APART: web.Look = web.look("apart", [.Pad(.S2, .S4)])
+const APART_LINE: web.Look = web.look("apart-line", [.Edge(.Top, .Line)])
+const ITEM_MARK: web.Look = web.look("item-mark", [.Away])
+const KEY: web.Look = web.look("key", [.Away, .Type(.Small), .Ink(.Faint), .Touch([.Gone])])
+
+pub fn menu(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, sign: Sign = .More, list: str = "", name: str = "") {
+    v.el("div", AROUND, []) { v =>
+        let open = v.open == what
+        button(mut v, label, if open { web.shuts() } else { web.opens(what) }, kind: .Bare, sign: sign, alone: true, opens: .Some(open), name: name.clone())
+        menu_of(mut v, what, label, items, .None, list)
+    }
+}
+const MENU_FOOT: web.Look = web.look("menu-foot", [.Pad(.S3, .S5), .PadSide(.Bottom, .S4), .Ink(.Faint), .Type(.Small)])
+fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot: Option<web.Words> = .None, list: str = "") {
+    let (harmless, bad): (Vec<Item>, Vec<Item>) = ([one.clone() for one in items if !one.bad], [one.clone() for one in items if one.bad])
+    let items = harmless
+    items.append_move(bad)
+    if v.open == what { popup(mut v, label, "menu", web.shuts()) { v =>
+        items_of(mut v, [Item { act: one.does(what), ..one.clone() } for one in items], web.shuts(), list, what)
+        if foot is .Some(words) { v.el("p", MENU_FOOT, []) { v => v.say(words) } }
+    } }
+    for one in items { bodied(mut v, what, one) }
+}
+
+pub fn keys_of(what: str, items: Vec<Item>) -> Vec<web.Set> { [.Keys(one.key.lower(), one.does(what)) for one in items if one.key.len() == 1] }
+
+fn items_of(mut v: web.View, items: Vec<Item>, shuts: web.Act, list: str = "", menu: str = "", slot: Option<u64> = .None) {
+    let n = items.len()
+    if n == 0 { return }
+    let first = items.find_index({ one => one.on && one.marks != .Any }) ?? 0
+    let at = v.own("at", first)
+    v.el("div", ITEMS, [.Role("presentation"), .IsIf("more", items.any({ one => (one.to.is_some() || one.level) && !one.more.is_empty() })), .Keys("ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1)), if list.is_empty() { .None } else { web.zone(list, "more") }]) { v => for i in 0..n {
+        let one = items[i]
+        let press = if one.marks == .Any { one.act.clone() } else { shuts.clone().and(one.act.clone()) }
+        if !menu.is_empty() && (one.body is .Lines | .Few || one.body is .Value { field, .. } && way(field) == .Picks) {
+            press.steps.push(.FromMenu(web.MenuRow { menu: menu.clone(), slot, at: at.slot, index: i }))
+        }
+        if one.apart { v.el("div", APART, [.Role("separator")]) { v => v.leaf("div", APART_LINE, []) } }
+        if !one.out.is_empty() { v.el("a", ITEM, [.To(one.out.clone()), if one.out.starts_with("/file/") { .Attr("download", "") } else { .None }, .Role("menuitem"), .Name("item $i"), .Attr("tabindex", "-1"), if i == first { .First } else { .None }, .Enter(at.set(i))]) { v => inside(mut v, one) } } else { v.el("button", ITEM, [
+            .Attr("type", "button"), .Attr("data-step", one.words.key.clone()), .Role(match one.marks { .None => "menuitem", .One => "menuitemradio", .Any => "menuitemcheckbox" }), if one.marks == .None { .None } else { .Aria("checked", "${one.on}") }, .Name("item $i"), .Attr("tabindex", "-1"),
+            if i == first { .First } else { .None }, .IsIf("bad", one.bad), .IsIf("on", one.on), .Enter(at.set(i)), if one.chooses { .Chooses } else { .None }, .Press(press),
+            if one.drop.is_nothing() { .None } else { .Rides { list: list.clone(), key: one.rides.clone() } }, if one.drop.is_nothing() { .None } else { web.drags(list: list.clone(), key: one.rides.clone(), called: v.tongue.says(one.words), drop: one.drop.clone()) },
+        ]) { v => inside(mut v, one) } }
+    } }
+}
+const HUE_ROW: web.Look = web.look("hue-row", [.Row(.None), .Pad(.S2, .S2)])
+const HUE_PICK: web.Look = web.look("hue-pick", [.Row(.None), .Centered, .Square(.Button), .Keep, .Round(.Full), .Hand, .NoMarking, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Edge(.All, .EdgeSeen), .Back(.Chosen)]), .Focus([.Ring(.ActInk)]), .Touch([.Square(.Field)])])
+fn hues_of(mut v: web.View, all: Vec<Item>) {
+    let n = all.len()
+    let first = all.find_index({ one => one.on }) ?? 0
+    let at = v.own("hue", first)
+    v.el("div", HUE_ROW, [.Role("presentation"), .Keys("ArrowRight ArrowDown", item_goes(at, (at.now + 1) % n)), .Keys("ArrowLeft ArrowUp", item_goes(at, (at.now + n - 1) % n)), .Keys("Home", item_goes(at, 0)), .Keys("End", item_goes(at, n - 1))]) { v => for i in 0..n {
+        let one = all[i]
+        v.el("button", HUE_PICK, [
+            .Attr("type", "button"), .Role("menuitemradio"), .Aria("checked", "${one.on}"), .Label(one.words.clone()), .Attr("title", v.tongue.says(one.words)), .Name("item $i"), .Attr("tabindex", "-1"),
+            if i == first { .First } else { .None }, .IsIf("on", one.on), .Enter(at.set(i)), .Press(web.shuts().and(one.act.clone())),
+        ]) { v => if one.hue.is_empty() { v.leaf("span", NO_HUE, [.Aria("hidden", "true")]) } else { hue_dot(mut v, one.hue, false, true) } }
+    } }
+}
+const NO_HUE: web.Look = web.look("no-hue", [.Keep, .Square(.Sign), .Round(.Full), .Edge(.All, .EdgeSeen)])
+fn inside(mut v: web.View, one: Item) {
+    if one.to is .Some(to) { face(mut v, web.or_empty(to.kind), to) } else if one.level { v.el("span", LEVEL, []) { v => sign(mut v, one.sign) } } else { sign(mut v, one.sign, same: one.bad, meets: one.on) }
+    hue_dot(mut v, one.hue)
+    if one.sketch is .Some(of) { sketch(mut v, of) }
+    v.el("span", NAMED, []) { v => v.say(one.words) }
+    if !one.more.is_empty() { v.el("span", MORE, [.IsIf("count", std.bytes.of_str(one.more).all({ c => std.text.is_ascii_digit(c) }))]) { v => v.text(one.more) } }
+    if !one.key.is_empty() && (v.character_keys || one.key.len() > 1) { v.el("kbd", KEY, [.Aria("hidden", "true")]) { v => v.text(one.key) } }
+    if one.on && one.marks != .None && !(one.sign is .Done) { v.el("span", ITEM_MARK, []) { v => sign(mut v, .Done) } }
+}
+pub fn face(mut v: web.View, kind: str, to: web.Link, own: Option<web.Link> = .None, large: bool = false) {
+    let mark = if own.is_some() { own.clone() } else { to.mark() }
+    v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => match kind { "member" => colleague(mut v, to, named: false, large: large, picture: mark.clone()), "person" => contact(mut v, web.or_empty(to.name), named: false, large: large, picture: mark.clone()), "company" => logo(mut v, web.or_empty(to.name), mark, large), _ => () } }
+}
+pub const CHIP: web.Look = web.look("chip", [.Row(.None), .Holds, .Round(.Full), .Back(.Chosen), .Keep])
+pub const PICKED: web.Look = web.look("picked", [.Row(.S4), .Keep, .Apart(.All, .S5), .Pad(.S4, .S5), .Round(.Large), .Back(.Near), .Float, .Wide(.Hug), .AtMostWithin(.S5), .Wrap])
+pub const LEVEL: web.Look = web.look("level", [.Row(.None), .Centered, .Square(.Who)])
+const MORE: web.Look = web.look("more", [.Away, .Is("count", [.Tabular]), .Type(.Small), .Ink(.Faint), .OneLine])
+const FINDER: web.Look = web.look("finder", [.Stack(.S2), .Wide(.Beside), .Pad(.S2, .S2)])
+const FOUND: web.Look = web.look("found", [.Stack(.None), .Scrolls, .LowAtMost(.Waits)])
+pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, shuts: web.Act, why: str = "", many: Option<Many> = .None, writes: Option<web.Words> = .None) {
+    popup(mut v, label, "dialog", shuts) { v =>
+        how_many(mut v, many)
+        v.el("div", FINDER, [.Key("finds ${label.key}")]) { v =>
+            sorry(mut v, why)
+            let now = find_among(mut v, label, typed, found, waits_, writes)
+            v.el("div", FOUND, [.Attr("id", "found"), .Role("listbox"), .Label(label.clone())]) { v =>
+                for i in 0..found.len() { option_at(mut v, found[i], i, i == now, i == now) }
+            }
+            if found.is_empty() && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
+            button(mut v, t"Cancel", shuts, kind: .Bare)
+        }
+    }
+}
+
+fn find_among(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<Item>, waits_: bool, writes: Option<web.Words>) -> u64 {
+    let is_old = waits_ && !typed.now.trim().is_empty()
+    let n = found.len()
+    let at = v.own("at", 0u64)
+    let now = if at.now < n { at.now } else { 0 }
+    v.el("label", FIELD, []) { v =>
+        sign(mut v, .Find)
+        v.leaf("input", INNER, [
+            .Role("combobox"), .Label(label.clone()), .Hint(if writes is .Some(it) { it.clone() } else { t"Search" }), .Value(typed.now.clone()), .Type(typed.set(web.TYPED).and(at.set(0))), .Aria("expanded", "true"), .Aria("controls", "found"), if n > 0 { .Aria("activedescendant", "found-$now") } else { .None },
+            if n > 0 { .Keys("ArrowDown", at.set((now + 1) % n)) } else { .None }, if n > 0 { .Keys("ArrowUp", at.set((now + n - 1) % n)) } else { .None }, if n > 0 && !is_old { .Keys("Enter", found[now].act.clone()) } else { .None },
+            if !v.open_text.is_empty() { .Last } else if writes.is_some() { .First } else if v.touch { .None } else { .First }, .Attr("autocomplete", "off"), .Attr("spellcheck", "false"),
+        ])
+        if waits_ { waits(mut v) }
+    }
+    now
+}
+fn option_at(mut v: web.View, item: Item, i: u64, active: bool, selected: bool) {
+    if item.apart { v.el("div", APART, [.Key("before $i"), .Aria("hidden", "true")]) { v => v.leaf("div", APART_LINE, []) } }
+    v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "$selected"), .IsIf("on", active), .Press(item.act.clone())]) { v => inside(mut v, item) }
+}
+
+const FIELD_CHOICES: web.Look = web.look("field-choices", [.Stack(.S4), .Wide(.Dialog), .AtMost(.Whole), .Pad(.S4, .S4)])
+const CHOICES_BESIDE: web.Look = web.look("choices-beside", [.Row(.S4), .Across(.Start)])
+const ONE_CHOICE: web.Look = web.look("one-choice", [.Stack(.S2), .Grow])
+pub fn side_by_side(mut v: web.View, choices: Vec<Item>) {
+    v.el("div", FIELD_CHOICES, []) { v =>
+        let typed = v.own("finds", "")
+        let words = sorts_as(typed.now.trim())
+        let found: Vec<Item> = []
+        let ranges: Vec<(u64, u64)> = []
+        for one in choices {
+            let from = found.len()
+            for it in one.lines { if sorts_as(v.tongue.says(it.words)).contains(words) {
+                let act = if it.marks == .Any { it.act.clone() } else { web.shuts().and(it.act.clone()) }
+                found.push(Item { act, apart: it.apart && found.len() > from, ..it.clone() })
+            } }
+            ranges.push((from, found.len()))
+        }
+        let now = find_among(mut v, t"Find a field", typed, found, false, .Some(t"Find a field"))
+        v.el("div", CHOICES_BESIDE, [.Attr("id", "found"), .Role("listbox"), .Label(t"Find a field"), .Aria("multiselectable", "true")]) { v => for i in 0..choices.len() {
+            let (from, to) = ranges[i]
+            let label = choices[i].words.clone()
+            v.el("div", ONE_CHOICE, [.Key(label.key.clone()), .Role("presentation")]) { v =>
+                v.el("span", STRONG, [.Aria("hidden", "true")]) { v => v.say(label) }
+                v.el("div", FOUND, [.Role("group"), .Label(label.clone()), if from < to { .Attr("tabindex", "0") } else { .None }]) { v => for j in from..to { option_at(mut v, found[j], j, j == now, found[j].on) } }
+            }
+        } }
+        if found.is_empty() { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
+    }
+}
+fn item_goes(at: web.Own<u64>, to: u64) -> web.Act { at.set(to).and(web.focus("item $to")) }
+
+fn menu_shown(mut v: web.View) {
+    let items: Vec<Item> = [
+        Item { words: t"Write a note", act: web.nothing(), sign: .Note, key: "N", on: true }, Item { words: t"Call", act: web.nothing(), sign: .Call, key: "C" }, Item { words: t"Set a date", act: web.nothing(), sign: .Date, key: "D" },
+        Item { words: t"Open beside", act: web.nothing(), sign: .Beside, key: "Space", apart: true }, Item { words: t"Move to trash", act: web.nothing(), sign: .Trash, key: "Del", bad: true },
+    ]
+    menu(mut v, "shown", t"More", items)
+    v.el("div", POPUP, [.Role("menu"), .Label(t"More")]) { v => items_of(mut v, items, web.nothing()) }
+}

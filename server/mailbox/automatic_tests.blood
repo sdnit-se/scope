@@ -1,0 +1,106 @@
+namespace scope
+
+priv fn from_her_program(id: str, line: str, text: str = "I am away until Monday.") -> str needs { Db } {
+    plain_mail("Kim Lund <kim@kund.test>", "$id@kund.test", "In-Reply-To: <a1@kund.test>\r\n$line\r\n", text, 1)
+}
+
+priv fn automatic_ones(by: Actor) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    finds(by, "message", r#"{"fields":["automatic"],"order":["made_at"]}"#, "rows.*.automatic")?
+}
+
+test "an automatic answer stands in the conversation as what it is, and moves nothing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let ask = reply_to(thread, "hello@boats.test", "On Friday.")
+            let _ = tried(sven, "reply.write", ask)?
+            assert worked_off()? == 1 && thread_state(thread)? == "replied"
+            let latest = at(threads(sven, "[\"latest\",\"words\"]")?, "rows.0")
+            let lines = [
+                "Auto-Submitted: auto-replied", "Auto-Submitted: auto-generated; type=\"away\"", "X-Autoreply: yes",
+                "Precedence: bulk", "Precedence: auto_reply", "Return-Path: <>",
+            ]
+            for i in 0..lines.len() {
+                let _ = arrives(from_her_program("b$i", lines[i]))?
+                std.test.assert_msg(thread_state(thread)? == "replied", lines[i])
+            }
+            assert at(threads(sven, "[\"latest\",\"words\"]")?, "rows.0") == latest && count(sql"SELECT 1 FROM thread")? == "1"
+            assert automatic_ones(sven)? == "false|true|true|true|true|true|true"
+            let _ = arrives(from_her_program("c1", "Auto-Submitted: no", "Good"))?
+            assert thread_state(thread)? == "needs_reply"
+            let call = Call { id: .Some(new_id()), steps: [step("reply.write", reply_to(thread, "hello@boats.test", "See you."))] }
+            let look = calls(sven, Call { preview: true, ..call.clone() })?
+            let _ = arrives(from_her_program("b7", "Auto-Submitted: auto-replied"))?
+            Posted.next(.Refused)
+            let _ = calls(sven, Call { expect: .Some(at(look, "seen")), ..call })?
+            let _ = worked_off()?
+            let _ = arrives(from_her_program("b8", "Auto-Submitted: auto-replied"))?
+            due_now()?
+            assert worked_off()? == 1 && letters_left() == 2 && thread_state(thread)? == "replied"
+            let _ = arrives(from_her_program("c2", "X-Nothing: x", "Thanks"))?
+            let (latest, until) = (at(threads(sven, "[\"latest\"]")?, "rows.0.latest"), moment_after(Db.now(), "+3 days"))
+            let _ = tried(sven, "change", these_changes([Change.to("thread", thread, [to("done_at", latest), to("until", until)])]))?
+            let _ = arrives(from_her_program("b9", "Auto-Submitted: auto-replied"))?
+            assert thread_state(thread)? == "done" && at(threads(sven, "[\"until\"]")?, "rows.0.until") == until
+            let _ = as_scope([binned("thread", thread)])?
+            let _ = arrives(from_her_program("d1", "Auto-Submitted: auto-replied"))?
+            assert count(sql"SELECT 1 FROM thread")? == "0"
+            let _ = arrives(from_her_program("c3", "X-Nothing: x", "One more thing"))?
+            assert count(sql"SELECT 1 FROM thread")? == "1" && thread_state(thread)? == "needs_reply"
+        }
+    }
+}
+
+test "that a letter of ours did not arrive is heard, and nothing is said of letters that were here before" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, thread) = (hired("Sven", ["seller"])?, kim_writes()?)
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            assert worked_off()? == 1 && thread_state(thread)? == "replied"
+            let heads = "In-Reply-To: <a1@kund.test>\r\nAuto-Submitted: auto-replied\r\nReturn-Path: <>\r\nMIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=b\r\n"
+            let says = "--b\r\nContent-Type: text/plain\r\n\r\nYour message was not delivered.\r\n--b\r\nContent-Type: message/delivery-status\r\n\r\nFinal-Recipient: rfc822; kim@kund.test\r\nAction: failed\r\n--b--"
+            let _ = arrives(plain_mail("Mail Delivery System <mailer-daemon@kund.test>", "e1@kund.test", heads, says, 1))?
+            assert thread_state(thread)? == "needs_reply" && automatic_ones(sven)? == "false|false"
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Monday."))?
+            let _ = worked_off()?
+            let _ = Db.ask(sql"UPDATE message_all SET machine = NULL")?
+            let _ = arrives(from_her_program("b1", "Auto-Submitted: auto-generated", "Matter 7: when?"))?
+            assert thread_state(thread)? == "needs_reply"
+        }
+    }
+}
+
+test "what a program writes first, such as a website's form or a customer's list of matters, is heard like anybody" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let _ = shared_mailbox()?
+            let program = "Auto-Submitted: auto-generated\r\nPrecedence: bulk\r\n"
+            let _ = arrives(plain_mail("Matters <help@kund.test>", "m1@kund.test", program, "Matter 7: is the boat ready?", -5))?
+            let thread = uuid(only("thread")?)?
+            assert thread_state(thread)? == "needs_reply" && automatic_ones(sven)? == "false"
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "On Friday."))?
+            assert worked_off()? == 1 && thread_state(thread)? == "replied"
+            let _ = arrives(plain_mail("Matters <help@kund.test>", "m2@kund.test", "In-Reply-To: <m1@kund.test>\r\n$program", "Matter 7: which one?", 1))?
+            assert thread_state(thread)? == "needs_reply" && automatic_ones(sven)? == "false|false"
+            let report = "In-Reply-To: <m1@kund.test>\r\nAuto-Submitted: auto-replied\r\nMIME-Version: 1.0\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=b\r\n"
+            let _ = arrives(plain_mail("Mail Delivery System <mailer-daemon@kund.test>", "e1@kund.test", report, "--b\r\nContent-Type: text/plain\r\n\r\nIt is delayed.\r\n--b--", 1))?
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "f1@kund.test", "In-Reply-To: <m1@kund.test>\r\nX-Spam-Flag: YES\r\n", "Buy a boat.", 1))?
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "The blue one."))?
+            assert worked_off()? == 1 && thread_state(thread)? == "replied"
+            let _ = arrives(plain_mail("Matters <help@kund.test>", "m3@kund.test", "In-Reply-To: <m1@kund.test>\r\n$program", "Matter 7: and when?", 1))?
+            assert thread_state(thread)? == "needs_reply"
+            let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a1@kund.test", "In-Reply-To: <m1@kund.test>\r\n", "It is me.", 2))?
+            let _ = tried(sven, "reply.write", reply_to(thread, "hello@boats.test", "Hello Kim."))?
+            assert worked_off()? == 1
+            let _ = arrives(from_her_program("b1", "Auto-Submitted: auto-replied"))?
+            assert thread_state(thread)? == "replied"
+            let own = plain_mail("Sven <sven@example.test>", "s1@example.test", "Cc: info@boats.test\r\n", "An offer.", 3)
+            let _ = arrives(own.replace("To: info@boats.test", "To: Bo <bo@other.test>"))?
+            let begun = uuid(only("thread")?)?
+            let _ = arrives(plain_mail("Bo <bo@other.test>", "o1@other.test", "In-Reply-To: <s1@example.test>\r\n$program", "Matter 8: yes.", 4))?
+            assert thread_state(begun)? == "needs_reply" && count(sql"SELECT 1 FROM thread")? == "2"
+                && refusal(sven, "reply.write", reply_to(begun, "hello@boats.test", "Good.")) == "done"
+        }
+    }
+}

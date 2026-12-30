@@ -1,0 +1,20 @@
+namespace part
+
+pub struct Presses {
+    pub leads: str, pub enters: str = "",
+    pub picked: Vec<str> = [], pub picks: web.Act = web.Act {}, pub reaches: web.Act = web.Act {}, pub lets_go: web.Act = web.Act {},
+    pub many: Vec<Item> = [],
+}
+fn Presses.hears(h: Presses, now: str, does: Vec<Item>) -> Vec<web.Set> {
+    let enter = web.go(if h.enters.is_empty() { h.leads } else { h.enters })
+    let out: Vec<web.Set> = [
+        .Press(if h.picked.is_empty() { web.go(h.leads) } else { h.picks.clone() }), .Pick(h.picks.clone()), .Reach(h.reaches.clone()),
+        .Keys("Enter", enter.clone()), if now.is_empty() { .None } else { .Keys("Mod+Enter", enter.with(now)) }, if h.picks.is_nothing() || now.is_empty() { .None } else { .Keys("X", h.reaches.with(now)) },
+        if h.picked.is_empty() { .None } else { .Keys("Escape", h.lets_go.clone()) },
+    ]
+    let together = h.picked.contains(now)
+    for item in does { if !item.hears().is_empty() {
+        out.push(.Keys(item.hears(), if together && h.many.find_index({ one => one.key == item.key }) is .Some(n) { h.many[n].does("picked") } else { item.does(now) }))
+    } }
+    out
+}

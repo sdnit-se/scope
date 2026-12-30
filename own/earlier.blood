@@ -1,0 +1,21 @@
+namespace own
+
+priv fn earlier() -> str needs { host.Settings } { "${host.Settings.setting("SCOPE_DATABASE") ?? "scope.db"}-screens" }
+
+priv fn keep_screens(dir: str, kept: str, now: i64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let was: Map<str, i64> = std.json.decode_bytes(std.sys.Fs.read("$kept/left") ?? []) ?? Map.new()
+    let left: Map<str, i64> = Map.new()
+    std.sys.Fs.make_dir_all(kept)?
+    for file in std.sys.Fs.list(dir)? {
+        let name = file.name.clone()
+        if !scope.marked_screen(name) || std.sys.Fs.exists("$kept/$name")? { continue }
+        put(kept, name, std.sys.Fs.read("$dir/$name")?)?
+    }
+    for file in std.sys.Fs.list(kept)? {
+        let name = file.name.clone()
+        if !scope.marked_screen(name) || std.sys.Fs.exists("$dir/$name")? { continue }
+        let since = was.get(name) ?? now
+        if since < now - 86_400 { std.sys.Fs.remove("$kept/$name")? } else { left.insert(name, since) }
+    }
+    put(kept, "left", std.bytes.of_str(std.json.encode(left)))?
+}

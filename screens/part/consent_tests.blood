@@ -1,0 +1,221 @@
+namespace part
+
+const NORA: str = "00000000-0000-4000-8000-00000000000a"
+const HERS: str = "00000000-0000-4000-8000-00000000000b"
+@derive(std.Json)
+struct Person_ { r: Option<web.Record> = .None }
+@derive(std.Json)
+struct Nowhere { open: str = "" }
+impl web.Page<Nowhere, str> for Person_ {
+    fn asks(mut s: Self, at: Nowhere, mut d: web.Data) { let _ = at; if d.look<scope.Find, Rows>("find", scope.Find { kind: "person" }).1 is .Some(all) { s.r = all.rows.get_cloned(0) } }
+    fn on(mut s: Self, mut at: Nowhere, what: str, mut d: web.Data) { let _ = (s.r.is_some(), at.open.is_empty(), what.is_empty(), d.now); at.open = "" }
+    fn view(s: Self, at: Nowhere, mut v: web.View) { let _ = at; if s.r is .Some(r) { consents(mut v, r) } }
+}
+fn asked_of(person: str, address: str, may: str = "\"see\",\"change\"", holds: str = "\"newsletters\":\"yes\"") -> web.Trial {
+    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[$may],\"fields\":[{\"name\":\"address\",\"words\":\"Address\",\"type\":\"link\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":false},{\"name\":\"blocked_at\",\"words\":\"Mailings blocked\",\"type\":\"time\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":true}]},{\"name\":\"consent\",\"words\":\"Consent\",\"label\":\"source\",\"may\":[\"see\"],\"fields\":[]}]"
+    let site = web.Site { around: site, does: .Some(does), pages: [web.page<Person_, Nowhere, str>("one")] }
+    web.trial(site, "/one", [("person", "[{\"id\":\"$NORA\",\"name\":\"Nora\",$person}]"), ("address", "[{\"id\":\"$HERS\",$address}]"), ("consent", "[{\"id\":\"$NORA\",\"about\":\"newsletters\",\"said\":\"yes\",\"source\":\"Signed up at the breakfast\",\"told_by\":\"website:newsletter\",\"happened\":\"2026-03-01T10:00:00Z\"}]")], kinds: kinds, says: [("consent.holds", "{$holds,\"addresses\":[\"$HERS\"],\"rests\":[\"consent\"]}")])
+}
+const HAS: str = "\"email\":\"nora@stenvik.example\",\"address\":{\"id\":\"00000000-0000-4000-8000-00000000000b\"}"
+
+fn recorded(p: web.Trial) -> u64 { p.sent.fold(0u64, { n, one => if one.contains("\"do\":\"consent.record\"") { n + 1 } else { n } }) }
+
+test "what holds stands on one line, and how and when it was said is one press in" {
+    let p = asked_of(HAS, "\"newsletters\":\"yes\",\"stopped_at\":null")
+    assert p.shows("Yes, 1 Mar") && !p.shows("Tracking in mail") && !p.shows("No mail") && !p.shows("Signed up at the breakfast") && !p.shows("They say no")
+    p.press("Yes, 1 Mar")
+    assert p.shows("Signed up at the breakfast") && p.shows("Written down by the website")
+    assert p.has_attr("aria-disabled", "true")
+    p.press("Phone")
+    assert p.holds("Source") == "By phone" && p.has_attr("aria-disabled", "true")
+    p.types("Source", "Called Kerstin")
+    p.press("They say no")
+    p.types("Day", "+1")
+    assert p.has_attr("aria-disabled", "true")
+    p.types("Day", "yesterday")
+    p.press("Write it down")
+    assert p.shows("No, 26 Dec") && !p.shows("They say no") && recorded(p) == 0
+    p.waits(web.HELD_FOR.to_u64())
+    assert p.sent.any({ one => one.contains("\"do\":\"consent.record\"") && one.contains("\"person\":\"$NORA\",\"email\":\"nora@stenvik.example\"") && one.contains("\"yes\":false,\"source\":\"Called Kerstin\",\"happened\":\"2026-12-26T22:59:59") })
+}
+
+test "a yes at the fair is one press, which can be taken back until it is written down for good" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    assert p.shows("Not asked")
+    p.press("Yes")
+    assert p.shows("Yes, 27 Dec") && p.shows("Yes is written down.") && !p.shows("Not asked") && recorded(p) == 0
+    assert web.HELD_FOR >= 5_000 && web.HELD_FOR <= 6_500
+    p.waits(web.HELD_FOR.to_u64() - 1)
+    assert recorded(p) == 0 && p.shows("Undo")
+    p.press("Undo")
+    assert p.shows("Not asked") && p.shows("Undone.")
+    p.waits(web.HELD_FOR.to_u64())
+    assert recorded(p) == 0
+    p.press("Yes")
+    p.waits(web.HELD_FOR.to_u64())
+    assert recorded(p) == 1 && p.sent.any({ one => one.contains("\"about\":\"newsletters\",\"yes\":true,\"source\":\"Told us\",\"happened\":\"2026-12-27T") })
+    p.settles()
+    assert p.shows("Yes, 27 Dec")
+    assert !p.shows("Undo")
+}
+
+test "what may have reached the server is not said to be undone" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Yes")
+    p.happens(web.Happened { what: "tick" })
+    p.happens(web.Happened { what: "hidden" })
+    assert recorded(p) == 1
+    p.loses()
+    p.happens(web.Happened { what: "seen" })
+    p.hits("Mod+z")
+    assert p.shows("This cannot be taken back.") && !p.shows("Undone.") && p.shows("Yes, 27 Dec")
+    p.waits(2_000)
+    assert recorded(p) == 2
+}
+
+test "what was said before the last word does not stand over it, whenever it is written down" {
+    let p = asked_of(HAS, "\"stopped_at\":null")
+    p.press("Yes, 1 Mar")
+    p.types("Day", "2026-02-03")
+    p.press("They say no")
+    p.press("Write it down")
+    assert p.shows("Yes, 1 Mar") && p.shows("No is written down.") && !p.shows("No, 3 Feb")
+    p.waits(web.HELD_FOR.to_u64())
+    assert recorded(p) == 1 && p.shows("Yes, 1 Mar")
+}
+
+test "a yes stays said when another tab writes in the same form meanwhile" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Not asked")
+    p.types("Source", "Called Kerstin")
+    p.press("They say yes")
+    p.press("Write it down")
+    let me = if p.app.d.member is .Some(id) { "$id" } else { "" }
+    p.happens(web.Happened { what: "kept", key: "consent $NORA newsletters $me", text: "\"Something else\"" })
+    p.press("Yes, 27 Dec")
+    assert p.holds("Source") == "Something else"
+    p.press("Yes, 27 Dec")
+    p.waits(web.HELD_FOR.to_u64())
+    assert recorded(p) == 1 && p.sent.any({ one => one.contains("\"source\":\"Called Kerstin\"") }) && p.shows("Yes, 27 Dec")
+}
+
+test "nobody looks and there is no network: it goes once, and then only when its time has come" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Yes")
+    p.happens(web.Happened { what: "hidden" })
+    assert recorded(p) == 1
+    p.loses()
+    p.happens(web.Happened { what: "hidden" })
+    assert recorded(p) == 1
+    p.waits(2_000)
+    assert recorded(p) == 2
+}
+
+test "two who are asked at the fair both go with whoever leaves, and Ctrl Z takes back what was done last" {
+    let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+    p.press("Yes")
+    p.press("Stop mailings")
+    p.press("Save")
+    p.settles()
+    let n = p.sent.len()
+    p.hits("Mod+z")
+    assert p.shows("Yes, 27 Dec") && p.sent.len() > n && p.sent[n].contains("\"do\":\"undo\"")
+    p.settles()
+    p.hits("Mod+z")
+    assert p.shows("Not asked") && recorded(p) == 0
+    for about in ["Tracking in mailings", "Tracking in mail"] {
+        if !p.shows("They say yes") { p.press("Not asked") }
+        p.press(about)
+        p.press("They say no")
+        p.press("Write it down")
+    }
+    p.happens(web.Happened { what: "gone" })
+    assert recorded(p) == 2
+}
+
+test "whoever leaves the page has meant it, and what the server does not take shows no more" {
+    for goes in ["hidden", "gone"] {
+        let p = asked_of(HAS, "\"stopped_at\":null", "\"see\",\"change\"", "\"newsletters\":null")
+        p.press("No")
+        assert p.shows("No, 27 Dec") && recorded(p) == 0
+        p.happens(web.Happened { what: goes.clone() })
+        assert recorded(p) == 1
+        p.answers_no("consent.record", "The person has another address now. Look again before you write anything down.")
+        assert p.shows("The person has another address now.") && p.shows("Not asked")
+    }
+}
+
+test "opens and clicks stand there only once something is said of them, and whoever may only read has nothing to press" {
+    let p = asked_of(HAS, "\"newsletters\":\"yes\"", "\"see\",\"change\"", "\"newsletters\":null,\"measuring\":\"no\"")
+    assert reads_as(p, ["Not asked", "Tracking in mailings", "No"]) && !p.shows("Tracking in mail ")
+    p.press("Not asked")
+    p.press("Tracking in mail")
+    p.press("They say yes")
+    p.press("Write it down")
+    p.waits(web.HELD_FOR.to_u64())
+    assert p.sent.any({ one => one.contains("\"about\":\"personal\",\"yes\":true,\"source\":\"Told us\"") })
+    let reads = asked_of(HAS, "\"newsletters\":\"yes\"", "\"see\"", "\"newsletters\":null")
+    assert reads.shows("Not asked") && !reads.shows("Stop mailings")
+    reads.press("Not asked")
+    assert !reads.shows("They say yes") && reads.shows("Signed up at the breakfast")
+    assert asked_of("\"email\":null,\"address\":null", "\"newsletters\":null").shows("No mail address")
+    assert asked_of(HAS, "\"stopped_at\":\"2026-11-01T10:00:00Z\",\"stopped_why\":\"bounced\"").shows("No mail: bounced")
+}
+fn reads_as(p: web.Trial, names: Vec<str>) -> bool {
+    let (text, at): (str, u64) = (p.reads(), 0)
+    for name in names { at = (try text.find_from(name, at)).ok() ?? return false }
+    true
+}
+
+test "a colleague's stop is lifted with a reason, and says who and why until then" {
+    let p = asked_of("$HAS,\"blocked_at\":\"2026-12-07T10:00:00Z\",\"blocked_why\":\"Asked at the fair\"", "\"newsletters\":\"yes\"")
+    assert p.shows("Mailings stopped Mon 7 Dec: Asked at the fair")
+    assert reads_as(p, ["Mailings stopped", "Yes, 1 Mar"])
+    p.press("Allow mailings again")
+    p.types("Allow mailings again", "Wants them after all")
+    p.press("Save")
+    assert p.sent.any({ one => one.contains("\"blocked_at\":null") && one.contains("\"blocked_why\":\"Wants them after all\"") })
+    let free = asked_of(HAS, "\"newsletters\":\"yes\"")
+    free.press("Stop mailings")
+    free.press("Save")
+    assert free.sent.any({ one => one.contains("\"blocked_at\":\"2026-12-27T") && one.contains("\"blocked_why\":null") })
+}
+
+test "the day stays with its source while somebody looks something up, and today is this moment" {
+    let p = asked_of(HAS, "\"stopped_at\":null")
+    p.press("Yes, 1 Mar")
+    p.types("Source", "Called Kerstin")
+    p.types("Day", "2026-11-03")
+    p.press("Yes, 1 Mar")
+    assert !p.shows("They say yes")
+    p.press("Yes, 1 Mar")
+    assert p.holds("Source") == "Called Kerstin" && p.holds("Day") == "2026-11-03"
+    p.press("They say yes")
+    p.press("Write it down")
+    p.press("Undo")
+    p.press("Yes, 1 Mar")
+    assert p.holds("Source") == "Called Kerstin" && p.holds("Day") == "2026-11-03" && recorded(p) == 0
+    p.types("Source", "")
+    p.press("Yes, 1 Mar")
+    p.press("Yes, 1 Mar")
+    assert p.holds("Source") == "" && p.holds("Day") == "2026-11-03"
+    p.types("Source", "Called Kerstin")
+    p.waits(90_000)
+    p.types("Day", "2026-12-27")
+    p.press("They say yes")
+    p.press("Write it down")
+    p.waits(web.HELD_FOR.to_u64())
+    let sent = p.last()
+    assert sent.contains("\"do\":\"consent.record\"") && sent.contains("\"happened\":\"2026-12-27T") && !sent.contains("T12:00:00Z")
+    p.settles()
+    p.press("Yes, 27 Dec")
+    p.types("Source", "Called Kerstin")
+    p.types("Day", "2026-07-03")
+    p.press("They say yes")
+    p.press("Write it down")
+    p.waits(web.HELD_FOR.to_u64())
+    assert p.last().contains("\"happened\":\"2026-07-02T22:00:00")
+    p.settles()
+    p.press("Yes, 3 Jul")
+    assert p.holds("Source") == "" && p.holds("Day") == ""
+}

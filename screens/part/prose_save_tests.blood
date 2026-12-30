@@ -1,0 +1,198 @@
+namespace prose
+
+struct Win {
+    s: Saving, browser: u64, open: bool = true,
+    kept: str, comes: Vec<str> = [], there: Option<Told_> = .None, answers: Vec<Told_> = [],
+    told: Vec<Told> = [],
+    coming: Vec<str> = [],
+}
+struct Told { call: str, moved: bool, sorry: str = "" }
+struct Told_ { text: Kept, asked: u64 }
+struct Sent { win: u64, goes: Goes }
+struct World { text: Kept, done: Vec<str> = [],
+    on: Vec<str> = [],
+    stores: Vec<str> = ["", ""], wins: Vec<Win> = [], net: Vec<Sent> = [], now: i64 = 100_000, calls: u64 = 0 }
+
+fn World.opens(mut w: World, browser: u64) {
+    let kept = w.stores[browser].clone()
+    w.wins.push(Win { s: saving(w.text, kept), browser, kept })
+    w.draws(w.wins.len() - 1)
+}
+fn World.draws(mut w: World, i: u64) {
+    let win = w.wins[i].clone()
+    w.now += 1
+    win.s.sees(win.kept, w.now)
+    win.s.knows(w.now.to_u64())
+    win.s.takes_over(w.now, i == 0)
+    if win.there is .Some(there) { win.s.hears(there.text, there.asked) }
+    w.calls += 1
+    if win.s.goes("call ${w.calls}", win.coming) is .Some(goes) { w.net.push(Sent { win: i, goes }) }
+    if win.s.keeps(w.now) is .Some(kept) {
+        if w.stores[win.browser] != win.kept { win.kept = w.stores[win.browser].clone(); win.comes = []; w.wins[i] = win; w.draws(i); return }
+        win.kept = kept.clone()
+        w.stores[win.browser] = kept.clone()
+        for k in 0..w.wins.len() { if k != i && w.wins[k].open && w.wins[k].browser == win.browser { w.wins[k].comes.push(kept.clone()) } }
+    }
+    w.wins[i] = win
+}
+fn World.does(mut w: World, i: u64, what: Did) { w.wins[i].s.on(what); w.draws(i) }
+fn World.serves(mut w: World, k: u64) {
+    let one = w.net[k].clone()
+    let _ = w.net.try_remove(k)
+    if !w.done.contains(one.goes.call) && one.goes.files.any({ f => w.wins.any({ it => it.coming.contains(f.name) }) }) { w.wins[one.win].told.push(Told { call: one.goes.call, moved: false, sorry: "Not all of it has come." }); return }
+    let moved = !w.done.contains(one.goes.call) && w.text != one.goes.from
+    if !moved && !w.done.contains(one.goes.call) { w.text = one.goes.now.clone(); w.done.push(one.goes.call.clone()); for f in one.goes.files { w.on.push(f.name.clone()) } }
+    w.wins[one.win].told.push(Told { call: one.goes.call, moved })
+}
+fn World.hears_told(mut w: World, i: u64) { if w.wins[i].told.is_empty() { return }; let one = w.wins[i].told[0].clone(); let _ = w.wins[i].told.try_remove(0); w.does(i, .Saved { call: one.call, sorry: if one.moved { "moved" } else { one.sorry }, moved: one.moved }) }
+fn World.hears_kept(mut w: World, i: u64) { if w.wins[i].comes.is_empty() { return }; w.wins[i].kept = w.wins[i].comes[0].clone(); let _ = w.wins[i].comes.try_remove(0); w.draws(i) }
+fn World.hears_there(mut w: World, i: u64) { if w.wins[i].answers.is_empty() { return }; w.wins[i].there = .Some(w.wins[i].answers[0].clone()); let _ = w.wins[i].answers.try_remove(0); w.draws(i) }
+fn World.settles(mut w: World) -> bool {
+    for _round in 0..12 {
+        w.now += 20_000
+        for b in 0..2 { if !(w.stores[b] is "") && !w.wins.any({ one => one.open && one.browser == b }) { w.opens(b) } }
+        for i in 0..w.wins.len() {
+            if !w.wins[i].open { continue }
+            while !w.wins[i].comes.is_empty() { w.hears_kept(i) }
+            w.wins[i].coming = []
+            w.does(i, .Rests)
+            while !w.net.is_empty() { w.serves(0) }
+            while !w.wins[i].told.is_empty() { w.hears_told(i) }
+            w.wins[i].answers.push(Told_ { text: w.text.clone(), asked: w.now.to_u64() })
+            while !w.wins[i].answers.is_empty() { w.hears_there(i) }
+        }
+        if w.net.is_empty() && w.stores[0].is_empty() && w.stores[1].is_empty() && w.wins.all({ one => !one.open || one.comes.is_empty() && !one.s.is_unsaved() && kept(one.s.w.lines, one.s.from) == w.text }) { return true }
+    }
+    false
+}
+fn World.says(w: World) -> str {
+    let out: str = "server: ${std.json.encode(w.text.body)}"
+    for b in 0..2 { out.push("\n  browser $b keeps ${if (try std.json.decode<Unsaved>(w.stores[b])).ok() is .Some(it) { "${std.json.encode(words(it.lines))} from ${std.json.encode(it.from.body)} ${it.call}" } else { "nothing" }}") }
+    for i in 0..w.wins.len() { if w.wins[i].open { out.push("\n  window $i of ${w.wins[i].browser}: ${std.json.encode(words(w.wins[i].s.w.lines))} unsaved ${w.wins[i].s.is_unsaved()}${if kept(w.wins[i].s.w.lines, w.wins[i].s.from) == w.text { "" } else { let s = w.wins[i].s.clone(); "\n     from ${std.json.encode(s.from.body)} since ${s.since}, sent ${if s.sent is .Some(it) { std.json.encode(it.body) } else { "nothing" }} ${s.call} has ${s.has} shows ${s.shows} again ${s.again} wants ${s.wants} waits ${s.waits}" }}") } }
+    out
+}
+
+@overflow(wrap)
+fn thrown_next(seed: u64) -> u64 { seed * 6_364_136_223_846_793_005 + 1_442_695_040_888_963_407 }
+fn thrown_of(seed: u64, of: u64) -> u64 { (seed >> 33) % of }
+fn seams(text: str) -> Vec<u64> { [i for i in 0..=text.len() if i == text.len() || text.byte(i) == ' '] }
+
+fn plays(seed_: u64, takes_away: bool, both_hands: bool, moves: u64) -> str {
+    let (seed, w, did, n): (u64, World, str, u64) = (seed_, World { text: Kept { body: "w900 w901\n\nw902 w903\n\n- w904\n- w905" } }, "", 0)
+    let files: Vec<str> = []
+    let (typed, gone): (Vec<str>, Vec<str>) = (["w900", "w901", "w902", "w903", "w904", "w905"], [])
+    if seed_ % 3 == 0 {
+        let id = "00000000-0000-4000-8000-000000000100"
+        files.push(id.clone())
+        let t = writing(read(w.text).lines)
+        let p = t.lines[1].id
+        t.marked = Marked { from: Place { line: p, at: 9 }, to: Place { line: p, at: 9 } }
+        t.does(.Files { all: [NewFile { id: id.clone(), name: "p", size: 5, picture: true }] })
+        w.stores[0] = left(w.text, t.lines, w.now)
+        w.opens(0)
+        if seed_ % 2 == 0 { w.wins[0].coming.push(id) }
+        w.draws(0)
+    } else { w.opens(0) }
+    w.opens(0)
+    w.opens(1)
+    for _move in 0..moves {
+        seed = thrown_next(seed)
+        let what = thrown_of(seed, 24)
+        seed = thrown_next(seed)
+        let i = thrown_of(seed, w.wins.len())
+        if !w.wins[i].open { continue }
+        let is_hand = what < 8 || what > 18
+        if is_hand && !(both_hands && thrown_of(seed / 7, 4) == 0) { while !w.wins[i].comes.is_empty() { w.hears_kept(i) } }
+        seed = thrown_next(seed)
+        let lines = w.wins[i].s.w.lines.clone()
+        let l = lines[thrown_of(seed, lines.len())]
+        seed = thrown_next(seed)
+        let text = text_of(l.runs)
+        if what < 6 && !has_letters(l.is) { continue }
+        match what {
+            0 | 1 | 2 | 3 | 4 => {
+                n += 1
+                let (at, word) = (seams(text)[thrown_of(seed, seams(text).len())], "w${100 + n}")
+                typed.push(word.clone())
+                did.push("$i types $word, ")
+                let p = Place { line: l.id, at }
+                w.does(i, .Said(Said { how: "insertText", text: if text.is_empty() { word } else { " $word" }, was: "${p.line} ${p.at} ${p.line} ${p.at}", from: p, to: p }))
+            },
+            5 => { let p = Place { line: l.id, at: text.len() }; did.push("$i enter, "); w.does(i, .Said(Said { how: "insertParagraph", was: "${p.line} ${p.at} ${p.line} ${p.at}", from: p, to: p })) },
+            6 | 7 => { did.push("$i rests, "); w.does(i, .Rests) },
+            8 | 9 => { did.push("$i hears its browser, "); w.hears_kept(i) },
+            10 | 11 | 12 => if !w.net.is_empty() { let k = thrown_of(seed, w.net.len()); did.push("server does ${w.net[k].goes.call} of ${w.net[k].win}, "); w.serves(k) },
+            13 | 14 => { did.push("$i is told, "); w.hears_told(i) },
+            15 => { did.push("$i asks, "); w.wins[i].answers.push(Told_ { text: w.text.clone(), asked: w.now.to_u64() }) },
+            16 | 17 => { did.push("$i has its answer, "); w.hears_there(i) },
+            20 | 21 => if has_letters(l.is) && files.len() < 5 {
+                let (id, p) = ("00000000-0000-4000-8000-0000000001${10 + files.len()}", Place { line: l.id, at: text.len() })
+                files.push(id.clone())
+                w.wins[i].coming.push(id.clone())
+                did.push("$i puts picture ${files.len()}, ")
+                w.wins[i].s.w.marked = Marked { from: p, to: p }
+                w.does(i, .Files { all: [NewFile { id, name: "p", size: 5, picture: true }] })
+            },
+            22 => if !w.wins[i].coming.is_empty() { did.push("one of $i has come, "); let _ = w.wins[i].coming.try_remove(0); w.draws(i) },
+            23 => {
+                if seed % 2 == 0 { w.now += 60_000 }
+                did.push("a while goes by, ")
+                for _step in 0..4 {
+                    w.now += 2_000
+                    for j in 0..w.wins.len() { if w.wins[j].open { while !w.wins[j].comes.is_empty() { w.hears_kept(j) }; w.draws(j) } }
+                }
+            },
+            18 => if w.wins[i].coming.is_empty() { did.push("$i closes and another opens, "); w.wins[i].open = false; w.opens(w.wins[i].browser) },
+            _ => if what == 19 && takes_away && !text.is_empty() {
+                let all = text.split(" ")
+                let k = thrown_of(seed, all.len())
+                if all[k].len() != 4 { continue }
+                let from: u64 = 0
+                for j in 0..k { from += all[j].len() + 1 }
+                gone.push(all[k].clone())
+                did.push("$i takes ${all[k]} away, ")
+                let (a, b) = (Place { line: l.id, at: if k > 0 { from - 1 } else { from } }, Place { line: l.id, at: from + 4 })
+                w.does(i, .Said(Said { how: "deleteContentBackward", was: "${a.line} ${a.at} ${b.line} ${b.at}", from: a, to: b }))
+            },
+        }
+        w.now += 100
+    }
+    let at_rest = w.settles()
+    for f in files {
+        let many = w.text.body.split("/file/$f").len() - 1
+        if many > (if both_hands { 2 } else { 1 }) || many == 0 && !both_hands || many > 0 && !w.on.contains(f) { return "picture $f stands there $many times, on the record ${w.on.contains(f)}\n$did\n${w.says()}" }
+    }
+    if !at_rest { return "it never comes to rest\n$did\n${w.says()}" }
+    for word in typed {
+        let many = w.text.body.split(word).len() - 1
+        if many > (if both_hands { 2 } else { 1 }) || many == 0 && !both_hands && !gone.contains(word) { return "$word stands there $many times\n$did\n${w.says()}" }
+    }
+    ""
+}
+
+fn all_play(from: u64, takes_away: bool, both_hands: bool) needs { std.test.Asserts } {
+    let bad: Vec<str> = []
+    for seed in from..from + 100 { let said = plays(seed * 7_919 + 11, takes_away, both_hands, 40); if !said.is_empty() { bad.push("seed $seed: $said") } }
+    std.test.assert_msg(bad.is_empty(), "${bad.len()} of 100\n${std.text.join(bad.slice(0, std.num.min(2, bad.len())), "\n\n")}")
+}
+test "in whatever order things come, every word that anybody wrote stands there once, and all of it is saved" { all_play(60_000, false, false) }
+test "and in a hundred other orders" { all_play(70_000, false, false) }
+test "also when words are taken away meanwhile" { all_play(80_000, true, false) }
+test "and in a hundred other orders of those" { all_play(90_100, true, false) }
+test "it comes to rest also when somebody writes in two windows at the same moment" { all_play(100_000, true, true) }
+test "somebody goes on where they wrote last in another window, and once they stand here they stand still while that one saves" {
+    let w = World { text: Kept { body: "Price\n\ntwo" } }
+    w.opens(0)
+    w.opens(0)
+    let (first, last) = (w.wins[1].s.w.lines[0].id, w.wins[1].s.w.lines[1].id)
+    w.does(0, .Said(Said { text: "Price!", to: Place { line: first, at: 6 }, was: "$first 5 $first 5" }))
+    while !w.wins[1].comes.is_empty() { w.hears_kept(1) }
+    std.test.assert_eq_str("where they wrote", w.wins[1].s.w.places(), "$first 6 $first 6")
+    w.does(1, .Marks { at: "$last 1 $last 1" })
+    w.does(0, .Rests)
+    assert !w.wins[1].comes.is_empty()
+    while !w.wins[1].comes.is_empty() { w.hears_kept(1) }
+    std.test.assert_eq_str("where they stand", w.wins[1].s.w.places(), "$last 1 $last 1")
+    w.opens(0)
+    std.test.assert_eq_str("opened again", w.wins[2].s.w.places(), "$first 6 $first 6")
+}

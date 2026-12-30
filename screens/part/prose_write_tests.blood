@@ -1,0 +1,608 @@
+namespace prose
+
+fn text(words: str) -> Writing {
+    let w = writing(lines_of(words))
+    let marks: Vec<Place> = []
+    for l in mut w.lines {
+        while (try text_of(l.runs).find("|")).ok() is .Some(at) {
+            let place = units(text_of(l.runs)[..at])
+            l.runs = joined(parted(l.runs, place).0, parted(l.runs, place + 1).1)
+            marks.push(Place { line: l.id, at: place })
+        }
+    }
+    if marks.len() > 0 { w.marked = Marked { from: marks[0], to: marks[marks.len() - 1] } }
+    w
+}
+fn Writing.shown(w: Writing) -> str {
+    let (lines, a, b) = (w.lines.clone(), w.marked.from, w.marked.to)
+    for l in mut lines {
+        if !has_letters(l.is) { continue }
+        let places: Vec<Place> = if a.line == b.line && a.at < b.at { [b, a] } else { [a, b] }
+        if a == b { places.truncate(1) }
+        for p in places { if p.line == l.id { l.runs = joined(joined(parted(l.runs, p.at).0, [Run { text: "|" }]), parted(l.runs, p.at).1) } }
+    }
+    words(lines).replace("\\|", "|")
+}
+fn Writing.types(mut w: Writing, letters: str) { w.types_at(letters, 0.0) }
+fn Writing.types_at(mut w: Writing, letters: str, when: f64) {
+    for c in letters.chars() {
+        let one = std.text.from_scalar(c)
+        if one == "\n" { w.asks("insertParagraph"); continue }
+        let (i, at, _, end) = w.span()
+        let now = text_of(w.lines[i].runs)
+        w.does(.Said(Said { text: "${now[..byte_at(now, at)]}$one${now[byte_at(now, end)..]}", was: w.places(), to: Place { line: w.lines[i].id, at: at + units(one) }, composes: false, when }))
+    }
+}
+fn Writing.asks(mut w: Writing, how: str, text: str = "") { w.does(.Said(Said { how: how.clone(), text: text.clone(), own: "", was: "", from: w.marked.from, to: w.marked.to, when: 0.0 })) }
+
+fn becomes(words: str, does: str, after: str) needs { std.test.Asserts } {
+    let w = text(words)
+    let was = document(w.lines)
+    for one in does.split(", ") {
+        match one {
+            "enter" => w.asks("insertParagraph"), "break" => w.asks("insertLineBreak"), "back" => w.asks("deleteContentBackward"), "delete" => w.asks("deleteContentForward"), "undo" => w.does(.Undo), "redo" => w.does(.Redo),
+            "tab" => w.does(.Deeper), "out" => w.does(.Out), "bold" | "italic" | "code" | "strike" | "underline" => w.does(.Mark(one.clone())),
+            "rule" => w.does(.Rule), "up" | "down" | "copy" | "gone" => w.does(.Block(one.clone())),
+            _ => { if one.starts_with("link ") { w.does(.Link(one[5..].clone())) } else if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else { w.types(one) } },
+        }
+        holds("$words, $does", w.lines)
+    }
+    std.test.assert_eq_str("$words, $does", w.shown(), after)
+    while !w.done.is_empty() { w.does(.Undo) }
+    std.test.assert_eq_str("$words, $does, and all of it back", document(w.lines), was)
+}
+fn holds(what: str, lines: Vec<Line>) needs { std.test.Asserts } {
+    let (seen, ended): (Vec<u64>, Vec<u64>) = ([], [])
+    std.test.assert_msg(!lines.is_empty(), "$what: there is a line")
+    for i in 0..lines.len() {
+        let l = lines[i]
+        std.test.assert_msg(!seen.contains(l.id), "$what: line ${l.id} is there once")
+        seen.push(l.id)
+        for r in 0..l.runs.len() { std.test.assert_msg(!l.runs[r].text.is_empty() && (r == 0 || l.runs[r].marks != l.runs[r - 1].marks || !l.runs[r].thing.is_empty() || !l.runs[r - 1].thing.is_empty()), "$what: letters with the same marks stand together") }
+        for d in 0..l.within.len() {
+            let a = l.within[d]
+            let first = i == 0 || !stands_in(lines[i - 1], a.id)
+            std.test.assert_msg(!(first && ended.contains(a.id)), "$what: what stands in the same follows each other (${std.text.join(["${l.id}:${std.text.join(["${a.is}#${a.id}" for a in l.within], ">")}" for l in lines], "  ")})")
+            if first { ended.push(a.id) }
+            if a.is is "bulletList" | "orderedList" | "taskList" { std.test.assert_msg(d + 1 < l.within.len() && l.within[d + 1].is == (if a.is == "taskList" { "taskItem" } else { "listItem" }), "$what: a list has points") }
+            if a.is is "listItem" | "taskItem" && first { std.test.assert_msg(l.is == "paragraph" && l.within.len() == d + 1, "$what: a point begins with a paragraph") }
+            if a.is == "blockquote" { std.test.assert_msg(l.is == "paragraph" && l.within.len() == d + 1, "$what: a quote has paragraphs") }
+        }
+    }
+}
+
+test "letters, lines and what is taken away" {
+    becomes("ab|", "c", "abc|")
+    becomes("|ab", "🙂", "🙂|ab")
+    becomes("a|b|c", "X", "aX|c")
+    becomes("ab|cd", "enter", "ab\n\n|cd")
+    becomes("ab|cd", "break", "ab\n|cd")
+    becomes("ab\n\n|cd", "back", "ab|cd")
+    becomes("ab|\n\ncd", "delete", "ab|cd")
+    becomes("a|b\n\nxx\n\nc|d", "back", "a|d")
+    becomes("a|b\n\nxx\n\nc|d", "enter", "a\n\n|d")
+    becomes("**fet**|", "x", "**fetx**|")
+    becomes("a|", "paste one/two//three", "aone\ntwo\n\nthree|")
+    becomes("---\n\n|", "back", "---")
+}
+
+test "headings, quotes and code are left the way one expects" {
+    becomes("# Möte|", "enter, x", "# Möte\n\nx|")
+    becomes("# Mö|te", "enter", "# Mö\n\n# |te")
+    becomes("## |Möte", "back", "|Möte")
+    becomes("> a|", "enter, b, enter, enter, c", "> a\n>\n> b\n\nc|")
+    becomes("> |a", "back", "|a")
+    becomes("a|", "turn heading 2", "## a|")
+    becomes("## a|", "turn heading 2", "a|")
+    becomes("|a\n\nb|", "turn blockquote", "> |a\n>\n> b|")
+    becomes("|a\n\nb|", "turn codeBlock, turn codeBlock", "|a\n\nb|")
+}
+
+test "lists go on, go in and out, and end" {
+    becomes("- a|", "enter, b", "- a\n- b|")
+    becomes("- a|", "enter, enter, b", "- a\n\nb|")
+    becomes("- a\n- |b\n- c", "back", "- a\n\n|b\n\n- c")
+    becomes("- a\n- b|\n- c", "tab", "- a\n\n  - b|\n- c")
+    becomes("- a\n- b|\n- c", "tab, out", "- a\n- b|\n- c")
+    becomes("- a\n  - b\n  - c|\n  - d\n- e", "out", "- a\n\n  - b\n- c|\n\n  - d\n- e")
+    becomes("- a\n  - |", "enter", "- a\n- |")
+    becomes("|a\n\nb|", "turn bulletList", "- |a\n- b|")
+    becomes("- |a\n- b|", "turn orderedList", "1. |a\n2. b|")
+    becomes("- |a\n- b|\n- c", "turn paragraph", "|a\n\nb|\n\n- c")
+    becomes("- a\n\n|b\n\n- c", "turn bulletList", "- a\n- |b\n- c")
+    becomes("1. a\n2. b|", "enter, c", "1. a\n2. b\n3. c|")
+    becomes("- a|b", "enter", "- a\n- |b")
+    becomes("- [x] a|", "enter, b", "- [x] a\n- [ ] b|")
+    becomes("- a\n- b\n\n  c|", "tab", "- a\n\n  - b\n\n    c|")
+}
+
+test "signs at the front of a line make something of it, and one step back leaves the signs" {
+    becomes("|", "- a", "- a|")
+    becomes("|", "1. a", "1. a|")
+    becomes("|", "3. a", "3. a|")
+    becomes("|", "01. a", "1. a|")
+    becomes("|", "[] a", "- [ ] a|")
+    becomes("|", "## a", "## a|")
+    becomes("|", "> a", "> a|")
+    let w = text("|")
+    w.types("- ")
+    w.does(.Undo)
+    assert text_of(w.lines[0].runs) == "- " && w.lines[0].within.is_empty()
+    w.does(.Undo)
+    assert is_empty(w.lines) && w.done.is_empty()
+    becomes("a|", "- b", "a- b|")
+}
+
+test "marks are set on what is marked, or on what comes next" {
+    becomes("a |ord| b", "bold", "a |**ord**| b")
+    becomes("a|", "bold, x, bold, y", "a**x**y|")
+    becomes("a |", "code, npm run, code,  it", "a `npm run` it|")
+    becomes("|a\n\nb|", "italic, italic", "|a\n\nb|")
+    becomes("|a\n\nb|", "italic, bold", "|**_a_**\n\n**_b_**|")
+}
+
+test "letters that come soon after each other are one step, and others are not" {
+    let w = text("|")
+    w.types_at("ab", 1_000.0)
+    w.types_at("c", 1_500.0)
+    w.types_at("d", 9_000.0)
+    w.does(.Undo)
+    assert w.shown() == "abc|"
+    w.does(.Undo)
+    assert w.shown() == "|"
+    w.does(.Redo)
+    w.does(.Redo)
+    assert w.shown() == "abcd|"
+}
+
+test "a line that a browser has changed by itself is understood" {
+    let w = text("ett **orrd** till|")
+    w.does(.Said(Said { text: "ett ord till", was: "", to: Place { line: w.lines[0].id, at: 7 }, composes: false, when: 0.0 }))
+    assert w.shown() == "ett **ord**| till"
+    let b = text("a|a")
+    b.lines[0].runs = [Run { text: "a" }, Run { text: "a", marks: ["bold"] }]
+    b.does(.Said(Said { text: "aaa", was: "", to: Place { line: b.lines[0].id, at: 2 }, composes: false, when: 0.0 }))
+    assert b.lines[0].runs[0].text == "aa" && b.lines[0].runs[1].text == "a"
+    let c = text("|")
+    c.does(.Said(Said { text: "- ", was: "", to: Place { line: c.lines[0].id, at: 2 }, composes: true, when: 0.0 }))
+    assert c.lines[0].within.is_empty()
+}
+
+fn dice(seed: u64, of: u64) -> u64 { (seed / 65_536) % of }
+test "whatever is done to a text, it holds together and all of it can be taken back" {
+    let (seed, starts) = (77u64, ["- a\n- b\n  - c\n    1. d\n- e\n\nx", "# H\n\n> q\n>\n> r\n\n- [ ] t\n\n  more\n- [x] u", "a\n\n---\n\n![x](/file/1)\n\nb **c** d", "| a | b |\n| --- | --- |\n| c | d |\n\ne", ""])
+    let steps = ["enter", "back", "delete", "tab", "out", "x", " ", "- ", "bold", "turn bulletList", "turn orderedList", "turn taskList", "turn heading 1", "turn blockquote", "turn codeBlock", "undo", "break", "paste a//b", "turn toggle", "rule"]
+    for round in 0..1_500 {
+        let w = writing(lines_of(starts[round % starts.len()]))
+        let (was, did): (str, str) = (document(w.lines), "")
+        for _ in 0..12 {
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            let a = dice(seed, w.lines.len())
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            let b = if dice(seed, 3) == 0 { dice(seed / 3, w.lines.len()) } else { a }
+            let at = dice(seed / 5, size(w.lines[a].runs) + 1)
+            w.marked = Marked { from: Place { line: w.lines[a].id, at }, to: if a == b { Place { line: w.lines[a].id, at } } else { Place { line: w.lines[b].id, at: 0 } } }
+            seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+            let one = steps[dice(seed, steps.len())]
+            did.push("$one at $a-$b.$at (${std.text.join(["${l.id}:${std.text.join(["${a.is[..2]}${a.id}" for a in l.within], ">")}" for l in w.lines], " ")}), ")
+            match one {
+                "enter" => w.asks("insertParagraph"), "break" => w.asks("insertLineBreak"), "back" => w.asks("deleteContentBackward"), "delete" => w.asks("deleteContentForward"), "undo" => w.does(.Undo), "tab" => w.does(.Deeper), "out" => w.does(.Out),
+                "bold" => w.does(.Mark("bold")), "rule" => w.does(.Rule),
+                _ => { if one.starts_with("turn ") { w.does(.Turn(one[5..].clone())) } else if one.starts_with("paste ") { w.asks("insertText", one[6..].clone().replace("/", "\n")) } else if a == b && has_letters(w.lines[a].is) { w.types(one) } },
+            }
+            holds("round $round: $did", w.lines)
+            let kept_ = kept(w.lines, Kept {})
+            std.test.assert_eq_str("round $round: $did", document(without_ends(read(kept_).lines)), document(without_ends(w.lines)))
+        }
+        while !w.done.is_empty() { w.does(.Undo) }
+        std.test.assert_eq_str("round $round: $did and back", document(w.lines), was)
+    }
+}
+
+test "what is copied comes in again as it was, and as words elsewhere" {
+    let w = text("x|a **b**\n\n- [x] c\n- [ ] d\n\n1. e\n   1. f\n2. g|h")
+    let (words_, own) = w.copied() ?? ("", "")
+    assert words_ == "a b\n\n[x] c\n[ ] d\n1. e\n  1. f\n2. g"
+    let there = text("one|two")
+    there.does(.Said(Said { how: "insertFromPaste", text: words_.clone(), own: own.clone(), was: "", from: there.marked.from, to: there.marked.to, when: 0.0 }))
+    holds("pasted", there.lines)
+    assert there.shown() == "onea **b**\n\n- [x] c\n- [ ] d\n\n1. e\n\n   1. f\n2. g|two"
+    let list = text("- a\n- b|")
+    list.does(.Said(Said { how: "insertFromPaste", text: words_.clone(), own: own.clone(), was: "", from: list.marked.from, to: list.marked.to, when: 0.0 }))
+    holds("pasted in a list", list.lines)
+    let piece = text("# He|ade|r").copied() ?? ("", "")
+    assert piece.0 == "ade" && drafted(piece.1)[0].is == "paragraph"
+}
+
+test "one step back leads to where the caret was before it, whatever the browser says meanwhile" {
+    let w = text("ab|cd")
+    let line = w.lines[0].id
+    w.does(.Marks("$line 1 $line 1"))
+    w.does(.Said(Said { text: "aXbcd", was: "$line 1 $line 1", to: Place { line, at: 2 }, when: 10.0 }))
+    w.does(.Said(Said { text: "aXYbcd", was: "$line 2 $line 2", to: Place { line, at: 3 }, when: 20.0 }))
+    assert w.shown() == "aXY|bcd"
+    w.does(.Undo)
+    assert w.shown() == "a|bcd" && w.done.is_empty()
+}
+
+test "what a phone's own menu asks for sets a mark, and what nobody knows the name of does nothing" {
+    let w = text("a |ord| b")
+    w.asks("formatBold")
+    assert w.shown() == "a |**ord**| b"
+    for how in ["formatJustifyFull", "formatFontColor", "something new"] { w.asks(how) }
+    assert w.shown() == "a |**ord**| b"
+}
+
+test "links, folds, a line across, and signs that mark what stands between them" {
+    becomes("a |ord| b", "link boats.example", "a |[ord](https://boats.example)| b")
+    becomes("a |[ord](https://boats.example)| b", "link ", "a |ord| b")
+    becomes("a [o|rd](https://boats.example) b", "link kim@boats.example", "a [o](mailto:kim@boats.example)|[rd](mailto:kim@boats.example) b")
+    becomes("a |", "link boats.example", "a [boats.example](https://boats.example)|")
+    becomes("a|", "link not an address", "a|")
+    becomes("|", "se boats.example/x https://a.example ", "se boats.example/x https://a.example |")
+    becomes("|", "**fet** och *lutad* och `kod` 2 * 3 * 4", "**fet** och _lutad_ och `kod` 2 * 3 * 4|")
+    becomes("a|b", "rule", "a\n\n---\n\n|b")
+    becomes("a\n\n|", "rule", "a\n\n---\n\n|")
+    becomes("|", "--- x", "---\n\nx|")
+    becomes("|Hej Kim", "--- ", "---\n\n|Hej Kim")
+    becomes("|", "se www.a.example, enter, x", "se www.a.example\n\nx|")
+    becomes("|", "paste se www.a.example nu", "se www.a.example nu|")
+    becomes("Titel|", "turn toggle, enter, i, enter, j, enter, enter, efter", "Titel\n\ni\n\nj\n\nefter|")
+    let w = text("Titel|")
+    w.does(.Turn("toggle"))
+    w.types("\ni")
+    assert w.lines.len() == 2 && w.lines[1].within[0].is == "toggle" && w.open.contains(w.lines[1].within[0].id)
+    w.stands(0, 0)
+    w.asks("deleteContentBackward")
+    assert w.lines[0].within.is_empty() && w.lines[1].within.is_empty()
+}
+
+test "a text that may hold less than all gets nothing else, however it comes, and loses no words" {
+    let w = Writing { only: ["bulletList", "bold", "link"], ..text("|") }
+    w.types("## **b** *i* `c` @kim /he")
+    assert w.shown() == "\\## **b** \\*i\\* \\`c\\` @kim /he|" && w.seeks() is .None
+    for did in [Did.Turn("heading 1"), .Turn("blockquote"), .Mark("italic"), .Rule, .Deeper] { w.does(did) }
+    assert w.lines.len() == 1 && w.lines[0].is == "paragraph" && w.lines[0].within.is_empty() && w.lines[0].set.is_empty()
+    w.does(.Turn("bulletList"))
+    assert w.lines[0].within.len() == 2
+    let from = text("## Rubrik\n\n- [ ] _att_ **göra**\n\n---\n\n> citat")
+    from.does(.Marks { at: "${from.lines[0].id} 0 ${from.lines[from.lines.len() - 1].id} 5" })
+    let there = Writing { only: ["bulletList", "bold", "link"], ..text("|") }
+    let (plain, own) = from.copied() ?? ("", "")
+    there.does(.Said(Said { how: "insertFromPaste", text: plain, own, from: there.marked.from, to: there.marked.to }))
+    std.test.assert_eq_str("what comes from another text of ours", there.shown(), "Rubrik\n\natt **göra**\n\ncitat|")
+}
+
+test "something of a page's own counts as one letter, and one step back takes it away" {
+    let w = text("Hej |, tack")
+    w.does(.Puts("{\"type\":\"field\",\"attrs\":{\"label\":\"Förnamn\",\"field\":\"firstName\"}}"))
+    assert w.lines[0].runs.len() == 3 && w.lines[0].runs[1].thing.contains("firstName") && w.marked.to.at == 5
+    w.does(.Undo)
+    assert w.shown() == "Hej |, tack"
+}
+
+test "a line is made under a picture only where that alone is marked, and what is written over more takes the place of all of it" {
+    for body in ["Look\n\n![Boat](/file/1)", "![Boat](/file/1)\n\nLook"] {
+        let w = writing(read(Kept { body: body.clone() }).lines)
+        let (a, b) = (Place { line: w.lines[0].id, at: 0 }, Place { line: w.lines[1].id, at: size(w.lines[1].runs) })
+        w.marked = Marked { from: a, to: b }
+        w.does(.Below)
+        assert w.lines.len() == 2 && w.marked == Marked { from: a, to: b }
+        w.does(.Said(Said { how: "insertText", text: "new", was: "${a.line} ${a.at} ${b.line} ${b.at}", from: a, to: b }))
+        std.test.assert_eq_str(body, words(w.lines), "new")
+    }
+}
+
+test "a block changes places with its neighbours, comes twice or goes, with all that stands under it" {
+    for (was, does, after) in [
+        ("one\n\ntwo|\n\nthree", "up", "two|\n\none\n\nthree"), ("one\n\ntwo|\n\nthree", "down", "one\n\nthree\n\ntwo|"), ("one|\n\ntwo", "up", "one|\n\ntwo"), ("one\n\ntwo|", "down", "one\n\ntwo|"),
+        ("- a\n- b|\n  - c\n- d", "down", "- a\n- d\n- b|\n  - c"), ("- a\n  - c\n- b|", "up", "- b|\n- a\n  - c"), ("- a|\n- b\n\nend", "up", "- a|\n- b\n\nend"), ("- a\n- b|\n\nend", "down", "- a\n- b|\n\nend"),
+        ("x|\n\n- a\n- b\n\nend", "down", "- a\n- b\n\nx|\n\nend"), ("> a|\n>\n> b\n\nend", "down", "end\n\n> a|\n>\n> b"),
+        ("|one\n\ntwo|\n\nthree", "down", "three\n\n|one\n\ntwo|"), ("one\n\n|two\n\nthree|", "up", "|two\n\nthree|\n\none"),
+        ("one|\n\ntwo", "copy", "one\n\n|one\n\ntwo"), ("- a|\n  - b\n- c", "copy", "- a\n  - b\n- |a\n  - b\n- c"),
+        ("one|\n\ntwo", "gone", "|two"), ("one\n\ntwo|", "gone", "one|"), ("one|", "gone", "|"), ("- a|\n  - b\n- c", "gone", "- |c"), ("|one\n\ntwo|\n\nthree", "gone", "|three"),
+        ("one\n\n|two\n\n- a\n- b|\n\nend", "gone", "one\n\n|end"), ("|two\n\n- a\n- b|\n  - under\n- c\n- d", "gone", "- |c\n- d"), ("- a\n- |b\n- c\n\ntwo|\n\nend", "gone", "- a\n\n|end"), ("|two\n\n- a|\n- b", "copy", "two\n\n- a\n- b\n\n|two\n\n- a"), ("|two\n\n- a|\n- b\n\nend", "down", "end\n\n|two\n\n- a|\n- b"), ("- a\n  - |b\n- c|\n- d", "gone", "- a\n- |d"), ("one\n\n- a\n- |b\n\ntwo|", "up", "- a\n- |b\n\ntwo|\n\none"),
+        ("|one\n\n|two\n\nthree", "gone", "|two\n\nthree"),
+        ("one\n\ntwo|", "up, down", "one\n\ntwo|"), ("one\n\ntwo|", "up, undo", "one\n\ntwo|"),
+    ] { becomes(was, does, text(after).shown()) }
+}
+
+test "a picture that is marked gets a width and a side, and what else is set on it stays" {
+    let w = writing(read(Kept { body: "Look\n\n![Boat](/file/1)" }).lines)
+    let was = w.lines[1].set.clone()
+    w.marked = Marked { from: Place { line: w.lines[0].id, at: 0 }, to: Place { line: w.lines[0].id, at: 0 } }
+    w.does(.Shapes { name: "width", value: "160" })
+    assert w.lines[0].set.is_empty() && w.lines[1].set == was
+    let p = Place { line: w.lines[1].id, at: 0 }
+    w.marked = Marked { from: p, to: p }
+    w.does(.Shapes { name: "width", value: "160" })
+    w.does(.Shapes { name: "align", value: "\"right\"" })
+    assert held_number(w.lines[1].set, "width") == 160 && held_text(w.lines[1].set, "align") == "right" && held_text(w.lines[1].set, "src") == "/file/1" && held_text(w.lines[1].set, "alt") == "Boat"
+    assert w.picture() is .Some(_)
+    w.does(.Undo)
+    w.does(.Undo)
+    assert w.lines[1].set == was
+}
+
+test "a picture in a point or under the name of a part is a block by itself, and takes the place of neither" {
+    for body in ["- a\n\n  ![p](/file/1)\n\n  under\n- b", "- [ ] a\n\n  ![p](/file/1)\n\n  under"] {
+        let w = writing(read(Kept { body: body.clone() }).lines)
+        let i = w.lines.find_index({ l => l.is == "image" }) ?? 0
+        let p = Place { line: w.lines[i].id, at: 0 }
+        w.marked = Marked { from: p, to: p }
+        let was = document(w.lines)
+        w.does(.Block("up"))
+        std.test.assert_eq_str("up", document(w.lines), was)
+        w.does(.Block("down"))
+        assert w.lines[i].is == "paragraph" && w.lines[i + 1].is == "image" && w.marked_whole() != 0
+        w.does(.Block("gone"))
+        holds("gone", w.lines)
+        assert !w.lines.any({ l => l.is == "image" }) && w.lines[0].runs[0].text == "a" && words(w.lines).contains("under")
+    }
+    let w = text("name|")
+    w.does(.Turn("toggle"))
+    w.types("\nin it")
+    assert w.lines.len() == 2 && w.lines[1].within.len() == 1 && w.lines[1].within[0].is == "toggle"
+    let was = document(w.lines)
+    w.does(.Block("up"))
+    std.test.assert_eq_str("under a name", document(w.lines), was)
+    w.marked = Marked { from: Place { line: w.lines[0].id, at: 0 }, to: Place { line: w.lines[0].id, at: 0 } }
+    w.does(.Block("copy"))
+    holds("copied", w.lines)
+    assert w.lines.len() == 4 && w.lines[2].within[0].id != w.lines[0].within[0].id && w.lines[3].within[0].id == w.lines[2].within[0].id
+}
+
+fn celled(w: Writing) -> str {
+    let (out, row): (Vec<str>, u64) = ([], 0)
+    for i in 0..w.lines.len() {
+        let l = w.lines[i]
+        let said = "${text_of(l.runs)}${if w.marked.to.line == l.id { "|" } else { "" }}"
+        let .Some(t) = around_at(l, "table") else { out.push(said); row = 0; continue }
+        if l.within[t + 1].id == row { let last = out.len() - 1; out[last] = "${out[last]},$said" } else { out.push(said) }
+        row = l.within[t + 1].id
+    }
+    std.text.join(out, "\n")
+}
+test "a table comes in with heads, gets and loses rows and columns, and one goes through it" {
+    let w = text("before\n\n|\n\nafter")
+    let was = document(w.lines)
+    w.does(.Table("new"))
+    holds("new", w.lines)
+    std.test.assert_eq_str("three by three", celled(w), "before\n|,,\n,,\n,,\nafter")
+    assert w.lines[1].within[2].is == "tableHeader" && w.lines[4].within[2].is == "tableCell"
+    w.types("a")
+    w.does(.Cell(false))
+    w.types("b")
+    for _i in 0..6 { w.does(.Cell(false)) }
+    w.types("z")
+    std.test.assert_eq_str("through its cells", celled(w), "before\na,b,\n,,\n,z|,\nafter")
+    w.does(.Cell(false))
+    w.does(.Cell(false))
+    holds("a row more", w.lines)
+    std.test.assert_eq_str("the last leads into a new row", celled(w), "before\na,b,\n,,\n,z,\n|,,\nafter")
+    w.does(.Table("less row"))
+    std.test.assert_eq_str("which goes", celled(w), "before\na,b,\n,,\n|,z,\nafter")
+    w.does(.Cell(false))
+    w.does(.Table("column"))
+    holds("a column more", w.lines)
+    std.test.assert_eq_str("a column after this one", celled(w), "before\na,b,,\n,,,\n,z,|,\nafter")
+    assert w.lines[3].within[2].is == "tableHeader" && w.lines[7].within[2].is == "tableCell"
+    w.does(.Cell(true))
+    w.does(.Table("less column"))
+    holds("a column less", w.lines)
+    std.test.assert_eq_str("and this one goes", celled(w), "before\na,,\n,,\n,|,\nafter")
+    let kept = kept(w.lines, Kept {})
+    std.test.assert_eq_str("read again", document(read(kept).lines), document(w.lines))
+    w.does(.Table("less table"))
+    std.test.assert_eq_str("all of it goes", celled(w).replace("|", ""), "before\nafter")
+    while !w.done.is_empty() { w.does(.Undo) }
+    std.test.assert_eq_str("and all is taken back", document(w.lines), was)
+}
+test "a table takes no other in, stands beside a list and not in it, and has a line after it" {
+    let w = text("- a|\n- b")
+    w.does(.Table("new"))
+    holds("after the list", w.lines)
+    std.test.assert_eq_str("after the list", celled(w), "a\nb\n|,,\n,,\n,,\n")
+    let before = w.lines.len()
+    w.does(.Table("new"))
+    assert w.lines.len() == before
+    for how in ["less row", "less row", "less row"] { w.does(.Table(how.clone())) }
+    std.test.assert_eq_str("the last row", celled(w), "a\nb\n|")
+    w.does(.Table("new"))
+    for how in ["less column", "less column", "less column"] { w.does(.Table(how.clone())) }
+    std.test.assert_eq_str("the last column", celled(w).replace("|", ""), "a\nb\n")
+    holds("without it", w.lines)
+}
+
+test "what is marked from a picture in a table to elsewhere takes all of the table, and the marking goes along with what it is of" {
+    for (first, last) in [("image", 3u64), ("image", 6)] {
+        let w = text("before\n\n|")
+        w.does(.Table("new"))
+        w.does(.Files { all: [NewFile { id: "00000000-0000-4000-8000-000000000001", name: "p", size: 5, picture: true }] })
+        holds("a picture in a cell", w.lines)
+        let i = w.lines.find_index({ l => l.is == first }) ?? 0
+        let k = std.num.min(i + last, w.lines.len() - 1)
+        w.marked = Marked { from: Place { line: w.lines[i].id, at: 0 }, to: Place { line: w.lines[k].id, at: 0 } }
+        w.does(.Block("gone"))
+        holds("without the table", w.lines)
+        assert !w.lines.any({ l => around_at(l, "table").is_some() }) && text_of(w.lines[0].runs) == "before"
+    }
+    let w = text("|one\n\n|two\n\nthree")
+    w.does(.Block("down"))
+    std.test.assert_eq_str("the marking goes along", w.shown(), text("two\n\n|one|\n\nthree").shown())
+}
+
+test "letters get a colour and a ground, each by itself, and lose them again as they were" {
+    let w = text("one |two| three")
+    let was = document(w.lines)
+    w.does(.Colour { behind: false, hue: "red" })
+    assert w.colour(false) == "red" && w.colour(true) == "" && w.lines[0].runs.len() == 3
+    w.does(.Colour { behind: true, hue: "yellow" })
+    w.does(.Mark("bold"))
+    std.test.assert_eq_str("as the old editor keeps it", w.lines[0].runs[1].marks[0], "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":\"red\",\"backgroundColor\":\"yellow\"}}")
+    let kept = kept(w.lines, Kept {})
+    assert !kept.blocks.is_empty() && document(read(kept).lines) == document(w.lines)
+    w.does(.Colour { behind: false, hue: "" })
+    assert w.colour(false) == "" && w.colour(true) == "yellow"
+    w.does(.Colour { behind: true, hue: "" })
+    w.does(.Mark("bold"))
+    std.test.assert_eq_str("without any", document(w.lines), was)
+    while !w.done.is_empty() { w.does(.Undo) }
+    std.test.assert_eq_str("and all is taken back", document(w.lines), was)
+    let next = text("one |")
+    next.does(.Colour { behind: false, hue: "blue" })
+    next.types("x")
+    assert next.lines[0].runs[1].text == "x" && next.lines[0].runs[1].marks.len() == 1
+}
+test "marked lines stand in the middle, on the right, or as usual, and a list has no side" {
+    let w = text("|one\n\n# two|\n\nthree")
+    let was = document(w.lines)
+    w.does(.Side("center"))
+    assert w.side() == "center" && held_text(w.lines[1].set, "textAlign") == "center" && held_number(w.lines[1].set, "level") == 1 && held_text(w.lines[2].set, "textAlign") == ""
+    w.does(.Side("left"))
+    std.test.assert_eq_str("as usual", document(w.lines), was)
+}
+
+test "what is marked within one point or one cell is those lines, and nothing that stands beside them there" {
+    let w = writing(read(Kept { body: "- a\n\n  ![p](/file/1)\n\n  under\n\n  - deeper\n- b" }).lines)
+    let i = w.lines.find_index({ l => l.is == "image" }) ?? 0
+    w.marked = Marked { from: Place { line: w.lines[i].id, at: 0 }, to: Place { line: w.lines[i + 1].id, at: 5 } }
+    let whole = w.clone()
+    w.does(.Block("gone"))
+    holds("in a point", w.lines)
+    std.test.assert_eq_str("in a point", words(w.lines), words(read(Kept { body: "- a\n  - deeper\n- b" }).lines))
+    whole.does(.Block("copy"))
+    holds("copied in a point", whole.lines)
+    assert [l.id for l in whole.lines if l.is == "image"].len() == 2 && [l.id for l in whole.lines if text_of(l.runs) == "a"].len() == 1
+    let t = text("|")
+    t.does(.Table("new"))
+    t.types("a\nb\nc")
+    t.does(.Cell(false))
+    t.types("d")
+    let k = t.lines.find_index({ l => text_of(l.runs) == "b" }) ?? 0
+    t.marked = Marked { from: Place { line: t.lines[k].id, at: 0 }, to: Place { line: t.lines[k + 1].id, at: 1 } }
+    t.does(.Block("gone"))
+    holds("in a cell", t.lines)
+    assert t.lines[0].within.len() == 3 && text_of(t.lines[0].runs) == "a" && text_of(t.lines[1].runs) == "d" && [l.id for l in t.lines if around_at(l, "table").is_some()].len() == 9
+}
+
+test "a table with joined cells keeps what joining them has made" {
+    for (how, rows, columns) in [("rowspan", 0u64, 0u64), ("colspan", 1, 0)] {
+        let w = text("|")
+        w.does(.Table("new"))
+        w.types("a")
+        w.lines[0].within[2].set = set_with("tableHeader", w.lines[0].within[2].set, how, "2")
+        let many = w.lines.len()
+        w.does(.Table("column"))
+        std.test.assert_msg(w.lines.len() == many + columns, "$how: a column")
+        w.does(.Table("row"))
+        std.test.assert_msg(w.lines.len() == many + rows * 3, "$how: a row")
+        w.does(.Table("less table"))
+        assert w.lines.len() == 1
+    }
+}
+
+test "a point may have a tab after its sign, and loses no letter by that" {
+    let lines = read(Kept { body: "-\tboat\n-\tåtta\n1.\tone" }).lines
+    std.test.assert_eq_str("the words", std.text.join([text_of(l.runs) for l in lines], "|"), "boat|åtta|one")
+    for (body, seen) in [
+        ("-\tboat\n\tand oars", "2 boat\nand oars"),
+        ("-\tboat\n\n\tand oars", "2 boat|2 and oars"),
+        ("1.\tboat\n\n\tand oars", "2 boat|2 and oars"),
+        (" -\tboat\n\n\t-\toars", "2 boat|4 oars"),
+        ("-\tA\n\t-\tB\n\t\t-\tC\n-\tD", "2 A|4 B|6 C|2 D"),
+        ("10.\tA\n\t1.\tB\n\n\t\tb", "2 A|4 B|4 b"),
+        ("-\tboat\n\noars", "2 boat|0 oars"),
+    ] {
+        let lines = read(Kept { body: body.clone() }).lines
+        std.test.assert_eq_str(body, std.text.join(["${l.within.len()} ${text_of(l.runs)}" for l in lines], "|"), seen)
+        assert lines.all({ l => l.is == "paragraph" })
+        std.test.assert_eq_str("$body, kept", document(read(kept(lines, Kept {})).lines), document(lines))
+    }
+}
+test "a picture that stands in a piece of code is what the code says" {
+    for (body, pictures) in [("see ``![x](/file/1)`` here", 0u64), ("see `![x](/file/1)` here", 0), ("see ` ![x](/file/1)", 1), ("`a` ![x](/file/1) `b`", 1)] {
+        let r = read(Kept { body: body.clone() })
+        std.test.assert_msg([l.id for l in r.lines if l.is == "image"].len() == pictures, "$body: ${document(r.lines)}")
+    }
+}
+test "an empty note that is made a heading is one when it is opened again" {
+    let w = text("|")
+    w.does(.Turn("heading 2"))
+    std.test.assert_eq_str("heading", document(read(kept(w.lines, Kept {})).lines), document(w.lines))
+}
+test "two who write in a long text find its lines in their order" {
+    let all: Vec<str> = ["para$i" for i in 0u64..201]
+    let base = read(Kept { body: std.text.join(all, "\n\n") }).lines
+    let mine = read(Kept { body: "first\n\n${std.text.join(all, "\n\n")}" }).lines
+    let theirs = read(Kept { body: "${std.text.join(all, "\n\n")} theirs" }).lines
+    let now = merged(base, mine, theirs)
+    assert text_of(now[0].runs) == "first" && now.len() == 202 && text_of(now[201].runs) == "para200 theirs"
+    let (own, other): (Vec<str>, Vec<str>) = ([], [])
+    for i in 0u64..260 { own.push("para$i"); other.push(if i == 50 || i == 200 { "para$i theirs" } else { "para$i" }); if i == 100 { own.push("mine") } }
+    let both = merged(read(Kept { body: std.text.join(["para$i" for i in 0u64..260], "\n\n") }).lines, read(Kept { body: std.text.join(own, "\n\n") }).lines, read(Kept { body: std.text.join(other, "\n\n") }).lines)
+    let wants: Vec<str> = []
+    for one in other { wants.push(one.clone()); if one == "para100" { wants.push("mine") } }
+    std.test.assert_eq_str("in the middle", std.text.join([text_of(l.runs) for l in both], " "), std.text.join(wants, " "))
+}
+test "a word with two sorts of letters stays one when two write beside it" {
+    std.test.assert_eq_str("one word", text_of(merged(lines_of("hel**lo** world"), lines_of("hel**lo** world mine"), lines_of("Their hel**lo** world"))[0].runs), "Their hello world mine")
+}
+test "however many drafts lie under each other, each line has a number of its own" {
+    let one = std.json.encode(Line { id: 1, runs: [Run { text: "a" }], within: [Around { id: 2, is: "bulletList" }, Around { id: 3, is: "listItem" }] })
+    let lines = drafted("$one\n$one\n$one\n$one")
+    holds("four drafts", lines)
+    assert lines.len() == 4 && lines[3].id == 1
+    let bare = drafted("{}\n{}\n{}")
+    assert bare.len() == 3 && bare[0].id != bare[1].id && bare[1].id != bare[2].id && bare[0].id != bare[2].id
+}
+test "a link of which half is bold is one link" {
+    for (to, wants) in [("new.example", "[one **two** more](https://new.example) end"), ("", "one **two** more end")] {
+        for at in [1u64, 5, 9] {
+            let w = writing(read(Kept { body: "[one **two** more](https://old.example) end" }).lines)
+            let p = Place { line: w.lines[0].id, at }
+            w.marked = Marked { from: p, to: p }
+            w.does(.Link(to.clone()))
+            std.test.assert_eq_str("$to from $at", document(w.lines), document(read(Kept { body: wants.clone() }).lines))
+        }
+    }
+    let w = writing(read(Kept { body: "[one](https://old.example \"first\")[two](https://old.example \"second\")" }).lines)
+    let p = Place { line: w.lines[0].id, at: 1 }
+    w.marked = Marked { from: p, to: p }
+    w.does(.Link(""))
+    std.test.assert_eq_str("the other", document(w.lines), document(read(Kept { body: "one[two](https://old.example \"second\")" }).lines))
+}
+test "a point that is done stays done when it moves out" {
+    let w = text("- [ ] a\n  - [x] b|\n- [ ] c")
+    w.does(.Out)
+    holds("moved out", w.lines)
+    std.test.assert_eq_str("moved out", words(w.lines), words(read(Kept { body: "- [ ] a\n- [x] b\n- [ ] c" }).lines))
+}
+
+test "a link can lead as far as eight thousand bytes and a longer one leaves the words" {
+    let to = "https://${"å".repeat(3_996)}"
+    assert to.len() == 8_000 && is_safe(to) && !is_safe("${to}x")
+    assert runs_in("[here](${to}x)") == [Run { text: "here" }]
+}
+
+test "a line outside a list can go six steps in" {
+    let w = text("Here|")
+    for n in 1..=6 { w.does(.Deeper); assert steps_in(w.lines[0]) == n }
+    w.does(.Deeper)
+    assert steps_in(w.lines[0]) == 6
+    w.does(.Out)
+    assert steps_in(w.lines[0]) == 5
+}
+
+test "a longer link and a deeper indent stay in a saved note and the line can still move out" {
+    let to = "https://a.example/${"x".repeat(8_000)}"
+    let line = Line { set: set_with("paragraph", "", "indent", "8"), runs: [Run { text: "Read this", marks: [link_to(to)] }] }
+    let old = Kept { body: "Read this", blocks: document([line]) }
+    let w = writing(read(old).lines)
+    w.stands(0, 0)
+    w.does(.Deeper)
+    assert steps_in(w.lines[0]) == 8 && kept(w.lines, old) == old
+    w.does(.Out)
+    let opened = read(kept(w.lines, old)).lines
+    assert steps_in(opened[0]) == 7 && opened[0].runs == [Run { text: "Read this", marks: [link_to(to)] }]
+}

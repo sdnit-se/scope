@@ -1,0 +1,87 @@
+namespace scope
+
+@derive(Eq, std.Json)
+pub struct Secret { priv sealed: str, priv at: str }
+
+pub fn Secret.found(sealed: str, at: str) -> Secret { Secret { sealed: sealed.clone(), at: at.clone() } }
+pub fn Secret.text(s: Secret) -> str { s.sealed.clone() }
+
+pub shareable service Vault {
+    fn seal(text: str, at: str) -> Secret;
+    fn open(secret: Secret) -> str fails { Refusal };
+    fn hmac(digest: host.Digest, key: [u8], data: [u8]) -> Vec<u8>;
+    fn hash(text: [u8]) -> Vec<u8>;
+    fn same(one: [u8], other: [u8]) -> bool;
+    fn sign(text: str) -> Vec<u8>;
+    fn name(text: str) -> Vec<u8>;
+    fn words() -> Vec<str>;
+    fn random(length: u64) -> Vec<u8>;
+}
+
+pub fn address_key(email: str) -> str needs { Vault } { std.enc.hex_str(Vault.hash(mail_spellings(email)[0])) }
+
+pub fn address_keys(email: str) -> Vec<str> needs { Vault } {
+    [std.enc.hex_str(Vault.hash(one)) for one in mail_spellings(email)]
+}
+
+priv const NONCE: u64 = 12
+priv const TAG: u64 = 16
+
+pub struct Words {
+    pub word: str,
+    pub before: str = "",
+    pub names: str = "",
+}
+
+priv fn without_the_one_before(w: Words) -> Words { Words { before: "", ..w.clone() } }
+
+pub layer Vault.Live(words: Words): Vault needs { host.Crypto, std.sys.Random } {
+    let key: Vec<u8> = key_from(words, SEALS)
+    let signs: Vec<u8> = key_from(words, SIGNS)
+    let naming: Vec<u8> = key_for_ids(words)
+
+    fn seal(text: str, at: str) -> Secret {
+        let nonce = drawn(NONCE)
+        let sealed: Vec<u8> = nonce.clone()
+        sealed.append_copy(host.Crypto.seal(key, nonce, at, text))
+        Secret { sealed: std.enc.base64_str(sealed, .Standard), at: at.clone() }
+    }
+    fn open(secret: Secret) -> str fails { Refusal } {
+        if unsealed(key, secret) is .Some(text) { return text }
+        if !words.before.is_empty() && unsealed(key_for(words.before, SEALS), secret) is .Some(text) { return text }
+        fail Refusal.new(.Broken, "${secret.at} was sealed with another key than SCOPE_SECRET.")
+    }
+    fn hmac(digest: host.Digest, key: [u8], data: [u8]) -> Vec<u8> { host.Crypto.hmac(digest, key, data) }
+    fn hash(text: [u8]) -> Vec<u8> { host.Crypto.digest(.Sha256, text) }
+    fn same(one: [u8], other: [u8]) -> bool { host.Crypto.same(one, other) }
+    fn sign(text: str) -> Vec<u8> { host.Crypto.hmac(.Sha256, signs, text) }
+    fn name(text: str) -> Vec<u8> { host.Crypto.hmac(.Sha256, naming, text) }
+    fn words() -> Vec<str> { if words.before.is_empty() { [known_by(words.word)] } else { [known_by(words.word), known_by(words.before)] } }
+    fn random(length: u64) -> Vec<u8> { drawn(length) }
+}
+
+priv const SEALS: str = "scope: sealed fields"
+priv const SIGNS: str = "scope: signs"
+priv const NAMES: str = "scope: ids"
+priv const KNOWN: str = "scope: this word"
+
+priv fn unsealed(key: [u8], secret: Secret) -> Option<str> needs { host.Crypto } {
+    let .Some(all) = (try std.enc.base64_decode_vec(secret.sealed, .Standard)).ok() else { return .None }
+    if all.len() < NONCE + TAG { return .None }
+    let bytes = all.view_of()
+    (try std.bytes.to_str(host.Crypto.unseal(key, bytes[..NONCE], secret.at, bytes[NONCE..])?)).ok()
+}
+
+priv fn known_by(word: str) -> str needs { host.Crypto } { std.enc.hex_str(key_for(word, KNOWN)) }
+
+priv fn key_from(words: Words, use: str) -> Vec<u8> needs { host.Crypto } { key_for(words.word, use) }
+
+priv fn key_for_ids(words: Words) -> Vec<u8> needs { host.Crypto } { if words.names.is_empty() { key_for(words.word, NAMES) } else { std.enc.hex_decode_vec(words.names) ?? [] } }
+
+priv fn key_for(word: str, use: str) -> Vec<u8> needs { host.Crypto } { host.Crypto.hmac(.Sha256, use, word) }
+
+priv fn drawn(length: u64) -> Vec<u8> needs { std.sys.Random } {
+    let bytes = std.sys.Random.bytes(length) ?? []
+    assert bytes.len() == length
+    bytes
+}

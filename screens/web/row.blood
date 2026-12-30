@@ -1,0 +1,92 @@
+namespace web
+
+@deriver(web.derive_row, uses: [std.text.show])
+pub trait Row {
+    fn names() -> Vec<str>;
+    fn key(x: Self) -> str;
+}
+
+pub fn derive_row(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
+    let b = std.meta.builder(s)
+    let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "a Row is a struct" } }
+    let names: Vec<std.meta.Expr> = [std.meta.str_lit(mut b, one.name) for one in fields if one.name != "id"]
+    if names.len() == fields.len() { fail std.meta.Refused { field: "id", reason: "a Row has an id: scope.Id" } }
+    let x = std.meta.param(mut b, 0)
+    let id = std.meta.field_expr(mut b, x, "id")
+    std.meta.emit(b, [
+        std.meta.ImplFn { name: "names", overflow: .Default, body: quote { [..$names] } },
+        std.meta.ImplFn { name: "key", overflow: .Default, body: quote { $(std.meta.declared_use(s, "std.text.show")?)($id) } },
+    ])
+}
+
+@derive(Eq)
+pub struct Record { pub id: str, pub raw: str }
+impl Row for Record {
+    fn names() -> Vec<str> { [] }
+    fn key(x: Self) -> str { x.id.clone() }
+}
+impl std.Json for Record {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.json.put_raw_or_null(mut out, mut at, x.raw) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let raw = std.json.raw_value_at(bytes, mut at, depth)?
+        Record { id: std.json.Cursor.new(bytes[start..at]).field("id")?.as_str()?, raw }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a record", found: .Missing } }
+}
+pub fn Record.field(r: Record, name: str) -> str {
+    let c = std.json.Cursor.new(r.raw)
+    let .Some(one) = (c.get_field(name) catch { std.json.Bad { .. } => .None }) else { return "null" }
+    std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => return "null" })
+}
+
+pub fn Record.has(r: Record, name: str) -> bool { let c = std.json.Cursor.new(r.raw); (c.get_field(name) catch { std.json.Bad { .. } => .None }).is_some() }
+pub fn Record.text(r: Record, name: str) -> str { text_in(r.field(name)) }
+pub fn Record.link(r: Record, name: str) -> Option<Link> { link_in(r.field(name)) }
+pub fn text_in(raw: str) -> str { (try std.json.decode<str>(raw)).ok() ?? "" }
+pub fn link_in(raw: str) -> Option<Link> { (try std.json.decode<Link>(raw)).ok() }
+pub fn record_of<T: Row + std.Json>(row: T) -> Record { Record { id: Row.key(row), raw: std.json.encode(row) } }
+
+@derive(std.Json, Eq)
+pub struct Link { pub id: scope.Id, pub name: Option<str> = .None, pub kind: Option<str> = .None,
+    pub face: Option<scope.Id> = .None,
+    pub begins: Option<str> = .None,
+}
+
+pub fn Link.mark(to: Link) -> Option<Link> { if to.face is .Some(id) { .Some(Link { id }) } else { .None } }
+
+pub fn name_of(to: Option<Link>) -> str { if to is .Some(one) { or_empty(one.name) } else { "" } }
+pub fn or_empty(text: Option<str>) -> str { if text is .Some(it) { it.clone() } else { "" } }
+
+pub struct Asked<T> {
+    priv rows: Vec<T>,
+    priv waits: bool,
+    priv sorry: str,
+    priv ask: str,
+    priv about: str,
+    priv version: u64,
+    priv turn: u64,
+    priv stands: u64,
+}
+pub fn Asked.none<T>() -> Asked<T> { Asked { rows: [], waits: true, sorry: "", ask: "", about: "", version: 0, turn: 0, stands: 0 } }
+pub fn Asked.one<T>(move row: T) -> Asked<T> { Asked { rows: [row], ..Asked.none<T>() } }
+impl<T> std.Json for Asked<T> {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Asked.none() }
+    fn absent() -> Self fails { std.json.Bad } { Asked.none() }
+}
+pub fn Asked.key<T: Row>(a: Asked<T>, i: u64) -> str { Row.key(a.rows[i]) }
+pub enum State { Waits, Sorry(str), Here }
+pub fn Asked.state<T>(a: Asked<T>) -> State { if !a.rows.is_empty() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else if a.waits { .Waits } else { .Here } }
+pub fn Asked.answers<T>(a: Asked<T>) -> bool { !a.waits }
+pub fn Asked.len<T>(a: Asked<T>) -> u64 { a.rows.len() }
+pub fn Asked.row<T>(a: Asked<T>, i: u64) -> view T { a.rows[i] }
+pub fn Asked.stamp<T>(a: Asked<T>) -> u64 { a.stands }
+fn Asked.empties<T>(mut a: Asked<T>) { a.rows = []; a.stands = 0 }
+pub fn Asked.by<T: Row>(a: Asked<T>, id: scope.Id) -> Option<view T> { a.at("$id") }
+pub fn Asked.at<T: Row>(a: Asked<T>, id: str) -> Option<view T> {
+    if !id.is_empty() { for i in 0..a.rows.len() { if Row.key(a.rows[i]) == id { return a.rows.get_view(i) } } }
+    .None
+}

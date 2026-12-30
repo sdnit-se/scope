@@ -1,0 +1,47 @@
+namespace scope
+
+test "a floor step is done once, and the previous release can come back until a step breaks" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let old = whole_book()?
+            let book = old.clone()
+            book.floor("weight", "ALTER TABLE record ADD COLUMN weight INTEGER;\nUPDATE record SET weight = length(kind);")
+            settled(book)?
+            settled(old)?
+            settled(book)?
+            assert Db.ask(sql"SELECT count(*) FROM record WHERE weight IS NOT length(kind)")? == "0"
+            book.floor("lane", "ALTER TABLE job ADD COLUMN lane TEXT;\nCREATE INDEX job_lane ON job (lane);", breaks: true)
+            settled(book)?
+            assert (try settled(old)) is .Err(e) && e.sentence.contains("newer Scope") && e.sentence.contains("lane")
+            provide { sqlite.Database.File("", ""), Db.Tried } {
+                let latest = whole_book()?
+                latest.floor("already there", "ALTER TABLE record ADD COLUMN name TEXT;", breaks: true)
+                settled(latest)?
+                assert (try settled(old)) is .Err(e) && e.sentence.contains("already there")
+            }
+        }
+    }
+}
+
+test "a mistake undoes the whole release and the old program still serves the company" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (old, by) = (whole_book()?, olga()?)
+            let before = all_there()?
+            let jobs = count(sql"SELECT 1 FROM job")?
+            for (text, why) in [
+                ("DELETE FROM job", "job has 0 rows"),
+                ("PRAGMA defer_foreign_keys = ON;\nUPDATE job SET act = -1;", "job to act leads nowhere"),
+                ("ALTER TABLE missing ADD COLUMN more TEXT", "Something went wrong"),
+            ] {
+                let book = old.clone()
+                book.floor("first", "ALTER TABLE record ADD COLUMN weight INTEGER;", breaks: true, takes: "job")
+                book.floor("mistake", text)
+                assert (try settled(book)) is .Err(e) && e.sentence.contains("mistake") && e.sentence.contains(why)
+                assert all_there()? == before && count(sql"SELECT 1 FROM job")? == jobs
+                settled(old)?
+                assert refusal(by, "find", asking("company", "{}")) == "done"
+            }
+        }
+    }
+}

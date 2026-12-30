@@ -1,0 +1,1214 @@
+namespace prose
+
+@derive(Copy, Eq, std.Json)
+pub struct Place { pub line: u64 = 0, pub at: u64 = 0 }
+@derive(Copy, Eq, std.Json)
+pub struct Marked { pub from: Place = Place {}, pub to: Place = Place {} }
+
+@derive(std.Json)
+pub struct Writing {
+    pub lines: Vec<Line> = [], pub marked: Marked = Marked {},
+    pub pen: Option<Vec<str>> = .None,
+    pub composes: bool = false,
+    pub edits: u64 = 0,
+    @std.Json(omit_empty) pub open: Vec<u64> = [],
+    @std.Json(omit_empty) pub only: Vec<str> = [],
+    writes: bool = false, shut: Option<Place> = .None, shut_sign: str = "",
+    @std.Json(omit_empty) pub cut: Vec<str> = [],
+    pub lets_go: bool = false,
+    kept: u64 = 0, seal: u64 = 0,
+    next: u64 = 1, done: Vec<Step> = [], undone: Vec<Step> = [],
+}
+@derive(std.Json)
+struct Step { at: u64, was: Vec<Line>, now: Vec<Line>, before: Marked, after: Marked, typed: bool = false, when: f64 = 0.0, begun: u64 = 0 }
+const STEPS: u64 = 100
+const PAUSE: f64 = 900.0
+
+@derive(std.Json)
+pub enum Did {
+    Said { it: Said },
+    Marks { at: str },
+    Mark { name: str },
+    Turn { into: str },
+    Link { to: str },
+    Tick { point: u64 }, Fold { part: u64 },
+    Colour { behind: bool, hue: str }, Side { side: str },
+    Deeper, Out,
+    Rule,
+    Table { how: str }, Cell { back: bool },
+    Block { how: str },
+    Shapes { name: str, value: str },
+    Remove, Before, After,
+    Below,
+    Seeks { sign: str }, Sought, NotNow, Names { kind: str, id: str, name: str },
+    Phrase { text: str },
+    Files { all: Vec<NewFile> },
+    Lost { id: str },
+    LetsGo,
+    Puts { thing: str },
+    Rests, Saved { call: str, sorry: str, moved: bool },
+    Undo, Redo,
+}
+@derive(std.Json)
+pub struct Said { pub how: str = "", pub text: str = "", pub own: str = "", pub was: str = "", pub from: Place = Place {}, pub to: Place = Place {}, pub composes: bool = false, pub when: f64 = 0.0 }
+
+@derive(std.Json)
+pub struct NewFile { pub id: str, pub name: str, pub size: u64 = 0, pub picture: bool = false }
+
+impl web.On<Did> for Writing { fn on(mut w: Self, what: Did) { w.does(what) } }
+
+pub fn writing(lines: Vec<Line>) -> Writing {
+    let w = Writing { next: last_id(lines) + 1, lines: lines.clone() }
+    if w.lines.is_empty() { let id = w.fresh(); w.lines.push(Line { id }) }
+    let last = w.lines.len() - 1
+    let end = Place { line: w.lines[last].id, at: size(w.lines[last].runs) }
+    w.marked = Marked { from: end, to: end }
+    w
+}
+fn Writing.fresh(mut w: Writing) -> u64 {
+    w.next += 1
+    w.next - 1
+}
+
+pub fn units(text: str) -> u64 {
+    let n: u64 = 0
+    for c in std.bytes.of_str(text) { if c < 0x80 || c >= 0xc0 { n += if c >= 0xf0 { 2 } else { 1 } } }
+    n
+}
+fn byte_at(text: str, at: u64) -> u64 {
+    let (i, n): (u64, u64) = (0, 0)
+    while i < text.len() && n < at {
+        let much = std.text.decode_char(text, i).len
+        n += if much == 4 { 2 } else { 1 }
+        i += much
+    }
+    i
+}
+pub fn text_of(runs: Vec<Run>) -> str { std.text.join([r.text.clone() for r in runs], "") }
+pub fn size(runs: Vec<Run>) -> u64 {
+    let n: u64 = 0
+    for r in runs { n += units(r.text) }
+    n
+}
+fn parted(runs: Vec<Run>, at: u64) -> (Vec<Run>, Vec<Run>) {
+    let (before, after, n): (Vec<Run>, Vec<Run>, u64) = ([], [], 0)
+    for r in runs {
+        let much = units(r.text)
+        if n + much <= at { before.push(r.clone()) } else if n >= at { after.push(r.clone()) } else {
+            let cut = byte_at(r.text, at - n)
+            before.push(Run { text: r.text[..cut].clone(), ..r.clone() })
+            after.push(Run { text: r.text[cut..].clone(), ..r.clone() })
+        }
+        n += much
+    }
+    (before, after)
+}
+fn joined(a: Vec<Run>, b: Vec<Run>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    for r in a { adds(mut out, r.clone()) }
+    for r in b { adds(mut out, r.clone()) }
+    out
+}
+fn marks_at(runs: Vec<Run>, at: u64) -> Vec<str> {
+    let (before, after) = parted(runs, at)
+    let next: Vec<str> = if after.is_empty() { [] } else { after[0].marks.clone() }
+    let from: Vec<str> = if before.is_empty() { next.clone() } else { before[before.len() - 1].marks.clone() }
+    [one.clone() for one in from if !(before.is_empty() || !next.contains(one)) || !mark_is(one, "link") && !mark_is(one, "code")]
+}
+
+priv fn Writing.marks_as(mut w: Writing, places: str) {
+    let n = [std.num.parse_u64(one) ?? 0 for one in places.split(" ")]
+    if n.len() != 4 { return }
+    let now = Marked { from: Place { line: n[0], at: n[1] }, to: Place { line: n[2], at: n[3] } }
+    if now != w.marked { w.marked = now; w.pen = .None; w.writes = false }
+}
+pub fn Writing.marked_whole(w: Writing) -> u64 {
+    let (a, _, b, _) = w.span()
+    if a == b && !has_letters(w.lines[a].is) { w.lines[a].id } else { 0 }
+}
+pub fn Writing.side(w: Writing) -> str { let (a, _, _, _) = w.span(); let side = held_text(w.lines[a].set, "textAlign"); if side is "center" | "right" { side } else { "left" } }
+pub fn Writing.picture(w: Writing) -> Option<str> { let (a, _, b, _) = w.span(); if a == b && w.lines[a].is == "image" { .Some(w.lines[a].set.clone()) } else { .None } }
+pub fn Writing.places(w: Writing) -> str { "${w.marked.from.line} ${w.marked.from.at} ${w.marked.to.line} ${w.marked.to.at}" }
+
+pub fn Writing.at(w: Writing, id: u64) -> Option<u64> { w.lines.find_index({ l => l.id == id }) }
+pub fn Writing.span(w: Writing) -> (u64, u64, u64, u64) { w.between(w.marked.from, w.marked.to) }
+fn Writing.between(w: Writing, from: Place, to: Place) -> (u64, u64, u64, u64) {
+    let (a, b) = (w.known(from), w.known(to))
+    if a.0 < b.0 || a.0 == b.0 && a.1 <= b.1 { (a.0, a.1, b.0, b.1) } else { (b.0, b.1, a.0, a.1) }
+}
+fn Writing.known(w: Writing, p: Place) -> (u64, u64) {
+    let last = w.lines.len() - 1
+    let .Some(i) = w.at(p.line) else { return (last, size(w.lines[last].runs)) }
+    (i, std.num.min(p.at, size(w.lines[i].runs)))
+}
+fn Writing.stands(mut w: Writing, line: u64, at: u64) {
+    let here = Place { line: w.lines[line].id, at }
+    w.marked = Marked { from: here, to: here }
+}
+pub fn Writing.marks(w: Writing) -> Vec<str> {
+    if w.pen is .Some(pen) { return pen.clone() }
+    let (a, from, b, to) = w.span()
+    if a == b && from == to { return marks_at(w.lines[a].runs, from) }
+    let (out, first): (Vec<str>, bool) = ([], true)
+    for i in a..=b {
+        let runs = parted(parted(w.lines[i].runs, if i == b { to } else { std.u64.MAX }).0, if i == a { from } else { 0 }).1
+        for r in runs {
+            if !r.thing.is_empty() && !is_field(r.thing) { continue }
+            if first { out = r.marks.clone(); first = false } else { out.retain({ one => r.marks.contains(one) }) }
+        }
+    }
+    out
+}
+
+pub fn Writing.does(mut w: Writing, what: Did) {
+    w.is_done(what)
+    if !w.cut.is_empty() { let there = files_in(kept(w.lines, Kept {})); w.cut.retain({ id => !there.contains(id) }) }
+    if w.shut is .Some(p) { let stands = if w.at(p.line) is .Some(i) { text_of(parted(parted(w.lines[i].runs, p.at).1, 1).0) } else { "" }; if stands != w.shut_sign { w.shut = .None } }
+}
+fn Writing.is_done(mut w: Writing, what: Did) {
+    if !(what is .Marks { .. }) { w.composes = if what is .Said(it) { it.composes } else { false } }
+    w.lets_go = false
+    if !(what is .Marks { .. } | .NotNow) { w.writes = match what { .Said(it) => it.how.is_empty(), .Seeks { .. } => true, _ => false } }
+    match what {
+        .LetsGo => { w.lets_go = true; return },
+        .NotNow => { if w.seeks() is .Some(it) { w.shut = .Some(Place { line: w.marked.to.line, at: it.from }); w.shut_sign = it.sign }; return },
+        .Undo => { w.goes_back(); return },
+        .Redo => { w.goes_on(); return },
+        .Marks(at) => { w.marks_as(at); return },
+        .Fold(part) => { if w.open.contains(part) { w.open.retain({ one => one != part }) } else { w.open.push(part) }; return },
+        .Before | .After => {
+            let (i, _, _, _) = w.span()
+            let to = if what is .Before { if i > 0 { i - 1 } else { return } } else if i + 1 < w.lines.len() { i + 1 } else { return }
+            w.stands(to, if what is .Before { size(w.lines[to].runs) } else { 0 })
+            return
+        },
+        _ => (),
+    }
+    let (typed, when): (bool, f64) = if what is .Said(it) { w.marks_as(it.was); (it.how.is_empty(), it.when) } else { (false, 0.0) }
+    let (was, before) = (w.lines.clone(), w.marked)
+    match what {
+        .Said(it) if it.how.is_empty() => {
+            let line = it.to.line
+            if w.at(line) is .Some(i) && !has_letters(w.lines[i].is) { w.stands(i, 0); w.adds_letters(it.text); w.mends(); w.steps(was, before, true, when); return }
+            if !w.letters(line, it.text, it.to.at) { return }
+            if !it.composes {
+                let (now, there) = (w.lines.clone(), w.marked)
+                if w.becomes_what_it_says(line) || w.is_marked_by_signs(line) || w.is_an_address(line) {
+                    let (then, after) = (std.mem.replace(mut w.lines, now.clone()), std.mem.replace(mut w.marked, there))
+                    w.steps(was, before, true, when)
+                    w.lines = then
+                    w.marked = after
+                    w.mends()
+                    w.steps(now, there, false, 0.0)
+                    return
+                }
+            }
+        },
+        .Said(it) => w.input(it.how, it.text, it.own, it.from, it.to),
+        .Mark(name) => { if w.may(name) { w.mark(name) } },
+        .Turn(into) => { if w.may(into.split(" ")[0]) { w.turn(into) } },
+        .Colour { behind, hue } => w.colours(behind, hue),
+        .Side(side) => { let (a, _, b, _) = w.span(); for i in a..=b { if w.lines[i].is is "paragraph" | "heading" { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "textAlign", if side is "center" | "right" { std.json.encode(side) } else { "null" }) } } },
+        .Deeper => w.deeper(),
+        .Block(how) => w.does_block(how),
+        .Table(how) => if how == "new" { if w.may("table") { w.puts_table() } } else { w.does_table(how) },
+        .Cell(back) => w.goes_to_cell(back),
+        .Shapes { name, value } => { let (i, _, _, _) = w.span(); if w.lines[i].is == "image" { w.lines[i].set = set_with("image", w.lines[i].set, name, value) } },
+        .Out => w.out(),
+        .Tick(point) => { for l in mut w.lines { for a in mut l.within { if a.id == point { a.set = if a.has("checked") == "true" { "" } else { "{\"checked\":true}" } } } } },
+        .Link(to) => { if w.may("link") { w.links(to) } },
+        .Seeks(sign) => {
+            w.shut = .None
+            let (i, at, _, _) = w.span()
+            let before = text_of(parted(w.lines[i].runs, at).0)
+            w.adds_letters(if before.is_empty() || before.ends_with(" ") || before.ends_with("\n") { sign.clone() } else { " $sign" })
+        },
+        .Sought => { let _ = w.gives_up() },
+        .Phrase(text) => { let _ = w.gives_up(); w.adds_all(w.fitting(read(Kept { body: text.clone() }).lines)) },
+        .Names { kind, id, name } => { let _ = w.gives_up(); w.adds_thing(mention(kind, id, name)); w.adds_letters(" ") },
+        .Puts(thing) => { let (a, from, b, to) = w.span(); w.cuts(a, from, b, to); w.adds_thing(thing) },
+        .Rule if w.may("divider") => {
+            w.puts_line("divider", "")
+        },
+        .Lost(id) => {
+            let i: u64 = 0
+            while i < w.lines.len() {
+                let line = w.lines[i].id
+                if !(w.lines[i].is is "image" | "file" && w.lines[i].set.contains("/file/$id")) { i += 1; continue }
+                let _ = w.lines.try_remove(i)
+                if !w.lines.is_empty() && (w.marked.from.line == line || w.marked.to.line == line) { w.stands(std.num.min(i, w.lines.len() - 1), 0) }
+            }
+        },
+        .Files(all) => {
+            let (a, from, b, to) = w.span()
+            if a != b || from != to { w.cuts(a, from, b, to) }
+            for one in all {
+                let (is, set): (str, str) = if one.picture { ("image", set_with("image", set_with("image", "", "src", "\"/file/${one.id}\""), "alt", std.json.encode(one.name))) } else { ("file", set_with("file", set_with("file", "", "url", "\"/file/${one.id}\""), "name", std.json.encode(one.name))) }
+                if w.may(is) { w.puts_line(is, if one.size > 0 { set_with(is, set, "sent", "${one.size}") } else { set }) }
+            }
+        },
+        .Remove => w.removes(),
+        .Below => if w.marked_whole() != 0 { w.makes_room() },
+        _ => (),
+    }
+    w.mends()
+    w.steps(was, before, typed, when)
+}
+
+fn Writing.steps(mut w: Writing, was: Vec<Line>, before: Marked, typed: bool, when: f64) {
+    let (front, back): (u64, u64) = (0, 0)
+    while front < was.len() && front < w.lines.len() && was[front] == w.lines[front] { front += 1 }
+    if front == was.len() && front == w.lines.len() { return }
+    while back < was.len() - front && back < w.lines.len() - front && was[was.len() - 1 - back] == w.lines[w.lines.len() - 1 - back] { back += 1 }
+    w.edits += 1
+    w.undone = []
+    let now = w.lines.slice(front, w.lines.len() - back)
+    let n = w.done.len()
+    if typed && n > 0 && w.done[n - 1].typed && w.done[n - 1].at == front && w.done[n - 1].now.len() == 1 && now.len() == 1 && was.len() == w.lines.len() && when - w.done[n - 1].when < PAUSE && w.done[n - 1].after == before {
+        w.done[n - 1].now = now
+        w.done[n - 1].after = w.marked
+        w.done[n - 1].when = when
+        return
+    }
+    if n >= STEPS { let _ = w.done.try_remove(0) }
+    w.done.push(Step { at: front, was: was.slice(front, was.len() - back), now, before, after: w.marked, typed, when, begun: w.edits })
+}
+pub struct Went { pub lines: Vec<Line>, pub from: str, pub to: str, pub joins: bool }
+pub fn Writing.since(w: Writing, edits: u64) -> Vec<Went> {
+    let (out, then, first): (Vec<Went>, Writing, u64) = ([], w.clone(), std.u64.MAX)
+    while then.done.len() > 0 {
+        let step = then.done[then.done.len() - 1].clone()
+        let joins = step.begun <= edits
+        if joins && first == edits + 1 { break }
+        let (lines, to) = (then.lines.clone(), then.caret(step.after))
+        then.goes_back()
+        out.push(Went { lines, from: then.caret(step.before), to, joins })
+        if joins { break }
+        first = step.begun
+    }
+    out.reverse()
+    out
+}
+pub fn Writing.caret(w: Writing, m: Marked) -> str { let (a, b) = (w.known(m.from), w.known(m.to)); "${a.0} ${a.1} ${b.0} ${b.1}" }
+pub fn Writing.puts_caret(mut w: Writing, said: str) {
+    let all = [std.num.parse_u64(one) ?? 0 for one in said.split(" ")]
+    if all.len() != 4 || w.lines.is_empty() { return }
+    let last = w.lines.len() - 1
+    let (a, b) = (std.num.min(all[0], last), std.num.min(all[2], last))
+    w.marked = Marked { from: Place { line: w.lines[a].id, at: std.num.min(all[1], size(w.lines[a].runs)) }, to: Place { line: w.lines[b].id, at: std.num.min(all[3], size(w.lines[b].runs)) } }
+}
+fn Writing.puts(mut w: Writing, at: u64, gone: u64, lines: Vec<Line>) {
+    let rest = w.lines.slice(at + gone, w.lines.len())
+    w.lines.truncate(at)
+    w.lines.append_cloned(lines)
+    w.lines.append_move(move rest)
+}
+fn Writing.goes_back(mut w: Writing) {
+    let .Some(step) = (try w.done.pop()).ok() else { return }
+    w.puts(step.at, step.now.len(), step.was)
+    w.marked = step.before
+    w.pen = .None
+    w.edits += 1
+    w.undone.push(step)
+}
+fn Writing.goes_on(mut w: Writing) {
+    let .Some(step) = (try w.undone.pop()).ok() else { return }
+    w.puts(step.at, step.was.len(), step.now)
+    w.marked = step.after
+    w.edits += 1
+    w.done.push(step)
+}
+
+fn Writing.letters(mut w: Writing, line: u64, now: str, at: u64) -> bool {
+    let .Some(i) = w.at(line) else { return false }
+    let was = text_of(w.lines[i].runs)
+    let caret = std.num.min(byte_at(now, at), now.len())
+    w.marked = Marked { from: Place { line, at }, to: Place { line, at } }
+    if was == now { return false }
+    let tail = now.len() - caret
+    if !was.ends_with(now[caret..].clone()) { tail = 0 }
+    while tail < was.len() && tail < now.len() && now.len() - tail > caret && was.byte(was.len() - 1 - tail) == now.byte(now.len() - 1 - tail) { tail += 1 }
+    let front: u64 = 0
+    while front < was.len() - tail && front < now.len() - tail && was.byte(front) == now.byte(front) { front += 1 }
+    while !was.is_char_boundary(front) || !now.is_char_boundary(front) { front -= 1 }
+    while !was.is_char_boundary(was.len() - tail) || !now.is_char_boundary(now.len() - tail) { tail -= 1 }
+    let (from, to) = (units(was[..front].clone()), units(was[..was.len() - tail].clone()))
+    let runs = w.lines[i].runs.clone()
+    let marks = if w.pen is .Some(pen) { pen.clone() } else if to > from { let old = parted(runs, from).1; old[0].marks.clone() } else { marks_at(runs, from) }
+    let kept = joined(parted(runs, from).0, [Run { text: now[front..now.len() - tail].clone().replace(THING, ""), marks: if w.lines[i].is == "codeBlock" { [] } else { marks } }])
+    w.lines[i].runs = joined(kept, parted(runs, to).1)
+    if now.len() - tail > front && !(w.pen is .Some(pen) && pen.contains("code")) { w.pen = .None }
+    true
+}
+
+fn Writing.input(mut w: Writing, how: str, text: str, own: str, from: Place, to: Place) {
+    let (a, start, b, end) = w.between(from, to)
+    let nothing = a == b && start == end
+    match how {
+        "insertParagraph" | "insertLineBreak" => {
+            w.cuts(a, start, b, end)
+            let _ = w.is_an_address(w.marked.to.line, true)
+            if how == "insertParagraph" { w.splits() } else { w.adds_letters("\n") }
+        },
+        _ if how.starts_with("delete") => {
+            if how == "deleteByCut" { let (one, _, last, _) = w.span(); for id in files_in(kept(w.lines.slice(one, last + 1), Kept {})) { w.cut.push(id.clone()) } }
+            if w.marked_whole() != 0 { w.removes(); return }
+            let (i, at, last, _) = w.span()
+            let caret = w.marked.from == w.marked.to
+            if caret && how.ends_with("Backward") && at == 0 && (nothing || a < i) { w.back(i) } else if caret && how.ends_with("Forward") && (nothing || b > last) { w.forward(i) } else { w.cuts(a, start, b, end) }
+        },
+        "formatBold" => w.mark("bold"), "formatItalic" => w.mark("italic"), "formatUnderline" => w.mark("underline"), "formatStrikeThrough" => w.mark("strike"),
+        "formatIndent" => w.deeper(), "formatOutdent" => w.out(), "insertUnorderedList" => w.turn("bulletList"), "insertOrderedList" => w.turn("orderedList"),
+        _ if !how.starts_with("insert") => (),
+        _ => { w.cuts(a, start, b, end); if own.is_empty() { w.adds_lines(text) } else { w.adds_all(w.fitting(drafted(own))) } },
+    }
+}
+fn Writing.adds_all(mut w: Writing, lines: Vec<Line>) {
+    if lines.is_empty() { return }
+    w.makes_room()
+    let (i, at, _, _) = w.span()
+    let l = w.lines[i].clone()
+    if l.is == "codeBlock" { w.adds_lines(plain_text(lines)); return }
+    let (front, rest) = parted(l.runs, at)
+    if lines.len() == 1 && lines[0].within.is_empty() && lines[0].is == "paragraph" { w.lines[i].runs = joined(joined(front, lines[0].runs), rest); w.stands(i, at + size(lines[0].runs)); return }
+    let (most, new, last): (u64, Vec<Line>, u64) = (w.next, [], lines.len() - 1)
+    for one in lines {
+        let within = l.within.clone()
+        for a in one.within { within.push(Around { id: a.id + most, ..a.clone() }) }
+        for a in within { w.next = std.num.max(w.next, a.id + 1) }
+        w.next = std.num.max(w.next, one.id + most + 1)
+        new.push(Line { id: one.id + most, within, ..one.clone() })
+    }
+    let end = size(new[last].runs)
+    let plainly = has_letters(new[last].is)
+    let joins = new[0].is == "paragraph" && lines[0].within.is_empty()
+    if plainly { new[last].runs = joined(new[last].runs, rest) } else if !rest.is_empty() { let id = w.fresh(); new.push(Line { id, runs: rest, within: l.within.clone() }) }
+    if joins { new[0] = Line { id: l.id, runs: joined(front, new[0].runs), within: l.within.clone(), is: l.is.clone(), set: l.set.clone() } }
+    let gone = joins || front.is_empty() && (l.within.is_empty() || l.within[l.within.len() - 1].is == "blockquote")
+    if !gone { w.lines[i].runs = front }
+    let first = if gone { i } else { i + 1 }
+    w.puts(first, if gone { 1 } else { 0 }, new)
+    w.stands(first + last, if plainly { end } else { 0 })
+}
+pub fn Writing.copied(w: Writing) -> Option<(str, str)> {
+    let (a, from, b, to) = w.span()
+    if w.marked_whole() != 0 { let one = w.lines.slice(a, a + 1); one[0].within = []; return .Some((plain_text(one), std.json.encode(one[0]))) }
+    if a == b && from == to { return .None }
+    let lines = w.lines.slice(a, b + 1)
+    lines[b - a].runs = parted(lines[b - a].runs, to).0
+    lines[0].runs = parted(lines[0].runs, from).1
+    if a == b && has_letters(lines[0].is) { lines[0] = Line { id: lines[0].id, runs: lines[0].runs.clone() } }
+    .Some((plain_text(lines), std.text.join([std.json.encode(l) for l in lines], "\n")))
+}
+pub fn plain_text(lines: Vec<Line>) -> str {
+    let out: str = ""
+    for i in 0..lines.len() {
+        let l = lines[i]
+        let point = point_at(l)
+        if i > 0 { out.push(if point.is_some() && point_at(lines[i - 1]).is_some() { "\n" } else { "\n\n" }) }
+        if point is .Some(d) {
+            let deep: u64 = 0
+            for a in l.within { if a.is is "listItem" | "taskItem" { deep += 1 } }
+            out.push("  ".repeat(deep - 1))
+            let first = i == 0 || !stands_in(lines[i - 1], l.within[d].id)
+            out.push(if !first || d + 1 < l.within.len() { "  " } else if l.within[d].is == "taskItem" { if l.within[d].has("checked") == "true" { "[x] " } else { "[ ] " } } else if d > 0 && l.within[d - 1].is == "orderedList" { "${number_of(lines, i, d)}. " } else { "- " })
+        }
+        out.push(match l.is { "image" => held_text(l.set, "alt"), "file" => held_text(l.set, "name"), "divider" => "---", "kept" => if l.set.starts_with("{") { texts_in(l.set) } else { l.set.clone() }, _ => std.text.join([if r.thing.is_empty() { r.text.clone() } else { held_text(held(r.thing, "attrs"), "label") } for r in l.runs], "") })
+    }
+    out
+}
+pub fn called(lines: Vec<Line>) -> str {
+    for l in lines {
+        for row in plain_text([Line { within: [], ..l.clone() }]).split("\n") {
+            let said = trimmed(row)
+            if !said.is_empty() { return said }
+        }
+    }
+    ""
+}
+pub fn number_of(lines: Vec<Line>, i: u64, d: u64) -> u64 {
+    let list = lines[i].within[d - 1]
+    let (n, last): (u64, u64) = ((try std.json.decode<u64>(list.has("start"))).ok() ?? 1, lines[i].within[d].id)
+    let k = i
+    while k > 0 && stands_in(lines[k - 1], list.id) {
+        k -= 1
+        if lines[k].within[d].id != last { n += 1; last = lines[k].within[d].id }
+    }
+    n
+}
+fn Writing.puts_line(mut w: Writing, is: str, set: str) {
+    w.splits()
+    let (i, _, _, _) = w.span()
+    let new = Line { id: w.fresh(), is: is.clone(), set: set.clone(), within: w.lines[i].within.clone() }
+    if i > 0 && w.lines[i - 1].runs.is_empty() && w.lines[i - 1].is == "paragraph" { w.lines[i - 1] = new } else { w.puts(i, 0, [new]); w.stands(i + 1, 0) }
+}
+pub fn Writing.may(w: Writing, what: str) -> bool { w.only.is_empty() || what == "paragraph" || w.only.contains(what) }
+fn Writing.fitting(w: Writing, lines: Vec<Line>) -> Vec<Line> {
+    if w.only.is_empty() { return lines.clone() }
+    let out: Vec<Line> = []
+    for l in lines {
+        let (within, kept): (Vec<Around>, bool) = ([], false)
+        for a in l.within { kept = if a.is is "listItem" | "taskItem" { kept } else { w.may(a.is) }; if kept { within.push(a.clone()) } }
+        if within.len() > 2 && !w.may("points in points") { within = [within[0].clone(), within[within.len() - 1].clone()] }
+        let runs: Vec<Run> = []
+        for r in l.runs { runs = joined(runs, [if r.thing.is_empty() { Run { text: r.text.clone(), marks: [m.clone() for m in r.marks if w.only.any({ one => mark_is(m, one) })] } } else if w.may(if is_field(r.thing) { "field" } else { "mention" }) { r.clone() } else { Run { text: held_text(held(r.thing, "attrs"), "label") } }]) }
+        if w.may(l.is) { out.push(Line { runs, within, ..l.clone() }); continue }
+        if !has_letters(l.is) { runs = [Run { text: plain_text([Line { within: [], ..l.clone() }]) }]; if l.is == "divider" || runs[0].text.is_empty() { continue } }
+        out.push(Line { id: l.id, runs, within })
+    }
+    out
+}
+fn Writing.adds_thing(mut w: Writing, thing: str) {
+    w.makes_room()
+    let (i, at, _, _) = w.span()
+    if w.lines[i].is == "codeBlock" { return }
+    let (front, rest) = parted(w.lines[i].runs, at)
+    w.lines[i].runs = joined(joined(front, [Run { text: THING, thing: thing.clone() }]), rest)
+    w.stands(i, at + 1)
+}
+fn Writing.makes_room(mut w: Writing) {
+    let (i, _, _, _) = w.span()
+    if has_letters(w.lines[i].is) { return }
+    let there = i + 1 < w.lines.len() && w.lines[i + 1].is == "paragraph" && w.lines[i + 1].runs.is_empty() && [a.id for a in w.lines[i + 1].within] == [a.id for a in w.lines[i].within]
+    w.stands(if there { i + 1 } else { i }, 0)
+    if !there { w.splits() }
+}
+fn Writing.adds_letters(mut w: Writing, text: str, links: bool = false) {
+    if text.is_empty() { return }
+    w.makes_room()
+    let (i, at, _, _) = w.span()
+    let (before, after) = parted(w.lines[i].runs, at)
+    let marks: Vec<str> = if w.lines[i].is == "codeBlock" { [] } else if w.pen is .Some(pen) { pen.clone() } else { marks_at(w.lines[i].runs, at) }
+    let new: Vec<Run> = [Run { text: text.clone(), marks }]
+    w.lines[i].runs = joined(joined(before, if links && w.may("link") { linked(new) } else { new }), after)
+    w.stands(i, at + units(text))
+}
+fn Writing.adds_lines(mut w: Writing, text: str) {
+    let (i, _, _, _) = w.span()
+    let all = text.replace("\r\n", "\n").replace("\r", "\n")
+    if w.lines[i].is == "codeBlock" { w.adds_letters(all); return }
+    let first = true
+    for part in all.split("\n\n") {
+        if !first { w.splits() }
+        first = false
+        w.adds_letters(part.trim_matches("\n"), true)
+    }
+}
+
+fn Writing.cuts(mut w: Writing, a: u64, start: u64, b: u64, end: u64) {
+    let front = parted(w.lines[a].runs, start).0
+    let rest = parted(w.lines[b].runs, end).1
+    if a == b {
+        if !has_letters(w.lines[a].is) { return }
+        w.lines[a].runs = joined(front, rest)
+        w.stands(a, start)
+        return
+    }
+    if w.cell_of(a) != w.cell_of(b) {
+        for i in a..=b { if has_letters(w.lines[i].is) { w.lines[i].runs = if i == a { front.clone() } else if i == b { rest.clone() } else { [] } } }
+        w.stands(a, start)
+        return
+    }
+    if has_letters(w.lines[a].is) {
+        w.lines[a].runs = joined(front, if has_letters(w.lines[b].is) { rest } else { [] })
+        w.puts(a + 1, b - a, [])
+        w.stands(a, start)
+    } else {
+        let left = Line { id: w.fresh(), runs: if has_letters(w.lines[b].is) { rest } else { [] }, within: w.lines[a].within.clone() }
+        w.puts(a, b - a + 1, [left])
+        w.stands(a, 0)
+    }
+}
+fn Writing.cell_of(w: Writing, i: u64) -> u64 {
+    let out: u64 = 0
+    for a in w.lines[i].within { if a.is is "tableCell" | "tableHeader" { out = a.id } }
+    out
+}
+fn around_at(l: Line, one: str, two: str = "", three: str = "") -> Option<u64> {
+    let out: Option<u64> = .None
+    for i in 0..l.within.len() { if l.within[i].is == one || l.within[i].is == two || l.within[i].is == three { out = .Some(i) } }
+    out
+}
+fn point_at(l: Line) -> Option<u64> { around_at(l, "listItem", "taskItem") }
+fn Writing.is_first(w: Writing, i: u64, depth: u64) -> bool { i == 0 || !stands_in(w.lines[i - 1], w.lines[i].within[depth].id) }
+
+fn Writing.goes_below(mut w: Writing, i: u64) {
+    let id = w.fresh()
+    w.puts(i + 1, 0, [Line { id, within: w.lines[i].within.clone() }])
+    w.stands(i + 1, 0)
+}
+fn Writing.splits(mut w: Writing) {
+    let (i, at, _, _) = w.span()
+    let l = w.lines[i].clone()
+    if !has_letters(l.is) { w.goes_below(i); return }
+    let (before, after) = parted(l.runs, at)
+    if l.is == "codeBlock" {
+        let text = text_of(l.runs)
+        if at < units(text) || !text.ends_with("\n\n") { w.adds_letters("\n"); return }
+        w.lines[i].runs = [Run { text: text[..text.len() - 2].clone() }]
+        w.goes_below(i)
+        return
+    }
+    let deep = l.within.len()
+    if l.runs.is_empty() && deep > 0 {
+        if point_at(l) is .Some(d) && d + 1 == deep && w.is_first(i, d) && block_end(w.lines, i, d) == i + 1 { w.out(); return }
+        if l.within[deep - 1].is == "blockquote" { w.leaves(i, deep - 1); return }
+        if l.within[deep - 1].is == "toggle" { if w.is_title(i) { if block_end(w.lines, i, deep - 1) == i + 1 { w.unfolds(i); return } } else if block_end(w.lines, i, deep - 1) == i + 1 || i + 1 == w.lines.len() || !stands_in(w.lines[i + 1], l.within[deep - 1].id) { w.leaves(i, deep - 1); return } }
+    }
+    let id = w.fresh()
+    let next = Line { id, runs: after, ..l.clone() }
+    if l.is == "heading" {
+        if before.is_empty() && !l.runs.is_empty() { w.puts(i, 0, [Line { id, within: l.within.clone() }]); w.stands(i + 1, 0); return }
+        if next.runs.is_empty() { next = Line { id, within: l.within.clone() } }
+    }
+    w.lines[i].runs = before
+    if point_at(l) is .Some(d) && d + 1 == deep {
+        let point = Around { id: w.fresh(), is: l.within[d].is.clone() }
+        let end = block_end(w.lines, i, d)
+        for k in i + 1..end { w.lines[k].within[d] = point.clone() }
+        next.within[d] = point
+    }
+    w.puts(i + 1, 0, [next])
+    w.stands(i + 1, 0)
+}
+
+fn Writing.back(mut w: Writing, i: u64) {
+    let l = w.lines[i].clone()
+    let deep = l.within.len()
+    if point_at(l) is .Some(d) && d + 1 == deep && w.is_first(i, d) { w.stands(i, 0); w.out(); return }
+    if deep > 0 && l.within[deep - 1].is == "blockquote" && w.is_first(i, deep - 1) { w.leaves(i, deep - 1); return }
+    if w.is_title(i) { w.unfolds(i); return }
+    if l.is is "heading" | "codeBlock" { w.lines[i] = Line { id: l.id, runs: l.runs.clone(), within: l.within.clone() }; w.stands(i, 0); return }
+    if steps_in(l) > 0 { w.indents(i, steps_in(l) - 1); return }
+    if i == 0 || w.cell_of(i) != w.cell_of(i - 1) { return }
+    if !has_letters(w.lines[i - 1].is) {
+        if l.runs.is_empty() { w.puts(i, 1, []) }
+        w.stands(i - 1, 0)
+        return
+    }
+    w.cuts(i - 1, size(w.lines[i - 1].runs), i, 0)
+}
+fn Writing.forward(mut w: Writing, i: u64) {
+    if !has_letters(w.lines[i].is) { w.gone(i); return }
+    if i + 1 >= w.lines.len() || w.cell_of(i) != w.cell_of(i + 1) { return }
+    if !has_letters(w.lines[i + 1].is) { if w.lines[i].runs.is_empty() { w.puts(i, 1, []); w.stands(i, 0) } else { w.stands(i + 1, 0) }; return }
+    w.cuts(i, size(w.lines[i].runs), i + 1, 0)
+}
+fn Writing.removes(mut w: Writing) { let (i, _, _, _) = w.span(); if !has_letters(w.lines[i].is) { w.gone(i) } }
+fn Writing.gone(mut w: Writing, i: u64) {
+    let id = w.fresh()
+    w.lines[i] = Line { id, within: w.lines[i].within.clone() }
+    w.stands(i, 0)
+}
+
+fn Writing.leaves(mut w: Writing, i: u64, depth: u64) {
+    let (id, new) = (w.lines[i].within[depth].id, w.fresh())
+    for k in i + 1..w.lines.len() { if stands_in(w.lines[k], id) { w.lines[k].within[depth].id = new } }
+    let kept = w.lines[i].within.slice(0, depth)
+    kept.append_cloned(w.lines[i].within.slice(depth + 1, w.lines[i].within.len()))
+    w.lines[i].within = kept
+}
+
+fn steps_in(l: Line) -> u64 { held_number(l.set, "indent") }
+fn Writing.indents(mut w: Writing, i: u64, n: u64) { w.lines[i].set = set_with(w.lines[i].is, w.lines[i].set, "indent", "$n") }
+fn Writing.out(mut w: Writing) {
+    let (a, _, b, _) = w.span()
+    let i = a
+    while i <= b && i < w.lines.len() {
+        let .Some(d) = point_at(w.lines[i]) else {
+            let n = steps_in(w.lines[i])
+            if n > 0 && has_letters(w.lines[i].is) { w.indents(i, n - 1) }
+            i += 1
+            continue
+        }
+        let (list, first, end) = (w.lines[i].within[d - 1].clone(), i, block_end(w.lines, i, d))
+        while !w.is_first(first, d) { first -= 1 }
+        let outer = d >= 3 && w.lines[i].within[d - 2].is is "listItem" | "taskItem"
+        let (new, rest) = (w.fresh(), w.fresh())
+        let around = if outer { w.lines[i].within[d - 2].clone() } else { list.clone() }
+        let own = w.lines[i].within[d].clone()
+        let set = if own.is == around.is { own.set } else { "" }
+        for k in first..end {
+            let kept = w.lines[k].within.slice(0, if outer { d - 2 } else { d - 1 })
+            if outer { kept.push(Around { id: new, is: around.is.clone(), set: set.clone() }) }
+            kept.append_cloned(w.lines[k].within.slice(d + 1, w.lines[k].within.len()))
+            w.lines[k].within = kept
+        }
+        for k in end..w.lines.len() {
+            if !stands_in(w.lines[k], around.id) { break }
+            if stands_in(w.lines[k], list.id) { w.lines[k].within[d - 1].id = rest }
+            if outer { w.lines[k].within[d - 2] = Around { id: new, is: around.is.clone(), set: set.clone() } }
+        }
+        i = end
+    }
+}
+fn Writing.deeper(mut w: Writing) {
+    let (a, _, b, _) = w.span()
+    let i = a
+    while i <= b && i < w.lines.len() {
+        let .Some(d) = point_at(w.lines[i]) else {
+            let n = steps_in(w.lines[i])
+            if has_letters(w.lines[i].is) && n < 6 && w.may("indent") { w.indents(i, n + 1) }
+            i += 1
+            continue
+        }
+        let (list, first, end) = (w.lines[i].within[d - 1].clone(), i, block_end(w.lines, i, d))
+        if !w.may("points in points") { i = end; continue }
+        while !w.is_first(first, d) { first -= 1 }
+        if first == 0 || !stands_in(w.lines[first - 1], list.id) { i = end; continue }
+        let before = w.lines[first - 1].within.clone()
+        let below = if before.len() > d + 1 && before[d + 1].is == list.is { before[d + 1].clone() } else { Around { id: w.fresh(), is: list.is.clone() } }
+        for k in first..end {
+            let kept = w.lines[k].within.slice(0, d)
+            kept.push(before[d].clone())
+            kept.push(below.clone())
+            kept.append_cloned(w.lines[k].within.slice(d, w.lines[k].within.len()))
+            w.lines[k].within = kept
+        }
+        i = end
+    }
+}
+
+struct Tabled { from: u64, to: u64, deep: u64, rows: Vec<u64> }
+fn Writing.table_at(w: Writing, i: u64) -> Option<Tabled> {
+    let deep = around_at(w.lines[i], "table")?
+    let from = i
+    while !w.is_first(from, deep) { from -= 1 }
+    let to = block_end(w.lines, i, deep)
+    .Some(Tabled { from, to, deep, rows: [k for k in from..to if w.is_first(k, deep + 1)] })
+}
+pub fn Writing.is_in_table(w: Writing) -> bool { let (i, _, _, _) = w.span(); w.table_at(i).is_some() }
+fn Writing.cells(w: Writing, row: u64, deep: u64) -> Vec<u64> { [k for k in row..block_end(w.lines, row, deep + 1) if w.is_first(k, deep + 2)] }
+fn Writing.puts_table(mut w: Writing) {
+    let (i, _, _, _) = w.span()
+    if w.table_at(i).is_some() { return }
+    let l = w.lines[i].clone()
+    let is_free = l.within.all({ a => a.is == "toggle" }) && !w.is_name(i)
+    let (at, within): (u64, Vec<Around>) = if is_free { (i + 1, l.within.clone()) } else { (if l.within.is_empty() { i + 1 } else { block_end(w.lines, i, 0) }, []) }
+    let new: Vec<Line> = []
+    let table = Around { id: w.fresh(), is: "table" }
+    for r in 0..3 {
+        let row = Around { id: w.fresh(), is: "tableRow" }
+        for _c in 0..3 { let own = within.clone(); own.append_move([table.clone(), row.clone(), Around { id: w.fresh(), is: if r == 0 { "tableHeader" } else { "tableCell" } }]); new.push(Line { id: w.fresh(), within: own }) }
+    }
+    if at >= w.lines.len() || !is_in(w.lines[at], within) || around_at(w.lines[at], "table") == .Some(within.len()) { new.push(Line { id: w.fresh(), within: within.clone() }) }
+    let (gone, first): (u64, u64) = if is_free && l.is == "paragraph" && l.runs.is_empty() { (1, i) } else { (0, at) }
+    w.puts(first, gone, new)
+    w.stands(first, 0)
+}
+fn Writing.is_name(w: Writing, i: u64) -> bool { let deep = w.lines[i].within.len(); deep > 0 && w.is_title(i) }
+fn Writing.has_joined(w: Writing, t: Tabled, how: str) -> bool { [k for k in t.from..t.to].any({ k => held_number(w.lines[k].within[t.deep + 2].set, how) > 1 }) }
+fn Writing.does_table(mut w: Writing, how: str) {
+    let (i, _, _, _) = w.span()
+    let .Some(t) = w.table_at(i) else { return }
+    let row = 0u64
+    for r in 0..t.rows.len() { if t.rows[r] <= i { row = r } }
+    let cells = w.cells(t.rows[row], t.deep)
+    let column = 0u64
+    for c in 0..cells.len() { if cells[c] <= i { column = c } }
+    let (joined, tall) = (w.has_joined(t, "colspan"), w.has_joined(t, "rowspan"))
+    if tall && how != "less table" || joined && !(how is "row" | "less row" | "less table") { return }
+    match how {
+        "row" => {
+            let (after, id): (u64, u64) = (block_end(w.lines, t.rows[row], t.deep + 1), w.fresh())
+            let new: Vec<Line> = []
+            for c in cells {
+                let within = w.lines[c].within.slice(0, t.deep + 3)
+                within[t.deep + 1].id = id
+                within[t.deep + 2] = Around { id: w.fresh(), is: "tableCell", set: set_with("tableCell", within[t.deep + 2].set, "rowspan", "1") }
+                new.push(Line { id: w.fresh(), within })
+            }
+            w.puts(after, 0, new)
+            w.stands(after, 0)
+        },
+        "column" => {
+            let caret = w.lines[i].id
+            for r in 0..t.rows.len() {
+                let start = t.rows[t.rows.len() - 1 - r]
+                let its = w.cells(start, t.deep)
+                if column >= its.len() { continue }
+                let within = w.lines[its[column]].within.slice(0, t.deep + 3)
+                let is = within[t.deep + 2].is.clone()
+                within[t.deep + 2] = Around { id: w.fresh(), is }
+                let (id, after) = (w.fresh(), block_end(w.lines, its[column], t.deep + 2))
+                w.puts(after, 0, [Line { id, within }])
+                if t.rows.len() - 1 - r == row { caret = id }
+            }
+            w.stands(w.at(caret) ?? 0, 0)
+        },
+        "less table" => w.throws_away(t.from, t.to, t.deep),
+        "less row" => if t.rows.len() == 1 { w.throws_away(t.from, t.to, t.deep) } else {
+            w.puts(t.rows[row], block_end(w.lines, t.rows[row], t.deep + 1) - t.rows[row], [])
+            w.stands(if row + 1 < t.rows.len() { t.rows[row] } else { t.rows[row - 1] }, 0)
+        },
+        "less column" => if cells.len() == 1 { w.throws_away(t.from, t.to, t.deep) } else {
+            for r in 0..t.rows.len() {
+                let its = w.cells(t.rows[t.rows.len() - 1 - r], t.deep)
+                if column < its.len() && its.len() > 1 { w.puts(its[column], block_end(w.lines, its[column], t.deep + 2) - its[column], []) }
+            }
+            let .Some(now) = w.table_at(t.from) else { return }
+            let left = w.cells(now.rows[row], t.deep)
+            w.stands(left[std.num.min(column, left.len() - 1)], 0)
+        },
+        _ => (),
+    }
+}
+fn Writing.goes_to_cell(mut w: Writing, back: bool) {
+    let (i, _, _, _) = w.span()
+    let .Some(t) = w.table_at(i) else { return }
+    let all = [k for k in t.from..t.to if w.is_first(k, t.deep + 2)]
+    let now = 0u64
+    for n in 0..all.len() { if all[n] <= i { now = n } }
+    if back && now == 0 { return }
+    if !back && now + 1 == all.len() { w.does_table("row"); return }
+    let to = all[if back { now - 1 } else { now + 1 }]
+    let last = block_end(w.lines, to, t.deep + 2) - 1
+    w.stands(last, size(w.lines[last].runs))
+}
+
+fn Writing.block_at(w: Writing, i: u64) -> (u64, u64, u64) {
+    let deep = w.lines[i].within.len()
+    if !has_letters(w.lines[i].is) { return (i, i + 1, deep) }
+    for d in 0..deep {
+        let at = deep - 1 - d
+        let is = w.lines[i].within[at].is.clone()
+        if is is "listItem" | "taskItem" | "table" | "blockquote" || is == "toggle" && w.is_title(i) {
+            let from = i
+            while !w.is_first(from, at) { from -= 1 }
+            return (from, block_end(w.lines, i, at), at)
+        }
+    }
+    (i, i + 1, deep)
+}
+fn Writing.shared(w: Writing, a: u64, b: u64) -> u64 {
+    let (one, two, deep): (Vec<Around>, Vec<Around>, u64) = (w.lines[a].within.clone(), w.lines[b].within.clone(), 0)
+    while deep < one.len() && deep < two.len() && one[deep].id == two[deep].id { deep += 1 }
+    while deep > 0 && one[deep - 1].is is "table" | "tableRow" { deep -= 1 }
+    deep
+}
+fn Writing.unit(w: Writing, i: u64, deep: u64) -> (u64, u64) {
+    if w.lines[i].within.len() <= deep { return (i, i + 1) }
+    let from = i
+    while !w.is_first(from, deep) { from -= 1 }
+    (from, block_end(w.lines, i, deep))
+}
+fn Writing.end_block(w: Writing, i: u64, shared: u64) -> (u64, u64) {
+    if w.table_at(i) is .Some(t) && t.deep >= shared { return (t.from, t.to) }
+    let (from, to, deep) = w.block_at(i)
+    if deep < shared { w.unit(i, shared) } else { (from, to) }
+}
+fn is_in(l: Line, around: Vec<Around>) -> bool { l.within.len() >= around.len() && [a.id for a in l.within.slice(0, around.len())] == [a.id for a in around] }
+fn its_name(a: Around) -> bool { a.is is "listItem" | "taskItem" | "toggle" }
+fn Writing.throws_away(mut w: Writing, from: u64, to: u64, deep: u64) {
+    let l = w.lines[from].clone()
+    let cell = around_at(Line { within: l.within.slice(0, deep), ..l.clone() }, "tableCell", "tableHeader")
+    let left: Vec<Line> = if cell is .Some(c) && w.is_first(from, c) && block_end(w.lines, from, c) == to { [Line { id: w.fresh(), within: l.within.slice(0, c + 1) }] } else if to - from == w.lines.len() { [Line { id: w.fresh() }] } else { [] }
+    w.puts(from, to - from, left)
+    if from < w.lines.len() { w.stands(from, 0) } else { w.stands(from - 1, size(w.lines[from - 1].runs)) }
+}
+fn Writing.does_block(mut w: Writing, how: str) {
+    let (a, _, b, end_at) = w.span()
+    if b > a && end_at == 0 && has_letters(w.lines[b].is) {
+        let last = Place { line: w.lines[b - 1].id, at: size(w.lines[b - 1].runs) }
+        if w.marked.to.line == w.lines[b].id { w.marked.to = last } else { w.marked.from = last }
+        b -= 1
+    }
+    let (from, to, deep) = w.block_at(a)
+    let (first_of, last_of) = (from, to)
+    if b > a {
+        deep = w.shared(a, b)
+        first_of = w.end_block(a, deep).0
+        last_of = std.num.max(w.end_block(a, deep).1, w.end_block(b, deep).1)
+        from = w.unit(a, deep).0
+        to = w.unit(b, deep).1
+        while deep > 0 && its_name(w.lines[from].within[deep - 1]) && w.is_first(from, deep - 1) { deep -= 1; from = w.unit(a, deep).0; to = std.num.max(to, w.unit(a, deep).1) }
+    }
+    let its: Vec<Line> = w.lines.slice(from, to)
+    let around = its[0].within.slice(0, deep)
+    match how {
+        "up" => if from > 0 && is_in(w.lines[from - 1], around) {
+            let first = if w.lines[from - 1].within.len() > deep { let k = from - 1; while !w.is_first(k, deep) { k -= 1 }; k } else { from - 1 }
+            if deep > 0 && its_name(around[deep - 1]) && w.is_first(first, deep - 1) { return }
+            let over = w.lines.slice(first, from)
+            its.append_move(over)
+            w.puts(first, to - first, its)
+        },
+        "down" => if to < w.lines.len() && is_in(w.lines[to], around) {
+            let end = if w.lines[to].within.len() > deep { block_end(w.lines, to, deep) } else { to + 1 }
+            let under = w.lines.slice(to, end)
+            under.append_move(its)
+            w.puts(from, end - from, under)
+        },
+        "copy" => {
+            let ids: Map<u64, u64> = Map.new()
+            let copies = w.lines.slice(first_of, last_of)
+            for l in mut copies {
+                l.id = w.fresh()
+                for d in deep..l.within.len() { let old = l.within[d].id; if !ids.contains(old) { ids.insert(old, w.fresh()) }; l.within[d].id = ids.lookup(old) ?? old }
+            }
+            w.puts(to, 0, copies)
+            w.stands(to, 0)
+        },
+        _ => {
+            w.throws_away(first_of, last_of, deep)
+        },
+    }
+}
+
+pub fn Writing.sort(w: Writing) -> str {
+    let (a, _, b, _) = w.span()
+    let out = sort_of(w.lines[a])
+    for i in a..=b { if sort_of(w.lines[i]) != out { return "" } }
+    out
+}
+fn sort_of(l: Line) -> str {
+    let deep = l.within.len()
+    if point_at(l) is .Some(d) && d + 1 == deep && l.is == "paragraph" { return l.within[d - 1].is.clone() }
+    if deep > 0 && l.within[deep - 1].is == "blockquote" { return "blockquote" }
+    if l.is == "heading" { "heading ${std.num.max(1, held_number(l.set, "level"))}" } else { l.is.clone() }
+}
+fn Writing.turn(mut w: Writing, into: str) {
+    let (a, _, b, _) = w.span()
+    let now = if w.sort() == into { "paragraph" } else { into.clone() }
+    if now is "bulletList" | "orderedList" | "taskList" { w.lists(a, b, now); return }
+    if into == "toggle" { if w.lines[a].within.any({ one => one.is == "toggle" }) && w.is_title(a) { w.unfolds(a) } else { w.folds_from(a) }; return }
+    let quote: Option<Around> = .None
+    let i = a
+    while i <= b {
+        if !has_letters(w.lines[i].is) { quote = .None; i += 1; continue }
+        let deep = w.lines[i].within.len()
+        if deep > 0 && w.lines[i].within[deep - 1].is == "blockquote" { w.leaves(i, deep - 1) } else if point_at(w.lines[i]) is .Some(d) && d + 1 == deep && w.is_first(i, d) {
+            let kept = w.marked
+            w.stands(i, 0)
+            while w.lines[i].within.len() > 0 && point_at(w.lines[i]).is_some() { w.out() }
+            w.marked = kept
+        }
+        let l = w.lines[i].clone()
+        let plain = Line { id: l.id, runs: l.runs.clone(), within: l.within.clone() }
+        if now == "blockquote" {
+            let around = Around { id: w.fresh(), is: "blockquote" }
+            if quote is .Some(q) {
+                let there = plain.within.clone()
+                there.push(q.clone())
+                if w.lines[i - 1].within == there { around = q.clone() }
+            }
+            plain.within.push(around.clone())
+            quote = .Some(around)
+        } else if now.starts_with("heading ") { plain.is = "heading"; plain.set = set_with("heading", "", "level", now[8..]) } else if now == "codeBlock" {
+            plain.is = "codeBlock"
+            plain.runs = if l.runs.is_empty() { [] } else { [Run { text: text_of(l.runs).replace(THING, "") }] }
+        }
+        w.lines[i] = plain
+        i += 1
+    }
+}
+fn Writing.is_title(w: Writing, i: u64) -> bool { let deep = w.lines[i].within.len(); deep > 0 && w.lines[i].within[deep - 1].is == "toggle" && w.is_first(i, deep - 1) }
+fn Writing.folds_from(mut w: Writing, i: u64) {
+    if !(w.lines[i].is is "paragraph" | "heading") || w.lines[i].within.any({ one => one.is == "blockquote" }) || point_at(w.lines[i]) is .Some(d) && w.is_first(i, d) { return }
+    let id = w.fresh()
+    w.lines[i].within.push(Around { id, is: "toggle" })
+    w.open.push(id)
+}
+fn Writing.unfolds(mut w: Writing, i: u64) {
+    let d = w.lines[i].within.len() - 1
+    let id = w.lines[i].within[d].id
+    for k in i..w.lines.len() {
+        if !stands_in(w.lines[k], id) { break }
+        let kept = w.lines[k].within.slice(0, d)
+        kept.append_cloned(w.lines[k].within.slice(d + 1, w.lines[k].within.len()))
+        w.lines[k].within = kept
+    }
+}
+fn alike_to(a: Vec<Around>, b: Vec<Around>, depth: u64) -> bool {
+    for i in 0..depth { if a[i].id != b[i].id { return false } }
+    true
+}
+fn Writing.lists(mut w: Writing, a: u64, b: u64, sort: str) {
+    let point = if sort == "taskList" { "taskItem" } else { "listItem" }
+    let i = a
+    while i <= b {
+        let l = w.lines[i].clone()
+        if !has_letters(l.is) || l.is == "codeBlock" { i += 1; continue }
+        let deep = l.within.len()
+        if point_at(l) is .Some(d) && d + 1 == deep {
+            let (old, new, rest) = (l.within[d - 1].clone(), w.fresh(), w.fresh())
+            while !w.is_first(i, d) { i -= 1 }
+            let end = i
+            while end <= b && end < w.lines.len() && stands_in(w.lines[end], old.id) { end = block_end(w.lines, end, d) }
+            for k in i..w.lines.len() {
+                if !stands_in(w.lines[k], old.id) { break }
+                w.lines[k].within[d - 1] = if k < end { Around { id: new, is: sort.clone() } } else { Around { id: rest, ..old.clone() } }
+                if k < end { w.lines[k].within[d] = Around { id: w.lines[k].within[d].id, is: point.clone() } }
+            }
+            i = end
+            continue
+        }
+        if deep > 0 && l.within[deep - 1].is == "blockquote" { w.leaves(i, deep - 1) }
+        let within = w.lines[i].within.clone()
+        let n = within.len()
+        let same = i > 0 && w.lines[i - 1].within.len() == n + 2 && w.lines[i - 1].within[n].is == sort && alike_to(w.lines[i - 1].within, within, n)
+        within.push(if same { w.lines[i - 1].within[n].clone() } else { Around { id: w.fresh(), is: sort.clone() } })
+        within.push(Around { id: w.fresh(), is: point.clone() })
+        w.lines[i] = Line { id: l.id, runs: l.runs.clone(), within }
+        i += 1
+    }
+    let last = w.lines[b].within.clone()
+    if last.len() < 2 || b + 1 >= w.lines.len() { return }
+    let d = last.len() - 2
+    if w.lines[b + 1].within.len() > d && alike_to(w.lines[b + 1].within, last, d) && w.lines[b + 1].within[d].is == last[d].is && w.lines[b + 1].within[d].id != last[d].id {
+        let id = w.lines[b + 1].within[d].id
+        for k in b + 1..w.lines.len() { if stands_in(w.lines[k], id) { w.lines[k].within[d] = last[d].clone() } }
+    }
+}
+
+fn sign_of(text: str) -> Option<(str, u64)> {
+    let front = text.split(" ")[0].clone()
+    if front == text { return .None }
+    let digits = front.trim_matches(".")
+    let into = match front {
+        "-" | "*" | "+" => "bulletList", "[]" | "[x]" => "taskList", ">" => "blockquote", "```" => "codeBlock", "---" => "divider",
+        "#" | "##" | "###" | "####" | "#####" | "######" => "heading ${front.len()}",
+        _ => {
+            if text.starts_with("[ ] ") { return .Some(("taskList", 4)) }
+            if front != "$digits." || digits.is_empty() || digits.len() > 4 || !std.bytes.of_str(digits).all({ c => std.text.is_ascii_digit(c) }) { return .None }
+            "orderedList ${std.bytes.of_str(digits).fold(0u64, { n, c => n * 10 + (c - '0').to_u64() })}"
+        },
+    }
+    .Some((into, front.len() + 1))
+}
+fn Writing.begins_something(w: Writing, line: u64) -> bool {
+    let .Some(i) = w.at(line) else { return false }
+    let l = w.lines[i]
+    if l.is != "paragraph" || l.runs.is_empty() || !l.runs[0].marks.is_empty() || l.within.len() > 0 && !(l.within[l.within.len() - 1].is is "toggle" | "tableCell" | "tableHeader") { return false }
+    if sign_of(text_of(l.runs)) is .Some(sign) { w.marked.to.at == sign.1 && w.may(sign.0.split(" ")[0]) } else { false }
+}
+fn Writing.becomes_what_it_says(mut w: Writing, line: u64) -> bool {
+    if !w.begins_something(line) { return false }
+    let i = w.at(line) ?? 0
+    let text = text_of(w.lines[i].runs)
+    let .Some(sign) = sign_of(text) else { return false }
+    w.lines[i].runs = parted(w.lines[i].runs, sign.1).1
+    w.stands(i, 0)
+    if sign.0 == "divider" {
+        w.puts(i, 0, [Line { id: w.fresh(), is: "divider", within: w.lines[i].within.clone() }])
+        w.stands(i + 1, 0)
+        return true
+    }
+    let into = sign.0.split(" ")
+    w.turn(if into[0] == "orderedList" { "orderedList" } else { sign.0.clone() })
+    let deep = w.lines[i].within.len()
+    if into[0] == "orderedList" && into[1] != "1" && deep > 1 && w.is_first(i, deep - 2) { w.lines[i].within[deep - 2].set = set_with("orderedList", "", "start", into[1]) }
+    if text.starts_with("[x]") && deep > 0 { w.lines[i].within[deep - 1].set = "{\"checked\":true}" }
+    true
+}
+pub fn last_of(text: str, sign: str) -> Option<u64> {
+    let at = text.len()
+    while at > 0 { at -= 1; if text.is_char_boundary(at) && text[at..].starts_with(sign) { return .Some(at) } }
+    .None
+}
+fn Writing.is_marked_by_signs(mut w: Writing, line: u64) -> bool {
+    let i = w.at(line) ?? 0
+    let (l, at) = (w.lines[i].clone(), w.marked.to.at)
+    if l.is == "codeBlock" { return false }
+    let text = text_of(parted(l.runs, at).0)
+    for (sign, name) in [("**", "bold"), ("__", "bold"), ("~~", "strike"), ("`", "code"), ("*", "italic"), ("_", "italic")] {
+        if !text.ends_with(sign) || !w.may(name) { continue }
+        let front = text[..text.len() - sign.len()].clone()
+        let .Some(open) = last_of(front, sign) else { return false }
+        let inner = front[open + sign.len()..].clone()
+        let before = front[..open].clone()
+        if inner.trim() != inner || inner.is_empty() || !(before.is_empty() || before.ends_with(" ") || before.ends_with("(") || before.ends_with("\n")) { return false }
+        let (from, to, n) = (units(before), at, units(sign))
+        let (a, rest) = parted(l.runs, from)
+        let (middle, end) = parted(parted(rest, n).1, to - from - 2 * n)
+        for r in mut middle { if r.is("code") || !r.thing.is_empty() { return false }; r.marks = marked_with(r.marks, name, name, true) }
+        w.lines[i].runs = joined(joined(a, middle), parted(end, n).1)
+        w.stands(i, to - 2 * n)
+        w.pen = .Some(marks_at(a, from))
+        return true
+    }
+    false
+}
+fn Writing.is_an_address(mut w: Writing, line: u64, ended: bool = false) -> bool {
+    let i = w.at(line) ?? 0
+    let (l, at) = (w.lines[i].clone(), w.marked.to.at)
+    let text = text_of(parted(l.runs, at).0)
+    if l.is == "codeBlock" || !w.may("link") || !ended && !text.ends_with(" ") { return false }
+    let words = text.trim_end().split(" ")
+    let word = words[words.len() - 1].split("\n")
+    let last = word[word.len() - 1].clone()
+    let .Some(found) = address_at(last) else { return false }
+    let from = units(text.trim_end()) - units(last)
+    let (a, rest) = parted(l.runs, from)
+    let (middle, end) = parted(rest, units(last[..found.0].clone()))
+    if middle.any({ r => r.is("link") || r.is("code") || !r.thing.is_empty() }) { return false }
+    for r in mut middle { r.marks = marked_with(r.marks, "link", link_to(found.1), true) }
+    w.lines[i].runs = joined(joined(a, middle), end)
+    true
+}
+
+fn Writing.mark(mut w: Writing, name: str) {
+    let (a, _, b, _) = w.span()
+    let on = !w.marks().any({ one => mark_is(one, name) })
+    if w.marked.from == w.marked.to { w.pen = .Some(marked_with(w.marks(), name, name, on)); return }
+    w.marks_all(a, b, name, name, on)
+}
+pub fn is_field(thing: str) -> bool { held_text(thing, "type") == "field" }
+pub fn Writing.colour(w: Writing, behind: bool) -> str { colour_of(w.marks(), behind) }
+fn colour_of(marks: Vec<str>, behind: bool) -> str { for one in marks { if mark_is(one, "textStyle") { return held_text(held(one, "attrs"), if behind { "backgroundColor" } else { "textColor" }) } }; "" }
+fn coloured(marks: Vec<str>, behind: bool, hue: str) -> Vec<str> {
+    let (ink, ground) = (if behind { colour_of(marks, false) } else { hue.clone() }, if behind { hue.clone() } else { colour_of(marks, true) })
+    marked_with(marks, "textStyle", "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":${said_or_null(ink)},\"backgroundColor\":${said_or_null(ground)}}}", !ink.is_empty() || !ground.is_empty())
+}
+fn said_or_null(one: str) -> str { if one.is_empty() { "null" } else { std.json.encode(one) } }
+fn Writing.colours(mut w: Writing, behind: bool, hue: str) {
+    let (a, _, b, _) = w.span()
+    if w.marked.from == w.marked.to { w.pen = .Some(coloured(w.marks(), behind, hue)); return }
+    w.each_marked(a, b, { marks => coloured(marks, behind, hue) })
+}
+fn Writing.marks_all(mut w: Writing, a: u64, b: u64, name: str, mark: str, on: bool) { w.each_marked(a, b, { marks => marked_with(marks, name, mark, on) }) }
+fn Writing.each_marked(mut w: Writing, a: u64, b: u64, becomes: (Vec<str>) -> Vec<str>) {
+    let (_, from, _, to) = w.span()
+    for i in a..=b {
+        if w.lines[i].is == "codeBlock" { continue }
+        let (front, rest) = parted(w.lines[i].runs, if i == a { from } else { 0 })
+        let (middle, end) = parted(rest, if i == b { to - (if i == a { from } else { 0 }) } else { std.u64.MAX })
+        for r in mut middle { if r.thing.is_empty() || is_field(r.thing) { let now = becomes(r.marks); r.marks = now } }
+        w.lines[i].runs = joined(joined(front, middle), end)
+    }
+}
+pub fn Writing.link(w: Writing) -> Option<(u64, u64, str)> {
+    let (i, at, _, _) = w.span()
+    let n: u64 = 0
+    for k in 0..w.lines[i].runs.len() {
+        let r = w.lines[i].runs[k]
+        let much = units(r.text)
+        if at >= n && at < n + much || at == n + much && k + 1 == w.lines[i].runs.len() || at == n + much && !w.lines[i].runs[k + 1].is("link") { for mark in r.marks { if mark_is(mark, "link") { let to = held_text(held(mark, "attrs"), "href"); return .Some((w.link_from(i, k, n, mark), w.link_to_end(i, k, n + much, mark), to)) } } }
+        n += much
+    }
+    .None
+}
+fn Writing.link_from(w: Writing, i: u64, k: u64, at: u64, link: str) -> u64 { let (k, at) = (k, at); while k > 0 && w.lines[i].runs[k - 1].marks.contains(link) { k -= 1; at -= units(w.lines[i].runs[k].text) }; at }
+fn Writing.link_to_end(w: Writing, i: u64, k: u64, end: u64, link: str) -> u64 { let (k, end) = (k + 1, end); while k < w.lines[i].runs.len() && w.lines[i].runs[k].marks.contains(link) { end += units(w.lines[i].runs[k].text); k += 1 }; end }
+pub fn led_to(typed: str) -> str {
+    let to = typed.trim()
+    if to.is_empty() || is_safe(to) { return to }
+    if is_mail(to) { "mailto:$to" } else if to.contains(".") && !to.contains(" ") && !to.contains(":") { "https://$to" } else { "" }
+}
+fn Writing.links(mut w: Writing, typed: str) {
+    let to = led_to(typed)
+    if to.is_empty() && !typed.trim().is_empty() { return }
+    let kept = w.marked
+    let (a, from, b, end) = w.span()
+    if a == b && from == end {
+        if w.link() is .Some(it) { w.marked = Marked { from: Place { line: w.lines[a].id, at: it.0 }, to: Place { line: w.lines[a].id, at: it.1 } } } else {
+            if to.is_empty() { return }
+            w.pen = .Some(marked_with(marks_at(w.lines[a].runs, from), "link", link_to(to), true))
+            w.adds_letters(typed.trim())
+            w.pen = .None
+            return
+        }
+    }
+    w.marks_all(a, b, "link", if to.is_empty() { "" } else { link_to(to) }, !to.is_empty())
+    w.marked = kept
+}
+pub struct Seek { pub sign: str, pub words: str, from: u64 }
+pub fn Writing.at_end(w: Writing) -> bool { let (a, from, b, to) = w.span(); a == b && from == to && b + 1 == w.lines.len() && to == size(w.lines[b].runs) }
+pub fn Writing.seeks(w: Writing) -> Option<Seek> {
+    let (i, at, b, to) = w.span()
+    if !w.writes || i != b || at != to || !has_letters(w.lines[i].is) || w.lines[i].is == "codeBlock" { return .None }
+    let text = text_of(parted(w.lines[i].runs, at).0)
+    for sign in ["@", "/"] {
+        if !w.may(if sign == "@" { "mention" } else { "/" }) && !w.only.contains(sign) { continue }
+        let .Some(from) = last_of(text, sign) else { continue }
+        let (before, words) = (text[..from].clone(), text[from + 1..].clone())
+        if sign == "/" && !before.is_empty() { continue }
+        if !(before.is_empty() || before.ends_with(" ") || before.ends_with("\n") || before.ends_with("(")) || words.contains("\n") || words.starts_with(" ") || words.len() > 40 || words.split(" ").len() > (if sign == "@" { 3 } else { 1 }) { continue }
+        let place = units(before)
+        if w.shut is .Some(here) && here.line == w.lines[i].id && here.at == place { continue }
+        return .Some(Seek { sign: sign.clone(), words, from: place })
+    }
+    .None
+}
+fn Writing.gives_up(mut w: Writing) -> u64 {
+    let (i, at, _, _) = w.span()
+    let kept = w.writes
+    w.writes = true
+    if w.seeks() is .Some(it) { w.lines[i].runs = joined(parted(w.lines[i].runs, it.from).0, parted(w.lines[i].runs, at).1); w.stands(i, it.from) }
+    w.writes = kept
+    i
+}
+fn marked_with(marks: Vec<str>, name: str, mark: str, on: bool) -> Vec<str> {
+    let out: Vec<str> = [one.clone() for one in marks if !mark_is(one, name)]
+    if on { out.push(mark.clone()) }
+    if on && name != "code" { out.retain({ one => one != "code" }) }
+    in_order(out)
+}
+
+fn Writing.mends(mut w: Writing) {
+    w.mends_lines()
+    let (i, _, _, _) = w.span()
+    for d in 0..w.lines[i].within.len() { let a = w.lines[i].within[d].clone(); if a.is == "toggle" && !(d + 1 == w.lines[i].within.len() && w.is_first(i, d)) && !w.open.contains(a.id) { w.open.push(a.id) } }
+}
+fn Writing.mends_lines(mut w: Writing) {
+    if w.lines.is_empty() { let id = w.fresh(); w.lines.push(Line { id }); w.stands(0, 0) }
+    let i: u64 = 0
+    while i < w.lines.len() {
+        for d in 0..w.lines[i].within.len() {
+            let (is, deep) = (w.lines[i].within[d].is.clone(), w.lines[i].within.len())
+            if !(is is "listItem" | "taskItem" | "toggle") || !w.is_first(i, d) { continue }
+            if deep == d + 1 && (w.lines[i].is == "paragraph" || is == "toggle" && w.lines[i].is == "heading") { continue }
+            let id = w.fresh()
+            w.puts(i, 0, [Line { id, within: w.lines[i].within.slice(0, d + 1) }])
+            break
+        }
+        let deep = w.lines[i].within.len()
+        for d in 0..deep { if w.lines[i].within[d].is == "blockquote" && (d + 1 < deep || w.lines[i].is != "paragraph") { w.leaves(i, d); break } }
+        i += 1
+    }
+}
+
+pub fn draft(lines: Vec<Line>) -> str { if is_empty(lines) { "" } else { std.text.join([std.json.encode(l) for l in lines], "\n") } }
+pub fn drafted(draft: str) -> Vec<Line> {
+    let lines: Vec<Line> = []
+    for one in draft.split("\n") { if !one.is_empty() { lines.push((try std.json.decode<Line>(one)).ok() ?? Line { id: 1_000_000 + lines.len(), runs: [Run { text: one.clone() }] }) } }
+    while first_twice(lines) is .Some(until) {
+        let most = last_id(lines) + 1
+        for i in 0..until {
+            lines[i].id += most
+            for a in mut lines[i].within { a.id += most }
+        }
+    }
+    lines
+}
+fn first_twice(lines: Vec<Line>) -> Option<u64> {
+    let seen: Set<u64> = Set.new()
+    for k in 0..lines.len() {
+        let i = lines.len() - 1 - k
+        if seen.contains(lines[i].id) { return .Some(i + 1) }
+        let _ = seen.insert(lines[i].id)
+    }
+    .None
+}
+@overflow(wrap)
+fn seal_of(text: str) -> u64 {
+    let h: u64 = 0xcbf2_9ce4_8422_2325
+    for c in std.bytes.of_str(text) { h = (h ^ c.to_u64()) * 0x0000_0100_0000_01b3 }
+    h
+}
+
+pub fn Writing.meets(mut w: Writing, now: str) -> Option<str> {
+    if w.edits != w.kept {
+        let said = draft(w.lines)
+        w.kept = w.edits
+        w.seal = seal_of(said)
+        return .Some(said)
+    }
+    if w.seal == seal_of(now) { return .None }
+    let there = writing(drafted(now))
+    if there.at(w.marked.to.line).is_some() { there.marked = w.marked }
+    there.seal = seal_of(now)
+    w = there
+    .Some(now.clone())
+}
+pub fn begun(now: str) -> Writing { Writing { seal: seal_of(now), ..writing(drafted(now)) } }

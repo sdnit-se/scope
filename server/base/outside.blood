@@ -1,0 +1,115 @@
+namespace scope
+
+pub struct Ask {
+    pub method: http.Method,
+    pub url: str,
+    pub head: Vec<Header>,
+    pub body: Vec<u8>,
+    pub harmless: bool,
+    pub seconds: u64,
+    pub stranger: bool = false,
+    pub most: u64 = 33_554_432,
+}
+
+pub fn Ask.get(url: str, head: Vec<Header> = []) -> Ask { Ask { method: .Get, url: url.clone(), head: head.clone(), body: [], harmless: true, seconds: 30 } }
+
+pub fn Ask.post(url: str, kind: str, move body: Vec<u8>, head: Vec<Header> = []) -> Ask {
+    let all = head.clone()
+    all.push(Header { name: "content-type", value: kind.clone() })
+    Ask { method: .Post, url: url.clone(), head: all, body, harmless: false, seconds: 30 }
+}
+
+pub struct Got { pub status: u16, pub body: Vec<u8>, priv headers: http.ClientHeaders }
+
+pub fn Got.header(g: Got, name: str) -> Option<str> { g.headers.get(name) }
+pub fn Got.good(g: Got) -> bool { g.status >= 200 && g.status < 300 }
+
+pub service Outside {
+    fn web(move ask: Ask) -> Got fails { Refusal };
+    fn rest(_milliseconds: i64) {}
+    fn part(_file: Id, _n: u64) -> Vec<u8> fails { Refusal } { fail no_place() }
+    fn keep_part(_file: Id, _n: u64, _bytes: Vec<u8>) fails { Refusal } { fail no_place() }
+    fn drop_file(_file: Id) fails { Refusal } { fail no_place() }
+    fn run(_program: str) -> str fails { Refusal } { fail nowhere_to_run() }
+}
+
+priv fn nowhere_to_run() -> Refusal { Refusal.new(.Unset, "Programs have no place to run here.") }
+
+priv fn no_place() -> Refusal { Refusal.new(.Unset, "Files have no place to lie here.") }
+
+pub fn parts_of(size: u64) -> u64 { (size + PART_OF_FILE - 1) / PART_OF_FILE }
+
+pub enum Reach {
+    World,
+    Nowhere,
+    Stand { web: str },
+}
+
+pub fn Reach.of(r: Reach, url: str) -> str {
+    let .Stand { web } = r else { return url.clone() }
+    if url.starts_with("$web/") { return url.clone() }
+    let two = url.split_once("://") catch { NotFound => return url.clone() }
+    "$web/${two.after}"
+}
+
+priv fn nowhere() -> Refusal { Refusal.new(.Unset, "Nothing leaves this Scope: it was started with SCOPE_OUTSIDE=nowhere.") }
+
+pub layer Outside.Hosted(reach: Reach): Outside needs { host.Web } {
+    fn web(move ask: Ask) -> Got fails { Refusal } {
+        if reach is .Nowhere { fail nowhere() }
+        let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
+        let method = http.method_name(ask.method).clone()
+        let url = reach.of(ask.url)
+        if !url.starts_with("https://") && !url.starts_with("http://") { fail Refusal.new(.Invalid, "That is no address on the web.") }
+        let harmless = ask.harmless
+        let request = host.Request { method, url, head, body: ask.body, seconds: ask.seconds, most: ask.most, stranger: ask.stranger }
+        let got = host.Web.ask(request) catch { why => fail unreached(why is .Before, harmless) }
+        if !got.whole && !harmless { fail unreached(false, false) }
+        let headers = http.ClientHeaders.new()
+        for one in got.head { headers.append(one.0, one.1) ?? () }
+        Got { status: if got.whole { got.status } else { 413 }, body: got.body, headers }
+    }
+    fn rest(milliseconds: i64) { host.Web.rest(milliseconds.to_u64()) }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { near("GET", "$file/$n", [])? }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { let _ = near("PUT", "$file/$n", bytes)? }
+    fn drop_file(file: Id) fails { Refusal } {
+        let there: Vec<Lies> = std.json.decode_bytes(near("LIST", "$file/", [])?) catch { _ => fail Refusal.broken() }
+        if there.is_empty() { return }
+        let _ = near("DELETE", "$file/", std.bytes.of_str(std.json.encode([one.key.clone() for one in there])))?
+    }
+    fn run(program: str) -> str fails { Refusal } {
+        let ask = host.Request { method: "POST", url: "run://program/", head: [], body: std.bytes.of_str(program), seconds: 60 }
+        let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Unsure, "The program broke off, so nobody knows how far it came.") }
+        let said = std.text.from_utf8_lossy(got.body)
+        if got.status == 200 { return said }
+        fail std.json.decode<Refusal>(said) ?? nowhere_to_run()
+    }
+}
+
+@derive(std.Json)
+priv struct Lies { key: str }
+
+priv fn near(method: str, key: str, body: Vec<u8>) -> Vec<u8> needs { host.Web } fails { Refusal } {
+    let ask = host.Request { method: method.clone(), url: "r2://FILES/$key", head: [], body: body.clone(), seconds: 60 }
+    let got = host.Web.ask(ask) catch { _ => fail Refusal.new(.Busy, "The files cannot be reached.") }
+    match got.status {
+        some if some >= 200 && some < 300 => got.body,
+        404 => fail Refusal.new(.Unknown, "That part of the file is not there."),
+        501 => fail no_place(),
+        _ => fail Refusal.new(.Busy, "The files cannot be reached."),
+    }
+}
+
+priv fn unreached(before: bool, harmless: bool) -> Refusal {
+    if before || harmless { return Refusal.new(.Busy, "The other server cannot be reached.") }
+    Refusal.new(.Unsure, "The other server gave no whole answer, so nobody knows whether it did it.")
+}
+
+priv fn reach_of(said: str) -> Reach fails { Refusal } {
+    if said.is_empty() { return .World }
+    if said == "nowhere" { return .Nowhere }
+    for one in said.split(" ") {
+        if one.starts_with("http://") || one.starts_with("https://") { return .Stand { web: std.text.trim_matches(one, "/") } }
+    }
+    fail Refusal.new(.Unset, "SCOPE_OUTSIDE is nowhere, or the address of a stand.")
+}

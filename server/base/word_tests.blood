@@ -1,0 +1,77 @@
+namespace scope
+
+priv const NEXT_WORD: Words = Words { word: "another word that is long enough too" }
+
+priv fn started_with(word: str, before: str = "", reach: Reach = .World) -> str
+    needs { Db, host.Crypto, std.sys.Random, Outside, std.Log }
+{
+    try {
+        let it = itself()?
+        let key = naming_key(it, word, before)
+        provide { Vault.Live(Words { word: word.clone(), before: before.clone(), names: key.clone() }) } {
+            let book = whole_book()?
+            book.reach = reach.clone()
+            as_a_call({ => try settled_with(book, it, key) })?
+        }
+        "up"
+    } catch { e => said_no(e) }
+}
+
+priv fn in_full(w: Words) -> Words needs { Db, host.Crypto } fails { Refusal } {
+    Words { names: naming_key(itself()?, w.word, w.before), ..w.clone() }
+}
+
+test "with a new word everything is sealed again, and a repeat is known by it all the same" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Outside.Pretend } {
+            assert started_with(WORD.word) == "up"
+            let (one, two, first, note): (Id, Id, str, Id) = provide { Vault.Live(in_full(WORD)?) } {
+                let (one, two, note) = (new_id(), new_id(), new_id())
+                let _ = as_scope([
+                    Change.make("setting", one, [to("name", "a.key"), to("secret", "open sesame")]),
+                    Change.make("setting", two, [to("name", "b.key")]),
+                    Change.make("note", note, [to("heading", "Of the day before")]),
+                ])?
+                let _ = as_scope([
+                    Change.make("setting", new_id(), [to("name", "key $i"), to("secret", "note $i")]) for i in 0u64..45
+                ])?
+                (one, two, "${id_of("the same cause")}", note)
+            }
+            let (key, before) = (naming_key(itself()?, WORD.word, ""), Db.ask(sql"SELECT count(*), max(id) FROM change")?)
+            assert started_with(NEXT_WORD.word, WORD.word) == "up" && started_with(NEXT_WORD.word, WORD.word) == "up"
+            assert started_with(NEXT_WORD.word) == "up"
+            assert naming_key(itself()?, NEXT_WORD.word, "") == key && Db.ask(sql"SELECT count(*), max(id) FROM change")? == before
+            assert started_with(WORD.word) == "invalid: It is sealed with another word than SCOPE_SECRET. Give that one, and if it is to be another from now on, what it was as SCOPE_SECRET_BEFORE."
+            assert started_with("a third word that is long enough as well", WORD.word).starts_with("invalid: ")
+            let sealed = rows<SealedOne>(sql"SELECT id, id AS nr, secret AS sealed FROM setting_all WHERE secret IS NOT NULL")?
+            provide { Vault.Live(in_full(NEXT_WORD)?) } {
+                assert sealed.len() == 46 && "${id_of("the same cause")}" == first && finds(olga()?, "note", "{}", "rows.*.id")? == "$note"
+                for each in sealed {
+                    let text = Vault.open(Secret.found(each.sealed, "setting.secret:${each.id}"))?
+                    assert text == "open sesame" && each.id == one || text.starts_with("note ")
+                }
+                let _ = Db.ask(sql"UPDATE setting_all SET secret = 'AAAA' WHERE id = $two")?
+            }
+            assert started_with(WORD.word, NEXT_WORD.word) == "up"
+            assert Db.ask(sql"SELECT secret FROM setting_all WHERE id = $two")? == "AAAA"
+            assert started_with(NEXT_WORD.word, "", .Nowhere) == "up"
+            let shut = Db.ask(sql"SELECT secret FROM setting_all WHERE id = $one")?
+            provide { Vault.Live(in_full(NEXT_WORD)?) } {
+                assert (try Vault.open(Secret.found(shut, "setting.secret:$one"))).is_err()
+            }
+        }
+    }
+}
+
+test "whoever has only the word that was before makes no mark that counts, though the ids stay what they were" {
+    provide { Trying } {
+        let key = std.enc.hex_str(key_for(WORD.word, NAMES))
+        let then: (Vec<u8>, Vec<u8>) = provide { Vault.Live(Words { names: key.clone(), ..WORD }) } {
+            (Vault.name("x"), Vault.sign("x"))
+        }
+        provide { Vault.Live(Words { before: WORD.word.clone(), names: key.clone(), ..NEXT_WORD }) } {
+            assert Vault.name("x") == then.0 && Vault.sign("x") != then.1
+        }
+        assert then.0 != then.1 && std.enc.hex_str(key_for(NEXT_WORD.word, NAMES)) != key
+    }
+}

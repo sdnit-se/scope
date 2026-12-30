@@ -1,0 +1,342 @@
+namespace scope
+
+priv fn looker() -> Actor needs { Db, Vault, Outside } fails { Refusal } {
+    let rut = hired("Rut", ["looker"])?
+    let _ = as_scope([
+        Change.make("rights", new_id(), [to("role", "looker"), to("kind", "*"), to("may", worded_list("see"))]),
+    ])?
+    rut
+}
+
+priv fn undone(by: Actor, call: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    refusal(by, "undo", Undo { call: uuid(call)? })
+}
+
+priv fn last_call(record: Id) -> str needs { Db } fails { Refusal } { Db.ask(sql"""
+    SELECT coalesce(f.uid, a.uid) FROM (${written_in(Stretch { on: .Some([sql"SELECT $record"]) }, 1, true)}) c
+      JOIN act a ON a.id = c.id / $ROOM LEFT JOIN act f ON f.id = a.call
+    """)? }
+
+test "whoever may only look takes nothing back: not what followed by rule, and nobody takes back a release" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut, olga) = (hired("Sven", ["seller"])?, looker()?, olga()?)
+            let release = last_call(id_of("field:deal.name"))?
+            assert undone(rut, release)?.starts_with("forbidden")
+                && undone(olga, release)? == "forbidden: That came with a release of Scope, so it is not taken back."
+            let (_, gone) = deal_with_company(sven, "Gone")?
+            let win = at(called(sven, "change", these_changes([Change.to("deal", gone, [to("stage", "won")])]))?, "id")
+            let erase = at(called(olga, "erase", Erase { id: gone })?, "id")
+            assert undone(rut, win)?.starts_with("forbidden")
+                && undone(olga, erase)? == "moved: What was erased cannot be brought back."
+            let (_, deal) = deal_with_company(sven, "Acme")?
+            let _ = tried(sven, "change", these_changes([Change.to("deal", deal, [to("stage", "won")])]))?
+            let _ = as_scope([Change.make("rights", new_id(), [to("role", "looker"), to("kind", "company"), to("may", worded_list("see change trash"))])])?
+            assert undone(rut, last_call(deal)?)?.starts_with("forbidden")
+        }
+    }
+}
+
+test "what a call was a part of is taken back with it, by the one whose it is, and nobody joins a call that is not theirs" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let task = these_changes([Change.make("task", new_id(), [to("title", "Tove's own")])])
+            let (_, deal) = deal_with_company(sven, "Acme")?
+            let whole = uuid(last_call(deal)?)?
+            assert (try calls(tove, Call { part_of: .Some(whole), steps: [step("change", task)] })) is .Err(e)
+                && e.sentence == "What this would be a part of is somebody else's."
+            let import = new_id()
+            for i in 0..2 {
+                let _ = calls(
+                    sven,
+                    Call {
+                        part_of: .Some(import),
+                        through: .Some("import"),
+                        steps: [
+                            step("change", these_changes([Change.make("task", new_id(), [to("title", "Part $i")])])),
+                        ]
+                    }
+                )?
+            }
+            assert Db.ask(sql"""
+                SELECT group_concat(DISTINCT a.via) FROM task t JOIN record r ON r.id = t.id JOIN act a ON a.id = r.made
+                """)? == "import"
+            assert (try calls(tove, Call { part_of: .Some(import), steps: [step("change", task)] })).is_err()
+            assert (try calls(Actor { via: .Some("Claude"), ..tove.clone() }, Call { part_of: .Some(import), steps: [step("change", task)] })).is_err()
+            assert undone(sven, "$import")? == "done" && count(sql"SELECT 1 FROM task")? == "0"
+                && undone(sven, "$whole")? == "done"
+        }
+    }
+}
+
+priv fn told_as(by: Actor, note: Id) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let lines: Vec<Told> = decoded(at(tried(by, "changes", Since { record: .Some(note) })?, "changes"))?
+    std.text.join(
+        ["${if one.was is .Some(was) { text_of(was.get("body") ?? .Null) } else { "-" }}>${if one.now is .Some(now) { text_of(now.get("body") ?? .Null) } else { "-" }}" for one in lines],
+        "|"
+    )
+}
+
+test "somebody finds what they changed lately themselves, the newest first, and a day or a time without a zone is where they are" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, olga, company, task) = (Actor { zone: "Europe/Stockholm", ..hired("Sven", ["seller"])? }, olga()?, new_id(), new_id())
+            let _ = tried(olga, "change", these_changes([Change.make("company", new_id(), [to("name", "Hers")])]))?
+            let _ = tried(sven, "change", these_changes([Change.make("company", company, [to("name", "Fjäll"), to("city", "Umeå")])]))?
+            let wrong = at(called(Actor { via: .Some("Claude"), ..sven.clone() }, "change", these_changes([Change.to("company", company, [to("city", "Fel")])]))?, "id")
+            let mine: Vec<Told> = decoded(at(tried(sven, "changes", Since { mine: true })?, "changes"))?
+            assert mine.len() == 2 && mine[0].call == .Some(uuid(wrong)?) && std.json.encode(mine[0].now).contains("Fel") && std.json.encode(mine[1].now).contains("Fjäll")
+            let claude = Actor { via: .Some("Claude"), ..sven.clone() }
+            assert at(tried(claude, "changes", Since { mine: true })?, "changes.*.call").starts_with(wrong) && refusal(claude, "undo", Undo { call: uuid(wrong)? }) == "done"
+            assert at(tried(olga, "changes", Since { mine: true })?, "changes.*.now").contains("Hers") && !at(tried(olga, "changes", Since { mine: true })?, "changes.*.now").contains("Fjäll")
+            for (said, kept) in [("2026-12-31", "2026-12-30T23:00:00.000000Z"), ("2026-07-01T09:30", "2026-07-01T07:30:00.000000Z"), ("2026-12-31 17:00:05", "2026-12-31T16:00:05.000000Z"), ("2026-12-31T15:00:00Z", "2026-12-31T15:00:00.000000Z")] {
+                let _ = tried(sven, "change", these_changes([Change { kind: "task", id: .Some(task), make: said == "2026-12-31", set: .Some(decoded("{\"title\":\"Call\",\"due\":\"$said\"}")?) }]))?
+                std.test.assert_msg(Db.ask(sql"SELECT due FROM task")? == kept, said)
+            }
+            assert refusal(sven, "find", asking("task", r#"{"where":{"field":"due","is":"2026-12-31"}}"#)).starts_with("invalid: Due date cannot hold")
+                && at(tried(sven, "find", asking("task", r#"{"fields":["title"],"where":{"field":"due","from":"2026-12-31","before":"2027-01-01"}}"#))?, "rows.*.title") == "Call"
+            for none in ["today+5d", "2026-13-01", "31/12/2026", "i morgon förmiddag", "på fredag kl 9", "2026-12-3ö", "2026-12-31X15:00:00", "2026-12-31-15:00"] {
+                assert refusal(sven, "change", these_changes([Change.to("task", task, [to("due", none)])])) == "invalid: Due date takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31."
+            }
+        }
+    }
+}
+
+test "what followed from a call is not taken back by somebody who may not, when what it followed from lies thrown away" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, company) = (hired("Sven", ["seller"])?, new_id())
+            let _ = tried(sven, "change", these_changes([Change.make("company", company, [to("name", "Nordic")])]))?
+            let (deal, customer) = (new_id(), sql"SELECT coalesce(customer, 'none') FROM company")
+            let win = uuid(at(called(sven, "change", these_changes([Change.make("deal", deal, [to("name", "Won"), to("company", company), to("stage", "won")])]))?, "id"))?
+            assert Db.ask(customer)? == "current"
+            assert at(tried(sven, "changes", Since { mine: true })?, "changes.*.rule").contains("won-deal-makes-customer")
+            let _ = tried(sven, "change", these_changes([Change { kind: "deal", id: .Some(deal), trash: .Some(true) }]))?
+            let looker = Actor { via: .Some("Claude"), narrow: .Some("looks"), ..sven.clone() }
+            assert refusal(looker, "undo", Undo { call: win }).starts_with("forbidden") && refusal(hired("Nils", ["newcomer"])?, "undo", Undo { call: win }) != "done"
+                && Db.ask(customer)? == "current"
+            assert refusal(sven, "undo", Undo { call: win }) == "done" && Db.ask(customer)? == "none"
+        }
+    }
+}
+
+test "of what was there before history began nothing says that it was made, and what came after that is told" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, note) = (hired("Sven", ["seller"])?, new_id())
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "Old")])]))?
+            assert told_as(sven, note)? == "->Old"
+            let _ = Db.ask(
+                sql"UPDATE act SET stays = 'untold' WHERE id = (SELECT made FROM record WHERE id = $note)"
+            )?
+            assert told_as(sven, note)? == ""
+            let _ = tried(sven, "change", these_changes([Change.to("note", note, [to("body", "New")])]))?
+            assert told_as(sven, note)? == "Old>New"
+        }
+    }
+}
+
+test "history that is read in parts has all of it, whatever was erased later and whatever is closed to whoever reads" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            let notes = [new_id() for _ in 0..6]
+            for id in notes { let _ = tried(sven, "change", these_changes([Change.make("note", id, [to("body", "One")])]))? }
+            let _ = tried(olga, "change", these_changes([Change { kind: "note", id: .Some(notes[0]), trash: .Some(true) }]))?
+            let _ = tried(olga, "erase", Erase { id: notes[0] })?
+            for limit in [5u64, 40] {
+                let (after, seen, parts): (u64, Vec<Told>, u64) = (0, [], 0)
+                loop {
+                    let some: Lines = decoded(std.json.encode(tried(sven, "changes", Since { after: .Some(after), limit: .Some(limit) })?))?
+                    assert some.changes.len() <= limit
+                    seen.append_cloned(some.changes)
+                    parts += 1
+                    let .Some(last) = some.upto else { break }
+                    assert last > after && parts < 5_000
+                    after = last
+                }
+                let whole: Lines = decoded(std.json.encode(tried(sven, "changes", Since { after: .Some(0) })?))?
+                assert [one.n for one in seen] == [one.n for one in whole.changes] && whole.upto.is_none()
+                for id in notes[1..] { assert seen.any({ one => one.id == id }) }
+            }
+        }
+    }
+}
+
+test "every saving of a text can be taken back for a week, and is then one line for each minute" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (one, two) = (new_id(), new_id())
+            let _ = tried(
+                sven,
+                "change",
+                these_changes([
+                    Change.make("note", one, [to("body", "Before")]), Change.make("note", two, [to("body", "Other")]),
+                ])
+            )?
+            let saved: Vec<str> = []
+            for text in ["An hour of notes", "An hour of notes, and one more line", ""] {
+                saved.push(at(
+                    called(sven, "change", these_changes([Change.to("note", one, [to("body", text)])]))?, "id"
+                ))
+            }
+            assert undone(sven, saved[2])? == "done"
+                && Db.ask(sql"SELECT body FROM note_text WHERE id = $one")? == "An hour of notes, and one more line"
+            let both = at(
+                called(
+                    sven,
+                    "change",
+                    these_changes([
+                        Change.to("note", one, [to("body", "Imported")]),
+                        Change.to("note", two, [to("body", "Imported")]),
+                    ])
+                )?,
+                "id"
+            )
+            let on = at(
+                called(
+                    sven, "change", these_changes([Change.to("note", one, [to("body", "Imported, and written on")])])
+                )?,
+                "id"
+            )
+            assert undone(sven, both)? == "moved: Somebody has changed Body since."
+                && Db.ask(
+                    sql"SELECT group_concat(body, '|' ORDER BY body) FROM note_text"
+                )? == "Imported|Imported, and written on"
+            assert undone(sven, on)? == "done"
+            let thrown = at(
+                called(sven, "change", these_changes([Change { trash: .Some(true), ..Change.to("note", two, []) }]))?,
+                "id"
+            )
+            let _ = tried(
+                sven, "change", these_changes([Change { trash: .Some(false), ..Change.to("note", two, []) }])
+            )?
+            assert undone(sven, thrown)? == "moved: Somebody has deleted or restored it since."
+            let _ = Db.ask(sql"UPDATE act SET at = ${"${moment_after(Db.now(), "-8 days")[..16]}:00.000000Z"}")?
+            as_a_call({ => try texts_joined() })?
+            let told = told_as(sven, one)?
+            assert told == "->Before|Before>An hour of notes, and one more line|An hour of notes, and one more line>Imported|Imported>Imported"
+            assert undone(sven, saved[0])?.starts_with("unknown: There is nothing to take back")
+                && undone(sven, saved[1])?.starts_with("unknown")
+                && count(sql"SELECT 1 FROM change WHERE record = $two")? == "3"
+        }
+    }
+}
+
+test "what somebody did twice they take back twice, and never what somebody else has written there" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
+            let (_, deal) = deal_with_company(sven, "Acme")?
+            let (made, moved): (str, Vec<str>) = (last_call(deal)?, [])
+            let stage = sql"SELECT stage FROM deal"
+            for by in [sven.clone(), olga] {
+                moved = [moves(sven, deal, one, .None)? for one in ["meeting", "negotiation", "won", "lost"]]
+                assert undone(by, moved[3])? == "done" && Db.ask(stage)? == "won"
+                assert refusal(by, "undo", Undo { call: uuid(moved[2])?, also: [uuid(moved[1])?] }) == "done"
+                    && Db.ask(stage)? == "meeting"
+                assert undone(by, moved[0])? == "done" && Db.ask(stage)? == "proposal"
+            }
+            let (one, two) = (moves(sven, deal, "meeting", .None)?, moves(sven, deal, "won", .None)?)
+            let hers = moves(tove, deal, "meeting", .None)?
+            for call in [two, one.clone()] {
+                assert undone(sven, call)? == "moved: Somebody has changed Sales stage since."
+                    && Db.ask(stage)? == "meeting"
+            }
+            let three = moves(sven, deal, "won", .None)?
+            assert undone(sven, three)? == "done"
+                && undone(sven, one)? == "moved: Somebody has changed Sales stage since." && Db.ask(stage)? == "meeting"
+            assert undone(tove, hers)? == "moved: Somebody has changed Sales stage since."
+            let import = new_id()
+            let _ = [
+                moves(sven, deal, "qualification", .Some(import))?, moves(tove, deal, "negotiation", .None)?,
+                moves(sven, deal, "lost", .Some(import))?,
+            ]
+            assert undone(sven, "$import")? == "moved: Somebody has changed Sales stage since."
+                && Db.ask(stage)? == "lost"
+            let _ = moves(tove, deal, "proposal", .None)?
+            assert undone(sven, made)? == "moved: Somebody has changed Sales stage since."
+        }
+    }
+}
+
+priv fn moves(
+    by: Actor, deal: Id, stage: str, part_of: Option<Id>
+) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    at(
+        calls(
+            by,
+            Call { part_of, steps: [step("change", these_changes([Change.to("deal", deal, [to("stage", stage)])]))] }
+        )?,
+        "id"
+    )
+}
+
+test "an answer that is forgotten is refused and not made up, and a call given twice is done once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let call = Call {
+                id: .Some(new_id()),
+                steps: [step("change", these_changes([Change.make("task", new_id(), [to("title", "Old")])]))]
+            }
+            let first = std.json.encode(calls(sven, call)?)
+            assert std.json.encode(calls(sven, call)?) == first
+            let kept = Db.ask(
+                sql"SELECT n.said FROM answer n JOIN act a ON a.id = n.act WHERE a.uid = ${"${call.id ?? new_id()}"}"
+            )?
+            assert kept.contains("touched") && !kept.contains("Old")
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-8 days")}")?
+            as_a_call({ => try calls_forgotten() })?
+            assert (try calls(sven, call)) is .Err(e) && e.code is .Done
+            assert (try calls(sven, Call { steps: [step("change", these_changes([Change.make("task", new_id(), [to("title", "Other")])]))], ..call.clone() })) is .Err(e) && e.code is .Taken
+        }
+    }
+}
+
+test "a letter that has gone is taken back by nobody, and a sorted form with all that came of it by who may do that" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut, olga) = (website()?, looker()?, olga()?)
+            let letter = write_letter(sven, "Hej")?
+            let wrote = last_call(letter)?
+            let all = Where { all: .Some([]) }
+            let nobody: std.json.Value = decoded(r#"{"owner":null}"#)?
+            let _ = as_scope([Change { kind: "form", fits: .Some(all), set: .Some(nobody) }])?
+            let _ = visit_with(submission("visit-0001", "site:contact", r#"{"email":"asa@fjall.test","name":"Åsa"}"#))?
+            let _ = worked_off()?
+            assert fate(letter)? == "done sent"
+            let form = uuid(Db.ask(sql"SELECT r.uid FROM submission s JOIN record r ON r.id = s.id")?)?
+            let came = Db.ask(sql"""
+                SELECT coalesce(f.uid, a.uid) FROM record r JOIN act a ON a.id = r.made LEFT JOIN act f ON f.id = a.call
+                  WHERE r.id = $form
+                """)?
+            let sorted = last_call(form)?
+            for call in [last_call(letter)?, came.clone(), sorted.clone()] {
+                std.test.assert_msg(undone(rut, call)? != "done", call)
+            }
+            let because = "moved: Something has been done because of this and cannot be taken back by itself."
+            assert undone(olga, wrote)? == because
+            assert undone(olga, last_call(letter)?)? == "moved: This has left Scope, so it cannot be taken back."
+            let people = sql"SELECT group_concat(given, ' ') FROM person"
+            assert undone(sven, sorted)?.contains("filled in by Scope") && Db.ask(people)? == "Åsa"
+            assert undone(olga, sorted)? == "done" && Db.ask(people)? == ""
+        }
+    }
+}
+
+test "a record of a kind that has no field of its own yet stands in history like any other" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, boat) = (olga()?, new_id())
+            let _ = tried(olga, "change", these_changes([Change.make("kind", new_id(), [to("name", "c_boat"), to("words", "Boats"), to("label", "id")])]))?
+            let _ = tried(olga, "change", these_changes([Change.make("c_boat", boat, [])]))?
+            for ask in [Since { record: .Some(boat) }, Since { mine: true }, Since {}] { assert at(tried(olga, "changes", ask)?, "changes.*.id").contains("$boat") }
+            let _ = tried(olga, "change", these_changes([Change.make("field", new_id(), [to("kind", "c_boat"), to("name", "c_name"), to("words", "Name"), to("type", "text")])]))?
+            let _ = tried(olga, "change", these_changes([Change.to("c_boat", boat, [to("c_name", "Vega")])]))?
+            assert at(tried(olga, "changes", Since { record: .Some(boat) })?, "changes.*.now.c_name").contains("Vega")
+        }
+    }
+}

@@ -1,0 +1,76 @@
+namespace web
+
+const BOX: Look = look("box", [.Row(.S4), .Hover([.Back(.Point)]), .Is("on", [.Ink(.ActInk)])])
+
+test "a look can say what it wants of its own element and of no other" {
+    assert BOX.css == ".box{display:flex;flex-direction:row;align-items:center;gap:var(--space-4);}\n.box:is([data-as~=hover] *){background:var(--point);--back:var(--point);}\n@media(hover:hover){.box:hover{background:var(--point);--back:var(--point);}\n}\n.box[data-is~=on]{color:var(--act-ink);}\n"
+}
+
+@derive(std.Json)
+enum Msg { Rename { name: str }, More }
+
+priv fn drawn_box(mut v: View, first: bool) {
+    v.begin()
+    if first { v.el("p", PLAIN, []) { v => v.say(t"First") } }
+    v.el("div", BOX, [.IsIf("on", first), .Press(say(Msg.More))]) { v =>
+        let open = v.own("open", false)
+        if open.now { v.text("open") }
+        v.leaf("input", PLAIN, [.Type(say(Msg.Rename { name: TYPED })), .Label(t"Name")])
+    }
+}
+
+test "what a part has for itself stays when something comes before it, and what is typed gets into what is said" {
+    let v = View {}
+    drawn_box(mut v, false)
+    let slot = v.slots.keys()[0]
+    v.slots.insert(slot, Slot { value: "true" })
+    drawn_box(mut v, true)
+    assert v.slots.len() == 1 && v.tree.nodes[2].text == "" && v.tree.nodes[3].text == "open"
+    assert v.deeds[1].act.with("Å \"b\"").steps[0] is .Say(said) && said == "{\"Rename\":{\"name\":\"Å \\\"b\\\"\"}}"
+    assert v.css.split(".box{").len() == 2
+}
+
+test "of many rows only those that are seen are drawn" {
+    assert seen_rows(Scrolled { top: 0.0, high: 900.0 }, 1_261, 36, 12) == (0, 38) && seen_rows(Scrolled { top: 0.0, high: 900.0 }, 1_261, 36, 2) == (0, 28)
+    assert seen_rows(Scrolled { top: 36_000.0, high: 900.0 }, 1_261, 36, 12) == (988, 1_038)
+    assert seen_rows(Scrolled { top: 45_000.0, high: 900.0 }, 1_261, 36, 12) == (1_235, 1_261)
+    assert seen_rows(Scrolled { top: 45_000.0, high: 900.0 }, 3, 36, 12) == (0, 3)
+}
+
+test "a list draws each of its own" {
+    let v = View {}
+    v.begin()
+    for one in ["a", "b"] { v.el("li", BOX, [.Key(one.clone())]) { v => v.text(one) } }
+    v.leaf("hr", PLAIN, [])
+    assert v.tree.nodes.len() == 4 && v.tree.nodes[2].text == "b" && v.tree.nodes[1].id != v.tree.nodes[2].id
+}
+
+test "a part that needs a current answer never takes an older one or one to another question" {
+    let v = View { hears_turn: 7 }
+    let ask = step("count", "one")
+    assert v.answer<str, u64>("count", "one") is .Waits
+    assert v.answers.get_view(ask) is .Some(k) && k.used == 7
+    let known = Known { version: 1, text: "13", old: false }
+    v.answers.insert(ask.clone(), known.clone())
+    assert v.answer<str, u64>("count", "one") is .Here(13)
+    assert v.answer<str, u64>("count", "two") is .Waits
+    v.answers.insert(ask.clone(), Known { old: true, ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Waits
+    v.answers.insert(ask.clone(), Known { flies: true, ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Waits
+    v.answers.insert(ask.clone(), Known { sorry: "Closed", ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Sorry("Closed")
+    v.answers.insert(ask.clone(), Known { text: "{}", ..known.clone() })
+    assert v.answer<str, u64>("count", "one") is .Sorry(_)
+}
+
+test "short headings and the last row share the same scrolled window" {
+    let v = View { row: 60, spare: 0, row_offsets: [(1, -30), (3, -60), (5, -90)] }
+    assert [v.row_top(i) for i in 0..7] == [0, 30, 90, 120, 180, 210, 270]
+    assert v.window(Scrolled { top: 89.0, high: 31.0 }, 6) == (1, 4)
+    assert v.window(Scrolled { top: 120.0, high: 59.0 }, 6) == (3, 4)
+    assert v.window(Scrolled { top: 800.0, high: 90.0 }, 6) == (4, 6)
+    v.row_offsets = [(2, 14), (4, 28)]
+    assert v.row_top(2) == 134 && v.row_top(5) == 328
+    assert v.window(Scrolled { top: 131.0, high: 20.0 }, 6) == (1, 3)
+}

@@ -1,0 +1,29 @@
+namespace page
+
+@derive(std.Json, std.Eq)
+struct Enclosure { id: scope.Id, name: str, size: u64 }
+
+@derive(std.Json, std.Eq)
+struct LetterDraft {
+    text: str = "", from: Option<str> = .None, to: str = "", subject: str = "",
+    began_on: Option<scope.Id> = .None,
+    copies: Vec<str> = [], all: bool = false, files: Vec<scope.Id> = [], picked: Vec<Enclosure> = [], source: str = "",
+}
+
+fn letter_draft(mut v: web.View, key: str) -> web.Own<LetterDraft> {
+    let returning = v.returning(key)
+    let draft = v.kept(key, LetterDraft {})
+    let just_files = !draft.now.picked.is_empty()
+    if returning && !just_files && draft.now.text.trim().is_empty() && draft.now != (LetterDraft {}) {
+        draft.now = LetterDraft {}
+        v.becomes(draft, draft.now)
+    }
+    if draft.now.text.is_empty() {
+        let old = v.kept(key, "")
+        if !old.now.is_empty() {
+            draft.now.text = old.now.clone()
+            v.becomes(draft, draft.now)
+        }
+    }
+    draft
+}

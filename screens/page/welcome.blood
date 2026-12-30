@@ -1,0 +1,116 @@
+namespace page
+
+@derive(std.Json)
+pub struct WelcomeAt { pub open: str = "", pub step: str = "", pub sorry: str = "", pub back: str = "" }
+@derive(std.Json)
+pub struct Welcome {
+    code: str = "", lost: bool = false, waits: bool = false, sorry: str = "", new: Option<scope.signin.NewSecond> = .None, begun: bool = false,
+    policy: bool = false, asked: bool = false,
+}
+@derive(std.Json)
+pub enum WelcomeSaid { Code { text: str }, Send, Lost, Phone, Square }
+@derive(std.Json)
+struct Given { code: str = "", kept: str = "" }
+@derive(std.Json)
+struct Entered { back: str = "/" }
+@derive(std.Json)
+struct Refused { sentence: str = "Scope cannot be reached. Try again." }
+fn why_of(text: str) -> str { (std.json.decode<Refused>(text) catch { std.json.Bad { .. } => Refused {} }).sentence }
+fn why_not(status: u64, text: str) -> str { if status != 200 { why_of(text) } else { (std.json.decode<scope.signin.Checked>(text) catch { std.json.Bad { .. } => scope.signin.Checked { sorry: .None } }).sorry ?? "" } }
+
+impl web.Page<WelcomeAt, WelcomeSaid> for Welcome {
+    fn asks(mut s: Self, at: WelcomeAt, mut d: web.Data) {
+        if at.step.is_empty() && d.member.is_some() {
+            if !at.sorry.is_empty() { d.tell(told_why(at.sorry), true) }
+            d.go("/")
+            return
+        }
+        if !s.asked { s.asked = true; d.knock("privacy", "/privacy", "") }
+        if d.hears("privacy") is .Some(it) { s.policy = it.status == 302 }
+        if at.step == "enrol" && !s.begun { s.begun = true; d.knock("new", "/auth/enrol", "{}") }
+        if d.hears("new") is .Some(it) { if it.status == 200 { s.new = (try std.json.decode<scope.signin.NewSecond>(it.text)).ok() } else { s.sorry = why_of(it.text) } }
+        if d.hears("code") is .Some(it) {
+            s.waits = false
+            if it.status == 200 { d.leave((std.json.decode<Entered>(it.text) catch { std.json.Bad { .. } => Entered {} }).back) } else { s.code = ""; s.sorry = why_of(it.text); d.focus("code") }
+        }
+    }
+    fn on(mut s: Self, mut at: WelcomeAt, what: WelcomeSaid, mut d: web.Data) {
+        match what {
+            .Code(text) => {
+                s.code = if s.lost { text.clone() } else { digits(text) }
+                s.sorry = ""
+                if !s.lost && s.code.len() == 6 && !s.waits { s.sends(at, mut d) }
+            },
+            .Send => if !s.waits && !s.code.trim().is_empty() { s.sends(at, mut d) },
+            .Lost => { s.lost = true; s.code = ""; s.sorry = ""; d.focus("code") },
+            .Phone => { s.lost = false; s.code = ""; s.sorry = ""; d.focus("code") },
+            .Square => { s.new = .None; s.code = ""; s.sorry = ""; d.knock("new", "/auth/enrol", "{}") },
+        }
+    }
+    fn view(s: Self, at: WelcomeAt, mut v: web.View) {
+        part.door(mut v, s.policy) { v => match at.step {
+            "second" => asks_code(mut v, s),
+            "enrol" => enrols(mut v, s),
+            _ => part.with_google(mut v, at.back, told_why(at.sorry)),
+        } }
+    }
+}
+fn Welcome.sends(mut s: Welcome, at: WelcomeAt, mut d: web.Data) {
+    s.waits = true
+    d.knock("code", if at.step == "enrol" { "/auth/enrol" } else { "/auth/second" }, std.json.encode(Given { code: s.code.trim().clone(), kept: if s.new is .Some(it) { it.kept.clone() } else { "" } }))
+}
+fn digits(text: str) -> str {
+    let out: str = ""
+    for c in text.chars() { if c >= 48 && c <= 57 && out.len() < 6 { out.push(std.text.from_scalar(c)) } }
+    out
+}
+
+fn told_why(sorry: str) -> str {
+    match sorry {
+        "" => "",
+        "Signing in with Google is not set up here yet." => t"Google sign-in isn't configured.".key,
+        "It took too long, or it was begun in another browser. Sign in again." => t"Sign-in expired. Try again in this browser.".key,
+        "Google would not say who you are. Sign in again." => t"Google couldn't verify your identity. Sign in again.".key,
+        "Google does not answer just now. Try again in a moment." => t"Google isn't responding. Try again later.".key,
+        "Google has not made sure that the address is yours. Do that at Google first." => t"Verify your email address with Google first.".key,
+        "You no longer have access to Scope here. Ask somebody who gives access." => t"Access revoked. Contact an administrator.".key,
+        "Another Google account comes in with that address. Ask somebody who gives access." => t"Another Google account uses this address. Contact an administrator.".key,
+        "That address does not have access to Scope here. Ask somebody who does to invite you." => t"No access for this address. Ask for an invitation.".key,
+        "You chose no Google account." => t"No Google account selected.".key,
+        "The link is too old. Ask for a new one." => t"Link expired. Request a new one.".key,
+        "Sign in to Scope in this browser first, and then open the link in the letter once more." => t"Sign in here, then reopen the email link.".key,
+        _ => t"Sign-in failed. Try again.".key,
+    }
+}
+
+fn asks_code(mut v: web.View, s: Welcome) {
+    v.says("h1", part.DOOR_NAME, if s.lost { t"Your recovery code" } else { t"Authenticator code" })
+    if s.lost {
+        v.says("p", part.PROSE, t"Ask a colleague to create a code in Settings.")
+        v.says("p", part.QUIET_LINES, t"Valid for ${scope.RECOVERY_MINUTES} minutes. Using it removes your second factor.")
+    }
+    code_field(mut v, s)
+    v.el("div", part.DOOR_MORE, []) { v =>
+        if s.lost { part.button(mut v, t"I have my phone", web.say(WelcomeSaid.Phone), kind: .Bare) } else { part.button(mut v, t"Lost your phone?", web.say(WelcomeSaid.Lost), kind: .Bare) }
+        v.el("a", part.BUTTON, [.Is("bare"), .To("/auth/google")]) { v => v.say(t"Switch account") }
+    }
+}
+fn code_field(mut v: web.View, s: Welcome) {
+    if !s.lost {
+        v.el("p", part.PROSE, [.Attr("id", "code-sends")]) { v => v.say(t"Submits after six digits") }
+    }
+    v.leaf("input", part.DOOR_CODE, [
+        .Name("code"), .Label(if s.lost { t"Recovery code" } else { t"Code" }), .Value(s.code.clone()), .Type(web.say(WelcomeSaid.Code { text: web.TYPED })), .Keys("Enter", web.say(WelcomeSaid.Send)), .First, .IsIf("wrong", !s.sorry.is_empty()),
+        if s.lost { .None } else { .Aria("describedby", "code-sends") },
+        .Attr("autocomplete", if s.lost { "off" } else { "one-time-code" }), .Attr("inputmode", if s.lost { "text" } else { "numeric" }), .Attr("spellcheck", "false"),
+    ])
+    part.sorry(mut v, s.sorry)
+    if s.lost || s.waits { part.button(mut v, t"Continue", web.say(WelcomeSaid.Send), kind: .Main, waits: s.waits, off: s.code.trim().is_empty()) }
+}
+fn enrols(mut v: web.View, s: Welcome) {
+    v.says("h1", part.DOOR_NAME, t"Set up 2FA")
+    if s.new is .Some(it) { part.for_phone(mut v, it.link, it.secret); code_field(mut v, s) } else if s.sorry.is_empty() { part.waits(mut v) } else { part.sorry(mut v, s.sorry) }
+    if !s.sorry.is_empty() && s.new.is_some() { part.button(mut v, t"Begin again", web.say(WelcomeSaid.Square)) } else if !s.sorry.is_empty() {
+        v.el("a", part.BUTTON, [.Is("edged"), .To("/auth/google")]) { v => v.say(t"Begin again") }
+    }
+}

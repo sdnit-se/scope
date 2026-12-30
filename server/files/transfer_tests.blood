@@ -1,0 +1,225 @@
+namespace scope
+
+priv fn file_visit(id: Id, url: str) -> Visit {
+    Visit { method: "GET", names: ["$id"], query: url.split("?")[1].clone(), head: "", content: "" }
+}
+
+priv fn file_link(by: Actor, id: Id) -> Visit needs { Db, Vault, Outside } fails { Refusal } {
+    let said = tried(by, "file.read", scope.files.Read { id, link: true })?
+    file_visit(id, at(said, "download.url"))
+}
+
+test "text stays text, code may read one part and the MCP picture is shown only once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (by, id, on) = (token_of(agent_in(seller)?)?, new_id(), a_company(seller, "Fjäll")?)
+            let text = "Över sjön. ".repeat(110)
+            wrote(by, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let said = tried(by, "file.put", scope.files.Put { id, text: .Some(text.clone()) })?
+            assert at(said, "size") == "${text.len()}"
+            let _ = tried(by, "file.done", done_with(id, on, text.len()))?
+            let read = scope.files.Read { id }
+            let ask = Call { steps: [step("file.read", read)] }
+            let (cut, bad) = tool_gives(by, "scope_do", std.json.encode(ask))?
+            std.test.assert_msg(!bad && cut.contains("Send whole true") && cut.contains("more characters") && !cut.contains(text), cut)
+            assert at(tried(by, "file.read", read)?, "text") == text && fetched(seller, id).bytes == std.bytes.of_str(text)
+            let bytes = tried(by, "file.read", scope.files.Read { id, part: .Some(0) })?
+            assert at(bytes, "bytes") == std.enc.base64_str(std.bytes.of_str(text), .Standard)
+            let gif = a_gif(by, on, "Lake")?
+            let call = Call { steps: [step("file.read", scope.files.Read { id: gif })] }
+            let shown = agent_says(by, "tools/call", "{\"name\":\"scope_do\",\"arguments\":${std.json.encode(call)}}")?
+            assert at(shown, "result.content.1.type") == "image" && at(shown, "result.content.1.mimeType") == "image/gif"
+            let data = std.enc.base64_str(b"GIF89a Lake", .Standard)
+            assert at(shown, "result.content.1.data") == data && !at(shown, "result.content.0.text").contains(data)
+        }
+    }
+}
+
+test "a transfer belongs to one file, direction and part and is spent before the host stores any bytes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (by, guest, id) = (token_of(agent_in(seller)?)?, Actor.nobody("file"), new_id())
+            let on = a_company(seller, "Fjäll")?
+            wrote(by, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let _ = tried(by, "file.upload", scope.files.Upload { id, part: 1_535 })?
+            assert refusal(by, "file.upload", scope.files.Upload { id, part: 1_536 }).starts_with("invalid: A file has at most 1,536 parts")
+            let link = tried(by, "file.upload", scope.files.Upload { id })?
+            let get = file_visit(id, at(link, "url"))
+            let send = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\n", ..get.clone() }
+            assert come(guest, "file.download", get).status != 200
+            assert come(guest, "file.part", Visit { names: ["$id", "1"], ..send.clone() }).status != 200
+            let may = come(guest, "file.part", send)
+            std.test.assert_msg(may.status == 200 && may.head.contains("$id/0"), may.head)
+            assert come(guest, "file.part", send).status != 200
+            assert refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
+            assert part_sent(by, id, 0, std.bytes.of_str("Zero")).status != 200
+            let data = std.bytes.of_str("Lake")
+            Outside.keep_part(id, 0, data)?
+            let end = Visit { head: "${send.head}${may.head}", content: std.enc.base64_str(data, .Standard), ..send.clone() }
+            assert come(guest, "file.part", end).status == 200 && come(guest, "file.part", end).status != 200
+            assert refusal(by, "file.upload", scope.files.Upload { id }).starts_with("taken")
+            let _ = tried(by, "file.done", done_with(id, on, 4))?
+            let once = file_link(by, id)?
+            assert come(guest, "file.download", Visit { names: ["${new_id()}"], ..once.clone() }).status != 200
+            assert come(guest, "file.part", Visit { query: once.query.clone(), ..send }).status != 200
+            let got = come(guest, "file.download", once)
+            std.test.assert_msg(got.bytes == data && got.head.contains("no-store"), got.head)
+            assert come(guest, "file.download", once).status != 200
+        }
+    }
+}
+
+test "a file link lasts at most ten minutes and ends with the pass that asked for it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (token, on, guest) = (agent_in(seller)?, a_company(seller, "Fjäll")?, Actor.nobody("file"))
+            let by = token_of(token)?
+            let id = a_gif(by, on, "Lake")?
+            let first = file_link(by, id)?
+            Turned.it_is(moment_after(Db.now(), "+10 minutes"))
+            assert come(guest, "file.download", first).status != 200
+            let second = file_link(by, id)?
+            assert browsed("POST", "/oauth/revoke", "", "", "token=$token")?.status == 200
+            assert come(guest, "file.download", second).status != 200
+            assert fetched(seller, id).status == 200
+        }
+    }
+}
+
+test "the file still needs to be visible under the current rights of the issuer even when an owner follows the link" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (by, owner) = (token_of(agent_in(seller)?)?, olga()?)
+            let id = a_gif(by, a_company(seller, "Fjäll")?, "Lake")?
+            let once = file_link(by, id)?
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.company"), [to("may", worded_list(""))])])?
+            assert fetched(owner, id).status == 200 && fetched(seller, id).status != 200
+            assert come(owner, "file.download", once).status != 200
+            assert refusal(by, "file.read", scope.files.Read { id }) != "done"
+        }
+    }
+}
+
+test "a link is never in a saved batch, a normal upload keeps its part and a prefetch leaves a download alone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (by, id, on) = (token_of(agent_in(seller)?)?, new_id(), a_company(seller, "Fjäll")?)
+            let guest = Actor.nobody("file")
+            let make = these_changes([Change.make("file", id, [to("name", "Visit.txt")])])
+            let ask = scope.files.Upload { id }
+            let both = Call { steps: [step("change", make), step("file.upload", ask)], id: .Some(new_id()) }
+            assert (try calls(by, both)) is .Err(e) && e.sentence.contains("own")
+            let _ = tried(by, "change", make)?
+            let link = tried(by, "file.upload", ask)?
+            assert Db.ask(sql"SELECT count(*) FROM answer WHERE instr(said, '?once=') > 0")? == "0"
+            let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\n", content: "" }
+            let use = Visit { query: file_visit(id, at(link, "url")).query.clone(), ..post.clone() }
+            let began = Visit { head: "${post.head}x-scope-call: first\n", ..post.clone() }
+            let cancel = Visit { head: "${began.head}x-scope-cancel: yes\n", ..post.clone() }
+            assert come(seller, "file.part", began).status == 200
+            assert come(seller, "file.part", cancel).status == 200
+            assert refusal(by, "file.done", done_with(id, on, 4)) != "done"
+            let first = come(seller, "file.part", post)
+            assert first.status == 200
+            assert come(seller, "file.part", cancel).status != 200
+            assert come(guest, "file.part", use).status == 404
+            assert refusal(by, "file.put", scope.files.Put { id, text: .Some("Fold") }).starts_with("busy")
+            assert refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
+            Outside.keep_part(id, 0, b"Lake")?
+            let end = Visit { head: "${post.head}${first.head}", content: "TGFrZQ==", ..post }
+            assert come(seller, "file.part", end).status == 200
+            assert come(guest, "file.part", use).status == 404
+            let _ = tried(by, "file.done", done_with(id, on, 4))?
+            assert come(guest, "file.part", use).status == 404
+            let get = file_link(by, id)?
+            for header in ["sec-purpose: prefetch", "purpose: preview", "x-purpose: prerender", "x-moz: prefetch", "range: bytes=0-1"] {
+                assert come(guest, "file.download", Visit { head: "$header\n", ..get.clone() }).status == 404
+            }
+            assert come(guest, "file.download", get).bytes == std.bytes.of_str("Lake")
+            assert come(guest, "file.download", get).status == 404
+        }
+    }
+}
+
+test "a part that never came gives its place back, by whichever way it was sent, and a finished one keeps its own" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (by, guest, id) = (token_of(agent_in(seller)?)?, Actor.nobody("file"), new_id())
+            let on = a_company(seller, "Fjäll")?
+            wrote(by, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let (book, put) = (working_book()?, scope.files.Put { id, text: .Some("Lake") })
+            for code in [Code.Busy, .Unsure] {
+                let went = as_a_call({ => try taken_up(book, Call { steps: [step("file.put", put)] }, by) })?
+                let .Away(away) = went else { assert false; return }
+                assert refusal(by, "file.put", put).starts_with("busy") && refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
+                Db.begins([])
+                let reply = gone_on_with(book, away, .Err(Refusal.new(code, "The files cannot be reached.")))
+                assert reply is .Replied(said) && said.status is 409 | 503 && !(Db.ended() is .Goes)
+            }
+            let send = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\n", ..file_visit(id, at(tried(by, "file.upload", scope.files.Upload { id })?, "url")) }
+            assert come(guest, "file.part", send).status == 200 && refusal(by, "file.put", put).starts_with("busy")
+            let cancel = Visit { head: "${send.head}x-scope-cancel: yes\n", ..send.clone() }
+            assert come(guest, "file.part", cancel).status == 200 && come(guest, "file.part", send).status == 404
+            let link = file_visit(id, at(tried(by, "file.upload", scope.files.Upload { id })?, "url"))
+            let one = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\nx-scope-call: first\n", ..link.clone() }
+            let other = Visit { head: "x-scope-has: 4\nx-scope-call: second\nx-scope-cancel: yes\n", ..one.clone() }
+            assert come(guest, "file.part", one).status == 200 && come(guest, "file.part", other).status == 404
+            assert refusal(by, "file.put", put).starts_with("busy")
+            assert come(guest, "file.part", Visit { head: "${one.head}x-scope-cancel: yes\n", ..one.clone() }).status == 200
+            let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\n", content: "" }
+            for _ in 0..2 {
+                assert come(seller, "file.part", post).status == 200 && come(seller, "file.part", post).status != 200
+                assert come(seller, "file.part", Visit { head: "${post.head}x-scope-cancel: yes\n", ..post.clone() }).status == 200
+            }
+            let _ = tried(by, "file.put", put)?
+            assert come(seller, "file.part", Visit { head: "${post.head}x-scope-cancel: yes\n", ..post.clone() }).status != 200
+            let _ = tried(by, "file.done", done_with(id, on, 4))?
+            assert fetched(seller, id).bytes == std.bytes.of_str("Lake")
+        }
+    }
+}
+
+priv fn has_arrived(id: Id, begun: Visit) -> Visit { Visit { head: "${begun.head}x-scope-takes: $id/0\n", content: "TGFrZQ==", ..begun.clone() } }
+
+test "a part that is sent once more counts for nothing until the new one has arrived" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let (on, id) = (a_company(seller, "Fjäll")?, new_id())
+            wrote(seller, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let begin = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\nx-scope-call: first\n", content: "" }
+            assert come(seller, "file.part", begin).status == 200 && come(seller, "file.part", has_arrived(id, begin)).status == 200
+            let more = Visit { head: "x-scope-has: 4\nx-scope-call: second\n", ..begin.clone() }
+            assert come(seller, "file.part", more).status == 200
+            assert come(seller, "file.part", Visit { head: "${more.head}x-scope-cancel: yes\n", ..more.clone() }).status == 200
+            assert refusal(seller, "file.done", done_with(id, on, 4)).starts_with("invalid: Not all of Visit.txt has come.")
+            assert come(seller, "file.part", more).status == 200 && come(seller, "file.part", has_arrived(id, more)).status == 200
+            Outside.keep_part(id, 0, b"Lake")?
+            let _ = tried(seller, "file.done", done_with(id, on, 4))?
+        }
+    }
+}
+
+test "when the host is gone with a part, its place is free after ten minutes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let seller = hired("Sven", ["seller"])?
+            let id = new_id()
+            wrote(seller, [Change.make("file", id, [to("name", "Visit.txt")])])?
+            let post = Visit { method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 4\nx-scope-call: first\n", content: "" }
+            let other = Visit { head: "x-scope-has: 4\nx-scope-call: second\n", ..post.clone() }
+            assert come(seller, "file.part", post).status == 200
+            Turned.it_is(moment_after(Db.now(), "+9 minutes"))
+            assert come(seller, "file.part", other).status == 503
+            Turned.it_is(moment_after(Db.now(), "+2 minutes"))
+            assert come(seller, "file.part", other).status == 200
+            assert come(seller, "file.part", Visit { head: "${post.head}x-scope-takes: $id/0\n", ..post.clone() }).status != 200
+        }
+    }
+}

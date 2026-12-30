@@ -1,0 +1,470 @@
+namespace web
+
+pub enum Set {
+    None,
+    Key(str),
+    Name(str),
+    Is(str), IsIf(str, bool),
+    Role(str), Label(Words), Called(str),
+    Aria(str, str), Attr(str, str), Flag(str, bool),
+    To(str),
+    Value(str), Hint(Words),
+    Press(Act), Type(Act),
+    Enter(Act), Leave(Act),
+    Menu(Act),
+    Near(Act),
+    Pick(Act), Reach(Act),
+    Files(Act), Chooses,
+    Keys(str, Act),
+    Popup(Act),
+    Floats,
+    Drag(Box<Drag>),
+    Rides { list: str, key: str },
+    Widen(Box<Widen>),
+    List(str),
+    Scroll { list: str, words: str },
+    Tracks(Vec<Track>), Least(u64),
+    At(u64, str),
+    First, Last,
+    Writes(Act), Marked(str),
+    Rest(Act),
+    Copies { text: str, own: str },
+    Line(u64, Vec<Letters>),
+}
+
+pub struct Letters { pub text: str, pub looks: Vec<Look> = [], pub to: str = "", pub thing: bool = false }
+
+pub struct Drag { pub list: str, pub key: str, pub called: str = "", pub drop: Act }
+pub fn drags(move how: Drag) -> Set { .Drag(Box.new(how)) }
+pub struct Widen { pub list: str, pub key: str, pub now: u64, pub least: u64, pub most: u64, pub called: str, pub done: Act }
+pub fn widens(move how: Widen) -> Set { .Widen(Box.new(how)) }
+
+@derive(Copy)
+pub enum Track { Px(u64), Hug, Share(u64), Least(u64),
+    Gains(u64),
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Hears { Press, Type, Enter, Leave, Menu, Keys, Shut, Drop, Widened, Scroll, Files, Near, Pick, Reach, Writes, Rest }
+
+pub struct About {
+    pub kind: str = "", pub ids: Vec<str> = [], pub opens: str = "", pub writes: str = "", pub leaves: str = "",
+    pub picks: bool = false,
+    pub files: bool = false,
+    pub foot: bool = false,
+}
+
+pub struct Deed { pub node: u32, pub on: Hears, pub keys: str = "", pub act: Act }
+
+pub const SPARE: u64 = 2
+pub const SCROLLS: u64 = 14
+
+@derive(std.Json)
+pub struct Scrolled { pub top: f64 = 0.0, pub high: f64 = 900.0, pub list: str = "", pub words: str = "", pub before: f64 = 0.0 }
+
+pub struct House { pub name: str = "", pub logo: str = "", pub faces: Map<str, scope.Id> = Map.new() }
+pub struct View {
+    pub tree: Tree = Tree {},
+    question: str = "",
+    pressed_for: str = "", pressed_at: str = "", expires: i64 = 0, waiting_here: bool = false,
+    approved: Act = Act {},
+    receipts: Vec<str> = [],
+    pub deeds: Vec<Deed> = [],
+    pub slots: Map<u64, Slot> = Map.new(),
+    pub tongue: Tongue = Tongue {},
+    pub open: str = "", pub open_text: str = "", open_new: bool = false, pub from_menu: Option<MenuRow> = .None,
+    pub offline: bool = false,
+    pub first: scope.menu.First = scope.menu.First {},
+    pub kinds: Vec<scope.Kind> = [], pub knows: bool = false, pub answers: Map<str, Known> = Map.new(), pub wrong: Vec<Wrong> = [], pub making: Making = Making {}, pub files: Vec<Sending> = [], pub held: Vec<Held> = [], pub taking: Taking = Taking {}, pub pending: Vec<Pending> = [], pub hears_turn: u64 = 0,
+    pub me: scope.Me = nobody(),
+    pub character_keys: bool = true,
+    pub mail_open: bool = false,
+    pub imports: bool = false,
+    pub letters: Vec<str> = [],
+    pub named: Vec<str> = [],
+    pub house: House = House {},
+    pub has: str = "", pub next: str = "",
+    pub cell: str = "",
+    pub about: About = About {},
+    foot: Option<u64> = .None,
+    pub gallery: Vec<str> = [],
+    pub row: u64 = 36, pub touch: bool = false, pub pdf: bool = false, pub narrow: bool = false,
+    pub sheet: bool = false,
+    pub wide: u64 = 1_440,
+    pub builds: bool = false,
+    pub home: str = "",
+    pub programs: Vec<str> = [],
+    pub known: Map<str, u64> = Map.new(),
+    pub css: str = "",
+    pub turn: u64 = 0,
+    dice: Dice = Dice {},
+    pub wake: i64 = std.i64.MAX,
+    pub wants: Vec<Act> = [],
+    pub left_here: Vec<str> = [],
+    pub changed: Vec<u64> = [],
+    pub scrolls: Vec<(u32, Scrolled, bool)> = [],
+    pub high: f64 = 900.0,
+    pub typed_on: bool = false,
+    pub spare: u64 = SPARE,
+    pub row_offsets: Vec<(u64, i64)> = [],
+    pub strict: bool = false,
+    pub still: bool = false,
+    pub hole: u32 = NONE, over: u32 = NONE,
+    pub path: str = "",
+    priv at: u32 = NONE,
+    priv counts: Vec<(u64, u64)> = [],
+}
+
+fn nobody() -> scope.Me { scope.Me { member: .None, via: .None, roles: [], zone: "" } }
+pub fn View.is_low(v: View) -> bool { v.narrow && v.typed_on }
+pub fn View.fits(mut v: View) { v.narrow = v.wide < 600; v.row = ((if v.narrow || v.touch { 40 } else { 36i64 }) * v.tongue.likes.scale() + 50).to_u64() / 100 }
+pub fn View.waits(v: View) -> bool { v.me.member.is_some() && v.me.roles.all({ one => one == "newcomer" }) }
+pub fn View.has(v: View, program: str) -> bool { v.programs.contains(program) }
+pub fn View.may_send(v: View) -> bool { v.mail_open }
+pub fn View.held_as(v: View, about: str) -> Option<str> { for i in 0..v.held.len() { let one = v.held[v.held.len() - 1 - i]; if one.about == about { return .Some(one.value.clone()) } }; .None }
+pub fn View.kind(v: View, name: str) -> Option<view scope.Kind> { kind_of(v.kinds, name) }
+pub fn View.bars(v: View, kind: str) -> bool { !kind.is_empty() && v.knows && v.kind(kind).is_none() }
+pub fn View.why(v: View, id: str, field: str) -> Option<view Wrong> {
+    for i in 0..v.wrong.len() { if v.wrong[i].id == id && v.wrong[i].field == field { return v.wrong.get_view(i) } }
+    .None
+}
+
+@overflow(wrap)
+priv fn mixed(seed: u64, text: str) -> u64 {
+    let h = (seed ^ 0x9e37_79b9_7f4a_7c15) * 0x0000_0100_0000_01b3
+    for c in std.bytes.of_str(text) { h = (h ^ c.to_u64()) * 0x0000_0100_0000_01b3 }
+    h ^ (h >> 29)
+}
+
+fn View.count(mut v: View, sort: u64) -> u64 {
+    for i in 0..v.counts.len() {
+        let k = v.counts.len() - 1 - i
+        if v.counts[k].0 == 0 { break }
+        if v.counts[k].0 == sort { v.counts[k].1 += 1; return v.counts[k].1 }
+    }
+    v.counts.push((sort, 0))
+    0
+}
+
+pub fn View.begin(mut v: View) {
+    v.waiting_here = false
+    v.approved = Act {}
+    v.question = ""
+    v.tree.clear()
+    v.deeds.clear()
+    v.counts.clear()
+    v.wake = std.i64.MAX
+    v.turn += 1
+    v.hole = NONE
+    v.over = NONE
+    v.about = About {}
+    v.foot = .None
+    v.gallery.clear()
+    v.at = v.tree.add(Node { id: 1, own: 1, tag: "" })
+}
+
+pub fn View.dressed(mut v: View, look: Look) {
+    if v.known.get_view(look.name) is .Some(size) {
+        assert !v.strict || size == look.css.len()
+        return
+    }
+    v.known.insert(look.name.clone(), look.css.len())
+    v.css.push(look.css)
+}
+
+@inline
+pub fn View.el(mut v: View, tag: str, look: Look, move set: Vec<Set>, body: (mut View) -> ()) {
+    let around = v.goes_in(tag, look, set)
+    body(mut v)
+    v.goes_out(around)
+}
+pub fn View.goes_in(mut v: View, tag: str, look: Look, move set: Vec<Set>) -> (u32, u64) {
+    let around = (v.at, v.counts.len())
+    let id = v.opened(tag, look, set)
+    v.counts.push((0, 0))
+    v.at = id
+    around
+}
+pub fn View.goes_out(mut v: View, around: (u32, u64)) {
+    v.at = around.0
+    let first = around.1
+    while first < v.counts.len() && v.counts[first].0 != 0 { first += 1 }
+    v.counts.truncate(first)
+}
+
+pub fn View.over_foot(mut v: View, look: view Look) {
+    v.leaf("div", look, [.Key("over foot"), .Attr("data-is", "level")])
+    v.foot = v.tree.attrs.find_index({ one => one.name == "data-is" && one.value == "level" })
+}
+fn View.knows_foot(mut v: View) { if v.about.foot && v.foot is .Some(at) { v.tree.attrs[at].value = "foot" } }
+
+pub fn View.here(mut v: View) { v.hole = v.at }
+fn View.into_hole(mut v: View) -> bool {
+    if v.hole == NONE { return false }
+    v.at = v.hole
+    v.counts.push((0, 0))
+    true
+}
+
+pub fn View.over(mut v: View) { v.over = v.at }
+fn View.into_over(mut v: View) -> bool {
+    if v.over == NONE { return false }
+    v.at = v.over
+    v.counts.push((0, 0))
+    true
+}
+
+pub fn View.leaf(mut v: View, tag: str, look: Look, move set: Vec<Set>) { let _ = v.opened(tag, look, set) }
+pub fn View.says(mut v: View, tag: str, look: Look, words: Words) { v.el(tag, look, []) { v => v.say(words) } }
+pub fn View.texts(mut v: View, tag: str, look: Look, text: str) { v.el(tag, look, []) { v => v.text(text) } }
+
+pub fn View.say(mut v: View, words: Words) { v.text(v.tongue.says(words)) }
+
+pub fn View.begins_with(mut v: View, text: str) -> str { if v.open_text.is_empty() || !text.ends_with(v.open_text) || std.mem.replace(mut v.open_new, false) { text.clone() } else { "" } }
+
+pub fn View.text(mut v: View, text: str) {
+    if text.is_empty() { return }
+    let at = v.at
+    if v.tree.nodes[at].first == NONE && v.tree.nodes[at].text.is_empty() { v.tree.nodes[at].text = text.clone(); return }
+    v.alone()
+    let own = v.numbered("#", "")
+    let _ = v.tree.add(Node { id: both(v.tree.nodes[at].id, own), own, tag: "#", text: text.clone(), parent: at })
+}
+
+priv fn View.alone(mut v: View) {
+    if v.tree.nodes[v.at].text.is_empty() || v.tree.nodes[v.at].first != NONE { return }
+    let text = std.mem.take(mut v.tree.nodes[v.at].text)
+    let own = v.numbered("#", "")
+    let _ = v.tree.add(Node { id: both(v.tree.nodes[v.at].id, own), own, tag: "#", text, parent: v.at })
+}
+
+priv fn View.numbered(mut v: View, tag: str, look: str) -> u64 {
+    let sort = mixed(mixed(3, tag), look) | 1
+    let nth = v.count(sort)
+    both(sort, nth)
+}
+@overflow(wrap)
+priv fn both(a: u64, b: u64) -> u64 {
+    let h = (a ^ (b * 0x9e37_79b9_7f4a_7c15)) * 0xff51_afd7_ed55_8ccd
+    h ^ (h >> 32)
+}
+
+priv fn View.opened(mut v: View, tag: str, look: Look, move set: Vec<Set>) -> u32 {
+    v.alone()
+    v.dressed(look)
+    let (key, name): (str, str) = ("", "")
+    for one in set { match one { .Key(k) | .At(_, k) => key = k.clone(), .Name(n) => name = n.clone(), _ => () } }
+    let own = if key.is_empty() { v.numbered(tag, look.name) } else { mixed(mixed(11, tag), key) }
+    let from = v.tree.attrs.len().to_u32()
+    let node = v.tree.add(Node { id: both(v.tree.nodes[v.at].id, own), own, tag: tag.clone(), name: move name, parent: v.at, from, to: from })
+    if !look.name.is_empty() { v.attr("class", look.name) }
+    let (is, hears, style): (str, str, str) = ("", "", "")
+    for one in move set { v.put(node, one, mut is, mut hears, mut style) }
+    if !is.is_empty() {
+        v.attr("data-is", is)
+        if v.strict { for one in is.split(" ") { assert look.css.contains("[data-is~=$one]") } }
+    }
+    if !style.is_empty() { v.attr("style", style) }
+    if !hears.is_empty() { v.attr("on", hears) }
+    v.tree.nodes[node].to = v.tree.attrs.len().to_u32()
+    node
+}
+
+priv fn View.attr(mut v: View, name: str, value: str) { v.tree.attrs.push(Pair { name: name.clone(), value: value.clone() }) }
+priv fn word(mut words: str, one: str) {
+    if !words.is_empty() { words.push(" ") }
+    words.push(one)
+}
+priv fn View.is_kept(v: View, act: Act) -> bool {
+    let hole = std.json.encode(TYPED)
+    act.steps.any({ one => match one {
+        .Own { slot, value } => value.contains(hole) && v.slots.get_view(slot) is .Some(s) && !s.kept.is_empty(),
+        _ => false,
+    } })
+}
+priv fn View.hears(mut v: View, node: u32, on: Hears, move act: Act, mut hears: str, said: str, keys: str = "") {
+    if act.is_nothing() && on != .Scroll { return }
+    word(mut hears, said)
+    v.deeds.push(Deed { node, on, keys: keys.clone(), act })
+}
+
+priv fn View.put(mut v: View, node: u32, move set: Set, mut is: str, mut hears: str, mut style: str) {
+    match move set {
+        .None | .Key(_) | .Name(_) => (),
+        .Is(what) => word(mut is, what),
+        .IsIf(what, on) => { if on { word(mut is, what) } },
+        .Role(role) => v.attr("role", role),
+        .Label(words) => { let said = v.tongue.says(words); v.attr("aria-label", said) },
+        .Called(name) => v.attr("aria-label", name),
+        .Aria(name, value) => v.attr("aria-$name", value),
+        .Attr(name, value) => v.attr(name, value),
+        .Flag(name, on) => { if on { v.attr(name, "") } },
+        .To(address) => v.attr("href", address),
+        .Value(value) => v.attr("value", value),
+        .Hint(words) => { let said = v.tongue.says(words); v.attr("placeholder", said) },
+        .Press(act) => v.hears(node, .Press, act, mut hears, "press"),
+        .Type(act) => {
+            if v.is_kept(act) { v.attr("data-keeps", "") }
+            v.hears(node, .Type, act, mut hears, "type")
+        },
+        .Enter(act) => v.hears(node, .Enter, act, mut hears, "enter"),
+        .Leave(act) => v.hears(node, .Leave, act, mut hears, "leave"),
+        .Menu(act) => v.hears(node, .Menu, act, mut hears, "menu"),
+        .Near(act) => v.hears(node, .Near, act, mut hears, "near"),
+        .Pick(act) => v.hears(node, .Pick, act, mut hears, "pick"),
+        .Reach(act) => v.hears(node, .Reach, act, mut hears, "reach"),
+        .Files(act) => v.hears(node, .Files, act, mut hears, "files"),
+        .Chooses => word(mut hears, "choose"),
+        .Keys(keys, act) => {
+            let keys = if v.character_keys { keys } else { std.text.join([one.clone() for one in keys.split(" ") if one.len() != 1 && !one.contains(">")], " ") }
+            if keys.is_empty() { return }
+            let writing: Vec<str> = []
+            let others: Vec<str> = []
+            for one in keys.split(" ") { if is_of_writing(one) { writing.push(one.clone()) } else { others.push(one.clone()) } }
+            let said: str = ""
+            if !others.is_empty() { said.push("keys:${std.text.join(others, ",")}") }
+            if !writing.is_empty() { said.push("${if said.is_empty() { "" } else { " " }}writing:${std.text.join(writing, ",")}") }
+            v.hears(node, .Keys, act, mut hears, said, keys)
+        },
+        .Popup(act) => {
+            if !v.still { v.attr("popover", "auto") }
+            v.hears(node, .Shut, act, mut hears, "shut")
+        },
+        .Floats => { if !v.still { v.attr("popover", "manual") } },
+        .List(name) => v.attr("data-list", name),
+        .Rides { list, key } => {
+            v.attr("data-rides", "$list $key")
+        },
+        .Drag(how) => {
+            let d = how.take()
+            v.attr("data-drag", "${d.list} ${d.key}")
+            v.attr("aria-roledescription", v.tongue.word("can be moved with Alt and an arrow"))
+            v.hears(node, .Drop, d.drop, mut hears, "drop")
+        },
+        .Widen(how) => {
+            let w = how.take()
+            for (name, value) in [("role", "separator"), ("tabindex", "0"), ("aria-orientation", "vertical"), ("data-widen", "${w.list} ${w.key}"), ("aria-valuenow", "${w.now}"), ("aria-valuemin", "${w.least}"), ("aria-valuemax", "${w.most}"), ("aria-label", w.called.clone())] { v.attr(name, value) }
+            v.hears(node, .Widened, w.done, mut hears, "widened")
+        },
+        .Scroll { list, words } => {
+            let at = v.slot(scroll_slot(v.tree.nodes[node].id), "", Scrolled { high: v.high, list: list.clone(), words: words.clone() })
+            let other = list != at.now.list
+            let changed = other || words != at.now.words
+            if changed {
+                if at.now.words.is_empty() { at.now.before = at.now.top }
+                if other { at.now.before = 0.0 }
+                at.now.top = if words.is_empty() { at.now.before } else { 0.0 }
+                at.now.list = list
+                at.now.words = words
+                v.becomes(at, at.now)
+            }
+            v.scrolls.push((node, at.now, changed))
+            v.attr("tabindex", "-1")
+            v.hears(node, .Scroll, nothing(), mut hears, "scroll")
+        },
+        .Tracks(tracks) => {
+            style.push("--tracks:")
+            for one in tracks {
+                match one {
+                    .Px(n) => style.push("${n}px "), .Hug => style.push("max-content "), .Share(n) => style.push("minmax(0,${n}fr) "),
+                    .Least(n) => style.push("minmax(${n}px,1fr) "),
+                    .Gains(n) => style.push("minmax(${n}px,.8fr) "),
+                }
+            }
+            style.push(";")
+        },
+        .Least(px) => style.push("min-width:${px}px;"),
+        .At(i, key) => {
+            style.push("top:${v.row_top(i)}px;height:${v.row}px;contain:strict;")
+            v.attr("data-at", "$i")
+            v.attr("data-key", key)
+            v.tree.nodes[node].reuses = true
+        },
+        .First => { if !v.still { v.attr("autofocus", "") } },
+        .Last => { if !v.still { v.attr("autofocus", "end") } },
+        .Rest(act) => v.hears(node, .Rest, act, mut hears, "rest"),
+        .Writes(act) => {
+            if !v.still { v.attr("contenteditable", "true") }
+            v.hears(node, .Writes, act, mut hears, "writes")
+        },
+        .Marked(places) => v.attr("marked", places),
+        .Copies { text, own } => {
+            let both: Vec<str> = [text, own]
+            v.attr("copies", std.json.encode(both))
+        },
+        .Line(id, letters) => {
+            let all: Vec<Vec<str>> = []
+            for one in letters {
+                for look in one.looks { v.dressed(look) }
+                all.push([one.text.clone(), std.text.join([look.name.clone() for look in one.looks], " "), one.to.clone(), if one.thing { "thing" } else { "" }])
+            }
+            v.attr("data-line", "$id")
+            v.attr("letters", std.json.encode(all))
+        },
+    }
+}
+
+fn is_of_writing(key: str) -> bool { key is "Mod+z" | "Mod+Shift+z" | "Mod+y" | "Mod+a" | "Mod+c" | "Mod+x" | "Mod+v" | "ArrowLeft" | "ArrowRight" | "ArrowUp" | "ArrowDown" | "Alt+ArrowUp" | "Alt+ArrowDown" | "Home" | "End" | "Delete" | "Backspace" | "Space" | "Letter" }
+
+pub fn View.wakes(mut v: View, at: i64) { v.wake = std.num.min(v.wake, at) }
+pub fn View.then(mut v: View, act: Act) { v.wants.push(act.clone()) }
+
+pub fn seen_rows(s: Scrolled, count: u64, row: u64, spare: u64) -> (u64, u64) {
+    let (top, high) = ((s.top / row.to_f64()).to_u64(), (s.high / row.to_f64()).to_u64() + 1)
+    let from = (if top > spare { top - spare } else { 0 }) / 4 * 4
+    (std.num.min(from, if count > high { count - high } else { 0 }), std.num.min(count, top + high + spare))
+}
+
+pub fn View.row_top(v: View, i: u64) -> u64 {
+    let (lo, hi) = (0u64, v.row_offsets.len())
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if v.row_offsets[mid].0 <= i { lo = mid + 1 } else { hi = mid }
+    }
+    let shift = if lo == 0 { 0i64 } else { v.row_offsets[lo - 1].1 }
+    ((i * v.row).to_i64() + shift).to_u64()
+}
+
+fn View.row_at(v: View, count: u64, px: f64) -> u64 {
+    let (lo, hi) = (0u64, count)
+    while lo < hi {
+        let mid = (lo + hi + 1) / 2
+        if v.row_top(mid).to_f64() <= px { lo = mid } else { hi = mid - 1 }
+    }
+    lo
+}
+
+fn View.window(v: View, s: Scrolled, count: u64) -> (u64, u64) {
+    if v.row_offsets.is_empty() { return seen_rows(s, count, v.row, v.spare) }
+    let top = std.num.min(s.top, std.num.max(0.0, v.row_top(count).to_f64() - s.high))
+    let first = v.row_at(count, top)
+    let last = v.row_at(count, top + s.high)
+    (if first > v.spare { first - v.spare } else { 0 }, std.num.min(count, last + 1 + v.spare))
+}
+
+@inline
+pub fn View.many(mut v: View, count: u64, also: Option<u64>, headings: Vec<u64>, row: (mut View, u64) -> ()) {
+    let (from, to) = v.window(v.scrolled(), count)
+    let rows: Vec<u64> = []
+    let above = headings.find_index({ i => i >= from }) ?? headings.len()
+    if also is .Some(i) && i < from && (above == 0 || i < headings[above - 1]) { rows.push(i) }
+    if above > 0 { rows.push(headings[above - 1]) }
+    if also is .Some(i) && i < from && above > 0 && i > headings[above - 1] { rows.push(i) }
+    for i in from..to { rows.push(i) }
+    if also is .Some(i) && i >= to && i < count { rows.push(i) }
+    v.el("div", MANY, [.Attr("data-rows", "$count"), .Attr("style", "height:${v.row_top(count)}px"), .Attr("data-window", "${v.row_top(from)} ${v.row_top(to)}"), .Role("presentation")]) { v => for i in rows { row(mut v, i) } }
+    v.row_offsets.clear()
+}
+const MANY: Look = look("many", [.Holds])
+
+priv fn View.scrolled(v: View) -> Scrolled {
+    let at = v.at
+    while at != NONE {
+        for (node, place, _) in v.scrolls { if node == at { return place.clone() } }
+        at = v.tree.nodes[at].parent
+    }
+    Scrolled { high: v.high }
+}
+pub fn scroll_slot(id: u64) -> u64 { mixed(id, "scrolled") }
+
+pub const PLAIN: Look = Look { name: "", css: "" }

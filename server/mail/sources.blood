@@ -1,0 +1,104 @@
+namespace scope.mail
+
+@derive(std.Json, scope.Row)
+priv struct Sources { id: scope.Id, nr: i64, members: Vec<str>, deliveries: Vec<str>, related: Vec<str> }
+
+priv fn say_sources(nr: i64, members: Vec<str>, deliveries: Vec<str> = [], related: Vec<str> = []) needs { scope.Records } fails { scope.Refusal } {
+    let values: Vec<sql.Val> = [sql.int(nr)]
+    if !members.is_empty() {
+        if deliveries.len() != members.len() || related.is_empty() { fail scope.Refusal.broken() }
+        for ids in [members.clone(), deliveries.clone(), related.clone()] { values.push(sql.text(std.json.encode(ids))) }
+    }
+    scope.Records.keep("mail_sources", ["id", "members", "deliveries", "related"], [values])?
+    scope.Records.table_changed("mail_sources")?
+}
+
+priv fn given_by(member: scope.Id) -> sql.Query { sql"EXISTS (SELECT 1 FROM json_each(s.members) WHERE value = ${"$member"})" }
+
+priv fn by_hand(id: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let before: Vec<ReadKey> = scope.known_unseen(PASSIVE, sql"SELECT id AS nr FROM mail_sources WHERE id = $id")?
+    if before.get_view(0) is .Some(one) { say_sources(one.nr, [])? }
+}
+
+priv fn has_sources() -> bool needs { scope.Records } fails { scope.Refusal } {
+    let first: Vec<ReadKey> = scope.known_unseen(PASSIVE, sql"SELECT id AS nr FROM mail_sources LIMIT 1")?
+    !first.is_empty()
+}
+
+priv fn edited_mail(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ids = [line.record for line in lines if !line.is_new() && line.rule.is_none()]
+    if ids.is_empty() || !has_sources()? { return }
+    if ids.len() == 1 { by_hand(ids[0])?; return }
+    let edited: Vec<ReadKey> = scope.known_unseen(PASSIVE, sql"SELECT id AS nr FROM mail_sources WHERE id IN ${scope.these(ids)}")?
+    for row in edited { say_sources(row.nr, [])? }
+}
+
+priv fn added_file(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let files = [line.record for line in lines if line.touched("on")]
+    if files.is_empty() || !has_sources()? { return }
+    let on: Vec<ReadKey> = scope.known_unseen(PASSIVE, sql"""
+        SELECT s.id AS nr FROM mail_sources s JOIN file f ON f."on" = s.id WHERE f.id IN ${scope.these(files)}
+        """)?
+    for row in on { say_sources(row.nr, [])? }
+}
+
+pub fn wanted_by(member: scope.Id, message: str) -> bool needs { scope.Records } fails { scope.Refusal } {
+    if !is_real(message) { return true }
+    let .Some(before) = kept_before(message)? else { return true }
+    if before.trashed { return false }
+    let other: Vec<scope.One> = scope.known_unseen(PASSIVE, sql"""
+        SELECT id FROM mail_sources s WHERE id = ${before.id}
+          AND NOT ${given_by(member)}
+        """)?
+    !other.is_empty()
+}
+
+pub fn keep_for(reader: Reader, gmail_id: str, found: SafeMail, ours: Ours, expected: CustomerMail) -> bool
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let member = reader.member
+    let mail = found.mail.clone()
+    let .Some(on) = customer_mail(member, found, ours)? else { return false }
+    if on.people != expected.people || on.companies != expected.companies { return false }
+    let links = on.people.clone()
+    links.append_cloned(on.companies)
+    if links.len() > 30 { return false }
+    let delivery = delivery_key(reader.account, gmail_id)
+    let keys = [thread_key(id) for id in found.related]
+    if kept_before(mail.id)? is .Some(before) {
+        if before.trashed { return false }
+        let sources: Vec<Sources> = scope.known_unseen(PASSIVE, sql"SELECT id, id AS nr, members, deliveries, related FROM mail_sources WHERE id = ${before.id}")?
+        if sources.get_view(0) is .Some(one) && !one.members.contains("$member") {
+            let more = one.members.clone()
+            more.push("$member")
+            let copies = one.deliveries.clone()
+            copies.push(delivery)
+            keys.append_cloned(one.related)
+            say_sources(one.nr, more, copies, scope.once_each(keys))?
+        }
+        return false
+    }
+    let note = scope.Records.fresh()?
+    let set = note_fields(mail, "Gmail", reader.zone)
+    set.append_move(mail_fields(mail, mail.id, direction(mail, ours)))
+    let changes: Vec<scope.Change> = [scope.Change.make("note", note, set)]
+    for target in links {
+        changes.push(scope.Change.make("about", scope.Records.fresh()?, [scope.to("item", note), scope.to("target", target)]))
+    }
+    scope.Records.keep_mail(member, changes)?
+    let .Some(record) = scope.known_one<ReadKey>(sql"SELECT id AS nr FROM record WHERE id = $note")? else { fail scope.Refusal.broken() }
+    say_sources(record.nr, ["$member"], [delivery], keys)?
+    true
+}
+
+priv fn thread_key(root: str) -> str needs { scope.Vault } {
+    "private mail ${std.enc.hex_str(scope.Vault.name("mail thread ${root.lower()}"))}"
+}
+
+priv fn blocked_thread(root: str) -> bool needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    scope.remembered(thread_key(root))?.is_some()
+}
+
+priv fn delivery_key(account: str, id: str) -> str needs { scope.Vault } {
+    std.enc.hex_str(scope.Vault.name("delivery $account $id"))
+}

@@ -1,0 +1,210 @@
+namespace scope.mail
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct SearchMail {
+    /// Words, or Gmail's own language: `from:kim@example.com newer_than:30d`.
+    pub text: str,
+    /// The `next` of the last answer.
+    @std.Json(omit_empty) pub after: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Hits { pub hits: Vec<Hit>, @std.Json(omit_empty) pub next: Option<str> }
+
+@derive(std.Json, scope.Ts)
+pub struct Hit {
+    pub id: str, pub thread: str, pub from: str, pub to: str, pub subject: str,
+    @std.Json(omit_empty) pub at: Option<str>, pub begins: str,
+}
+
+@derive(std.Json)
+priv struct Search { way: scope.gmail.Way, text: str, after: str }
+
+priv const HITS: u64 = 15
+
+priv fn ask_for(ask: SearchMail) -> Search needs { scope.Records } fails { scope.Refusal } {
+    let text = ask.text.trim().clone()
+    if text.is_empty() || text.len() > 1_000 { fail scope.Refusal.on("text", "Write what to look for in Gmail.") }
+    Search { way: scope.gmail.way("read")?, text, after: (ask.after ?? "").clone() }
+}
+
+@derive(std.Json)
+priv struct Listed {
+    @std.Json(omit_empty) messages: Vec<GmailMessage> = [],
+    @std.Json(rename: "nextPageToken", omit_empty) next: str = "",
+}
+
+priv struct Headed { mail: GmailMessage, heads: Vec<scope.Header> }
+
+priv fn headed(gmail: scope.gmail.Gmail, id: str, names: str) -> Headed
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let asked = std.text.join(["&metadataHeaders=$name" for name in names.split(" ")], "")
+    let mail: GmailMessage = gmail.get("messages/$id?format=metadata$asked")?
+    Headed { heads: if mail.payload is .Some(part) { part_in_gmail(part).heads } else { [] }, mail }
+}
+
+priv fn search(one: Search) -> Hits needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let gmail = scope.gmail.opened(one.way)?
+    let more = if one.after.is_empty() { "" } else { "&pageToken=${scope.gmail.percent(one.after)}" }
+    let found: Listed = gmail.get("messages?maxResults=$HITS&q=${scope.gmail.percent(one.text)}$more")?
+    let hits: Vec<Hit> = []
+    for each in found.messages {
+        let one = headed(gmail, each.id, "From To Subject Date") catch {
+            scope.Refusal { code: .Unknown, .. } => continue,
+            _ => ?,
+        }
+        if one.mail.labels.contains("DRAFT") { continue }
+        let said = moment_in(head_in(one.heads, "date"))
+        hits.push(Hit {
+            id: one.mail.id.clone(), thread: one.mail.thread.clone(), from: readable(head_in(one.heads, "from")),
+            to: readable(head_in(one.heads, "to")), subject: readable(head_in(one.heads, "subject")),
+            at: if said.is_some() { said } else { came_at(one.mail.came) }, begins: plainly(one.mail.snippet),
+        })
+    }
+    Hits { hits, next: if found.next.is_empty() { .None } else { .Some(found.next.clone()) } }
+}
+
+priv fn as_found(_one: Search, hits: Hits) -> Hits { hits.clone() }
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Open {
+    /// The record that was open.
+    pub about: scope.Id,
+    /// One of these: a message in Gmail, a whole conversation there, or the source of a mail from anywhere.
+    @std.Json(omit_empty) pub message: Option<str> = .None,
+    @std.Json(omit_empty) pub thread: Option<str> = .None,
+    @std.Json(omit_empty) pub source: Option<str> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Opened {
+    pub mails: Vec<Kept>,
+    /// Where the mail was found, which is kept with it.
+    pub found_in: str,
+    pub links: Vec<Proposed>,
+    /// Those in it who are nobody here yet.
+    pub strangers: Vec<Stranger>,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Kept {
+    /// Send it back as it is to have it kept.
+    pub mail: Message,
+    /// `received`, `sent`, or `internal` between colleagues.
+    pub direction: str,
+    /// The note, when it is kept already.
+    @std.Json(omit_empty) pub note: Option<scope.Id>,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Stranger { pub address: str, pub name: str, @std.Json(omit_empty) pub company: Option<scope.Id> }
+
+@derive(std.Json)
+priv struct Picked { ask: Open, way: Option<scope.gmail.Way> }
+
+@derive(std.Json)
+priv struct Read { mails: Vec<Message>, own: Vec<str> }
+
+priv const LONGEST_THREAD: u64 = 25
+pub const LONGEST_KEPT: u64 = 60_000
+
+priv fn pick(ask: Open) -> Picked needs { scope.Records } fails { scope.Refusal } {
+    let picked: Vec<str> = []
+    for one in [ask.message.clone(), ask.thread.clone(), ask.source.clone()] {
+        if one is .Some(text) { picked.push(text.clone()) }
+    }
+    let wrong = scope.Refusal.new(.Invalid, "Pick a message, a conversation or the source of a mail.")
+    if picked.len() != 1 { fail wrong }
+    if ask.source.is_some() { return Picked { ask: ask.clone(), way: .None } }
+    let is_id = !picked[0].is_empty() && std.bytes.of_str(picked[0]).all({ c => std.enc.hex_nibble(c).is_some() })
+    if !is_id { fail scope.Refusal.new(.Invalid, "That is no message in Gmail.") }
+    Picked { ask: ask.clone(), way: .Some(scope.gmail.way("read")?) }
+}
+
+@derive(std.Json)
+priv struct Thread { @std.Json(omit_empty) messages: Vec<GmailMessage> = [] }
+
+priv fn read_picked(one: Picked) -> Read needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    if one.ask.source is .Some(source) {
+        let mail = message_of(part_of(std.bytes.of_str(source.trim_start())))
+        let how = "In Gmail: open the mail and choose Show original, and then Copy to clipboard."
+        let no = scope.Refusal.new(.Invalid, "This does not look like the source of a mail. $how")
+        return Read { mails: [mail ?? fail no], own: [] }
+    }
+    let .Some(way) = one.way else { fail scope.Refusal.broken() }
+    let gmail = scope.gmail.opened(way)?
+    let ids: Vec<str> = if one.ask.message is .Some(id) { [id.clone()] } else {
+        [each.id.clone() for each in gmail.get<Thread>("threads/${one.ask.thread ?? ""}?format=minimal")?.messages]
+    }
+    if ids.len() > LONGEST_THREAD {
+        let many = "There are ${ids.len()} mails in that conversation. At most $LONGEST_THREAD are kept at once"
+        fail scope.Refusal.new(.Invalid, "$many, so pick those you want one by one.")
+    }
+    let mails: Vec<Message> = []
+    for id in ids {
+        let whole: GmailMessage = gmail.get("messages/$id?format=full")?
+        if whole.labels.contains("DRAFT") { continue }
+        let .Some(part) = whole.payload else { continue }
+        if message_of(part_in_gmail(part), whole.came) is .Some(mail) { mails.push(mail) }
+    }
+    if mails.is_empty() { fail scope.Refusal.new(.Unknown, "There is nothing in that conversation that can be kept.") }
+    let own = [each.address.clone() for each in senders_in(gmail, way.account) ?? []]
+    own.push(way.account.clone())
+    Read { mails, own }
+}
+
+priv fn show(one: Picked, read: Read) -> Opened needs { scope.Records } fails { scope.Refusal } {
+    let (ours, folk): (Ours, Vec<Person>) = (ours(read.own)?, [])
+    for mail in read.mails { for who in everybody(mail) {
+        if !ours.has(who.address) && !folk.any({ other => scope.same_mail(other.address, who.address) }) { folk.push(who.clone()) }
+    } }
+    let threads = scope.once_each([mail.thread.clone() for mail in read.mails])
+    let links = proposed(one.ask.about, [who.address.clone() for who in folk], threads)?
+    let mails: Vec<Kept> = []
+    for mail in read.mails {
+        let before = kept_before(mail.id)?
+        let note: Option<scope.Id> = if before is .Some(there) && !there.trashed { .Some(there.id) } else { .None }
+        mails.push(Kept { mail: mail.clone(), direction: direction(mail, ours), note })
+    }
+    let found_in = if one.way is .Some(way) { "Gmail (${way.account})" } else { "Pasted message source" }
+    Opened { mails, found_in, strangers: strangers(folk, links)?, links }
+}
+
+priv fn strangers(folk: Vec<Person>, links: Vec<Proposed>) -> Vec<Stranger>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let at_hand = links.find_index { link => link.kind == "company" && !link.recruiting }
+    let out: Vec<Stranger> = []
+    for who in folk {
+        if !whose(who.address)?.is_empty() { continue }
+        let company = company_at(who.address)?
+        if company.is_none() && at_hand is .Some(at) { company = .Some(links[at].id) }
+        out.push(Stranger { address: who.address.clone(), name: who.name.clone(), company })
+    }
+    out
+}
+
+priv fn whose(address: str) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let all: Vec<scope.One> = scope.known_unseen("Whoever has the mail hears only whether they are known here.", sql"""
+        SELECT DISTINCT p.id FROM person_email e JOIN person p ON p.id = e.person WHERE e.email IN ${scope.listed(scope.mail_spellings(address))}
+        """)?
+    [one.id for one in all]
+}
+
+priv fn company_at(address: str) -> Option<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    if is_public(address) { return .None }
+    let at = sql"SELECT id FROM company WHERE lower(domain) = ${domain_of(address)}"
+    let all: Vec<scope.One> = scope.known_unseen(ONLY_SEEN, at)?
+    let seen = seen("company", [one.id for one in all])
+    if seen.is_empty() { .None } else { .Some(seen[0].id) }
+}
+
+priv fn everybody(mail: Message) -> Vec<Person> {
+    let all: Vec<Person> = if mail.from is .Some(from) { [from.clone()] } else { [] }
+    all.append_cloned(mail.to)
+    all.append_cloned(mail.cc)
+    all
+}

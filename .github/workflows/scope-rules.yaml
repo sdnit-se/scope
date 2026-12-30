@@ -1,0 +1,73 @@
+name: Scope rules
+
+on:
+  push:
+    branches-ignore: [main, 'gh-readonly-queue/**', 'try/**']
+  workflow_call:
+    inputs:
+      refresh:
+        type: boolean
+        default: false
+    outputs:
+      checks:
+        value: ${{ jobs.holds.outputs.checks }}
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: rules-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  holds:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      checks: ${{ steps.plan.outputs.checks }}
+    env:
+      SINCE: ${{ github.event.merge_group.base_sha || 'origin/main' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          BASE: ${{ github.event.merge_group.base_sha }}
+          REFRESH: ${{ inputs.refresh || false }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 -B -m doctest scripts/checks.py scripts/audited.py
+          python3 -B -m unittest scripts.test_size
+          if [[ $GITHUB_EVENT_NAME == schedule && $REFRESH == true ]]; then
+            runs="repos/$GITHUB_REPOSITORY/actions"
+            last=$(gh api "$runs/caches?key=screens-first-&ref=refs/heads/main&sort=created_at&direction=desc&per_page=1" --jq '.actions_caches[0] | select(. != null) | [.key,.created_at] | @tsv')
+            if [[ -n $last ]]; then
+              read -r key made <<< "$last"
+              if [[ $key == screens-first-"$GITHUB_SHA" ]] || (( $(date +%s) - $(date -d "$made" +%s) < 1200 )); then
+                echo "Main still has the caches from $made."
+                exit 0
+              fi
+            fi
+            if gh api "$runs/workflows/scope-ci.yaml/runs?event=merge_group&per_page=50" --jq '.workflow_runs[].status' | grep -vx completed >/dev/null; then
+              echo "The queue has the runners this time."
+              exit 0
+            fi
+          elif [[ $GITHUB_EVENT_NAME == schedule ]]; then
+            runs="repos/$GITHUB_REPOSITORY/actions/workflows/scope-ci.yaml/runs?event=schedule&status=success&per_page=1"
+            if last=$(gh api "$runs" --jq '.workflow_runs[0].head_sha') && [[ $last == "$GITHUB_SHA" ]]; then
+              echo "The last hourly run already checked $last."
+              exit 0
+            fi
+          fi
+          checks=$(python3 scripts/checks.py)
+          echo "checks=$checks" >> "$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: bun
+      - run: mise run secrets:check "$SINCE"
+      - name: Nothing is protected by cryptography that nobody has checked
+        run: python3 -B scripts/audited.py

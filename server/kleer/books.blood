@@ -1,0 +1,227 @@
+namespace scope.kleer
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Names {
+    pub products: Map<str, str> = Map.new(),
+    pub areas: Map<str, str> = Map.new(),
+    pub resold: str = "",
+    pub user: str = "",
+    pub project: str = "",
+    pub dimensions: Vec<str> = [],
+    pub endings: Vec<str> = [],
+}
+
+@derive(std.Json)
+priv struct Reading { at: str, key: scope.Secret, day: str, had_some: bool, trial: bool, names: Names }
+
+@derive(std.Json)
+priv struct Named { id: u64, name: str }
+
+@derive(Copy, std.Json)
+priv struct Ref { id: u64 }
+
+@derive(std.Json)
+@std.Json(rename_all: "kebab-case")
+priv struct Bill {
+    invoice_date: str, due_date: Option<str>, last_payment_date: Option<str>,
+    client_ref: Ref, end_client: Option<Ref>,
+    amount: f64, remaining: f64 = 0.0, currency_rate: f64 = 1.0,
+    status: Option<str>, disabled: bool = false, your_reference: Option<str>,
+    rows: BillRows,
+}
+
+@derive(std.Json)
+priv struct BillRows { rows: Option<Vec<BillRow>> }
+
+@derive(std.Json)
+priv struct BillRow {
+    product: Option<Ref>, description: Option<str>, quantity: Option<f64>, price: Option<f64>,
+    period: Option<Period>, dimensions: Option<Tags>,
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "kebab-case")
+priv struct Period { end_date: Option<str> }
+
+@derive(std.Json)
+@std.Json(rename_all: "kebab-case")
+priv struct Tags { dimension_entries: Vec<Tagged> = [] }
+
+@derive(Copy, std.Json)
+priv struct Tagged { id: u64, percentage: f64 = 0.0 }
+
+priv struct Tag { id: u64, name: str, dimension: str }
+
+priv struct Known { names: Names, products: Map<u64, str>, users: Vec<str>, tags: Map<u64, Tag> }
+
+priv struct Kleer { at: str, key: str }
+
+priv fn read(r: Reading) -> Books needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let kleer = Kleer { at: r.at.clone(), key: scope.Vault.open(r.key)? }
+    let customers: Vec<Named> = []
+    kleer.each<Named>("client", "clients", { one => customers.push(one.clone()) })?
+    let (known, unknown) = (known_there(kleer, r.names)?, std.BTreeSet<str>.new())
+    let certified = "filter=certified&invoiceDateLower=2019-01-01&invoiceDateUpper=${r.day[..4]}-12-31&ignoreFiles=1&"
+    let (lately, ledger) = (years_before(r.day, 2), Ledger { day: r.day.clone(), endings: r.names.endings.clone() })
+    kleer.each<Bill>("client/invoice", "client-invoices", { one => {
+        if !one.disabled { entered(mut ledger, invoice_in(one, known, lately, mut unknown)?) }
+    } }, certified)?
+    if r.had_some && ledger.invoices == 0 { fail cut_short("no invoices at all, and there were some before") }
+    if r.had_some && customers.is_empty() { fail cut_short("invoices, but no customers that they are about") }
+    if r.had_some && known.products.is_empty() { fail cut_short("invoices, but no products that they are about") }
+    closed(move ledger, customers, unknown.to_vec_cloned())
+}
+
+priv fn known_there(kleer: Kleer, names: Names) -> Known needs { scope.Outside } fails { scope.Refusal } {
+    let known = Known { names: names.clone(), products: Map.new(), users: [], tags: Map.new() }
+    let dimensions: Vec<Named> = []
+    kleer.each<Named>("product", "products", { one => known.products.insert(one.id, one.name.clone()) })?
+    kleer.each<Named>("user", "users", { one => known.users.push(trimmed(one.name)) })?
+    kleer.each<Named>("dimension", "dimensions", { one => dimensions.push(one.clone()) })?
+    for one in dimensions {
+        let named = one.name == names.user || one.name == names.project || names.dimensions.contains(one.name)
+        if one.name.is_empty() || !named { continue }
+        kleer.each<Named>("dimension/${one.id}/entry", "dimension-entries", { tag => {
+            known.tags.insert(tag.id, Tag { id: tag.id, name: tag.name.clone(), dimension: one.name.clone() })
+        } })?
+    }
+    known
+}
+
+priv fn cut_short(what: str) -> scope.Refusal { scope.Refusal.new(.Busy, "Kleer gave $what.") }
+
+priv fn Kleer.each<T: std.Json>(k: Kleer, path: str, list: str, work: T -> () from {} fails E, only: str = "")
+    needs { scope.Outside } fails { scope.Refusal, E }
+{
+    let (had, offset, size): (u64, u64, u64) = (0, 0, 1)
+    while offset < size {
+        let got = k.asked("$path?${only}offset=$offset&limit=1000", path)?
+        if path.starts_with("dimension/") && got == b"{}" { return }
+        let page = std.json.Cursor.new(got)
+        let (some, all): (Vec<T>, Option<u64>) = try {
+            (page.field(list)?.decode()?, page.opt_u64("size")?)
+        } catch { e => fail unreadable("$path: ${e.format()}") }
+        for one in some { work(one)? }
+        had += some.len()
+        offset += 1_000
+        size = all ?? had + some.len() / 1_000
+    }
+    if had < size { fail cut_short("$had of the $size in $path") }
+}
+
+priv fn Kleer.asked(k: Kleer, question: str, path: str) -> Vec<u8> needs { scope.Outside } fails { scope.Refusal } {
+    let head: Vec<scope.Header> = [
+        scope.Header { name: "x-token", value: k.key.clone() },
+        scope.Header { name: "content-type", value: "application/json" },
+    ]
+    let got = scope.Outside.web(scope.Ask { seconds: 60, ..scope.Ask.get("${k.at}/$question", head) })?
+    if got.status == 401 || got.status == 403 { fail scope.Refusal.new(.Invalid, "Kleer does not accept the key.") }
+    if !got.good() { fail scope.Refusal.new(.Busy, "Kleer answered ${got.status} to $path.") }
+    got.body
+}
+
+priv fn unreadable(what: str) -> scope.Refusal {
+    scope.Refusal.new(.Invalid, "Scope cannot read what Kleer says in $what.")
+}
+
+priv fn invoice_in(one: Bill, known: Known, lately: str, mut unknown: std.BTreeSet<str>) -> Invoice
+    fails { scope.Refusal }
+{
+    let on = day_in(one.invoice_date)
+    if on.is_empty() { fail unreadable("client/invoice: ${one.invoice_date} is no day") }
+    if one.rows.rows.is_none() && one.amount != 0.0 { fail unreadable("client/invoice: an amount without rows") }
+    let rows: Vec<Row> = []
+    let (rate, work) = (one.currency_rate, one.amount > 0.0 && one.status != .Some("CREDITED"))
+    for row in one.rows.rows ?? [] {
+        rows.append_move(rows_in(row, known, on, work, rate, on >= lately, mut unknown)?)
+    }
+    Invoice {
+        due: day_in(one.due_date ?? ""),
+        paid: if one.status == .Some("PAID") { day_in(one.last_payment_date ?? "") } else { "" },
+        payer: one.client_ref.id,
+        customer: if one.end_client is .Some(end) { end.id } else { one.client_ref.id },
+        sum: whole(one.amount * rate)?,
+        left: whole(one.remaining * rate)?, unpaid: one.remaining > 0.0,
+        work, reference: (one.your_reference ?? "").clone(), rows, on,
+    }
+}
+
+priv fn rows_in(row: BillRow, known: Known, on: str, work: bool, rate: f64, lately: bool,
+    mut unknown: std.BTreeSet<str>) -> Vec<Row> fails { scope.Refusal }
+{
+    let product = if row.product is .Some(one) { known.products.lookup(one.id) ?? "" } else { "" }
+    let what = known.names.products.lookup(product) ?? ""
+    if lately && what.is_empty() && !product.is_empty() { unknown.insert(product) }
+    if what == "cost" { what = "" }
+    let (tags, areas): (Vec<Tag>, Vec<(str, f64)>) = ([], [])
+    if row.dimensions is .Some(all) {
+        for one in all.dimension_entries {
+            let .Some(tag) = known.tags.lookup(one.id) else { continue }
+            let area = known.names.areas.lookup(tag.name)
+            if area is .Some(area) { areas.push((area, std.num.max(one.percentage, 0.0))) }
+            tags.push(tag)
+        }
+    }
+    let area = if areas.is_empty() { "" } else { areas[0].0.clone() }
+    let resold = !known.names.resold.is_empty() && tags.any({ tag => tag.name == known.names.resold })
+    let of_an_area = what == "consulting" && !area.is_empty()
+    let sells = if resold { "software" } else if of_an_area { area.clone() } else { what.clone() }
+    let amount = (row.price ?? 0.0) * (row.quantity ?? 0.0) * rate
+    let (left, whole_share, others): (i64, f64, Vec<Row>) = (whole(amount)?, 0.0, [])
+    for one in areas { whole_share += one.1 }
+    if sells == area && whole_share > 0.0 {
+        for one in areas[1..] {
+            let part = whole(amount * one.1 / whole_share)?
+            left -= part
+            others.push(Row { sells: one.0.clone(), sum: part, worked: .None })
+        }
+    }
+    let who = if work && what == "consulting" { consultant(row.description ?? "", known, tags) } else { "" }
+    let worked: Option<Worked> = .None
+    if !who.is_empty() {
+        let (project, role) = project_in(tags, known.names.project)
+        let until = if row.period is .Some(period) { day_in(period.end_date ?? "") } else { "" }
+        let month = if until.is_empty() { month_text(month_of(on) - 1) } else { until[..7].clone() }
+        worked = .Some(Worked { who, project, role, area, month })
+    }
+    let rows = [Row { sells, sum: left, worked }]
+    rows.append_move(others)
+    rows
+}
+
+priv fn consultant(description: str, known: Known, tags: Vec<Tag>) -> str {
+    let text = description.lower()
+    let (found, at): (str, u64) = ("", 0)
+    for user in known.users {
+        if user.is_empty() { continue }
+        let there = text.rfind(user.lower()) catch { NotFound => continue }
+        if found.is_empty() || there > at || there == at && user.len() > found.len() {
+            found = user.clone()
+            at = there
+        }
+    }
+    if !found.is_empty() { return found }
+    let tagged = tags.filter { tag => tag.dimension == known.names.user }
+    if tagged.len() == 1 { return tagged[0].name.clone() }
+    let parts = description.split(" - ")
+    if parts.len() < 2 { "" } else { trimmed(parts[parts.len() - 1]) }
+}
+
+priv fn project_in(tags: Vec<Tag>, dimension: str) -> (u64, str) {
+    let .Some(at) = tags.find_index({ tag => tag.dimension == dimension }) else { return (0, "") }
+    let two = tags[at].name.split_once(" - ") catch { NotFound => return (tags[at].id, "") }
+    (tags[at].id, trimmed(two.after))
+}
+
+priv fn day_in(text: str) -> str {
+    let day = (text.get_view(0, 10) ?? "").to_owned()
+    if (try std.time.parse_date(day)).is_ok() { day } else { "" }
+}
+
+priv fn whole(amount: f64) -> i64 fails { scope.Refusal } {
+    if !(amount > -1.0e15 && amount < 1.0e15) { fail unreadable("client/invoice: an amount that no invoice has") }
+    std.f64.floor(amount + 0.5).to_i64()
+}
+
+priv fn trimmed(text: str) -> str { text.trim_matches(" \t\r\n\u{a0}\u{feff}") }

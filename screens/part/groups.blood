@@ -1,0 +1,601 @@
+namespace part
+
+@derive(std.Json)
+pub struct Question {
+    pub title: str = "", pub looks: Plot = .Bars, pub ask: scope.Total,
+    pub share: Option<scope.Where> = .None,
+    pub axes: Option<str> = .None, pub least: std.json.Value = .Null, pub most: std.json.Value = .Null,
+    pub order: std.json.Value = .Null, pub then_order: std.json.Value = .Null,
+    pub lying: bool = false, pub stacked: bool = false, pub whole: bool = false,
+    pub skip_empty: bool = false, pub running: bool = false,
+    pub before: str = "", pub after: str = "",
+}
+@derive(std.Json)
+struct Groups { groups: Vec<Map<str, std.json.Value>> }
+
+pub fn path(v: web.View, kind: str, name: str) -> Option<scope.Field> {
+    path_in(v.kinds, kind, name)
+}
+pub fn path_in(kinds: Vec<scope.Kind>, kind: str, name: str) -> Option<scope.Field> {
+    let at = kind.clone()
+    let last: Option<scope.Field> = .None
+    for part in name.split(".") {
+        let i = kinds.find_index({ k => k.name == at }) ?? return .None
+        let j = kinds[i].fields.find_index({ f => f.name == part }) ?? return .None
+        let field = kinds[i].fields[j]
+        at = field.links.clone() ?? ""
+        last = .Some(field.clone())
+    }
+    last
+}
+fn visible_filter(kinds: Vec<scope.Kind>, kind: str, rule: scope.Where) -> bool {
+    if rule.field is .Some(name) && path_in(kinds, kind, name).is_none() { return false }
+    for together in [rule.all.clone(), rule.any.clone(), rule.none.clone()] {
+        if together is .Some(all) && !all.all({ one => visible_filter(kinds, kind, one) }) { return false }
+    }
+    true
+}
+fn visible_question(kinds: Vec<scope.Kind>, ask: scope.Total) -> bool {
+    if !kinds.any({ k => k.name == ask.kind }) { return false }
+    for one in [ask.by.clone(), ask.then.clone()] { if one is .Some(name) && path_in(kinds, ask.kind, name).is_none() { return false } }
+    if ask.sum is .Some(names) { for name in names { if path_in(kinds, ask.kind, name).is_none() { return false } } }
+    if ask.figures is .Some(all) { for one in all { if path_in(kinds, ask.kind, one.field).is_none() { return false } } }
+    if ask.fits is .Some(w) { return visible_filter(kinds, ask.kind, w) }
+    true
+}
+
+fn Question.total(q: Question) -> scope.Total {
+    let ask = q.ask.clone()
+    if q.looks == .Number { ask.by = .None; ask.per = .None }
+    if q.looks is .Number | .Pie || ask.by == ask.then && ask.per == ask.then_per { ask.then = .None; ask.then_per = .None }
+    ask
+}
+fn Question.plot(q: Question, by: Option<scope.Field>) -> Plot {
+    if q.looks == .Lines {
+        if by is .Some(f) && f.holds is .Date | .Time && q.order.as_str() is .None | .Some("key") && q.order is .Null | .Str { .. } { return .Lines }
+        return .Bars
+    }
+    if q.ask.by.is_none() { return .Number }
+    q.looks
+}
+fn measure(ask: scope.Total) -> (str, str) {
+    if ask.sum is .Some(names) && !names.is_empty() { return (names[0].clone(), names[0].clone()) }
+    if ask.figures is .Some(all) && !all.is_empty() {
+        let one = all[0]
+        let how = (try std.json.decode<str>(std.json.encode(one.works))).ok() ?? "count"
+        return ("${how}_${one.field}", one.field.clone())
+    }
+    ("count", "")
+}
+
+fn following(from: std.time.Date, per: scope.Per) -> Option<std.time.Date> {
+    match per {
+        .Day => .Some(std.time.add_days(from, 1)), .Week => .Some(std.time.add_days(from, 7)),
+        .Month => .Some(std.time.add_months(from, 1)), .Quarter => .Some(std.time.add_months(from, 3)),
+        .Year => .Some(std.time.add_months(from, 12)), _ => .None,
+    }
+}
+fn group_test(field: str, per: Option<scope.Per>, key: std.json.Value) -> Option<scope.Where> {
+    let rule = scope.Where { field: .Some(field.clone()) }
+    if key is .Null { rule.empty = .Some(true) }
+    else if per is .Some(period) {
+        let .Some(date) = web.day(key.as_str() ?? "") else { return .None }
+        let .Some(end) = following(date, period) else { return .None }
+        rule.from = .Some(key.clone())
+        rule.before = .Some(.Str { value: iso(end) })
+    } else { rule.equals = .Some(key.get("id") ?? key.clone()) }
+    .Some(rule)
+}
+pub fn behind(kind: str, tests: Vec<scope.Where>) -> web.Act {
+    let page = if kind == "company" { "customers" } else if kind == "person" { "people" } else { web.encoded(kind) }
+    web.go("/$page?view=all&only=${web.encoded(std.json.encode(tests))}")
+}
+pub fn each_of(tests: Vec<scope.Where>) -> Vec<scope.Where> {
+    let out: Vec<scope.Where> = []
+    for one in tests {
+        if one.all is .Some(inner) && std.json.encode(scope.Where { all: one.all.clone() }) == std.json.encode(one) { out.append_move(each_of(inner)) }
+        else { out.push(one.clone()) }
+    }
+    out
+}
+
+pub fn boundary(text: str, today: std.time.Date) -> Option<std.time.Date> {
+    let month = std.time.Date { day: std.time.Day(1), ..today }
+    let quarter = std.time.add_months(month, -((today.month.to_i64() - 1) % 3))
+    let year = std.time.add_months(month, 1 - today.month.to_i64())
+    for (name, day) in [("today", today), ("week", after(today, -weekday(today))), ("month", month), ("quarter", quarter), ("year", year), ("", today)] {
+        let .Some(by) = (try text.strip_prefix(name)).ok() else { continue }
+        if by.is_empty() && !name.is_empty() { return .Some(day) }
+        if by.len() < 3 || !(by.starts_with("+") || by.starts_with("-")) { continue }
+        for unit in ["d", "w", "m", "y"] {
+            let .Some(count) = (try by[1..].strip_suffix(unit)).ok() else { continue }
+            let n = std.num.parse_u64(count) ?? return .None
+            if n >= 100_000 { return .None }
+            let shift = if by.starts_with("-") { -n.to_i64() } else { n.to_i64() }
+            return .Some(match unit { "d" => after(day, shift), "w" => after(day, shift * 7), "m" => std.time.add_months(day, shift), _ => std.time.add_months(day, shift * 12) })
+        }
+    }
+    web.day(text)
+}
+
+fn add_group(mut tests: Vec<scope.Where>, group: scope.Where, today: std.time.Date, column: Option<scope.Field>) {
+    if column is .Some(f) && f.holds.several() {
+        if !tests.any({ one => std.json.encode(one) == std.json.encode(group) }) { tests.push(group.clone()) }
+        return
+    }
+    if group.from is .Some(start) && group.before is .Some(end) {
+        let low = web.day(start.as_str() ?? "") ?? return
+        let high = web.day(end.as_str() ?? "") ?? return
+        tests.retain({ one => {
+            if one.field != group.field || one.equals.is_some() || one.differs.is_some() || one.has.is_some() || one.any.is_some() || one.none.is_some() || one.all.is_some() || one.words.is_some() { return true }
+            let a = if one.from is .Some(val) { boundary(val.as_str() ?? "", today) ?? return true } else { low }
+            let b = if one.before is .Some(val) { boundary(val.as_str() ?? "", today) ?? return true } else if one.to is .Some(val) { after(boundary(val.as_str() ?? "", today) ?? return true, 1) } else { high }
+            if std.time.days_from_civil(a) > std.time.days_from_civil(low) { low = a }
+            if std.time.days_from_civil(b) < std.time.days_from_civil(high) { high = b }
+            false
+        } })
+        tests.push(scope.Where { field: group.field.clone(), from: .Some(.Str { value: iso(low) }), before: .Some(.Str { value: iso(high) }) })
+    } else {
+        tests.retain({ one => one.field != group.field || one.any.is_some() || one.none.is_some() || one.all.is_some() || one.words.is_some() })
+        tests.push(group.clone())
+    }
+}
+
+fn records_of(ask: scope.Total, key: std.json.Value, then: std.json.Value, currency: str, by: web.Tongue = web.Tongue {}, first: Option<scope.Field> = .None, second: Option<scope.Field> = .None) -> web.Act {
+    if ask.trashed { return web.Act {} }
+    let tests = if ask.fits is .Some(original) { each_of([original.clone()]) } else { [] }
+    if ask.by is .Some(field) { add_group(mut tests, group_test(field, ask.per, key) ?? return web.Act {}, by.today(), first) }
+    if ask.then is .Some(field) { add_group(mut tests, group_test(field, ask.then_per, then) ?? return web.Act {}, by.today(), second) }
+    if (ask.sum is .None || ask.sum == .Some([])) && ask.figures is .Some(all) && !all.is_empty() {
+        let one = all[0]
+        if one.works == .Different { return web.Act {} }
+        let rule = scope.Where { field: .Some(one.field.clone()) }
+        if one.works == .Yes { rule.equals = .Some(std.json.decode<std.json.Value>("true") ?? .Null) }
+        else { rule.empty = .Some(false) }
+        if rule.field != ask.by && rule.field != ask.then { tests.push(rule) }
+    }
+    if !currency.is_empty() && currency != "%" {
+        let field = measure(ask).1
+        if ask.by != .Some(field.clone()) && ask.then != .Some(field.clone()) && !tests.any({ one => one.field == .Some(field.clone()) && one.has == .Some(currency.clone()) }) { tests.push(scope.Where { field: .Some(field), has: .Some(currency.clone()) }) }
+    }
+    behind(ask.kind, tests)
+}
+
+pub fn key_said(by: web.Tongue, f: Option<scope.Field>, per: Option<scope.Per>, key: std.json.Value) -> str {
+    if key is .Null { return by.says(t"No value") }
+    if per is .Some(period) {
+        if web.day(key.as_str() ?? "") is .Some(date) {
+            return match period {
+                .Month => by.month(date), .Year => "${date.year}", .Quarter => "Q${(date.month.to_u64() - 1) / 3 + 1} ${date.year}",
+                .Week => "${by.dated(date)} – ${by.dated(std.time.add_days(date, 6))}", _ => by.day(date),
+            }
+        }
+        let i = std.num.parse_u64(key.encode()) ?? 0
+        if period == .Weekday && i >= 1 && i <= 7 { return by.word(web.WEEKDAYS[i - 1]) }
+        if period == .MonthOfYear && i >= 1 && i <= 12 { return by.month(std.time.add_months(by.today(), i.to_i64() - by.today().month.to_i64())).split(" ")[0].clone() }
+        if period == .QuarterOfYear { return "Q$i" }
+    }
+    if f is .Some(field) {
+        if field.holds is .Choices { return word_for(by, field, key.as_str() ?? "") }
+        return said(by, field, key.encode())
+    }
+    key.as_str() ?? key.encode()
+}
+
+struct Series { colour: Option<u64> = .None, combined: bool = false, label: str, currency: str, key: std.json.Value, cells: Vec<Cell> = [] }
+struct Cell { key: std.json.Value, label: str, amount: std.json.Value, count: str = "", beside: str = "" }
+fn pieces(by: web.Tongue, q: Question, groups: Groups, first: Option<scope.Field>, second: Option<scope.Field>) -> Vec<Series> {
+    let ask = q.total()
+    let name = measure(ask).0
+    let with_count = q.lying && !q.running && ask.kind == "deal" && ask.by == .Some("stage") && name == "amount" && ask.fits is .Some(filter) && each_of([filter.clone()]).any({ r => r.field == .Some("amount") && r.has.is_some() })
+    let out: Vec<Series> = []
+    let positions: Map<str, u64> = Map.new()
+    for row in groups.groups {
+        let key = row.lookup("key") ?? .Null
+        let then = row.lookup("then") ?? .Null
+        let amount = row.lookup(name) ?? .Null
+        if q.skip_empty && (ask.by.is_some() && key is .Null || ask.then.is_some() && then is .Null) { continue }
+        let label = if ask.by.is_some() { key_said(by, first, ask.per, key) } else { "" }
+        let currencies: Vec<str> = if amount is .Object { keys, .. } { [keys[i].clone() for i in 0..keys.len()] } else { [""] }
+        for currency in currencies {
+            let value = if currency.is_empty() { amount.clone() } else { amount.get(currency) ?? .Null }
+            if q.skip_empty && ask.by.is_some() && value.as_f64() == .Some(0.0) { continue }
+            let id = "${then.encode()} $currency"
+            if !positions.contains(id) {
+                positions.insert(id.clone(), out.len())
+                let other = if ask.then.is_some() { key_said(by, second, ask.then_per, then) } else { "" }
+                let title = std.text.join([s.clone() for s in [other, currency.clone()] if !s.is_empty()], " · ")
+                out.push(Series { label: title, currency: currency.clone(), key: then.clone(), colour: choice_index(second, then) })
+            }
+            let at = positions.lookup(id) ?? continue
+            let beside = if stages_with_amount(ask, q) { stage_amount(by, row.lookup("amount") ?? .Null) } else { "" }
+            let count = if with_count && row.lookup("count") is .Some(n) { by.number(n.encode()) } else { "" }
+            out[at].cells.push(Cell { key: key.clone(), label: label.clone(), amount: value, count, beside })
+        }
+    }
+    out
+}
+
+fn stages_with_amount(ask: scope.Total, q: Question) -> bool {
+    ask.kind == "deal" && ask.by == .Some("stage") && measure(ask).0 == "count" && !q.running
+}
+fn stage_amount(by: web.Tongue, amount: std.json.Value) -> str {
+    let .Object { keys, .. } = amount else { return "" }
+    let sums: Vec<str> = []
+    for i in 0..keys.len() {
+        let key = keys[i]
+        let value = amount.get(key) ?? .Null
+        if value.as_f64().is_some() { sums.push(by.whole(value.encode(), key)) }
+    }
+    if sums.is_empty() { "" } else { ", ${std.text.join(sums, " + ")}" }
+}
+
+fn choice_index(field: Option<scope.Field>, key: std.json.Value) -> Option<u64> {
+    let .Some(f) = field else { return .None }
+    let .Some(choices) = f.choices else { return .None }
+    let value = key.as_str() ?? return .None
+    choices.find_index({ c => c.value == value })
+}
+
+fn placed_key(key: std.json.Value, keys: Vec<str>) -> u64 {
+    let value = key.get("id") ?? key.clone()
+    keys.find_index({ k => k == (value.as_str() ?? value.encode()) }) ?? keys.len()
+}
+fn prescribed(order: std.json.Value, field: Option<scope.Field>) -> Vec<str> {
+    if !(order is .Null | .Str { .. }) { return (try std.json.decode<Vec<str>>(order.encode())).ok() ?? [] }
+    if field is .Some(f) && f.choices is .Some(all) { return [c.value.clone() for c in all] }
+    []
+}
+fn ordered(mut cells: Vec<Cell>, q: Question, field: Option<scope.Field>) {
+    let how = q.order.as_str() ?? if q.looks == .Pie && q.order is .Null { "-value" } else { "key" }
+    let keys = prescribed(q.order, field)
+    cells.sort_by { left, right =>
+        let (a, b) = if how.starts_with("-") { (right.clone(), left.clone()) } else { (left.clone(), right.clone()) }
+        if left.key is .Null || right.key is .Null { (left.key is .Null).cmp(right.key is .Null) }
+        else if how.ends_with("value") { (a.amount.as_f64() ?? 0.0).cmp(b.amount.as_f64() ?? 0.0) }
+        else if how.ends_with("key") && !keys.is_empty() { placed_key(a.key, keys).cmp(placed_key(b.key, keys)) }
+        else if how.ends_with("key") && a.key is .Number { .. } && b.key is .Number { .. } { (a.key.as_f64() ?? 0.0).cmp(b.key.as_f64() ?? 0.0) }
+        else if how.ends_with("key") && a.key is .Str { .. } && b.key is .Str { .. } { a.key.encode().cmp(b.key.encode()) }
+        else { sorts_as(a.label).cmp(sorts_as(b.label)) }
+    }
+}
+fn one_series(by: web.Tongue, q: Question, series: Series, field: Option<scope.Field>, second: Option<scope.Field> = .None) -> Vec<Point> {
+    let ask = q.total()
+    let cells = series.cells.clone()
+    ordered(mut cells, q, field)
+    let out: Vec<Point> = []
+    let after = if series.currency == "%" && q.after.trim() == "%" { "" } else { q.after.clone() }
+    let running = 0.0
+    for cell in cells {
+        let n = cell.amount.as_f64() ?? 0.0
+        running += n
+        let value = if q.running { running } else { n }
+        let number = if q.running || cell.amount.encode().contains(".") { std.json.Value.from_f64(std.f64.round(value * 100.0) / 100.0).encode() } else { cell.amount.encode() }
+        let shown = if cell.amount is .Null { "–" }
+            else if cell.amount is .Str { value } { if web.day(value) is .Some(d) { by.day(d) } else { value.clone() } }
+            else if series.currency.is_empty() { by.number(number) } else if series.currency == "%" { "${by.number(number)}${per_cent(by)}" } else { by.sum(number, series.currency) }
+        let short = if cell.amount.as_f64().is_some() { short_sum(by, if q.running { running } else { n }) } else { "" }
+        let tick = if ask.per == .Some(.Week) { cell.label.split(" – ")[0].clone() } else { "" }
+        let press = if q.running { web.Act {} } else { records_of(ask, cell.key, series.key, series.currency, by, field, second) }
+        let stage: Option<Stage> = if q.looks == .Bars && field is .Some(f) && cell.key is .Str { value: held } { stage_of(f, held) } else { .None }
+        out.push(Point { stage, count: cell.count.clone(), colour: if stage.is_some() { .None } else { choice_index(field, cell.key) }, missing: cell.key is .Null, key: cell.key.encode(), label: if ask.by.is_some() { cell.label.clone() } else { q.title.clone() }, value, shown: "${q.before}$shown$after${cell.beside}", short: if cell.beside.is_empty() && cell.count.is_empty() { short } else { "" }, tick, press })
+    }
+    out
+}
+
+fn whole_of(q: Question) -> Question {
+    let whole = q.clone()
+    whole.ask.then = .None
+    whole.ask.then_per = .None
+    whole
+}
+fn count_of(reply: Groups) -> f64 {
+    if reply.groups.is_empty() { return 0.0 }
+    (reply.groups[0].lookup("count") ?? .Null).as_f64() ?? 0.0
+}
+fn with_share(ask: scope.Total, part: scope.Where) -> scope.Total {
+    let fits = if ask.fits is .Some(all) { scope.Where { all: .Some([all.clone(), part.clone()]) } } else { part.clone() }
+    scope.Total { fits: .Some(fits), ..ask.clone() }
+}
+fn percentage(by: web.Tongue, q: Question, reply: Groups, of: Groups) -> Point {
+    let n = count_of(reply)
+    let value = if n == 0.0 { 0.0 } else { std.f64.round(count_of(of) * 1000.0 / n) / 10.0 }
+    let ask = if q.share is .Some(rule) { with_share(q.total(), rule) } else { q.total() }
+    Point { label: q.title.clone(), value, shown: "${by.number(std.json.Value.from_f64(value).encode())}%", press: records_of(ask, .Null, .Null, "", by) }
+}
+
+const SERIES: web.Look = web.look("series", [.Row(.S4), .Scrolls, .Keep, .Pad(.S2, .S2)])
+pub fn share_of(v: web.View, ask: scope.Total) -> Option<scope.Field> {
+    if ask.sum.is_none() && ask.figures is .Some(some) && some.any({ one => one.works is .Different | .Filled | .Yes }) { return .None }
+    let f = path(v, ask.kind, measure(ask).1)?
+    if shown_as(f, "percent") { .Some(f) } else { .None }
+}
+fn in_per_cent(v: web.View, ask: scope.Total, move all: Groups) -> Groups {
+    if share_of(v, ask).is_none() { return all }
+    let name = measure(ask).0
+    for row in mut all.groups {
+        let much = if (row.lookup(name) ?? .Null).as_f64() is .Some(n) { scaled(std.json.encode(n), 100.0) } else { "null" }
+        row.insert(name.clone(), std.json.decode<std.json.Value>("{\"%\":$much}") ?? .Null)
+    }
+    all
+}
+fn answer_of(mut v: web.View, ask: scope.Total, mut age: web.Age) -> Option<Groups> {
+    match v.refresh<scope.Total, Groups>("total", ask, mut age) {
+        .Waits => { waits(mut v); .None },
+        .Sorry(why) => { sorry(mut v, why); .None },
+        .Here(groups) => .Some(in_per_cent(v, ask, groups.clone())),
+    }
+}
+pub fn Question.available(q: Question, kinds: Vec<scope.Kind>) -> bool {
+    if q.share is .Some(rule) && !visible_filter(kinds, q.ask.kind, rule) { return false }
+    visible_question(kinds, q.total())
+}
+pub fn Question.valid_scale(q: Question) -> bool {
+    if q.looks is .Pie | .Number { return true }
+    if q.least.as_f64() is .Some(low) && q.most.as_f64() is .Some(high) { return low < high }
+    true
+}
+
+fn Question.axes_for(q: Question, v: web.View, first: Option<scope.Field>) -> Axes {
+    if q.looks is .Pie | .Number { return Axes {} }
+    let names = web.or_empty(q.axes)
+    let group = if first is .Some(f) { v.tongue.word(f.words) } else { "" }
+    let amount = if path(v, q.ask.kind, measure(q.ask).1) is .Some(f) { v.tongue.word(f.words) } else { v.tongue.says(t"Count") }
+    let across = q.lying && q.looks == .Bars
+    let below = if names is "x" | "both" { if across { amount.clone() } else { group.clone() } } else { "" }
+    let side = if names is "y" | "both" { if across { group.clone() } else { amount.clone() } } else { "" }
+    let times = if share_of(v, q.ask).is_some() { 100.0 } else { 1.0 }
+    Axes { below, side, least: if q.least.as_f64() is .Some(n) { .Some(n * times) } else { .None }, most: if q.most.as_f64() is .Some(n) { .Some(n * times) } else { .None } }
+}
+
+fn Question.quarter_before(q: Question) -> Option<scope.Total> {
+    if q.ask.kind != "deal" || q.looks != .Number || q.share.is_some() || measure(q.ask).0 != "count" { return .None }
+    let rules = each_of([q.ask.fits.clone()?])
+    if !rules.any({ r => r.field == .Some("stage") && r.equals == .Some(.Str { value: "won" }) }) { return .None }
+    let i = rules.find_index({ r => r.field == .Some("closes") && r.from == .Some(.Str { value: "quarter" }) && r.before == .Some(.Str { value: "quarter+3m" }) })?
+    rules[i].from = .Some(.Str { value: "quarter-3m" })
+    rules[i].before = .Some(.Str { value: "quarter" })
+    .Some(scope.Total { fits: .Some(scope.Where { all: .Some(rules) }), ..q.total() })
+}
+
+pub fn Question.compares_quarters(q: Question) -> bool { q.quarter_before().is_some() }
+
+fn overdue(ask: scope.Total) -> bool {
+    let .Some(due) = due_in(ask.kind) else { return false }
+    let .Some(w) = ask.fits else { return false }
+    let rules = each_of([w.clone()])
+    rules.any({ r => r.field == .Some(due.day.clone()) && r.before == .Some(.Str { value: "today" }) })
+        && rules.any({ r => r.field == .Some(due.stands.clone()) && r.differs is .Some(done) && done.encode() == std.json.encode(due.done) })
+}
+
+fn empty_number(ask: scope.Total, by: web.Tongue) -> Option<str> {
+    if measure(ask).0 == "count" { return .Some("0") }
+    let sums = ask.sum?
+    if sums.is_empty() { return .None }
+    for rule in each_of([ask.fits.clone()?]) {
+        if rule.field == .Some(sums[0].clone()) && rule.has is .Some(currency) { return .Some(by.sum("0", currency)) }
+    }
+    .None
+}
+
+pub fn question(mut v: web.View, q: Question) {
+    let ask = q.total()
+    if !q.available(v.kinds) {
+        empty(mut v, t"This chart is not available.")
+        return
+    }
+    let first = path(v, ask.kind, web.or_empty(ask.by))
+    let second = path(v, ask.kind, web.or_empty(ask.then))
+    let age = web.Age {}
+    let selected = v.own("series", "")
+    let counted = stages_with_amount(ask, q) && path(v, "deal", "amount").is_some()
+    let query = if counted { scope.Total { sum: .Some(["amount"]), ..ask.clone() } } else { ask.clone() }
+    let .Some(reply) = answer_of(mut v, query, mut age) else { return }
+    if q.looks == .Number && q.share is .Some(rule) {
+        let .Some(part) = answer_of(mut v, with_share(ask, rule), mut age) else { return }
+        chart(mut v, q.title, .Number, [percentage(v.tongue, q, reply, part)], age: age)
+        return
+    }
+    let all = pieces(v.tongue, q, reply, first, second)
+    let even = gaps(v.tongue, q, reply, mut all)
+    if q.plot(first) == .Number {
+        let shown: Vec<Point> = []
+        for series in all { shown.append_move(one_series(v.tongue, q, series, first, second)) }
+        if shown.is_empty() && empty_number(ask, v.tongue) is .Some(zero) { shown.push(Point { label: q.title.clone(), shown: zero, value: 0.0, press: records_of(ask, .Null, .Null, "", v.tongue) }) }
+        let previous: Option<Point> = .None
+        if q.quarter_before() is .Some(last) {
+            let .Some(before) = answer_of(mut v, last, mut age) else { return }
+            let n = if before.groups.is_empty() { "0" } else { (before.groups[0].lookup("count") ?? .Null).encode() }
+            let count = v.tongue.number(n)
+            previous = .Some(Point { label: "", shown: v.tongue.says(t"$count last quarter"), value: 0.0, press: records_of(last, .Null, .Null, "", v.tongue) })
+        }
+        chart(mut v, q.title, .Number, shown, age: age, previous: previous, late: overdue(ask))
+        return
+    }
+    if ask.then.is_some() && all.len() > 1 {
+        order_series(mut all, q, second)
+        let together = whole_of(q)
+        let .Some(groups) = answer_of(mut v, together.total(), mut age) else { return }
+        let combined = pieces(v.tongue, together, groups, first, .None)
+        even = gaps(v.tongue, together, groups, mut combined) && even
+        for series in mut combined {
+            series.label = if series.currency.is_empty() { v.tongue.says(t"All") } else { "${v.tongue.says(t"All")} · ${series.currency}" }
+            series.combined = true
+        }
+        combined.append_move(move all)
+        all = move combined
+    }
+    if all.len() > 1 && all.all({ s => s.currency == all[0].currency }) {
+        for s in mut all {
+            s.label = if s.combined { v.tongue.says(t"All") } else { key_said(v.tongue, second, ask.then_per, s.key) }
+        }
+    }
+    let chosen = all.find_index({ s => s.id() == selected.now })
+    let missing = !selected.now.is_empty() && chosen.is_none()
+    let at = chosen ?? 0
+    let points: Vec<Point> = []
+    if !missing && !all.is_empty() {
+        let which = if all[at].combined { whole_of(q) } else { q.clone() }
+        points = one_series(v.tongue, which, all[at], first, second)
+    }
+    let whole: str = ""
+    let crowded = q.looks == .Pie && points.len() > 6
+    if crowded { ranked(mut v, q, all[at], first, mut points, mut age) }
+    if q.looks == .Pie && !crowded && q.whole && !points.is_empty() {
+        let total = Question { looks: .Number, ..q.clone() }
+        let .Some(answer) = answer_of(mut v, total.total(), mut age) else { return }
+        let sums = pieces(v.tongue, total, answer, .None, .None)
+        for series in sums {
+            if series.currency == all[at].currency {
+                let one = one_series(v.tongue, total, series, .None)
+                if !one.is_empty() { whole = one[0].shown.clone() }
+            }
+        }
+    }
+    let unit = if missing || all.is_empty() || q.title.ends_with(" · ${all[at].currency}") { "" } else if all[at].currency == "SEK" { "kr" } else { all[at].currency.clone() }
+    let layers = if !age.updating && !points.is_empty() && all[at].combined { stack(v.tongue, q, first, all, points, all[at].currency) } else { [] }
+    let stacked = !layers.is_empty()
+    chart(mut v, q.title, if crowded { .Bars } else { q.plot(first) }, points, unit: unit, lying: q.lying || crowded, whole: whole, age: age, layers: layers, axes: q.axes_for(v, first))
+    if !even { v.says("p", QUIET, t"Empty dates are left out.") }
+    if missing || all.len() > 1 {
+        v.el("div", SERIES, [.Role("group"), .Label(t"Series")]) { v =>
+            if missing { button(mut v, t"Show all", selected.set(""), kind: .Bare); return }
+            if all.len() > 5 && !stacked {
+                let name = all[at].label.clone()
+                let n = all.len() - 1
+                let field = if second is .Some(f) { v.tongue.word(f.words) } else { v.tongue.says(t"Series") }
+                let options: Vec<Item> = []
+                for i in 0..all.len() {
+                    let one = all[i].label.clone()
+                    options.push(Item { words: t"$one", act: selected.set(all[i].id()), marks: .One, on: i == at })
+                }
+                actions(mut v, "series ${selected.slot}", [Item { words: t"$field · $name ($n)", act: web.nothing(), sign: .Down, body: .Lines, lines: options }])
+            } else {
+                for i in 0..all.len() {
+                    let name = all[i].label.clone()
+                    let act = selected.set(all[i].id())
+                    if stacked && i > 0 {
+                        let quiet = all[i].key is .Null
+                        v.el("button", SERIES_PICK, [.Press(act), .Attr("type", "button")]) { v =>
+                            let ink = series_ink(all[i].colour ?? (i - 1), quiet)
+                            v.leaf("span", SERIES_KEY, [.Aria("hidden", "true"), .Attr("style", "background:$ink")])
+                            v.el("span", web.PLAIN, [.Aria("hidden", "true")]) { v => v.text(LAYER_LETTERS[(i - 1) % 5]) }
+                            v.text(name)
+                        }
+                    } else { button(mut v, t"$name", act, kind: .Bare, on: at == i) }
+                }
+            }
+        }
+    }
+}
+fn Series.id(s: Series) -> str { let key = s.key.get("id") ?? s.key.clone(); "${s.combined} ${key.encode()} ${s.currency}" }
+
+const LONGEST: i64 = 400
+fn gaps(by: web.Tongue, q: Question, groups: Groups, mut series: Vec<Series>) -> bool {
+    if q.skip_empty || q.looks == .Number || series.is_empty() { return true }
+    let .Some(per) = q.ask.per else { return true }
+    let days: Vec<str> = []
+    for row in groups.groups {
+        if row.get_view("key") is .Some(k) && k.as_str() is .Some(day) && web.day(day).is_some() { days.push(day.clone()) }
+    }
+    if days.is_empty() { return true }
+    days.sort()
+    let .Some(at) = web.day(days[0]) else { return true }
+    let last = days[days.len() - 1]
+    let span: Vec<str> = []
+    for _ in 0..LONGEST {
+        let word = iso(at)
+        if word > last { break }
+        span.push(word)
+        let .Some(next) = following(at, per) else { break }
+        at = next
+    }
+    if span.is_empty() || span[span.len() - 1] < last { return false }
+    let empty: std.json.Value = if q.ask.sum.is_none() && q.ask.figures is .Some(all) && all.any({ one => one.works is .Average | .Least | .Most }) { .Null } else { std.json.Value.from_f64(0.0) }
+    for j in 0..series.len() {
+        let has: Vec<str> = []
+        for c in series[j].cells { if c.key.as_str() is .Some(day) { has.push(day.clone()) } }
+        has.sort()
+        let i = 0
+        for word in span {
+            while i < has.len() && has[i] < word { i += 1 }
+            if i < has.len() && has[i] == word { continue }
+            let key = std.json.Value.Str { value: word.clone() }
+            series[j].cells.push(Cell { key: key.clone(), label: key_said(by, .None, q.ask.per, key), amount: empty.clone() })
+        }
+    }
+    true
+}
+
+fn rest_of(q: Question, first: Vec<Cell>, split: bool) -> Option<Question> {
+    let ask = q.total()
+    let .Some(field) = (if split { ask.then.clone() } else { ask.by.clone() }) else { return .None }
+    let per = if split { ask.then_per } else { ask.per }
+    let tests: Vec<scope.Where> = []
+    for cell in first { tests.push(group_test(field, per, cell.key) ?? return .None) }
+    let other = with_share(ask, scope.Where { none: .Some(tests) })
+    if q.skip_empty { other = with_share(other, scope.Where { field: .Some(field.clone()), empty: .Some(false) }) }
+    other.then = .None
+    other.then_per = .None
+    .Some(Question { ask: other, looks: if split { q.looks } else { .Number }, ..q.clone() })
+}
+
+fn ranked(mut v: web.View, q: Question, series: Series, by: Option<scope.Field>, mut points: Vec<Point>, mut age: web.Age) {
+    let cells = series.cells.clone()
+    ordered(mut cells, Question { order: .Str { value: "-value" }, ..q.clone() }, by)
+    let top: Vec<Cell> = [cells[i].clone() for i in 0..5]
+    let .Some(rest) = rest_of(q, top, false) else { return }
+    let .Some(answer) = answer_of(mut v, rest.total(), mut age) else { return }
+    let others = pieces(v.tongue, rest, answer, .None, .None)
+    let five = Series { cells: top, ..series.clone() }
+    let sorted = Question { order: .Str { value: "-value" }, ..q.clone() }
+    points = one_series(v.tongue, sorted, five, by)
+    for s in others {
+        if s.currency != series.currency { continue }
+        let row = one_series(v.tongue, rest, s, .None)
+        if row.is_empty() { continue }
+        let left = cells.len() - 5
+        row[0].remainder = true
+        row[0].label = v.tongue.says(t"Others ($left)")
+        points.push(row[0].clone())
+    }
+}
+
+const SERIES_PICK: web.Look = web.look("series-pick", [.Row(.S2), .Keep, .OnOneLine, .LowAtLeast(.Button), .Weight(.Firm), .Round(.Small), .Catch, .Hand, .Hover([.Back(.Point)])])
+const SERIES_KEY: web.Look = web.look("series-key", [.Square(.Sign), .Round(.Small), .Keep])
+
+fn order_series(mut all: Vec<Series>, q: Question, field: Option<scope.Field>) {
+    let cells: Vec<Cell> = []
+    for s in all {
+        let size = s.cells.fold(0.0, { n, cell => n + (cell.amount.as_f64() ?? 0.0) })
+        cells.push(Cell { key: s.key.clone(), label: s.label.clone(), amount: std.json.Value.from_f64(size) })
+    }
+    ordered(mut cells, Question { order: q.then_order.clone(), ..q.clone() }, field)
+    let order: Map<str, u64> = Map.new()
+    for i in 0..cells.len() { order.insert(cells[i].label.clone(), i) }
+    all.sort_by { a, b => (order.lookup(a.label) ?? 0).cmp(order.lookup(b.label) ?? 0) }
+}
+
+fn stack(by: web.Tongue, q: Question, field: Option<scope.Field>, all: Vec<Series>, whole: Vec<Point>, currency: str) -> Vec<Layer> {
+    if !q.stacked || q.lying || q.running || q.looks != .Bars || q.ask.figures.is_some() || all.len() > 6 || all.any({ s => s.currency != currency }) { return [] }
+    let columns: Map<str, u64> = Map.new()
+    for i in 0..whole.len() { columns.insert(whole[i].key.clone(), i) }
+    let totals: Vec<f64> = [0.0 for _ in whole]
+    let out: Vec<Layer> = []
+    for i in 1..all.len() {
+        let parts = one_series(by, q, all[i], field)
+        for p in parts {
+            let at = columns.lookup(p.key) ?? return []
+            if p.value == 0.0 { continue }
+            if (p.value < 0.0) != (whole[at].value < 0.0) { return [] }
+            let point = Point { label: "${p.label} · ${all[i].label}", missing: all[i].key is .Null, ..p.clone() }
+            out.push(Layer { column: at, series: i - 1, colour: all[i].colour, from: totals[at], point })
+            totals[at] += p.value
+        }
+    }
+    for i in 0..whole.len() {
+        if std.f64.round(whole[i].value * 100.0) != std.f64.round(totals[i] * 100.0) { return [] }
+    }
+    out.sort_by { a, b => if a.column == b.column { a.series.cmp(b.series) } else { a.column.cmp(b.column) } }
+    out
+}

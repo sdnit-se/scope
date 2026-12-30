@@ -1,0 +1,603 @@
+namespace web
+
+@derive(std.Json, Row)
+struct Shop { id: scope.Id, name: str, city: Option<str> }
+@derive(std.Json)
+struct At { open: str = "", words: str = "", sort: str = "name" }
+@derive(std.Json)
+struct Shops { shops: Asked<Shop> = Asked.none(), more: Asked<Shop> = Asked.none(), notes: u64 = 0 }
+@derive(std.Json)
+enum Said_ { Words(str), Rename { id: scope.Id, name: str }, Add, Drop(scope.Id), Restore(scope.Id), Files(str), Undo(scope.Id) }
+
+impl Page<At, Said_> for Shops {
+    fn asks(mut s: Self, at: At, mut d: Data) {
+        d.find(mut s.shops, scope.Find { kind: "company", order: .Some([at.sort.clone()]) })
+        if !at.open.is_empty() { d.find(mut s.more, scope.Find { kind: "person" }) }
+    }
+    fn on(mut s: Self, mut at: At, what: Said_, mut d: Data) {
+        match what {
+            .Words(words) => { at.words = words.clone(); s.notes += 1 },
+            .Rename { id, name } => { if s.shops.by(id) is .Some(was) { d.change([set("company", id, [put("name", name).from(was.name)])], t"Renamed.") } },
+            .Add => { let id = d.fresh(); d.change([make("company", id, [put("name", "New")])], t"Added.") },
+            .Drop(id) => d.change([trash("company", id)], t"Thrown away."),
+            .Restore(id) => { let name = "Alpha"; d.change([restore("company", id)], t"$name is back.") },
+            .Files(all) => d.sends_files(all, scope.Id.parse(A) ?? return),
+            .Undo(call) => d.undoes([call, d.fresh()]),
+        }
+    }
+    fn view(s: Self, at: At, mut v: View) {
+        v.leaf("input", PLAIN, [.Label(t"Filter"), .Value(at.words.clone()), .Type(say(Said_.Words(TYPED)))])
+        if s.shops.state() is .Waits { v.el("p", PLAIN, []) { v => v.say(t"Waits") } }
+        for one in s.shops.rows { v.el("li", PLAIN, [.Key("${one.id}")]) { v =>
+            v.el("a", PLAIN, [.To(to("shops", At { open: "${one.id}", ..at.clone() }))]) { v => v.text(one.name) }
+            v.leaf("input", PLAIN, [.Called("Name of ${one.name}"), .Leave(say(Said_.Rename { id: one.id, name: TYPED }))])
+            v.leaf("button", PLAIN, [.Called("Throw away ${one.name}"), .Press(say(Said_.Drop(one.id)))])
+        } }
+        v.el("div", PLAIN, [.Files(say(Said_.Files(TYPED)))]) { v => for one in v.files.clone() { v.text("On its way: ${one.name}") } }
+        v.el("button", PLAIN, [.Press(say(Said_.Add))]) { v => v.say(t"Add") }
+        v.el("p", PLAIN, []) { v => v.text("${at.open} ${s.more.rows.len()} ${s.notes}") }
+    }
+}
+
+fn around(a: Around, mut v: View) {
+    v.el("main", PLAIN, [.Keys("Mod+z", Act { steps: [.Undo] }), .Label(t"All")]) { v => v.here() }
+    for one in a.notices { v.el("p", PLAIN, [.Key("${one.id}")]) { v => v.say(Words { key: one.text.clone(), holds: one.holds.clone() }) } }
+}
+fn shops() -> Site { Site { pages: [page<Shops, At, Said_>("shops")], around } }
+
+const A: str = "00000000-0000-4000-8000-00000000000a"
+const B: str = "00000000-0000-4000-8000-00000000000b"
+fn two_shops() -> str { "[{\"id\":\"$A\",\"name\":\"Alpha\",\"city\":\"Umeå\"},{\"id\":\"$B\",\"name\":\"Beta\",\"city\":null}]" }
+
+test "nobody may send from here before the server has said so" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    assert p.app.d.may_send() && p.app.v.may_send()
+    let closed = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"sends\":false,\"rests\":[\"setting\"]}")])
+    assert !closed.app.d.may_send() && !closed.app.v.may_send()
+    closed.answers.insert("screens.sends", "{\"sends\":true,\"rests\":[\"setting\"]}")
+    closed.becomes("setting", "[]")
+    assert closed.app.d.may_send()
+    let older = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"touched\":1}")])
+    assert !older.app.d.may_send()
+}
+
+test "what is said becomes the state, the state the address, and the address the state" {
+    let p = trial(shops(), "/shops?words=x", [("company", two_shops()), ("person", two_shops())])
+    assert p.shows("Alpha") && p.sent.len() == 1 && p.sent[0].contains("\"fields\":[\"name\",\"city\"],\"order\":[\"name\"]")
+    p.types("Filter", "al")
+    p.becomes("company", two_shops())
+    p.types("Filter", "alp ha")
+    assert p.address() == "/shops?words=alp%20ha" && p.pushed == 1
+    p.press("Alpha")
+    p.settles()
+    assert p.address() == "/shops/$A?words=alp%20ha" && p.shows("$A 2 2") && p.pushed == 2
+    p.happens(Happened { what: "back", text: "/shops" })
+    assert p.address() == "/shops" && p.shows(" 2 2")
+}
+
+test "a change shows at once, stays when it is done, and goes back with a sentence when it is refused" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Gamma")
+    assert p.shows("Gamma") && !p.shows("Alpha")
+    assert p.sent[1].contains("\"set\":{\"name\":\"Gamma\"},\"from\":{\"name\":\"Alpha\"}")
+    p.settles()
+    assert p.shows("Renamed.") && p.shows("Gamma")
+    p.becomes("company", two_shops())
+    assert p.shows("Alpha") && !p.shows("Gamma")
+    p.refuses("A colleague was first.")
+    p.leaves("Name of Beta", "Delta")
+    assert p.shows("Delta")
+    p.settles()
+    assert p.shows("Beta") && !p.shows("Delta") && p.shows("A colleague was first.")
+    p.press("Add")
+    p.press("Throw away Beta")
+    assert p.shows("New") && !p.shows("Throw away Beta") && !p.reads().contains("Beta")
+}
+
+test "an answer that is lost is asked for again with the same id, and what waits its turn goes after" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Gamma")
+    p.leaves("Name of Beta", "Delta")
+    assert p.sent.len() == 2
+    p.loses()
+    assert p.sent.len() == 2 && p.shows("Gamma")
+    p.waits(300)
+    assert p.sent.len() == 3 && p.sent[2] == p.sent[1]
+    p.settles()
+    assert p.sent.len() == 6 && p.sent[3].contains("Delta") && p.sent[4].contains("find") && p.sent[5].contains("find")
+    p.leaves("Name of Delta", "Lost")
+    let body = p.last()
+    p.loses()
+    p.waits(400)
+    p.loses()
+    p.waits(1_600)
+    p.loses()
+    assert p.shows("Reconnecting") && p.shows("Lost")
+    p.waits(5_000)
+    assert p.last() == body
+    p.settles()
+    assert !p.shows("Reconnecting")
+}
+
+test "a colleague's change comes in by itself, and what nobody has touched is not asked for" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    let asked = p.sent.len()
+    p.becomes("deal", "[]")
+    assert p.sent.len() == asked
+    p.becomes("company", two_shops().replace("Alpha", "Omega"))
+    assert p.shows("Omega") && !p.shows("Alpha")
+}
+
+test "the next version goes on where this one was, and touches nothing on the page" {
+    let p = trial(shops(), "/shops?words=x", [("company", two_shops())])
+    p.types("Filter", "y")
+    let next = App {}
+    let said = next.begin(shops(), Begins { address: "/shops?words=y", was: .Some(std.json.decode<Saved>(p.app.save(shops()))?) }, p.now)
+    assert said.contains("\"page\":[]") && next.address == "/shops?words=y"
+}
+
+test "one step takes back what was done last" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.press("Throw away Beta")
+    p.settles()
+    let call = p.sent[1][7..43].clone()
+    p.keys("All", "Mod+z")
+    assert p.last().contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}")
+}
+
+test "a link is sent by its id and shown by its name" {
+    let p = put_link("owner", Link { id: scope.Id.parse(A)?, name: .Some("Kim") })
+    assert std.json.encode(p.value) == "\"$A\"" && p.shown.contains("\"name\":\"Kim\"")
+}
+
+@derive(std.Json)
+struct AnyAt { kind: str = "", open: str = "", sort: str = "name" }
+@derive(std.Json)
+struct AnyList { all: Asked<Record> = Asked.none() }
+@derive(std.Json)
+struct Words_ { words: str }
+@derive(std.Json)
+struct Hits_ { hits: Vec<str> }
+
+impl Page<AnyAt, str> for AnyList {
+    fn asks(mut s: Self, at: AnyAt, mut d: Data) { d.find(mut s.all, scope.Find { kind: at.kind.clone(), fields: .Some(["name", "city"]) }) }
+    fn on(mut _s: Self, mut _at: AnyAt, _what: str, mut _d: Data) {}
+    fn view(s: Self, at: AnyAt, mut v: View) {
+        for one in s.all.rows { v.el("li", PLAIN, [.Key(one.id.clone())]) { v =>
+            let (now, key) = (one.field("city"), "${one.id} city")
+            v.text("${one.field("name")} in $now")
+            if v.open == key { v.leaf("input", PLAIN, [.Called("City of ${one.id}"), .Value(v.open_text.clone()), .Leave(writes(at.kind, one.id, "city", now).and(shuts()))]) } else { v.leaf("button", PLAIN, [.Called("Change ${one.id}"), .Press(opens(key, "first"))]) }
+            if v.why(one.id, "city") is .Some(w) { v.text("not ${w.shown}: ${w.sentence}") }
+        } }
+        v.el("div", PLAIN, []) { v =>
+            let (waits, found) = v.looks<Words_, Hits_>("search", Words_ { words: at.sort.clone() })
+            v.text("${if waits { "looks" } else { "found" }} ${if found is .Some(h) { std.text.join(h.hits, " ") } else { "" }}")
+        }
+        if v.kind("company") is .Some(kind) { v.text("knows ${kind.words}") }
+        v.leaf("a", PLAIN, [.Called("Another order"), .To(to("*", AnyAt { sort: "city", ..at.clone() }))])
+    }
+}
+fn anything() -> Trial {
+    let site = Site { pages: [page<Shops, At, Said_>("shops"), page<AnyList, AnyAt, str>("*")], around }
+    trial(site, "/company", [("company", two_shops())], kinds: "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]}]", says: [("search", "{\"hits\":[\"one\",\"two\"]}")])
+}
+
+test "one page is there for every kind, and what a part asks for itself comes to it" {
+    let p = anything()
+    assert p.shows("\"Alpha\" in \"Umeå\"") && p.shows("null") && p.shows("found one two") && p.shows("knows Companies")
+    assert p.sent.len() == 1 && p.sent[0].contains("\"do\":\"kinds\"") && p.sent[0].contains("\"do\":\"me\"") && p.sent[0].contains("\"do\":\"find\"") && p.sent[0].contains("search")
+    p.press("Another order")
+    assert p.address() == "/company?sort=city" && p.shows("looks one two")
+    p.settles()
+    assert p.shows("found one two")
+}
+
+test "a value is written from where it stands, shows at once, and what was not taken stays beside it" {
+    let p = anything()
+    p.press("Change $A")
+    p.press("Change $B")
+    assert p.sent.len() == 1
+    p.leaves("City of $B", "Luleå")
+    assert p.shows("\"Beta\" in \"Luleå\"") && p.last().contains("\"set\":{\"city\":\"Luleå\"},\"from\":{\"city\":null}")
+    p.refuses("Somebody was first.")
+    p.settles()
+    assert p.shows("\"Beta\" in null") && p.shows("not \"Luleå\": Somebody was first.")
+    p.press("Change $B")
+    p.leaves("City of $B", "Kiruna")
+    assert p.shows("\"Beta\" in \"Kiruna\"") && !p.shows("not \"Luleå\"")
+}
+
+test "a tab away hears every change, asks once on return and marks the old answer until the new one comes" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    let sent = p.sent.len()
+    p.happens(Happened { what: "hidden" })
+    for _ in 0..3u64 { p.hears("company") }
+    assert p.sent.len() == sent
+    p.happens(Happened { what: "seen" })
+    assert p.sent.len() == sent + 1 && p.shows("out of date")
+    p.happens(Happened { what: "seen" })
+    assert p.sent.len() == sent + 1 && p.shows("out of date")
+    p.settles()
+    assert p.sent.len() == sent + 1 && !p.shows("out of date")
+}
+
+test "a change waits for the same colleague to come back, and is not sent for another" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Changed")
+    let body = p.sent[1].clone()
+    p.loses(401)
+    p.happens(Happened { what: "newer" })
+    p.happens(Happened { what: "down" })
+    p.happens(Happened { what: "down" })
+    assert p.sent.len() == 3 && p.sent[2].contains("\"me\"") && p.shows("Changed")
+    p.loses(401)
+    assert !p.shows("Changed") && !p.shows("Beta") && !p.shows("Reconnecting") && !p.shows("new version")
+    p.waits(60_000)
+    assert p.sent.len() == 3
+    p.happens(Happened { what: "seen" })
+    p.settles()
+    assert p.sent[4] == body && p.shows("Beta")
+    p.happens(Happened { what: "up" })
+    assert p.shows("new version") && !p.shows("Reconnecting")
+}
+
+test "a program that has fallen goes on from what held, and what was on its way is written once" {
+    let p = trial(shops(), "/shops?words=x", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Changed")
+    let body = p.last()
+    assert !p.app.save(p.site, true).contains("Umeå") && p.app.save(p.site).contains("Umeå")
+    p.falls(1, "Throw away Beta")?
+    assert p.sent[p.sent.len() - 2] == body && p.shows("Waits") && p.back == 0
+    p.settles()
+    assert p.shows("Beta") && p.back == 2 && p.address() == "/shops?words=x"
+    p.falls(1, "Throw away Beta")?
+    p.types("Filter", "y")
+    p.settles()
+    assert p.back == 0 && p.address() == "/shops?words=y"
+}
+
+test "a write that the server fails on each time is given back, and does not hold up what was written after it" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Never")
+    p.leaves("Name of Beta", "Later")
+    for _ in 0..8u64 {
+        p.loses(500)
+        p.waits(5_000)
+    }
+    assert p.shows("Never") && !p.last().contains("Later")
+    p.loses(500)
+    assert !p.shows("Never") && p.shows("Scope cannot be reached. Try again.") && p.sent.any({ one => one.contains("Later") })
+}
+
+test "the newest two notices keep their own actions and a refusal lasts longer" {
+    let d = Data { now: 1 }
+    d.tell("First", false, A)
+    d.tell("Second", true, "", [], "/draft")
+    d.tell("Third", false, B, [.Number(3)], "", "/import")
+    assert d.notices.len() == 2 && d.notices[0].text == "Second" && d.notices[0].return_to == "/draft"
+    assert d.notices[1].text == "Third" && d.notices[1].undo == B && d.notices[1].sheet == "/import" && d.notices[1].holds.len() == 1
+    d.now += OFFERED
+    assert first_call(mut d).is_empty() && d.notices.len() == 1 && d.notices[0].bad
+    d.now = d.notices[0].until
+    assert first_call(mut d).is_empty() && d.notices.is_empty()
+}
+
+test "a burst of notices leaves a held write and its Undo alone" {
+    for undo in [true, false] {
+        let d = Data { now: 1 }
+        d.holds_back("consent.record", "Yes", t"Yes is written down.", "consent", "yes")
+        let call = d.notices[0].undo.clone()
+        for word in ["First", "Second", "Third"] { d.tell(word) }
+        d.now += HELD_FOR - 1
+        assert first_call(mut d).is_empty() && d.notices.len() == 2 && d.notices[0].undo == call && d.notices[1].text == "Third"
+        if undo { d.takes_back(call) }
+        d.now += 1
+        let sent = first_call(mut d)
+        assert (if undo { sent.is_empty() } else { sent.contains(call) }) && first_call(mut d).is_empty()
+        assert !d.notices.any({ one => one.undo == call })
+    }
+}
+
+test "what is taken back is what was done last, also while that waits" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "First")
+    p.settles()
+    p.leaves("Name of Beta", "Second")
+    let call = p.last()[7..43].clone()
+    p.loses()
+    assert p.shows("Second")
+    p.keys("All", "Mod+z")
+    assert !p.shows("Second") && p.shows("Beta")
+    p.waits(400)
+    p.settles()
+    let sent = std.text.join(p.sent, " ")
+    assert sent.contains("{\"do\":\"undo\",\"with\":{\"call\":\"$call\"}}") && p.shows("Undone.")
+    p.keys("All", "Mod+z")
+    assert p.last().contains("undo") && !p.last().contains(call)
+}
+
+test "a file is told of, sent and put on its record, in that order, and one that is not taken says why" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":2100000}]")
+    assert p.shows("On its way: Offer.pdf") && p.sent[1].contains("\"kind\":\"file\"") && p.sent[1].contains("\"set\":{\"name\":\"Offer.pdf\"}") && p.pours.is_empty()
+    p.settles()
+    assert p.pours.len() == 1 && !p.sent.any({ one => one.contains("file.done") })
+    p.poured()
+    assert p.last().contains("{\"do\":\"file.done\",\"with\":{\"id\":") && p.last().contains("\"on\":\"$A\",\"size\":2100000,\"picture\":false")
+    p.settles()
+    assert !p.shows("On its way") && p.shows("Offer.pdf added.")
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Large.mov\",\"size\":5}]")
+    p.settles()
+    p.poured(400, "{\"code\":\"invalid\",\"sentence\":\"It is too large.\"}")
+    assert !p.shows("On its way") && p.shows("It is too large.")
+}
+
+test "a file is stopped before all of it has come, and nothing is said of it any more" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":5}]")
+    p.settles()
+    let id = p.app.d.files[0].id
+    p.app.d.stops_file(id)
+    p.waits(1)
+    let poured = p.pours.clone()
+    assert !p.shows("On its way") && p.app.d.files.is_empty()
+    p.pours = poured
+    p.poured()
+    assert !p.sent.any({ one => one.contains("file.done") }) && !p.shows(" added.")
+}
+
+test "of several pictures the first is sent, and the browser lets go of the others" {
+    let d = Data {}
+    d.sends_files("[{\"key\":\"k\",\"name\":\"a.png\",\"size\":5},{\"key\":\"l\",\"name\":\"b.png\",\"size\":5}]", scope.Id.parse(A)?, true)
+    assert d.files.len() == 1 && std.json.encode(d.now_here.local_files) == "[{\"do\":\"StopPour\",\"id\":\"\",\"key\":\"l\"}]"
+}
+
+test "a file goes on its way again when the program has fallen meanwhile" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":5}]")
+    p.settles()
+    p.pours = []
+    p.falls()?
+    assert p.pours.len() == 1 && p.shows("On its way: Offer.pdf")
+}
+
+test "what lies in the trash comes back, and several calls are taken back as one" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.happens(Happened { what: "say", text: std.json.encode(Said_.Restore(scope.Id.parse(A)?)) })
+    assert p.sent[1].contains("\"id\":\"$A\"") && p.sent[1].contains("\"trash\":false")
+    p.settles()
+    assert p.shows("Alpha is back.")
+    p.happens(Happened { what: "say", text: std.json.encode(Said_.Undo(scope.Id.parse(B)?)) })
+    assert p.last().contains("{\"do\":\"undo\",\"with\":{\"call\":\"$B\",\"also\":[\"")
+}
+
+test "the address of a typed value is encoded as one component, byte for byte" {
+    for value in ["", "A-Z.a_b~3", "Åmål / 顧客?&= #+%", "🪑", TYPED, std.text.join([std.text.from_scalar(c) for c in 0u32..128], "")] {
+        let expected: str = ""
+        std.url.encode_component(mut expected, value)
+        assert encoded(value) == expected
+    }
+}
+
+test "the rows of an answer retain the JSON of fields that a page does not know" {
+    let text = r#"{"id":"one","more":[1.00, {"two":true}]}"#
+    let answer = std.json.decode<Rows<Record>>("{\"rows\":[$text],\"rests\":[\"company\"]}")?
+    assert answer.rows.len() == 1 && answer.rows[0].id == "one" && std.json.encode(answer.rows[0]) == text
+    assert std.json.encode(Record { id: "", raw: "not JSON" }) == "null"
+    assert (try std.json.decode<Rows<Record>>("{\"rows\":[{}]}")).is_err()
+}
+
+test "the news of one's own note and its answer refresh the list once, while a new question goes at once" {
+    let d = Data { now: 1_000 }
+    let ask = step("customers.standing", scope.Nothing {})
+    d.known.insert(ask.clone(), Known { version: 1, rests: ["note"], old: false })
+    d.does("change", scope.Nothing {}, t"Saved.")
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    let id = d.flights[0].id.clone()
+    assert !d.line_said("note about")
+    d.sends(mut out)
+    assert d.flights.len() == 1 && d.due() > d.now
+    let other = step("inbox", scope.Nothing {})
+    uses(mut d.known, other.clone(), 0)
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks.len() == 1 && d.flights[1].asks[0] == other
+    d.came(id, 200, std.bytes.of_str("{\"answers\":[{}]}"))
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks.len() == 1 && d.flights[1].asks[0] == ask
+    let look = d.flights[1].id.clone()
+    assert !d.line_said("note")
+    d.came(look, 200, std.bytes.of_str("{\"answers\":[{\"rests\":[\"note\"]}]}"))
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks[0] == ask
+}
+
+test "a write whose answer never arrives does not prevent the page from hearing what changed" {
+    let d = Data { now: 59_999 }
+    let ask = step("customers.standing", scope.Nothing {})
+    d.known.insert(ask.clone(), Known { version: 1, rests: ["note", "clock"], old: false })
+    d.does("change", scope.Nothing {}, t"Saved.")
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    assert !d.line_said("note")
+    d.now = 60_000
+    d.sends(mut out)
+    assert d.due() > d.now + 1
+    d.now = d.due()
+    d.sends(mut out)
+    assert d.flights.len() == 2 && d.flights[1].asks[0] == ask
+}
+
+test "what came before the program belongs to the exact questions in that call" {
+    let d = Data { now: 1_000 }
+    let one = step("one", scope.Nothing {})
+    let two = step("two", scope.Nothing {})
+    let call = "{\"steps\":[$one,$two]}"
+    d.before(call, std.bytes.of_str("{\"answers\":[{\"n\":1}]}"))
+    assert d.known.is_empty()
+    d.before(call, std.bytes.of_str("{\"answers\":[{\"n\":1,\"rests\":[\"company\"]},{\"n\":2}]}"))
+    let .Some(first) = d.known.get_view(one) else { assert false; return }
+    assert first.text == "{\"n\":1,\"rests\":[\"company\"]}" && first.came == 1_000
+    uses(mut d.known, two, 0)
+    uses(mut d.known, one, 0)
+    let out: Vec<Errand> = []
+    d.sends(mut out)
+    assert d.flights.is_empty()
+    let third = step("third", scope.Nothing {})
+    uses(mut d.known, third, 0)
+    d.sends(mut out)
+    assert d.flights.len() == 1 && d.flights[0].asks.len() == 1 && d.flights[0].asks[0] == third
+}
+
+@derive(std.Json)
+struct PadAt { open: str = "" }
+@derive(std.Json)
+struct Pad { text: str = "", call: str = "", says: str = "" }
+impl Page<PadAt, str> for Pad {
+    fn asks(mut s: Self, at: PadAt, mut d: Data) {
+        if s.text.is_empty() { s.text = d.kept("letter ${at.open}") }
+        if s.call.is_empty() { return }
+        match d.fate(s.call) {
+            .Goes => s.says = "goes", .Late => s.says = "late",
+            .Done => { s.call = ""; s.says = "done"; d.keep("letter ${at.open}", "") },
+            .No { why, code } => { s.call = ""; s.says = "$code: $why" },
+        }
+    }
+    fn on(mut s: Self, mut at: PadAt, what: str, mut d: Data) {
+        s.text = what.clone()
+        d.keep("letter ${at.open}", what)
+        s.call = d.sends_own([scope.Step { name: "pad.save", input: std.json.encode(what) }], 400, s.call)
+    }
+    fn view(s: Self, _at: PadAt, mut v: View) {
+        v.leaf("input", PLAIN, [.Label(t"Pad"), .Value(s.text.clone()), .Type(say(TYPED))])
+        v.el("p", PLAIN, []) { v => v.text(s.says) }
+    }
+}
+fn pad(begins: Begins = Begins {}) -> Trial { trial(Site { pages: [page<Pad, PadAt, str>("pad")], around }, "/pad/a", [], begins: begins.clone()) }
+fn saves_of(p: Trial) -> u64 { p.sent.filter({ one => one.contains("pad.save") }).len() }
+
+test "what a page saves by itself goes once for letters that follow each other, and the page hears what became of it" {
+    let p = pad()
+    p.types("Pad", "a")
+    p.waits(200)
+    p.types("Pad", "ab")
+    assert saves_of(p) == 0 && (p.kept.lookup("unsaved letter a 00000000-0000-4000-8000-0000000000ff") ?? "") == "ab"
+    p.waits(500)
+    assert saves_of(p) == 1 && p.shows("goes")
+    p.settles()
+    assert p.shows("done") && (p.kept.lookup("unsaved letter a 00000000-0000-4000-8000-0000000000ff") ?? "").is_empty()
+    p.hits("Mod+z")
+    assert !p.sent.any({ one => one.contains("\"undo\"") })
+    p.types("Pad", "abc")
+    p.waits(500)
+    p.refuses("Somebody was first.", "moved")
+    p.settles()
+    assert p.shows("moved: Somebody was first.") && p.app.d.notices.is_empty()
+}
+
+test "what a page keeps is there when the tab is opened again" {
+    let all: Map<str, str> = Map.new()
+    all.insert("unsaved letter a 00000000-0000-4000-8000-0000000000ff", "from before")
+    all.insert("unsaved letter b 00000000-0000-4000-8000-0000000000ff", "another")
+    let p = pad(Begins { kept: all })
+    assert p.holds("Pad") == "from before"
+}
+
+test "what is saved stands there also where the answer from before it is read again" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Gamma")
+    let (call, _) = p.fetches[0].clone()
+    p.fetches = []
+    p.happens(Happened { what: "came", text: call, status: 200 }, "{\"answers\":[{\"touched\":1}],\"changes\":[],\"later\":[]}")
+    assert p.shows("Gamma") && p.fetches.len() == 1
+    p.goes("/shops?sort=city")
+    p.goes("/shops")
+    assert p.shows("Gamma") && !p.shows("Alpha")
+}
+
+test "an address from before leads to where it stands now, and Back does not lead into it again" {
+    let p = trial(Site { aliases: [("settings/shops", "shops")], ..shops() }, "/settings/shops?words=x", [("company", two_shops())])
+    assert p.address() == "/shops?words=x" && p.shows("Alpha") && p.pushed == 0
+    let q = trial(Site { led: .Some({ at => if at == "/objects/shops" { .Some("/shops?words=x") } else { .None } }), ..shops() }, "/objects/shops", [("company", two_shops())])
+    assert q.address() == "/shops?words=x" && q.shows("Alpha") && q.pushed == 0
+}
+
+@derive(std.Json)
+struct Drafts {}
+impl Page<PadAt, str> for Drafts {
+    fn asks(mut _s: Self, _at: PadAt, mut _d: Data) {}
+    fn on(mut _s: Self, mut _at: PadAt, _what: str, mut _d: Data) {}
+    fn view(_s: Self, _at: PadAt, mut v: View) {
+        let draft = v.kept("wrong", "")
+        v.leaf("input", PLAIN, [.Label(t"Draft"), .Value(draft.now.clone()), .Type(draft.set(TYPED))])
+        let form = v.kept<Option<str>>("form x", .None)
+        v.leaf("input", PLAIN, [.Label(t"Form"), .Value((form.now ?? "").clone()), .Type(form.set(.Some(TYPED)))])
+    }
+}
+fn drafts(kept: Map<str, str>) -> Trial { trial(Site { pages: [page<Drafts, PadAt, str>("drafts")], around }, "/drafts", [], begins: Begins { kept: kept.clone() }, waits: true) }
+
+test "each thing that this browser keeps is a draft that is warned of, goes along with one, or stays when somebody signs out" {
+    let me = "00000000-0000-4000-8000-0000000000ff"
+    for (name, sort) in KEPT { for key in ["$name x $me", "unsaved $name x $me"] {
+        let all: Map<str, str> = Map.new()
+        all.insert(key.clone(), "{\"text\":\"Half written\",\"to\":null}")
+        all.insert("$name x another", "\"A colleague's\"")
+        all.insert("drafts claimed", "true")
+        let p = drafts(all)
+        p.settles()
+        assert p.app.v.has_begun() == (sort is .Draft)
+        let goes = p.app.v.goes_with(me)
+        assert goes.contains(key) == (sort is .Draft | .Along) && !goes.contains("$name x another")
+    } }
+    let empty: Map<str, str> = Map.new()
+    empty.insert("reply x $me", "{\"text\":\"\",\"from\":null,\"files\":[],\"all\":false}")
+    empty.insert("mail x $me", "{\"text\":\"\",\"to\":\"kim@example.test\",\"began_for\":\"Kim\",\"plain\":true,\"follows\":true}")
+    let p = drafts(empty)
+    p.settles()
+    assert !p.app.v.has_begun()
+    for by_hand in ["\"to\":\"bo@example.test\",\"follows\":false", "\"to\":null,\"follows\":true,\"copies\":[\"bo@example.test\"]", "\"files\":[],\"picked\":[{\"id\":\"a\",\"name\":\"offer.pdf\",\"size\":3}]"] {
+        let one: Map<str, str> = Map.new()
+        one.insert("mail x $me", "{\"text\":\"\",\"subject\":\"\",$by_hand}")
+        let q = drafts(one)
+        q.settles()
+        assert q.app.v.has_begun()
+    }
+}
+
+test "what somebody writes before the server has said who they are is theirs, and takes nothing from what they wrote before" {
+    let whose = "wrong 00000000-0000-4000-8000-0000000000ff"
+    let p = drafts(Map.new())
+    p.types("Draft", "Contracts")
+    assert !p.kept.contains("wrong")
+    p.settles()
+    assert p.holds("Draft") == "Contracts" && (p.kept.lookup(whose) ?? "") == "\"Contracts\""
+    let before: Map<str, str> = Map.new()
+    before.insert(whose, "\"A long one from yesterday\"")
+    let q = drafts(before)
+    q.types("Draft", "C")
+    q.settles()
+    assert q.holds("Draft") == "A long one from yesterday\n\nC"
+    let form = "form x 00000000-0000-4000-8000-0000000000ff"
+    let emptied: Map<str, str> = Map.new()
+    emptied.insert(form.clone(), "\"\"")
+    let r = drafts(emptied)
+    r.types("Form", "New")
+    r.settles()
+    assert r.holds("Form") == "New" && (r.kept.lookup(form) ?? "") == "\"New\""
+}
+
+test "whoever comes back to a tab that has signed out is asked for until there is an answer" {
+    let p = trial(shops(), "/shops", [("company", two_shops())])
+    p.leaves("Name of Alpha", "Changed")
+    let body = p.last()
+    p.loses(401)
+    p.loses(401)
+    assert !p.shows("Beta")
+    p.happens(Happened { what: "seen" })
+    let asked = p.sent.len()
+    p.loses()
+    p.waits(5_000)
+    assert p.sent.len() == asked + 1
+    p.settles()
+    assert p.shows("Beta") && p.sent.any({ one => one == body })
+}

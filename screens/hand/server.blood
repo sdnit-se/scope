@@ -1,0 +1,343 @@
+namespace hand
+
+@derive(std.Json)
+struct Company { now: i64, people: Map<str, Colleague>, rows: Map<str, Vec<std.json.Value>> }
+@derive(std.Json)
+struct Colleague { kinds: AllKinds, answers: Map<str, std.json.Value> }
+@derive(std.Json)
+struct AllKinds { kinds: Vec<scope.Kind> }
+
+struct Was { kind: str, id: str, row: Option<std.json.Value>, after: Option<std.json.Value> = .None }
+pub struct Server {
+    pub now: i64 = 0, pub me: str = "", who: str = "",
+    kinds: Vec<scope.Kind> = [], said: Map<str, str> = Map.new(),
+    rows: Map<str, Vec<std.json.Value>> = Map.new(),
+    past: Map<str, Vec<Was>> = Map.new(), done: Map<str, str> = Map.new(),
+    over: Vec<str> = [],
+    pub lacks: Vec<str> = [], pub wrong: Vec<str> = [],
+    pub taken: str = "",
+}
+struct Reply { pub status: u64, pub body: str }
+
+pub fn Server.of(text: str, who: str) -> Server fails { std.json.Bad } {
+    let all = std.json.decode<Company>(text)?
+    let one = all.people.lookup(who) ?? Colleague { kinds: AllKinds { kinds: [] }, answers: Map.new() }
+    let s = Server { now: all.now, who: who.clone(), kinds: one.kinds.kinds.clone(), rows: all.rows.clone() }
+    for name in one.answers.keys() { if one.answers.get_view(name) is .Some(it) { s.said.insert(name.clone(), std.json.encode(it)) } }
+    s.said.insert("kinds {\"merge\":true}", std.json.encode(one.kinds).replace("{\"kinds\":[", "{\"rests\":[\"kind\",\"field\",\"role\",\"rights\",\"holds\",\"pass\",\"setting\"],\"kinds\":["))
+    if s.said.lookup("me {}") is .Some(me) { s.me = text_at(std.json.decode<std.json.Value>(me)?, "member") }
+    s
+}
+
+fn moment_of(ms: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: ms * 1_000_000 }) }
+fn at(v: std.json.Value, name: str) -> std.json.Value { if v.get_view(name) is .Some(it) { it.to_owned() } else { .Null } }
+fn text_at(v: std.json.Value, name: str) -> str { let it = at(v, name); if it is .Str { value } { value.clone() } else { "" } }
+fn plain(v: std.json.Value) -> str {
+    match v {
+        .Null => "", .Str { value } => value.clone(), .Bool { value } => "$value",
+        .Object { .. } => { let id = text_at(v, "id"); if id.is_empty() { plain(at(v, "amount")) } else { id } },
+        _ => std.json.encode(v),
+    }
+}
+fn each_in(v: std.json.Value) -> Vec<std.json.Value> {
+    if v is .List { items } { return [items.get(i).clone() for i in 0..items.len()] }
+    let first = at(v, "first")
+    if first is .List { items } { return [items.get(i).clone() for i in 0..items.len()] }
+    if v is .Null { [] } else { [v.clone()] }
+}
+fn with(row: std.json.Value, name: str, value: std.json.Value) -> std.json.Value {
+    let (out, put): (str, bool) = ("{", false)
+    if row is .Object { keys, values } { for i in 0..keys.len() {
+        if out.len() > 1 { out.push(",") }
+        out.push("${std.json.encode(keys.get(i))}:${std.json.encode(if keys.get(i) == name { value } else { values.get(i) })}")
+        put = put || keys.get(i) == name
+    } }
+    if !put { out.push("${if out.len() > 1 { "," } else { "" }}${std.json.encode(name)}:${std.json.encode(value)}") }
+    out.push("}")
+    std.json.decode(out) ?? row.clone()
+}
+
+fn Server.kind(s: Server, name: str) -> Option<scope.Kind> { for k in s.kinds { if k.name == name { return .Some(k.clone()) } }; .None }
+fn Server.place(s: Server, kind: str, id: str) -> Option<u64> { if s.rows.get_view(kind) is .Some(all) { all.find_index({ r => text_at(r, "id") == id }) } else { .None } }
+fn Server.row(s: Server, kind: str, id: str) -> Option<std.json.Value> {
+    let i = s.place(kind, id) ?? return .None
+    if s.rows.get_view(kind) is .Some(all) { .Some(all[i].clone()) } else { .None }
+}
+fn Server.linked(s: Server, id: str) -> std.json.Value {
+    let out: Option<str> = .None
+    for kind in s.rows.keys() {
+        if kind.ends_with(" trashed") { continue }
+        if s.row(kind, id) is .Some(r) {
+            let label = if s.kind(kind) is .Some(k) { k.label.clone() } else { "name" }
+            out = .Some("{\"id\":\"$id\",\"name\":${std.json.encode(plain(at(r, label)))},\"kind\":\"$kind\"}")
+            break
+        }
+    }
+    std.json.decode(out ?? "{\"id\":\"$id\",\"name\":null}") ?? .Null
+}
+
+const EVERY: Vec<str> = ["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"]
+fn Server.values(s: Server, kind: str, row: std.json.Value, path: str) -> Vec<std.json.Value> {
+    if (try path.split_once(".")).ok() is .Some(two) {
+        let out: Vec<std.json.Value> = []
+        for link in each_in(at(row, two.before)) {
+            let other = text_at(link, "kind")
+            if other.is_empty() && s.kind(kind) is .Some(k) { for f in k.fields { if f.name == two.before { other = (f.links ?? "").clone() } } }
+            if s.row(other, plain(link)) is .Some(r) { out.append_move(s.values(other, r, two.after)) }
+        }
+        return out
+    }
+    each_in(at(row, path))
+}
+fn Server.moment(s: Server, text: str) -> str {
+    let (from, rest): (str, str) = (text.clone(), "")
+    for start in ["now", "today", "hour", "week", "month", "quarter", "year"] { if text.starts_with(start) { from = start.clone(); rest = text[start.len()..].clone(); break } } else { if !(text.starts_with("-") || text.starts_with("+")) { return text.clone() }; rest = text.clone() }
+    let many = std.num.parse_i64(rest.replace("+", "").replace("h", "").replace("d", "").replace("w", "").replace("m", "").replace("y", "")) ?? 0
+    let days = if rest.ends_with("y") { many * 365 } else if rest.ends_with("m") { many * 30 } else if rest.ends_with("w") { many * 7 } else if rest.ends_with("h") { 0 } else { many }
+    let back: i64 = match from { "week" => 3, "month" => 15, "quarter" => 45, "year" => 180, _ => 0 }
+    let at = moment_of(s.now + (days - back) * 86_400_000)
+    if from == "now" { at } else { at[..10].clone() }
+}
+fn less(a: str, b: str) -> bool {
+    if (try std.num.parse_f64(a)).ok() is .Some(x) && (try std.num.parse_f64(b)).ok() is .Some(y) { return x < y }
+    a.lower() < b.lower()
+}
+fn Server.is_one(s: Server, asked: std.json.Value, there: Vec<std.json.Value>) -> bool {
+    let all: Vec<std.json.Value> = if asked is .List { items } { [items.get(i).clone() for i in 0..items.len()] } else { [asked.clone()] }
+    all.any({ one => let want = plain(one); let me = if want == "me" { s.me.clone() } else { want }; there.any({ it => plain(it) == me }) || one is .Bool { value } && !value && there.is_empty() })
+}
+pub fn Server.fits(s: Server, kind: str, row: std.json.Value, w: scope.Where) -> bool {
+    for one in w.all ?? [] { if !s.fits(kind, row, one) { return false } }
+    if w.any is .Some(some) && !some.any({ one => s.fits(kind, row, one) }) { return false }
+    if w.none is .Some(some) && some.any({ one => s.fits(kind, row, one) }) { return false }
+    if w.words is .Some(words) { let all = std.json.encode(row).lower(); if !words.lower().split(" ").all({ one => all.contains(one) }) { return false } }
+    let .Some(path) = w.field else { return true }
+    let there = s.values(kind, row, path)
+    if w.empty is .Some(is) && there.all({ one => plain(one).is_empty() }) != is { return false }
+    if w.equals is .Some(asked) && !s.is_one(asked, there) { return false }
+    if w.differs is .Some(asked) && s.is_one(asked, there) { return false }
+    if w.has is .Some(text) && !there.any({ one => plain(one).lower().contains(text.lower()) }) { return false }
+    if w.from is .Some(end) { let from = s.moment(plain(end)); if !there.any({ one => !less(plain(one), from) }) { return false } }
+    if w.before is .Some(end) { let to = s.moment(plain(end)); if !there.any({ one => less(plain(one), to) }) { return false } }
+    if w.to is .Some(end) { let to = s.moment(plain(end)); if !there.any({ one => !less(to, plain(one)[..std.num.min(plain(one).len(), to.len())].clone()) }) { return false } }
+    true
+}
+fn Server.those(s: Server, kind: str, trashed: bool, fits: Option<scope.Where>) -> Vec<std.json.Value> {
+    let key = if trashed { "$kind trashed" } else { kind.clone() }
+    let .Some(all) = s.rows.get_view(key) else { return [] }
+    [r.clone() for r in all if (if fits is .Some(w) { s.fits(kind, r, w) } else { true })]
+}
+fn Server.knows(mut s: Server, kind: str, path: str) {
+    let name = path.replace("-", "").split(".")[0].clone()
+    let .Some(k) = s.kind(kind) else { return }
+    if !EVERY.contains(name) && !k.fields.any({ f => f.name == name }) { s.wrong.push("asks for $kind.$name, which ${s.who} does not see") }
+}
+fn Server.knows_all(mut s: Server, kind: str, w: scope.Where) {
+    if w.field is .Some(path) { s.knows(kind, path) }
+    for some in [w.all.clone(), w.any.clone(), w.none.clone()] { for one in some ?? [] { s.knows_all(kind, one) } }
+}
+
+fn Server.find(mut s: Server, ask: scope.Find) -> str {
+    for name in ask.fields ?? [] { s.knows(ask.kind, name) }
+    for name in ask.order ?? [] { s.knows(ask.kind, name) }
+    if ask.fits is .Some(w) { s.knows_all(ask.kind, w) }
+    let all = s.those(ask.kind, ask.trashed, ask.fits)
+    let order = (ask.order ?? []).clone()
+    order.reverse()
+    for name in order {
+        let (down, path) = (name.starts_with("-"), name.replace("-", ""))
+        let keyed = [(i, s.values(ask.kind, all[i], path)) for i in 0..all.len()]
+        keyed.sort_by { a, b =>
+            let (one, two) = (if a.1.is_empty() { "" } else { plain(a.1[0]) }, if b.1.is_empty() { "" } else { plain(b.1[0]) })
+            if one.is_empty() != two.is_empty() { one.is_empty().cmp(two.is_empty()) } else if one == two { a.0.cmp(b.0) } else if less(one, two) != down { false.cmp(true) } else { true.cmp(false) }
+        }
+        all = [all[one.0].clone() for one in keyed]
+    }
+    if ask.after is .Some(id) && all.find_index({ r => text_at(r, "id") == "$id" }) is .Some(i) { all = all[i + 1..].to_vec() }
+    let skip = std.num.min(ask.skip ?? 0, all.len())
+    all = all[skip..std.num.min(all.len(), skip + (ask.limit ?? 100))].to_vec()
+    let rows = [if ask.fields is .Some(names) {
+        let out = "{\"id\":${std.json.encode(at(r, "id"))}"
+        for name in names { if name != "id" { out.push(",${std.json.encode(name)}:${std.json.encode(at(r, name))}") } }
+        "$out}"
+    } else { std.json.encode(r) } for r in all]
+    "{\"rows\":[${std.text.join(rows, ",")}],\"rests\":[${std.json.encode(ask.kind)}]}"
+}
+
+fn Server.total(mut s: Server, ask: scope.Total) -> str {
+    if ask.fits is .Some(w) { s.knows_all(ask.kind, w) }
+    if ask.by is .Some(by) { s.knows(ask.kind, by) }
+    let (keys, groups): (Vec<str>, Vec<Vec<std.json.Value>>) = ([], [])
+    for r in s.those(ask.kind, ask.trashed, ask.fits) {
+        let into: Vec<str> = if ask.by is .Some(by) { [std.json.encode(one) for one in s.values(ask.kind, r, by)] } else { [""] }
+        if into.is_empty() { into.push("null") }
+        if ask.per.is_some() { for one in mut into { if one.len() > 11 { one = "${one[..8]}-01\"" } } }
+        for key in into { if keys.find_index({ k => k == key }) is .Some(i) { groups[i].push(r.clone()) } else { keys.push(key.clone()); groups.push([r.clone()]) } }
+    }
+    if ask.by.is_none() && keys.is_empty() { keys.push(""); groups.push([]) }
+    let out: Vec<str> = []
+    for i in 0..keys.len() {
+        let one = "{\"count\":${groups[i].len()}${if ask.by.is_some() { ",\"key\":${keys[i]}" } else { "" }}"
+        for name in ask.sum ?? [] {
+            let (sums, count): (Vec<(str, f64)>, bool) = ([], false)
+            for r in groups[i] {
+                let v = at(r, name)
+                let n = std.num.parse_f64(plain(v)) ?? continue
+                let currency = text_at(v, "currency")
+                count = count || currency.is_empty()
+                if sums.find_index({ it => it.0 == currency }) is .Some(k) { sums[k].1 += n } else { sums.push((currency, n)) }
+            }
+            one.push(",${std.json.encode(name)}:${if sums.is_empty() { "null" } else if count { std.json.encode(sums[0].1) } else { "{${std.text.join(["${std.json.encode(it.0)}:${std.json.encode(it.1)}" for it in sums], ",")}}" }}")
+        }
+        out.push("$one}")
+    }
+    "{\"groups\":[${std.text.join(out, ",")}],\"rests\":[${std.json.encode(ask.kind)}]}"
+}
+
+@derive(std.Json)
+struct Changes_ { changes: Vec<scope.Change> }
+@derive(std.Json)
+struct UndoOf { call: str, also: Vec<str> = [] }
+struct Refusal_ { code: str, sentence: str, field: str = "" }
+
+fn Server.remembers(mut s: Server, call: str, kind: str, id: str) {
+    let row = s.row(kind, id)
+    let was = s.past.lookup(call) ?? []
+    if was.any({ one => one.kind == kind && one.id == id }) { return }
+    was.push(Was { kind: kind.clone(), id: id.clone(), row })
+    s.past.insert(call.clone(), was)
+}
+fn Server.puts(mut s: Server, kind: str, id: str, row: Option<std.json.Value>) {
+    let all = s.rows.lookup(kind) ?? []
+    if all.find_index({ r => text_at(r, "id") == id }) is .Some(i) { if row is .Some(now) { all[i] = now.clone() } else { let _ = all.try_remove(i) } } else if row is .Some(now) { all.push(now.clone()) }
+    s.rows.insert(kind.clone(), all)
+}
+fn Server.changes(mut s: Server, call: str, all: Vec<scope.Change>, mut told: Vec<str>) -> u64 fails { Refusal_ } {
+    for c in all {
+        let .Some(k) = s.kind(c.kind) else { fail Refusal_ { code: "unknown", sentence: "There is no such kind." } }
+        let id = if c.id is .Some(it) { "$it" } else { continue }
+        if c.trash is .Some(away) {
+            let (from, to) = if away { (c.kind.clone(), "${c.kind} trashed") } else { ("${c.kind} trashed", c.kind.clone()) }
+            let .Some(row) = s.row(from, id) else { fail Refusal_ { code: "unknown", sentence: "It is gone, or closed to you." } }
+            for one in [from.clone(), to.clone()] { s.remembers(call, one, id) }
+            s.puts(from, id, .None)
+            s.puts(to, id, .Some(with(row, "trashed_at", if away { .Str { value: moment_of(s.now) } } else { .Null })))
+        } else {
+            let before = s.row(c.kind, id)
+            if c.make && before.is_some() { fail Refusal_ { code: "taken", sentence: "It is there already." } }
+            if !c.make && before.is_none() { fail Refusal_ { code: "unknown", sentence: "It is gone, or closed to you." } }
+            let row = before ?? (std.json.decode<std.json.Value>("{\"id\":\"$id\"}") ?? .Null)
+            if c.from is .Some(seen) && seen is .Object { keys, values } { for i in 0..keys.len() {
+                if plain(at(row, keys.get(i))) != plain(values.get(i)) && !(each_in(at(row, keys.get(i))).is_empty() && each_in(values.get(i)).is_empty()) { fail Refusal_ { code: "moved", sentence: "Somebody has changed it since you saw it.", field: keys.get(i).clone() } }
+            } }
+            if c.set is .Some(set) && set is .Object { keys, values } { for i in 0..keys.len() {
+                let (name, value): (str, std.json.Value) = (keys.get(i).clone(), values.get(i).clone())
+                let .Some(at_) = k.fields.find_index({ f => f.name == name }) else { fail Refusal_ { code: "invalid", sentence: "${k.words} have no $name.", field: name.clone() } }
+                let f = k.fields[at_].clone()
+                if f.needed && plain(value).trim().is_empty() && !(value is .List || value is .Bool) { fail Refusal_ { code: "invalid", sentence: "${f.words} has to be filled in.", field: name.clone() } }
+                if f.holds is .Link | .Any && value is .Str { value: to } { value = s.linked(if to == "me" { s.me } else { to }) }
+                row = with(row, name, value)
+            } }
+            if c.make && plain(at(row, k.label)).is_empty() {
+                let parts = [plain(at(row, one)) for one in ["given", "family", "heading", "title", "body"] if !plain(at(row, one)).is_empty()]
+                row = with(row, k.label, .Str { value: std.text.join(parts, " ").split("\n")[0].clone() })
+            }
+            if c.make { for f in k.fields { if at(row, f.name) is .Null && f.name is "at" | "happened" | "made_at" { row = with(row, f.name, .Str { value: moment_of(s.now) }) } } }
+            s.remembers(call, c.kind, id)
+            s.puts(c.kind, id, .Some(row))
+        }
+        told.push("{\"n\":${s.done.len() + told.len() + 1},\"at\":\"2026-12-28T10:00:00Z\",\"kind\":${std.json.encode(c.kind)},\"id\":\"$id\"}")
+    }
+    all.len()
+}
+fn Server.takes_back(mut s: Server, call: str) {
+    let was = s.past.lookup(call) ?? return
+    was.reverse()
+    for one in was { s.puts(one.kind, one.id, one.row) }
+    let _ = s.past.remove(call)
+}
+
+fn Server.undoes(mut s: Server, call: str) fails { Refusal_ } {
+    let was = s.past.lookup(call) ?? return
+    let back: Vec<(str, str, Option<std.json.Value>)> = []
+    for one in was {
+        let now = s.row(one.kind, one.id)
+        if now is .Some(row) && one.row is .Some(before) && one.after is .Some(.Object { keys, values }) {
+            for i in 0..keys.len() {
+                let name = keys.get(i).clone()
+                if std.json.encode(at(before, name)) == std.json.encode(values.get(i)) { continue }
+                if std.json.encode(at(row, name)) != std.json.encode(values.get(i)) { fail Refusal_ { code: "moved", sentence: "Somebody has changed it since.", field: name } }
+                row = with(row, name, at(before, name))
+            }
+            back.push((one.kind.clone(), one.id.clone(), .Some(row)))
+        } else { back.push((one.kind.clone(), one.id.clone(), one.row.clone())) }
+    }
+    for (kind, id, row) in back { s.puts(kind, id, row) }
+    let _ = s.past.remove(call)
+}
+
+@derive(std.Json)
+struct Call_ { id: str = "", steps: Vec<Step_>, preview: bool = false, @std.Json(omit_empty) expect: str = "", @std.Json(omit_empty) until: str = "" }
+@derive(std.Json)
+struct Step_ { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: std.json.Value = .Null }
+
+pub fn Server.answers(mut s: Server, body: str, writes: bool) -> Reply {
+    let call = std.json.decode<Call_>(body) catch { bad => { s.wrong.push("a call that cannot be read: ${bad.format()}"); return Reply { status: 400, body: "{\"code\":\"invalid\",\"sentence\":\"This cannot be read.\"}" } } }
+    if s.done.lookup(call.id) is .Some(before) { return Reply { status: 200, body: before } }
+    if s.over.contains(call.id) || web.moment(call.until) is .Some(last) && last.ms < s.now {
+        if writes && !call.preview && !s.over.contains(call.id) { s.over.push(call.id.clone()) }
+        return Reply { status: 409, body: "{\"code\":\"late\",\"sentence\":\"Its time is over.\"}" }
+    }
+    let (answers, told): (Vec<str>, Vec<str>) = ([], [])
+    for one in call.steps {
+        let input = std.json.encode(one.input)
+        let answer: Result<str, Refusal_> = try s.one(call.id, one.name, input, writes, mut told)
+        match answer {
+            .Ok(text) => answers.push(text.clone()),
+            .Err(e) => {
+                s.takes_back(call.id)
+                return Reply { status: match e.code { "invalid" => 400, "unknown" => 404, _ => 409 }, body: "{\"code\":\"${e.code}\",\"sentence\":${std.json.encode(e.sentence)}${if e.field.is_empty() { "" } else { ",\"field\":${std.json.encode(e.field)}" }}}" }
+            },
+        }
+    }
+    let reply = "{\"id\":\"${call.id}\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":[${std.text.join(told, ",")}],\"later\":[]${if call.preview { ",\"seen\":\"seen\",\"at\":\"${moment_of(s.now)}\"" } else { "" }}}"
+    if call.preview { s.takes_back(call.id) } else {
+        if s.past.lookup(call.id) is .Some(was) { for i in 0..was.len() { was[i].after = s.row(was[i].kind, was[i].id) }; s.past.insert(call.id.clone(), was) }
+        s.done.insert(call.id.clone(), reply.clone()); if writes { s.taken.push(body); s.taken.push("\n") } }
+    Reply { status: 200, body: reply }
+}
+fn read_as<T: std.Json>(input: str) -> T fails { Refusal_ } { std.json.decode<T>(input) catch { bad => fail Refusal_ { code: "invalid", sentence: "This cannot be read: ${bad.format()}" } } }
+fn Server.one(mut s: Server, call: str, name: str, input: str, writes: bool, mut told: Vec<str>) -> str fails { Refusal_ } {
+    match name {
+        "find" => return s.find(read_as<scope.Find>(input)?),
+        "total" => return s.total(read_as<scope.Total>(input)?),
+        "change" => { let n = s.changes(call, read_as<Changes_>(input)?.changes, mut told)?; return "{\"touched\":$n}" },
+        "profile.change" => {
+            let me = (try scope.Id.parse(s.me)).ok()
+            return "{\"touched\":${s.changes(call, [scope.Change { kind: "member", id: me, set: .Some(std.json.decode<std.json.Value>(input) ?? .Null) }], mut told)?}}"
+        },
+        "undo" => {
+            let of = read_as<UndoOf>(input)?
+            let all: Vec<str> = [of.call.clone()]
+            all.append_move(of.also.clone())
+            let (rows, past) = (s.rows.clone(), s.past.clone())
+            for one in all { if (try s.undoes(one)) is .Err(e) { s.rows = rows; s.past = past; fail e } }
+            return "{\"touched\":1}"
+        },
+        "search" => {
+            let words = text_at(std.json.decode<std.json.Value>(input) ?? .Null, "words").lower()
+            let hits: Vec<str> = []
+            for kind in ["company", "person", "deal", "note", "task"] { for r in s.those(kind, false, .None) {
+                let label = if s.kind(kind) is .Some(k) { plain(at(r, k.label)) } else { "" }
+                if !label.is_empty() && label.lower().contains(words) && hits.len() < 12 { hits.push("{\"id\":\"${text_at(r, "id")}\",\"kind\":\"$kind\",\"name\":${std.json.encode(label)}}") }
+            } }
+            return "{\"hits\":[${std.text.join(hits, ",")}]}"
+        },
+        _ => (),
+    }
+    if s.said.lookup("$name $input") is .Some(text) { return text }
+    if writes { return "{\"touched\":1}" }
+    for key in s.said.keys() { if name != "production.look" && key.starts_with("$name {") && key != "$name {}" { return s.said.lookup(key) ?? "" } }
+    s.lacks.push("{\"as\":\"${s.who}\",\"do\":${std.json.encode(name)},\"with\":$input}")
+    fail Refusal_ { code: "unknown", sentence: "It is gone, or closed to you." }
+}

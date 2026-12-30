@@ -1,0 +1,107 @@
+namespace page
+
+fn form_trial(state: str = "open") -> web.Trial {
+    let site = web.Site { around: part.site, pages: [web.page<Today, TodayAt, TodaySaid>("today"), web.page<Any, ListAt, ListSaid>("*")] }
+    let fields: Vec<str> = [field("received", "Received", "time"), field("form", "Form", "link", ",\"links\":\"form\""), field("person", "Person", "link", ",\"links\":\"person\""), field("said", "What the visitor said", "data"), field("page", "Page on the website", "text"), field("state", "Status", "choice"), field("deal", "Deal", "link", ",\"links\":\"deal\""), field("answer_state", "How the answer at once stands", "choice"), field("unanswered", "Why no answer went at once", "text"), field("thread", "Conversation", "link", ",\"links\":\"thread\"")]
+    let kinds: Vec<str> = []
+    for name in ["submission", "member", "form", "deal"] {
+        let columns = if name == "submission" { std.text.join(fields, ",") } else { field("name", "Name", "text") }
+        kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[$columns]}")
+    }
+    kinds.push(contact_kinds())
+    let answer = "{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2025-05-14T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":{\"id\":\"$B\",\"name\":\"Eva Berg\"},\"state\":\"$state\",\"source\":\"contact\",\"said\":{\"Question\":\"Do you cover Stockholm?\"},\"body\":\"Private receipt\"}"
+    let box = "{\"items\":[],\"missing\":[],\"rests\":[\"submission\"],\"unread\":0}"
+    let forms = "[{\"id\":\"$C\",\"name\":\"Contact us\",\"owner\":{\"id\":\"$B\",\"name\":\"Sara\"}}]"
+    let counts = "{\"groups\":[{\"key\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"count\":1}]}"
+    web.trial(site, "/today", [("submission", "[$answer]"), ("person", "[]"), ("company", "[]"), ("form", forms), ("member", "[{\"id\":\"$B\",\"name\":\"Sara\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("inbox", box), ("total", counts)])
+}
+
+fn archive_of_forms(mut p: web.Trial) needs { std.test.Asserts } {
+    p.press("Filter")
+    p.press("All submissions")
+    p.settles()
+}
+
+test "Today finds a website answer and can give it to a colleague or start its deal" {
+    let p = form_trial()
+    archive_of_forms(mut p)
+    p.types("Search", "Stockholm")
+    p.settles()
+    assert p.sent.any({ q => q.contains("\"form.sort\"") && q.contains("\"application\"") && q.contains("\"message\"") && q.contains("\"Stockholm\"") })
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    p.wide(390)
+    assert p.shows("14 May 2025")
+    assert p.shows("Do you cover Stockholm?") && !p.shows("Private receipt")
+    for action in ["Assign to", "Create deal", "Mark as spam"] { assert before_today_heading(p, action) }
+    p.press("Assign to")
+    p.press("Sara")
+    assert p.sent.any({ q => q.contains("\"form.assign\"") && q.contains("\"submission\":\"$A\"") && q.contains("\"to\":\"$B\"") })
+    p.settles()
+    p.press("Create deal")
+    assert p.sent.any({ q => q.contains("\"form.deal\"") && q.contains("\"submission\":\"$A\"") })
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "Today can reopen a website answer, retry a held answer and restore spam" {
+    for (state, filter, action, to) in [("done", "Done", "Reopen", "open"), ("held", "Needs review", "Try again", "new"), ("spam", "Spam", "Restore", "new"), ("open", "To handle", "Mark as spam", "spam")] {
+        let p = form_trial(state)
+        archive_of_forms(mut p)
+        p.press("Filter")
+        p.press(filter)
+        p.settles()
+        p.press("Eva Berg, Contact us")
+        p.settles()
+        if state == "spam" { assert !p.shows("Create deal") }
+        p.press(action)
+        assert p.sent.any({ q => q.contains("\"set\":{\"state\":\"$to\"}") && q.contains("\"from\":{\"state\":\"$state\"}") })
+    }
+}
+
+test "the archive identifies an unmapped form in its row and beside the answer" {
+    let p = form_trial()
+    archive_of_forms(mut p)
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"site:unmapped\",\"state\":\"held\",\"received\":\"2026-12-27T09:00:00Z\"}]")
+    assert p.shows("site:unmapped")
+    p.press("site:unmapped, Needs review")
+    p.settles()
+    assert p.shows("site:unmapped")
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"site:lines\",\"form\":{\"id\":\"$C\",\"name\":\"lines\"},\"sender\":\"Eva\",\"state\":\"open\",\"received\":\"2026-12-27T09:00:00Z\"}]")
+    assert p.shows("site:lines")
+}
+
+test "a visitor's name is said once and only new information stands beside it" {
+    let p = form_trial()
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"state\":\"open\",\"page\":\"/contact\",\"said\":{\"lastname\":\"Berg\",\"firstname\":\"Eva\",\"name\":\"Eva Berg\",\"message\":\"See https://example.test/offer.\",\"Company\":\"Lind AB\"}}]")
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    assert in_order(p, ["See https://example.test/offer.", "Name", "Eva Berg", "Lind AB", "Page", "/contact"])
+    assert !p.shows("First name") && !p.shows("Last name") && !p.shows("Page on the website")
+    assert p.has_attr("href", "https://example.test/offer")
+    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"state\":\"open\",\"said\":{\"name\":\"Eva Berg\",\"firstname\":\"Eva Maria\",\"lastname\":\"Berg\"}}]")
+    p.settles()
+    assert p.shows("First name") && p.shows("Eva Maria") && !p.shows("Last name")
+}
+
+test "what somebody sent says that it was answered at once, or why not, and leads to the conversation" {
+    let p = form_trial()
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    assert !p.shows("Answer at once") && !p.shows("Open the conversation")
+    let row = "{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"source\":\"contact\",\"said\":{}"
+    p.becomes("submission", "[$row,\"answer_state\":\"sent\",\"thread\":{\"id\":\"$B\",\"name\":\"Contact us\"}}]")
+    assert p.shows("It has gone")
+    p.press("Open the conversation")
+    std.test.assert_msg(p.address().contains("tray=team") && p.address().contains(B), p.address())
+}
+
+test "what could not leave says why where it stands" {
+    let p = form_trial()
+    p.becomes("submission", "[{\"id\":\"$A\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"source\":\"contact\",\"said\":{},\"unanswered\":\"The shared address that it goes from is gone.\"}]")
+    archive_of_forms(mut p)
+    p.press("Eva Berg, Contact us")
+    p.settles()
+    assert p.shows("Answer at once") && p.shows("The shared address that it goes from is gone.")
+}

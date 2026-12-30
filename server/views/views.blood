@@ -1,0 +1,40 @@
+namespace scope.views
+
+pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+    b.right("seller", "view", "see make change trash erase do")
+    b.right("recruiter", "view", "see make change trash")
+
+    b.kind("view", "Views", single: "View", mine: "owner", whose: "nobody")
+    b.field("name", "Name", .Text)
+    b.field("icon", "Icon", .Text)
+    b.field(
+        "looks", "Shown as", .Choice, choices: "table=Table, board=Board, calendar=Calendar, list=List", needed: true
+    )
+    b.field("ask", "What it asks for", .Data, needed: true,
+        says: r#"As in find, e.g. {"kind":"deal","where":{"field":"owner","is":"me"},"order":["-amount"]}. Set kind here."#)
+    b.field("kind", "Kind", .Text, formula: "t.ask ->> 'kind'", reads: "ask")
+    b.field("columns", "Columns", .Data, says: r#"In order, e.g. [{"field":"amount","width":120,"total":"sum"}]."#)
+    b.field("groups", "Groups", .Data)
+    b.field("place", "Place", .Number)
+    b.field("owner", "Only for", .Link, to: "member")
+    b.rule(
+        "everybodys-views", ["view"], [],
+        { lines =>
+            scope.only_ones_own(
+                "view", "owner", lines, "Everybody sees that view, and your role may only change your own."
+            )?
+        },
+        checks: true
+    )?
+    b.rule("a-view-that-can-be-shown", ["view"], ["ask"], can_be_shown, checks: true)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Asks { ask: std.json.Value }
+
+priv fn can_be_shown(views: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    if scope.Records.by().member.is_none() { return }
+    for one in scope.known<Asks>(sql"SELECT ask FROM view WHERE id IN ${scope.these([one.record for one in views])}")? {
+        let _ = scope.Records.find(scope.Find { limit: .Some(0), ..scope.question(std.json.encode(one.ask))? })?
+    }
+}

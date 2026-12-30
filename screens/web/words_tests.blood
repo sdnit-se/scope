@@ -1,0 +1,81 @@
+namespace web
+
+priv fn swedish() -> Tongue { Tongue { language: .Swedish, now: 1_798_372_800_000, ahead: 3_600, other: lines_of("# x\n{} [note|notes] by {} = {} [anteckning|anteckningar] av {}\nToday = I dag\nDec = dec\nSave = Spara\n") } }
+
+test "words keep their holes in both languages, and a number picks the one or the many" {
+    let (en, sv) = (Tongue {}, swedish())
+    let who: str = "Kim [x]"
+    assert en.says(t"${1u64} [note|notes] by $who") == "1 note by Kim [x]"
+    assert en.says(t"${1_250u64} [note|notes] by $who") == "1,250 notes by Kim [x]"
+    assert sv.says(t"${1u64} [note|notes] by $who") == "1 anteckning av Kim [x]"
+    assert sv.says(t"${1_250u64} [note|notes] by $who") == "1\u{a0}250 anteckningar av Kim [x]"
+    assert sv.says(t"Save") == "Spara" && sv.says(t"No such line") == "No such line"
+}
+
+test "a day is written in one way, with its year when it is far away" {
+    let sv = swedish()
+    let today = sv.today()
+    assert sv.says(t"$today") == "I dag"
+    assert sv.day(std.time.add_days(today, -5)) == "Tue 22 dec"
+    assert sv.day(std.time.add_days(today, -365)) == "27 dec 2025"
+    assert moment("2026-12-27T12:05:00.000000Z") is .Some(m) && sv.says(t"$m") == "13:05"
+}
+
+test "a sum is said without its hundredths, in the way of the language" {
+    let sum = std.json.decode<scope.Money>("{\"amount\":1250000.4,\"currency\":\"SEK\"}")?
+    assert Tongue {}.says(t"$sum") == "1,250,000\u{a0}kr" && swedish().says(t"$sum") == "1\u{a0}250\u{a0}000\u{a0}kr"
+    assert Tongue {}.sum("-0.5", "EUR") == "-0.5\u{a0}EUR" && swedish().number("12500.25") == "12\u{a0}500,25"
+}
+
+priv fn on_day(text: str) -> std.time.Date { std.time.parse_date(text) ?? std.time.civil_from_days(0) }
+test "a time on another day is the one that the clock shows then, and the one that the server means" {
+    let december = Tongue { now: 1_798_372_800_000, ahead: 3_600 }
+    december.sits_in("Europe/Stockholm")
+    for (on, at) in [("2027-01-08", "08:00"), ("2027-03-27", "08:00"), ("2027-03-28", "07:00"), ("2027-04-08", "07:00"), ("2027-10-30", "07:00"), ("2027-10-31", "08:00"), ("2027-11-01", "08:00"), ("2026-07-01", "07:00")] {
+        let said = december.at(on_day(on), 540)
+        assert said.starts_with("${on}T$at:00") && said == scope.moment_in("Europe/Stockholm", on, "09:00")
+        assert december.clock(moment(said) ?? Moment { ms: 0 }) == (on_day(on), "09:00")
+    }
+    assert december.clock(moment("2026-07-01T22:01:00Z") ?? Moment { ms: 0 }) == (on_day("2026-07-02"), "00:01")
+    assert december.at(on_day("2027-03-28"), 150).starts_with("2027-03-28T01:30:00") && december.at(on_day("2027-10-31"), 150).starts_with("2027-10-31T01:30:00")
+    let july = Tongue { now: 1_783_000_000_000, ahead: 7_200 }
+    july.sits_in("Europe/Stockholm")
+    assert july.at(on_day("2027-01-08"), 540).starts_with("2027-01-08T08:00:00")
+}
+
+test "it is the zone that the server has for somebody, wherever their browser stands" {
+    let away = Tongue { now: 1_798_372_800_000, ahead: -18_000 }
+    assert away.clock(Moment { ms: 1_798_372_800_000 }).1 == "07:00"
+    away.sits_in("Europe/Stockholm")
+    assert away.clock(Moment { ms: 1_798_372_800_000 }).1 == "13:00" && away.ahead_at(away.now) == 3_600
+}
+
+priv fn likes(dates: str, times: str, numbers: str) -> Tongue { Tongue { likes: Likes { dates: dates.clone(), times: times.clone(), numbers: numbers.clone() }, ..swedish() } }
+test "a colleague has dates, times and numbers as they want them, whatever the language" {
+    let (usual, american, by_year) = (likes("", "", ""), likes("month_first", "12", "comma_dot"), likes("year_first", "24", "apostrophe_dot"))
+    let (near, far) = (std.time.add_days(usual.today(), -5), std.time.add_days(usual.today(), -365))
+    assert usual.day(near) == "Tue 22 dec" && american.day(near) == "Tue dec 22" && by_year.day(near) == "Tue 12-22"
+    assert usual.day(far) == "27 dec 2025" && american.day(far) == "dec 27, 2025" && by_year.day(far) == "2025-12-27"
+    assert usual.number("1250000.5") == "1\u{a0}250\u{a0}000,5" && american.number("1250000.5") == "1,250,000.5" && by_year.number("1250000.5") == "1'250'000.5" && likes("", "", "dot_comma").number("1250.5") == "1.250,5"
+    assert [american.time_of(one) for one in ["00:05", "09:30", "12:00", "14:30"]] == ["12:05\u{a0}AM", "9:30\u{a0}AM", "12:00\u{a0}PM", "2:30\u{a0}PM"] && by_year.time_of("14:30") == "14:30"
+    assert american.clock(Moment { ms: 1_798_372_800_000 }).1 == "13:00" && american.time(Moment { ms: 1_798_372_800_000 }) == "1:00\u{a0}PM"
+}
+
+fn breaks(text: str) -> str { soft(text).replace("\u{ad}", "|") }
+test "a long name breaks where Swedish does, and a short one nowhere" {
+    assert breaks("Björkudden Data AB") == "Björ|kud|den Data AB" && breaks("Säkerhetsgranskning Älvsjö") == "Säker|hets|gransk|ning Älvsjö"
+    assert breaks("Kvarnholmen") == "Kvarn|hol|men" && breaks("Stenvik") == "Stenvik" && breaks("") == "" && soft("Björkudden").replace("\u{ad}", "") == "Björkudden"
+}
+
+test "a sentence that the server has put a name into is said by the line that fits it, and the one that says most itself goes first" {
+    let by = Tongue { language: .Swedish, other: lines_of("{} is gone. = {} finns inte längre.\n{} is gone, or closed to {}. = {} är borta, eller stängt för {}.\nPrice = Pris\n{} is {} on {} records. = {} är {} på {} poster.\n") }
+    assert by.word("eva@example.test is gone.") == "eva@example.test finns inte längre." && by.word("Price is gone.") == "Pris finns inte längre."
+    assert by.word("Kim is gone, or closed to you.") == "Kim är borta, eller stängt för you." && by.word("Offer is 3 on 12 records.") == "Offer är 3 på 12 poster."
+    let role = Tongue { language: .Swedish, other: lines_of("Your role may not {} {}. = Din roll får inte {} {}.\nChange = Ändra\nCompanies = Företag\n") }
+    assert role.word("Your role may not change Companies.") == "Din roll får inte ändra Företag." && role.word("Your role may not see Åland.") == "Din roll får inte see Åland."
+    assert by.word("Cost {} is 5 on 12 records.") == "Cost {} är 5 på 12 poster."
+    let labels = Tongue { language: .Swedish, other: lines_of("{} of {} = {} av {}\n{} {} = {} {}\n") }
+    assert labels.word("With the code of its country.") == "With the code of its country."
+    for same in ["Nothing fits this.", " is gone.", "Kim is gone"] { assert by.word(same) == same }
+    assert Tongue {}.word("Kim is gone.") == "Kim is gone."
+}

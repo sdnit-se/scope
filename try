@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")"
+unset LD_PRELOAD
+export BLOOD_TEST_TIMEOUT_MS=600000
+kept=${XDG_CACHE_HOME:-$HOME/.cache}/scope-try built=${XDG_CACHE_HOME:-$HOME/.cache}/scope-built; mkdir -p "$kept/types" "$built"
+stores=${XDG_CACHE_HOME:-$HOME/.cache}/scope-stores/${PWD##*/}-$(sha1sum <<< "$PWD" | cut -c1-8)
+if [ "${1:-}" = at ]; then
+  export CLOCK TRIED_AT=$2; CLOCK=$(mktemp)
+  echo $(($(TZ=${TZ:-Europe/Stockholm} date -d "$2" +%s) - $(date +%s))) > "$CLOCK"
+  trap 'kill $(jobs -p) 2>/dev/null || true; rm "$CLOCK"' EXIT; trap 'exit 1' INT TERM
+  ./try "${@:3}" & wait $!; exit
+fi
+
+moved=()
+
+clock() {
+  local so; so=$built/clock-$(sha1sum < stand/clock.c | cut -c1-12).so
+  [ -e "$so" ] || { ${BLOOD_CC:-clang} -O2 -shared -fPIC -o "$so.$$" stand/clock.c; mv "$so.$$" "$so"; }
+  touch --no-create "$so"; echo "$so"
+}
+
+made_of() { { echo "$version"; git ls-files -z --cached --others --exclude-standard -- "$@" try workspace.blood package.lock blood-lint.json | xargs -0 sha256sum 2>&1; } | sha256sum | cut -c1-40; }
+
+once() {
+  local paths=() key; while [ "$1" != -- ]; do paths+=("$1"); shift; done; shift
+  if [ -n "${SCOPE_CI:-}" ]; then "$@"; return; fi
+  key=$(sha1sum <<< "$*" | cut -c1-8)-$(made_of "${paths[@]}")
+  if [ -e "$kept/$key" ]; then echo "ok: held already: $*"; return; fi
+  "$@"
+  if [[ $key = *-$(made_of "${paths[@]}") ]]; then touch "$kept/$key"; fi
+}
+
+tried() {
+  if [ -n "${TRIED_AT:-}" ]; then program "$@"; return; fi
+  case $1 in
+    server) once server screens/hand/company.json screens/part/note_lines.json 'stand/*.blood' stand/world.json cloud/door.js ':!stand/*_tests.blood' -- program "$@" ;;
+    screens) once screens 'server/*.blood' ':!server/*_tests.blood' -- program "$@" ;;
+    *) once "$1" -- program "$@" ;;
+  esac
+}
+
+ends() { local one; for one; do pkill -P "$one" || true; kill "$one" 2> /dev/null || true; done; }
+
+program() {
+  local name=$1 lint tests bad=0; shift; [ "${1:-}" != -- ] || shift; [ $# != 0 ] || set -- "$name"
+  if [ -n "${TRIED_AT:-}" ]; then tests --slowest 6 "$@"; return; fi
+  ( store builds; exec blood lint "$name" ) & lint=$!
+  ( tests --slowest 6 "$@" ) & tests=$!
+  trap 'ends "$lint" "$tests"; exit 1' INT TERM
+  wait $lint || { ends $tests; bad=1; }
+  wait $tests 2> /dev/null || bad=1
+  return $bad
+}
+
+store() {
+  local one where of; export BLOOD_DB=$stores/$1; mkdir -p "$stores"
+  for one in "${stores%/*}"/*/worktree; do if read -r where 2>/dev/null < "$one" && [ ! -d "$where" ]; then rm -rf "${one%/*}" || true; fi; done
+  exec 9>"$BLOOD_DB.lock"; flock -n 9 || { echo "Something else that needs the same is under way in this worktree, and this waits for it." >&2; flock 9; }
+  echo "$PWD" > "$stores/worktree"
+  of=$(cat package.lock workspace.blood - <<< "$version" | sha1sum | cut -c1-12) first=$built/$1-$of.tar
+  if [ "$(cat "$BLOOD_DB.of" 2>/dev/null)" != "$of" ]; then
+    rm -rf "$BLOOD_DB" "$BLOOD_DB.at"; if [ -e "$first" ]; then touch "$first"; tar -xf "$first" -C "$stores"; fi
+    echo "$of" > "$BLOOD_DB.of"
+  fi
+  if [ -d "$BLOOD_DB/k2-objects" ] && [ "$(du -sm "$BLOOD_DB/k2-objects" | cut -f1)" -gt 800 ]; then rm -rf "$BLOOD_DB"/k2-objects/{object_receipt,o*.o}; fi
+  blood pkg fetch > /dev/null
+}
+
+tests() {
+  local now much='' bad=0; store tests
+  if [[ -z ${SCOPE_CI:-} || ${GITHUB_REF:-} == refs/heads/main || ! -e $BLOOD_DB.at ]]; then
+    now=$(git ls-files -z --cached --others --exclude-standard '*.blood' | sort -zu | xargs -0 sha1sum 2>/dev/null)
+    if [ "$(diff <(echo "$now") "$BLOOD_DB.at" 2>/dev/null | grep -c '^[<>]')" -gt "${MUCH:-80}" ] || [ ! -e "$BLOOD_DB.at" ]; then
+      echo "$now" > "$BLOOD_DB.at"; if blood check &> "$BLOOD_DB.said"; then much=yes; fi
+    fi
+  fi
+  if [[ -z ${BLOOD_CC:-}${BLOOD_TEST_CC:-} && -z ${SCOPE_CI:-} ]] && command -v ccache >/dev/null; then
+    local compilers=(/usr/bin/clang-[0-9]*)
+    if [[ ${#compilers[@]} == 1 && -x ${compilers[0]} ]]; then
+      local -x SCOPE_CLANG=${compilers[0]} BLOOD_CC=$PWD/scripts/sqlite-cc
+    fi
+  fi
+  BLOOD_TEST_COHORT=${much:+1} "${moved[@]}" blood test "$@" || bad=$?
+  if [ -d "$BLOOD_DB/k2-tests/bundle" ]; then [ -e "$BLOOD_DB/k2-tests/bundle/HEAD" ] || : > "$BLOOD_DB/k2-tests/bundle/HEAD"; fi
+  if [ -z "${SCOPE_CI:-}" ] && [ -n "$much" ] && [ $bad = 0 ]; then keep tests || true; fi
+  return $bad
+}
+
+keep() (
+  cd "$stores"
+  { find "$1" -path "$1/test-runs" -prune -o -path "$1/k2-objects/*" ! -name '*.o.rcpt' -prune -o -type f -print; echo "$1.at"
+    for one in "$1"/k2-objects/*.o.rcpt; do if [ -e "$one" ]; then echo "${one%.rcpt}"; fi; done; } > "$1.files"
+  tar -cf "$first.$$" -T "$1.files" && mv "$first.$$" "$first"
+)
+
+if [ "${1:-}" = stores ]; then echo "$stores"; exit; fi
+if [ "${1:-}" = clock ]; then clock; exit; fi
+version=$(blood --version)
+if [ "${1:-}" = made_of ]; then "$@"; exit; fi
+if [ "${1:-}" = types ]; then
+  types=$kept/types/$(made_of 'server/*.blood' 'own/*.blood' 'copies/*.blood' 'cloud/host/*.blood' 'amazon/*.blood' sqlite ':!*_tests.blood').ts
+  if cmp --quiet "$types" server/client/scope.ts; then exit; fi
+  echo "server/client/scope.ts is out of date and is made again"
+  if [ -e "$types" ]; then cp "$types" server/client/scope.ts; exit; fi
+fi
+if [ "${1:-}" = once ]; then "$@"; exit; fi
+if [ -n "${TRIED_AT:-}" ]; then export BLOOD_NO_VERDICT_CACHE=1; moved=(env LD_PRELOAD="$(clock)"); fi
+export SCOPE_TRIAL_BASE; SCOPE_TRIAL_BASE=$(cat server/areas.blood $(ls server/base/*.blood | grep -v '[^l]_tests') | sha1sum | cut -c1-16)
+case "${1:-}" in
+  "") for one in */package.blood; do ./try "${one%/*}"; done ;;
+  program)
+    entry=$(grep -oP '^ *entry: "\K[^"]+' "$2/package.blood"); of=("$2/*.blood"); [ "$2" != own ] || of=('*.blood' 'sqlite/*' ':!stand' ':!screens')
+    as_it_is() { echo "$built/$2-$(made_of "${of[@]}" ':!*_tests.blood')"; }; one=$(as_it_is "$@")
+    if [ ! -e "$one" ]; then
+      if [[ ${SCOPE_CI:-} == cloud ]]; then store native; else store builds; fi
+    fi
+    if [ ! -e "$one" ]; then
+      blood build --dev "$entry" -o "$one.$$"
+      if [ "$one" != "$(as_it_is "$@")" ]; then mv "$one.$$" "$3"; exit; fi
+      mv "$one.$$" "$one"; find "$built" -type f -mmin +120 -delete
+    fi
+    touch --no-create "$one"; cp --remove-destination "$one" "$3" ;;
+  types)
+    program=${2:-.blood/types}; mkdir -p .blood; [ $# = 2 ] || ./try program own "$program"
+    "$program" types > "$types.$$"; mv "$types.$$" "$types"; cp "$types" server/client/scope.ts
+    find "$kept/types" -type f -mtime +3 -delete ;;
+  blood) store builds; exec "$@" ;;
+  *)
+    if [[ $1 = */* ]] && [ ! -e "$1" ]; then echo "There is no $1." >&2; exit 1; fi
+    if [ -e "$1/package.blood" ] && { [ $# = 1 ] || [ "$2" = -- ]; }; then tried "$@"; exit; fi
+    if [ $# = 1 ] && [ -d "$1" ]; then
+      rights=server/base/rights_tests.blood; if [[ $1 != server/* || $1 = server/base* ]] || grep -q "\"$rights\"" server/package.blood; then rights=; fi
+      tests "$1" ${rights:+"$rights"}; echo "These were the tests in $1. ./try ${1%%/*} runs all that may have changed, and so does the pipeline."
+    else tests "$@"; fi ;;
+esac

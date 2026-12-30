@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ ${1:-} = --built ]]; then
+  shift
+  [[ -f screens/dist/customers.first ]] || { echo 'Build the release with screens/play first.' >&2; exit 1; }
+else
+  screens/make
+fi
+bun install --cwd screens --silent --frozen-lockfile --ignore-scripts
+unset START_PORT
+export SCREENS_TRIAL=1
+[[ ${1:-} = --each ]] || exec ./start company -- screens/dev.ts play "$@"
+shift; parts=("$@") fell=0
+if [[ ${1:-} = */* ]]; then
+  mapfile -t all < <(sed -n '/^const named = Object.entries({/,/^})/p' screens/play.ts | sed '1d;s/^}).*//' | tr -d ' ' | tr ',' '\n' | grep .)
+  parts=(); for i in "${!all[@]}"; do (( i % ${1#*/} + 1 != ${1%/*} )) || parts+=("${all[i]}"); done
+fi
+for one in "${parts[@]}"; do echo "== $one"; ./start company -- screens/dev.ts play "$one" || fell=1; done
+exit $fell

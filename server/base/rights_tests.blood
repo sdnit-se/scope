@@ -1,0 +1,84 @@
+namespace scope
+
+priv const EVERYTHING: str = "see make change trash erase do"
+
+@derive(std.Json, Row)
+priv struct GivenByName { kind: str, may: Vec<str> }
+
+priv fn all_they_may() -> Vec<str> needs { Db } fails { Refusal } {
+    let (shape, out): (Shape, Vec<str>) = (whole_shape()?, [])
+    for role in shape.roles {
+        if role.program { continue }
+        let sights = sights(shape, Actor { roles: [role.name.clone()], ..Actor.nobody("") })
+        let given: Vec<GivenByName> = rows(sql"""
+            SELECT kind, coalesce(may, '[]') AS may FROM rights WHERE role = ${role.name} AND kind <> '*'
+              AND kind NOT IN (SELECT name
+              FROM kind)
+            """)?
+        let whole = shape.rights.any { one => one.role == role.name && one.kind == "*" }
+        for kind in shape.kinds {
+            let at = sights.find_index { one => one.kind == kind.name }
+            let may: Vec<str> = if at is .Some(i) { sights[i].may.clone() } else { [] }
+            given.push(GivenByName { kind: kind.name.clone(), may })
+            let .Some(i) = at else { continue }
+            let closed = sights[i].closed.clone()
+            if !closed.is_empty() { out.push("${role.name} ${kind.name}, not: ${std.text.join(closed, " ")}") }
+        }
+        for one in given {
+            let needs = worded_list(
+                if !whole { "" } else if shape.kinds.any({ kind => kind.name == one.kind }) { EVERYTHING } else { "do" }
+            )
+            let usual = if whole { needs.all({ word => one.may.contains(word) }) } else { one.may.is_empty() }
+            if !usual {
+                let may = if one.may.is_empty() { "nothing" } else { std.text.join(one.may, " ") }
+                out.push("${role.name} ${one.kind}: $may")
+            }
+        }
+    }
+    out
+}
+
+priv fn parted(line: str) -> (str, Vec<str>) fails { NotFound } {
+    let two = line.split_once(": ")?
+    ("${two.before}: ", two.after.split(" "))
+}
+
+test "what the roles may do is what the areas have written down in their rights.txt, and nothing is left unsaid" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (there, said): (Set<str>, Set<str>) = (Set.new(), Set.new())
+            let (all, areas) = (all_they_may()?, std.sys.Fs.read_text("server/areas.blood")?)
+            for line in all {
+                let (whose, words) = parted(line)?
+                for word in words { let _ = there.insert("$whose$word") }
+            }
+            let (wrong, book, kinds): (Vec<str>, Book, str) = (
+                [], working_book()?, Db.ask(sql"SELECT json_group_array(name) FROM kind")?
+            )
+            for area in std.sys.Fs.list("server")? {
+                let file = "server/${area.name}/rights.txt"
+                if !std.sys.Fs.exists(file)? { continue }
+                for line in std.sys.Fs.read_text(file)?.trim().lines() {
+                    let (whose, words) = parted(line)?
+                    for word in words { let _ = said.insert("$whose$word") }
+                    let what = std.text.trim_matches(whose.split(" ")[1], ":")
+                    let is_there = kinds.contains("\"${std.text.trim_matches(what, ",")}\"")
+                        || book.operation(what).is_some()
+                    let is_over = areas.contains("scope.${area.name}.area") && is_there
+                    let more = words.filter { word => is_over && !there.contains("$whose$word") }
+                    if !more.is_empty() {
+                        wrong.push("This stands in $file and is not so:\n$whose${std.text.join(more, " ")}")
+                    }
+                }
+            }
+            for line in all {
+                let (whose, words) = parted(line)?
+                let more = words.filter { word => !said.contains("$whose$word") }
+                if !more.is_empty() {
+                    wrong.push("This is so and stands in the rights.txt of no area:\n$whose${std.text.join(more, " ")}")
+                }
+            }
+            std.test.assert_msg(wrong.is_empty(), std.text.join(wrong, "\n"))
+        }
+    }
+}

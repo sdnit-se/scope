@@ -1,0 +1,224 @@
+namespace part
+
+pub struct Setting { pub words: web.Words, pub to: str, pub sign: Sign, pub needs: str = "", pub finds: Vec<Finds> = [] }
+pub struct Finds { pub words: web.Words, pub at: str, pub needs: str = "" }
+pub fn Finds.to_from(it: Finds, one: Setting) -> str { if it.at.is_empty() { one.to.clone() } else if one.to.starts_with("/settings") || one.to == "/bookkeeping" { "${one.to}?at=${web.encoded(it.at)}" } else if it.at == "invite" { "${one.to}/new" } else if it.at is "new" | "agents" { "${one.to}/${it.at}" } else { one.to.clone() } }
+pub struct Settings { pub head: web.Words, pub all: Vec<Setting> }
+
+pub fn settings() -> Vec<Settings> {
+    [
+        Settings { head: t"You", all: [
+            Setting { words: t"Your profile", to: "/settings/you", sign: .People, finds: [Finds { words: t"Your picture", at: "picture" }, Finds { words: t"Your name", at: "given" }, Finds { words: t"Your job title", at: "title" }, Finds { words: t"Your time zone", at: "zone" }] },
+            Setting { words: t"Look and language", to: "/settings/look", sign: .Settings, finds: [Finds { words: t"Language, English or Swedish", at: "language" }, Finds { words: t"Light or dark mode", at: "look" }, Finds { words: t"Open records beside list", at: "opens" }, Finds { words: t"Character shortcuts", at: "shortcuts" }, Finds { words: t"Text size", at: "size" }, Finds { words: t"Date format", at: "dates" }, Finds { words: t"Time format", at: "times" }, Finds { words: t"Number format", at: "numbers" }, Finds { words: t"Week starts on", at: "week" }] },
+            Setting { words: t"Signing in", to: "/settings/signing-in", sign: .Lock, finds: [Finds { words: t"Change sign-in email", at: "email" }, Finds { words: t"Second factor, 2FA", at: "second" }, Finds { words: t"Sign out of devices", at: "" }, Finds { words: t"Revoke agent access", at: "" }] },
+            Setting { words: t"Your Gmail", to: "/settings/mail", sign: .Mail, needs: "connection see", finds: [Finds { words: t"Send from personal Gmail", at: "send" }, Finds { words: t"Sorting, labels and rules", at: "sort", needs: "sort.on do" }, Finds { words: t"Sort existing mail", at: "inbox", needs: "sort.mail do" }, Finds { words: t"Undo sorting", at: "sorted", needs: "sort.on do" }] },
+            Setting { words: t"Report a problem", to: "/settings/wrong", sign: .Warning, finds: [Finds { words: t"Something is wrong", at: "" }] },
+        ] },
+        Settings { head: t"Company", all: [
+            Setting { words: t"Company details", to: "/settings/company", sign: .Customers, needs: "setting change", finds: [Finds { words: t"Company name", at: "company" }, Finds { words: t"Company logo", at: "logo" }, Finds { words: t"Company time zone", at: "zone" }, Finds { words: t"Country, for phone numbers", at: "country" }, Finds { words: t"Privacy policy", at: "privacy" }, Finds { words: t"Application retention", at: "recruitment.months" }] },
+            Setting { words: t"Colleagues", to: "/colleagues", sign: .People, needs: "member see", finds: [Finds { words: t"Invite somebody", at: "invite", needs: "invitation make" }, Finds { words: t"Give somebody a role", at: "role", needs: "holds make" }, Finds { words: t"Somebody leaves", at: "leave", needs: "member change" }] },
+            Setting { words: t"Roles", to: "/roles", sign: .Key, needs: "rights change", finds: [Finds { words: t"Role permissions", at: "rights" }] },
+            Setting { words: t"Sign-in rules", to: "/settings/entry", sign: .Lock, needs: "setting change", finds: [Finds { words: t"Require two-factor authentication", at: "signin.second" }, Finds { words: t"Allowed domains", at: "" }] },
+            Setting { words: t"Kinds and fields", to: "/kinds", sign: .Columns, needs: "field change", finds: [Finds { words: t"New record kind", at: "new" }, Finds { words: t"Add or rename fields", at: "" }, Finds { words: t"Field choices and stages", at: "" }] },
+            Setting { words: t"Shared mailboxes", to: "/mailboxes", sign: .Inbox, needs: "mailbox make", finds: [Finds { words: t"Shared email address", at: "new" }] },
+            Setting { words: t"Agents and keys", to: "/keys", sign: .Agent, needs: "role change", finds: [Finds { words: t"Connect an MCP agent", at: "agents" }, Finds { words: t"New API key", at: "new" }] },
+            Setting { words: t"Connections", to: "/settings/connections", sign: .Link, needs: "setting change", finds: [Finds { words: t"Mail server and sender", at: "mail" }, Finds { words: t"Shared mailboxes and Resend", at: "resend" }, Finds { words: t"Form signing key", at: "forms" }, Finds { words: t"Gmail for colleagues", at: "gmail.client" }] },
+            Setting { words: t"Bookkeeping", to: "/bookkeeping", sign: .Invoice, needs: "night see", finds: [Finds { words: t"Kleer number and key", at: "kleer" }, Finds { words: t"Tasks about new customers", at: "kleer.makes_tasks" }, Finds { words: t"Match Kleer customers", at: "" }, Finds { words: t"Kleer product categories", at: "" }] },
+            Setting { words: t"Export data", to: "/settings/everything", sign: .Download, needs: "setting change", finds: [Finds { words: t"Records, history and files", at: "" }] },
+            Setting { words: t"System health", to: "/settings/health", sign: .Computer, needs: "setting change", finds: [Finds { words: t"Backup", at: "backup" }, Finds { words: t"Plan a pause", at: "pause" }, Finds { words: t"Interrupted jobs", at: "" }] },
+        ] },
+    ]
+}
+pub fn may(v: web.View, needs: str) -> bool {
+    let .Some(two) = (try needs.split_once(" ")).ok() else { return true }
+    if two.after == "do" && two.before.contains(".") { return v.named.contains(two.before) }
+    if v.kind(two.before) is .Some(k) { k.may.contains(two.after) } else { false }
+}
+fn theirs(v: web.View) -> Vec<Settings> {
+    let out: Vec<Settings> = []
+    for group in settings() {
+        let all = [one.clone() for one in group.all if may(v, one.needs) && (one.to != "/bookkeeping" || v.first.consulting)]
+        if !all.is_empty() { out.push(Settings { head: group.head.clone(), all }) }
+    }
+    out
+}
+
+const SETTINGS: web.Look = web.look("settings", [.Wide(.Settings), .Is("room", [.Wide(.Side)]), .Keep, .Stack(.S1), .Scrolls, .Pad(.None, .S4), .PadSide(.Bottom, .S5), .Edge(.Right, .Line), .Is("alone", [.Wide(.Whole), .Edge(.Right, .None)]), .Broad([.Wide(.Side)])])
+const SET_HEAD: web.Look = web.look("set-head", [.Pad(.S4, .S4), .PadSide(.Bottom, .S2), .Ink(.Faint), .Type(.Small), .Weight(.Firm)])
+const SET_PLACE: web.Look = web.look("set-place", [
+    .Row(.S4), .LowAtLeast(.Field), .Keep, .Pad(.S2, .S4), .Round(.Full), .Hand, .NoMarking, .Ink(.Soft), .Weight(.Firm), .Hover([.Back(.Point), .Ink(.Ink)]), .Pressed([.Back(.Press)]), .Is("here", [.Back(.Chosen), .Ink(.Ink), .Weight(.Strong), .Hover([.Back(.Chosen), .Ink(.Ink)])]), .Touch([.LowAtLeast(.Catch)]),
+])
+const SET_WORDS: web.Look = web.look("set-words", [.OneLine])
+const SET_GAP: web.Look = web.look("set-gap", [.Keep, .Row(.None), .LowAtLeast(.Bar)])
+
+pub fn settings_places(mut v: web.View, here: str, alone: bool = false) {
+    v.el("nav", SETTINGS, [.Label(t"Settings"), .IsIf("alone", alone), .IsIf("room", !alone && v.wide >= 900)]) { v =>
+        let typed = v.own("finds", "")
+        let words = sorts_as(typed.now.trim())
+        let groups = theirs(v)
+        let found: Vec<(Setting, Option<web.Words>, str)> = []
+        if !words.is_empty() { for group in groups { for one in group.all {
+            if fits_all(v.tongue.says(one.words), words) { found.push((one.clone(), .None, one.to.clone())) }
+            for it in one.finds { if may(v, it.needs) && fits_all(v.tongue.says(it.words), words) { found.push((one.clone(), .Some(it.words.clone()), it.to_from(one))) } }
+        } } }
+        v.el("div", SET_GAP, [if found.is_empty() { .None } else { .Keys("Enter", web.go(found[0].2).and(typed.set(""))) }]) { v => field(mut v, t"Search settings", typed.now, typed.set(web.TYPED), sign: .Find, name: "settings") }
+        if !words.is_empty() {
+            for one in found { v.el("a", SET_PLACE, [.Key("${one.2} ${if one.1 is .Some(it) { it.key.clone() } else { "" }}"), .To(one.2.clone())]) { v =>
+                sign(mut v, one.0.sign)
+                v.el("span", SET_WORDS, [.Attr("title", v.tongue.says(if one.1 is .Some(it) { it.clone() } else { one.0.words.clone() }))]) { v =>
+                    v.says("span", TAB_NAME, if one.1 is .Some(it) { it.clone() } else { one.0.words.clone() })
+                    if one.1.is_some() { v.says("span", ONLY_SAID, one.0.words) }
+                }
+            } }
+            if found.is_empty() { v.el("p", SET_HEAD, [.Role("status")]) { v => v.say(t"No matching settings") } }
+            return
+        }
+        for group in groups {
+            v.says("h2", SET_HEAD, group.head)
+            for one in group.all {
+                let on = !alone && one.to == here
+                v.el("a", SET_PLACE, [.Key(one.to.clone()), .To(one.to.clone()), .IsIf("here", on), if on { .Aria("current", "page") } else { .None }]) { v =>
+                    sign(mut v, one.sign, meets: on)
+                    v.el("span", TAB_NAME, [.Attr("title", v.tongue.says(one.words))]) { v => v.say(one.words) }
+                }
+            }
+        }
+    }
+}
+fn fits_all(text: str, words: str) -> bool { let low = sorts_as(text); words.split(" ").all({ one => low.contains(one) }) }
+
+const SET_PAGE: web.Look = web.look("set-page", [.Grow, .Scrolls, .Holds, .Stack(.S6), .Across(.Middle), .Pad(.None, .Line)])
+const SET_COLUMN: web.Look = web.look("set-column", [.Stack(.S6), .Keep, .Wide(.Whole), .AtMost(.Reading), .PadSide(.Bottom, .S7)])
+const SET_BACK: web.Look = web.look("set-back", [.Row(.S3), .Keep, .High(.Catch), .Wide(.Fit), .Ink(.Soft), .Weight(.Firm)])
+@inline
+pub fn settings_page(mut v: web.View, here: str, name: web.Words, body: (mut web.View) -> ()) {
+    beside(mut v, []) { v =>
+        if !v.narrow { settings_places(mut v, here) }
+        v.el("section", SET_PAGE, [.Label(name.clone()), .Keys("/", web.focus("settings"))]) { v => v.el("div", SET_COLUMN, []) { v =>
+            v.el("header", INNER_TOP, []) { v =>
+                if v.narrow { to_settings(mut v) }
+                v.says("h1", TOP_NAME, name)
+            }
+            body(mut v)
+        } }
+    }
+}
+pub fn places_wide(v: web.View) -> i64 { if v.narrow { 0 } else if v.wide < 900 { 184 } else { 224 } }
+@inline
+pub fn settings_list(mut v: web.View, here: str, body: (mut web.View) -> ()) {
+    beside(mut v, []) { v =>
+        if !v.narrow { settings_places(mut v, here) }
+        v.el("div", PANE, []) { v =>
+            if v.narrow { v.el("div", TOP_BACK, []) { v => to_settings(mut v) } }
+            body(mut v)
+        }
+    }
+}
+const TOP_BACK: web.Look = web.look("top-back", [.Keep, .Pad(.None, .Line)])
+pub const AMONG_SETTINGS: Vec<str> = ["bookkeeping", "settings", "colleagues", "roles", "kinds", "keys", "mailboxes"]
+pub fn to_settings(mut v: web.View) {
+    v.el("a", SET_BACK, [.To("/settings")]) { v =>
+        sign(mut v, .Left)
+        v.say(t"Settings")
+    }
+}
+
+@inline
+pub fn settings_group(mut v: web.View, name: web.Words, body: (mut web.View) -> ()) {
+    v.el("section", LINES, [.Label(name.clone())]) { v =>
+        v.says("h2", TOGETHER, name)
+        body(mut v)
+    }
+}
+
+pub const SET_DOES: web.Look = web.look("set-does", [.Row(.S4), .Wrap, .Keep, .PadSide(.Top, .S4)])
+const SET_ROW: web.Look = web.look("set-row", [.Row(.S4), .Keep, .LowAtLeast(.Catch), .Edge(.Bottom, .Line), .Ring(.None), .Is("found", [.Back(.Chosen)]), .Is("edit", [.Hand, .Hover([.Back(.Point)])])])
+const SET_SAID: web.Look = web.look("set-said", [.Wide(.SettingLabel), .Keep, .OneLine, .Ink(.Soft), .Narrow([.Wide(.Name)])])
+const SET_VALUE: web.Look = web.look("set-value", [.Grow, .Row(.S4)])
+const SET_STATE: web.Look = web.look("set-state", [.Row(.S3), .Keep, .Type(.Small), .Ink(.Soft), .Is("check", [.Ink(.Late)])])
+const SET_FACT: web.Look = web.look("set-fact", [.OneLine, .Type(.Small), .Ink(.Soft)])
+pub const SET_FOLD: web.Look = web.look("set-fold", [.Row(.S4), .Wide(.Whole), .LowAtLeast(.Row), .Narrow([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hand, .Hover([.Back(.Point)]), .Is("open", [.Ink(.ActInk), .Weight(.Firm)])])
+pub const SET_TOPIC: web.Look = web.look("set-topic", [.Grow, .OneLine, .AtStart])
+const SET_INSIDE: web.Look = web.look("set-inside", [.Stack(.None), .Keep, .PadSide(.Left, .S6), .Narrow([.PadSide(.Left, .None)])])
+
+pub enum Status { Ready, Empty, Check, Plain, Info }
+pub fn state_of_setting(mut v: web.View, state: Status, value: web.Words) {
+    if state is .Plain { return }
+    v.el("span", SET_STATE, [.IsIf("check", state is .Check), .Attr("title", v.tongue.says(value)), .Role("img"), .Label(value.clone())]) { v =>
+        hue_dot(mut v, match state { .Ready => "green", .Info => "blue", .Empty | .Plain => "gray", .Check => "red" })
+        if !(state is .Ready) { v.say(value) }
+    }
+}
+
+@inline
+pub fn folded_settings(mut v: web.View, key: str, words: web.Words, state: Status, value: web.Words, found: bool, body: (mut web.View) -> ()) {
+    v.el("section", LINES, [.Key("fold $key"), .Label(words.clone())]) { v =>
+        let open = v.own("open $found", found)
+        v.el("button", SET_FOLD, [.Attr("type", "button"), .Label(words.clone()), .Aria("description", v.tongue.says(value)), .Aria("expanded", "${open.now}"), .IsIf("open", open.now), .Press(open.set(!open.now))]) { v =>
+            v.says("span", SET_TOPIC, words)
+            state_of_setting(mut v, state, value)
+            sign(mut v, if open.now { .Down } else { .Right })
+        }
+        if open.now { v.el("div", SET_INSIDE, [], body) }
+    }
+}
+
+@inline
+pub fn settings_section(mut v: web.View, key: str, name: web.Words, body: (mut web.View) -> ()) {
+    folded_settings(mut v, key, name, .Plain, t"", false, body)
+}
+
+@inline
+pub fn setting(mut v: web.View, key: str, words: web.Words, fact: Option<web.Words>, found: bool, body: (mut web.View) -> ()) {
+    setting_row(mut v, key, words, fact, found, "", body)
+}
+
+@inline
+pub fn setting_row(mut v: web.View, key: str, words: web.Words, fact: Option<web.Words>, found: bool, opens: str, body: (mut web.View) -> ()) {
+    let edit = !opens.is_empty() && opens != v.open
+    v.el("div", SET_ROW, [.Key("set $key"), .IsIf("found", found), .Role("group"), .Label(words.clone()), .Attr("tabindex", "-1"), if found { .First } else { .None }, .IsIf("edit", edit), if edit { .Press(web.opens(opens)) } else { .None }]) { v =>
+        v.el("span", SET_SAID, [.Attr("title", v.tongue.says(words))]) { v => v.say(words) }
+        v.el("div", SET_VALUE, []) { v =>
+            body(mut v)
+            if fact is .Some(it) { v.el("span", SET_FACT, [.Attr("title", v.tongue.says(it))]) { v => v.say(it) } }
+        }
+    }
+}
+
+const PREFERENCE: web.Look = web.look("set-preference", [.Row(.S3), .Pad(.None, .S4), .High(.Button), .Round(.Full), .Hand, .Weight(.Firm), .AtMost(.Whole), .Hover([.Back(.Point)]), .Catch])
+pub fn preference(mut v: web.View, label: web.Words, all: Vec<Item>) {
+    if v.wide < 1040 && (all.len() >= 3 || label.key == "Records open" && v.wide < 820) {
+        let current = if all.find_index({ it => it.on }) is .Some(i) { all[i].words.clone() } else { t"—" }
+        let what = "preference ${v.tongue.says(label)}"
+        v.el("div", AROUND, []) { v =>
+            v.el("button", PREFERENCE, [.Attr("type", "button"), .Aria("expanded", "${v.open == what}"), .Aria("haspopup", "menu"), .Press(web.opens(what))]) { v =>
+                v.says("span", TAB_NAME, current)
+                sign(mut v, .Down)
+            }
+            menu_of(mut v, what, label, [Item { marks: .One, ..it.clone() } for it in all])
+        }
+        return
+    }
+    either(mut v, label, all)
+}
+
+pub fn either(mut v: web.View, label: web.Words, all: Vec<Item>) {
+    let called = v.tongue.says(label)
+    v.el("div", TABS, [.Role("radiogroup"), .Label(label.clone())]) { v => for i in 0..all.len() {
+        let one = all[i]
+        let (on, before) = ((i + 1) % all.len(), (i + all.len() - 1) % all.len())
+        v.el("button", TAB, [
+            .Attr("type", "button"), .Role("radio"), .Name("$called $i"), .IsIf("on", one.on), .Aria("checked", "${one.on}"), .Attr("tabindex", if one.on || i == 0 && !all.any({ it => it.on }) { "0" } else { "-1" }), .Press(one.act.clone()),
+            .Keys("ArrowRight ArrowDown", all[on].act.clone().and(web.focus("$called $on"))), .Keys("ArrowLeft ArrowUp", all[before].act.clone().and(web.focus("$called $before"))),
+        ]) { v => v.say(one.words) }
+    } }
+}
+fn either_shown(mut v: web.View) { either(mut v, t"Look", [Item { words: t"As the computer", act: web.nothing(), on: true }, Item { words: t"Light", act: web.nothing() }, Item { words: t"Dark", act: web.nothing() }]) }
+
+pub fn surely(mut v: web.View, what: str, words: web.Words, sentence: web.Words, act: web.Act, alone: bool = false, confirm: Option<web.Words> = .None, icon: Sign = .Close, below: Option<web.Words> = .None, leads: str = "") {
+    v.el("div", AROUND, [.Key("surely $what")]) { v =>
+        let open = v.open == what
+        button(mut v, words, if open { web.shuts() } else { web.opens(what) }, kind: if alone { .Bare } else { .Edged }, sign: if alone { icon } else if confirm.is_some() { .None } else { .Trash }, alone: alone, wrong: !alone && confirm.is_none(), opens: .Some(open))
+        if open { popup(mut v, words, "dialog", web.shuts()) { v => sure(mut v, sentence, t"Keep it", confirm ?? t"Remove it for good", act, confirm.is_none(), below, leads) } }
+    }
+}

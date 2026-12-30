@@ -1,0 +1,450 @@
+namespace scope
+
+priv fn ground(mut b: Book) needs { Records } fails { Refusal } {
+    b.kind("kind", "Kinds", single: "Kind", whose: "nobody")
+    b.field("name", "Permanent name", .Text, needed: true, fixed: true)
+    b.field("words", "Name", .Text, needed: true)
+    b.field("single", "Name of one", .Text)
+    b.field("icon", "Icon", .Text)
+    b.field("description", "Description", .Text)
+    b.field("opens", "Records open", .Choice, choices: "beside=Beside the list, page=On a page of their own")
+    b.field("label", "Named by", .Text, needed: true)
+    b.field("mine", "Rows belong to", .Text, program: true)
+    b.field("on", "Seen with", .Text, program: true)
+    b.field("whose", "Whose it is", .Text, program: true)
+    b.field("stays", "Why it stays when they are erased", .Text, program: true)
+    b.unique("kind", "name", "There is a kind called that already, maybe in the trash. Take it back or erase it.", with_trash: true)
+
+    b.kind("field", "Fields", single: "Field", whose: "nobody")
+    b.field("kind", "Kind", .Text, needed: true, fixed: true)
+    b.field("name", "Permanent name", .Text, needed: true, fixed: true)
+    b.field("words", "Name", .Text, needed: true)
+    b.field("icon", "Icon", .Text)
+    b.field("description", "Description", .Text)
+    b.field("type", "Holds", .Text, needed: true, fixed: true)
+    b.field("links", "Links to", .Text, fixed: true)
+    b.field("choices", "Choices", .Data)
+    b.field("goes_by", "Choices that Scope goes by, and why", .Data, program: true)
+    b.field("shown", "How it is shown", .Data)
+    b.field("formula", "Worked out from", .Text, program: true)
+    b.field("reads", "Fields it reads", .Choices, program: true)
+    b.field("one", "No two alike", .Flag, given: "no")
+    b.field("closed", "Hidden until opened", .Flag, given: "yes")
+    b.field("needed", "Never empty", .Flag, given: "no")
+    b.field("fixed", "Never rewritten", .Flag, given: "no")
+    b.field("program", "Filled in by Scope", .Flag, program: true, given: "no")
+    b.field("searched", "Found by search", .Flag, given: "no")
+    b.unique("field", "kind name", "There is a field called that already, maybe in the trash. Take it back or erase it.", with_trash: true)
+
+    b.kind("role", "Roles", single: "Role", label: "words", whose: "nobody")
+    b.field("name", "Permanent name", .Text, needed: true, fixed: true)
+    b.field("words", "Name", .Text, needed: true)
+    b.field("program", "Only for Scope", .Flag, program: true, given: "no")
+    b.unique("role", "name", "There is a role called that already, maybe in the trash. Take it back or erase it.", with_trash: true)
+
+    b.kind("rights", "Rights", single: "Right", label: "kind", whose: "nobody")
+    b.field("role", "Role", .Text, needed: true, fixed: true)
+    b.field("kind", "Kind or operation", .Text, needed: true, fixed: true)
+    b.field("may", "May", .Choices, choices: "see=See, make=Make, change=Change, trash=Throw away, erase=Erase for good, do=Have done", needed: true)
+    b.field("opens", "Closed fields it sees", .Choices)
+    b.unique("rights", "role kind", "That role has a line for that already, maybe in the trash. Change that one.", with_trash: true)
+    b.rule("somebody-can-open-the-door", ["holds", "role", "rights", "member", "pass", "kind", "field"], [], still_run, checks: true)?
+
+    b.kind("member", "Colleagues", single: "Colleague", whose: "id")
+    b.field("given", "First name", .Text, searched: true)
+    b.field("family", "Last name", .Text, searched: true)
+    b.field("name", "Name", .Text, formula: CALLED, reads: "given family", shown: "as=name")
+    b.called("member", "given family")
+    b.field("email", "E-mail", .Email, one: true, needed: true, searched: true)
+    b.field("zone", "Time zone", .Text)
+    b.field("left_at", "Left", .Time)
+    b.rule("a-zone-that-exists", ["member", "setting"], ["zone", "value"], zone_is_one, checks: true)?
+    b.rule("a-country-that-exists", ["setting"], ["value"], country_is_one, checks: true)?
+    b.rule("a-setting-of-its-type", ["setting"], ["value"], setting_fits, checks: true)?
+
+    b.kind("holds", "Roles held", single: "Role held", label: "role", whose: "member")
+    b.field("member", "Colleague", .Link, to: "member", needed: true, fixed: true)
+    b.field("role", "Role", .Text, needed: true, fixed: true)
+    b.unique("holds", "member role", "They have that role already.")
+
+    b.kind("pass", "Ways in", single: "Way in", mine: "member", whose: "member")
+    b.field("name", "Name", .Text)
+    b.field("hash", "Hash", .Text, closed: true, one: true, needed: true, fixed: true, program: true)
+    b.field("member", "Colleague", .Link, to: "member", fixed: true, program: true)
+    b.field("role", "Role", .Text, program: true)
+    b.field("ends_at", "Ends", .Time)
+    b.works_out("pass_used", "at TEXT NOT NULL", "When a way in was last used")
+    b.field("used_at", "Last used", .Time, formula: "SELECT u.at FROM pass_used u WHERE u.id = t.id", reads: "ends_at")
+
+    b.kind("setting", "Settings", single: "Setting", whose: "nobody")
+    b.field("name", "Permanent name", .Text, one: true, needed: true, fixed: true)
+    b.field("words", "What it is", .Text)
+    b.field("type", "Holds", .Text, fixed: true, program: true)
+    b.field("value", "Value", .Data)
+    b.field("secret", "Secret value", .Secret)
+    b.role("scope", "Scope itself", true)
+    b.right("scope", "*", "see make change trash erase do", opens: "*")
+    b.bring("setting", "zone", [to("name", "zone"), to("words", "Where the company is, which decides when a night begins"), to("type", Holds.Text), to("value", "UTC")])
+    b.setting("country", "Which country the company is in, as two letters such as SE. A phone number without a country is read as one of its own", .Text)
+    b.setting("company", "What the company is called", .Text)
+    b.setting("screens.for", "Colleagues who can open the new screens, by e-mail", .Emails)
+    b.setting("screens.sends", "Colleagues who can send mail from the new screens, by e-mail", .Emails)
+
+    b.kind("about", "What it is about", hint: " (link a task or note as item to a record as target)", single: "Link", label: "id", on: "target item")
+    b.field("item", "Item", .Any, needed: true)
+    b.field("target", "Is about", .Any, needed: true)
+    b.unique("about", "item target", "That is linked already.")
+    b.index("about", "target item", "what is about a record")
+
+    b.kind("hold", "Legal holds", single: "Legal hold", label: "why", on: "held", whose: "held", stays: "It holds until somebody lifts it, and nothing that it holds can be erased.")
+    b.field("held", "Record", .Any, needed: true, fixed: true)
+    b.field("why", "Why", .Text, needed: true)
+
+    b.reads("find", "Rows of one kind that fit a test, in an order.", find)?
+    b.reads("beside", "Where a record stands in a list: how many there are, and which ones come before and after it.", beside)?
+    b.reads("total", "Counts and sums over the records that fit a test, whole or by the values of a field.", total)?
+    b.reads("search", "Finds records of every kind by words, or the beginnings of words.", search)?
+    b.reads("changes", "What has changed since a line of history, the history of one record, or what you changed yourself lately.", changes)?
+    b.reads("kinds", "The kinds of record and fields you may see.", kinds)?
+    b.reads("me", "Who you are here.", me)?
+    b.reads("screens.sends", "Whether the new screens let you send mail.", screens_send)?
+    b.writes("change", "Makes records, changes them, and moves them into the trash and back. Kinds, fields, roles, rights and settings are records too.", change)?
+    b.writes("undo", "Takes back what one call or one import changed and what followed from it, unless somebody has changed it again.", undo, untried: "It takes the id of a call.")?
+    b.writes("text.change", "Adds to the text in a field of one record, or replaces a piece of it that is named by its own words, without sending or reading the rest.", text_change, untried: "It takes the name of a field.")?
+    b.writes("erase", "Deletes a record for good, with its history.", erase)?
+
+    b.reads("jobs", "Work that nobody knows the end of, that has been given up, that is under way or that is waiting.", jobs_listed, open: .Granted)?
+    b.writes("job.again", "Has a job tried again, once somebody has looked.", job_again, open: .Granted, untried: "It takes the id of a job.")?
+    b.writes("job.drop", "Leaves a job as it is, for good.", job_drop, open: .Granted, untried: "It takes the id of a job.")?
+    b.writes("job.stop", "Stops what a call of yours left to be done, while it waits: a mail that your agent sends is thrown away before it leaves.", job_stop, open: .Oneself, untried: "It takes the id of a job.")?
+    b.writes("search.tidy", "Takes out of the search what a release no longer finds.", search_tidied, open: .Inside)?
+    b.writes("values.tidy", "Reads all phone numbers and web addresses again, and puts right those that do not stand as they are kept.", values_tidied, open: .Inside, every: "03:50")?
+    b.writes("calls.tidy", "Forgets what old calls asked and answered, and makes one line of text that was saved many times. The ids of calls stay, so nothing is done twice.", tidy, open: .Inside, every: "03:40")?
+}
+
+pub const CALLED: str = "r.name"
+
+pub fn text_of(value: std.json.Value) -> str { if value is .Str(text) { text.clone() } else { "" } }
+
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct Changes {
+    pub changes: Vec<Change>,
+    @std.Json(omit_empty) pub skip_moved: Option<bool> = .None,
+}
+
+@derive(std.Json, Ts)
+pub struct Changed {
+    pub touched: u64,
+    @std.Json(omit_empty) pub skipped: Vec<Id> = [],
+}
+
+/// How many records were touched.
+@derive(Copy, std.Json, Ts)
+pub struct Touched { pub touched: u64 }
+
+/// A change to a part of the text in one field of one record: one of `append`, `prepend` and `replace` at a time, and another is a step of its own. The rest of the
+/// text stays as it is, whoever has read how much of it.
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct TextChange {
+    pub kind: str, pub id: Id, pub field: str,
+    /// Put at its end as it is, so begin with a space or a line break if one belongs there.
+    @std.Json(omit_empty) pub append: Option<str> = .None,
+    /// Put at its beginning as it is.
+    @std.Json(omit_empty) pub prepend: Option<str> = .None,
+    /// A piece of the text by its own words, which have to stand there exactly once.
+    @std.Json(omit_empty) pub replace: Option<str> = .None,
+    /// What comes in the place of that piece. Nothing takes it away.
+    @std.Json(rename: "with", omit_empty) pub put: Option<str> = .None,
+}
+
+priv fn text_change(ask: TextChange) -> Touched needs { Records } fails { Refusal } {
+    let twin = ask.field == "body" && Records.kinds()?.any({ kind => kind.name == ask.kind && kind.fields.any({ field => field.name == "blocks" }) })
+    let which = Where { field: .Some("id"), equals: .Some(.Str { value: "${ask.id}" }) }
+    let fields: Vec<str> = [ask.field.clone()]
+    if twin { fields.push("blocks") }
+    let rows: std.json.Value = decoded(Records.find(Find { kind: ask.kind.clone(), fields: .Some(fields), fits: .Some(which) })?.rows)?
+    let row = rows.at(0) ?? fail Refusal.new(.Unknown, "That record is gone, in the trash, or closed to you.")
+    if !text_of(row.get("blocks") ?? .Null).is_empty() {
+        let next = "Tell your person: only the editor on the screen changes a part of this text and keeps what is set on it. If they say that it may go, write all of body with change in scope_do, which keeps the words alone."
+        fail Refusal { next: .Some(next), ..Refusal.on(ask.field, "This text has more set on it than words say, such as a mention, a colour or a part that folds out, and `text.change` would lose that. Nothing was changed.") }
+    }
+    let held = row.get(ask.field) ?? .Null
+    let text = if held is .Str { value } { value.clone() } else if held is .Null { "" } else { fail Refusal.on(ask.field, "`text.change` is for text, and ${ask.field} holds none.") }
+    let asked: Vec<bool> = [ask.append.is_some(), ask.prepend.is_some(), ask.replace.is_some()]
+    if asked.filter({ one => one }).len() != 1 {
+        fail Refusal.new(.Invalid, "Say one thing to do with the text: `append`, `prepend`, or `replace` with `with`. Another one is a step of its own.")
+    }
+    if ask.prepend is .Some(first) { text = "$first$text" }
+    if ask.append is .Some(last) { text.push(last) }
+    if ask.replace is .Some(piece) {
+        let stands = if piece.is_empty() { 0 } else { text.split(piece).len() - 1 }
+        if stands == 0 { fail Refusal.on(ask.field, "The words to `replace` do not stand in ${ask.field}. Take them as they stand there, letter for letter: `find` with `whole` true on the call shows all of the text.") }
+        if stands > 1 { fail Refusal.on(ask.field, "The words to `replace` stand in ${ask.field} $stands times, and it has to be once. Take more of the words around the piece you mean.") }
+        text = text.replace(piece, ask.put ?? "")
+    }
+    Touched { touched: Records.put([Change.to(ask.kind, ask.id, [to(ask.field, text)])])? }
+}
+
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct Undo {
+    pub call: Id,
+    /// Others that are taken back with it, such as two changes of the same field, the one after the other.
+    pub also: Vec<Id> = [],
+    @std.Json(omit_empty) pub skip_moved: Option<bool> = .None,
+}
+
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct Erase {
+    pub id: Id,
+    /// Others that go with it, a hundred or so at a time.
+    pub also: Vec<Id> = [],
+}
+
+@derive(std.Json, Ts)
+pub struct Lines {
+    pub changes: Vec<Told>,
+    /// The last line that was looked at, when there can be more: ask for what comes `after` it, or `before` it.
+    @std.Json(omit_empty) pub upto: Option<u64> = .None,
+}
+
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct Nothing {}
+
+@derive(std.Json, Ts)
+pub struct Me { pub member: Option<Id>, pub via: Option<str>, pub roles: Vec<str>, pub zone: str }
+
+@derive(std.Json, Ts)
+pub struct Shapes { pub kinds: Vec<Kind>, pub rests: Vec<str> }
+
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct WhichKinds { pub merge: bool = false }
+
+priv fn find(ask: Find) -> Found needs { Records } fails { Refusal } { Records.find(ask)? }
+priv fn beside(ask: Beside) -> Neighbours needs { Records } fails { Refusal } { Records.beside(ask)? }
+priv fn total(ask: Total) -> Totals needs { Records } fails { Refusal } { Records.total(ask)? }
+priv fn search(ask: Search) -> Hits needs { Records } fails { Refusal } { Records.search(ask)? }
+priv fn changes(ask: Since) -> Lines needs { Records } fails { Refusal } { let (changes, upto) = Records.told_upto(ask)?; Lines { changes, upto } }
+priv fn change(ask: Changes) -> Changed needs { Records } fails { Refusal } { Records.change(ask)? }
+priv fn undo(ask: Undo) -> Undone needs { Records } fails { Refusal } {
+    let calls: Vec<Id> = [ask.call]
+    calls.append_cloned(ask.also)
+    Records.undo(calls, ask.skip_moved == .Some(true))?
+}
+
+priv fn kinds(ask: WhichKinds) -> Shapes needs { Records } fails { Refusal } {
+    let shown: Vec<Kind> = []
+    let merges = ask.merge && Records.may("merge")
+    for kind in Records.kinds()? {
+        let fields = [Field { called: "", open: "", face: "", begun: "", formula: .None, ..field.clone() } for field in kind.fields]
+        let may = kind.may.clone()
+        if merges && may.contains("change") && may.contains("trash") && fields.any({ f => f.name == "merged_into" }) { may.push("merge") }
+        shown.push(Kind { guarded: "", begun: "", fields, may, ..kind.clone() })
+    }
+    Shapes { kinds: shown, rests: ["kind", "field", "role", "rights", "holds", "pass", "setting"] }
+}
+
+priv fn erase(ask: Erase) -> Touched needs { Records } fails { Refusal } {
+    let all: Vec<Id> = [ask.id]
+    all.append_cloned(ask.also)
+    Records.erase_all(all)?
+    Touched { touched: all.len() }
+}
+
+priv fn me(_ask: Nothing) -> Me needs { Records } {
+    let by = Records.by()
+    Me { member: by.member, via: by.via.clone(), roles: by.roles.clone(), zone: by.zone.clone() }
+}
+
+/// Whether the new screens let whoever asks send from them. While others stand beside them a setting names who may, and alone they let everybody. It is theirs to ask, and the server
+/// refuses nothing because of it.
+@derive(std.Json, Ts)
+pub struct ScreensSend {
+    pub sends: bool, pub rests: Vec<str>, pub letters: Vec<str> = [],
+    /// Which of the operations that a page has to know of before it offers them whoever asks may have done.
+    pub may: Vec<str> = [],
+}
+priv fn screens_send(_ask: Nothing) -> ScreensSend needs { Records } fails { Refusal } {
+    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", address_among("screens.sends", Records.by().member))?
+    let letters = [what.clone() for what in ["mail.write", "mail.log", "mailing.write"] if Records.may(what)]
+    let may = [what.clone() for what in ["sort.on", "sort.off", "sort.now", "sort.mail", "second.recover", "key.end", "mail.automatic", "mail.keeping", "mail.remove", "mail.restore", "mail.month", "mail.import", "person.erase"] if Records.may(what)]
+    ScreensSend { sends: Records.alone() || !named.is_empty(), letters, may, rests: ["setting", "member", "role", "rights", "holds"] }
+}
+
+priv fn still_run(_lines: Vec<Done>) needs { Records } fails { Refusal } {
+    let somebody: Vec<Roles> = known(sql"SELECT (SELECT json_group_array(role) FROM holds h WHERE h.member = m.id) AS roles FROM member m WHERE m.left_at IS NULL")?
+    somebody.append_move(known(sql"SELECT json_array(p.role) AS roles FROM pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made WHERE p.member IS NULL AND a.why = 'by hand' AND (p.ends_at IS NULL OR p.ends_at > :now)")?)
+    if somebody.any({ one => Records.runs(one.roles) }) { return }
+    if known<One>(sql"SELECT id FROM member_all UNION ALL SELECT id FROM pass_all WHERE member IS NULL LIMIT 1")?.is_empty() { return }
+    fail Refusal.new(.Forbidden, "After this nobody could change the rights any more.")
+}
+
+@derive(std.Json, Row)
+priv struct Roles { roles: Vec<str> }
+
+priv fn runs_all(roles: Vec<str>) -> bool needs { Db } fails { Refusal } {
+    let by = Actor { roles: roles.clone(), ..Actor.nobody("") }
+    for name in ["kind", "field", "role", "rights", "holds"] {
+        let seen = shapes(by, name)?
+        if seen.is_empty() || !["see", "make", "change"].all({ one => seen[0].may.contains(one) }) { return false }
+        let needed = on_shape({ s => if s.kind(name) is .Some(it) { [f.name.clone() for f in s.of(it) if f.formula.is_none() && !f.program && !f.name.starts_with("c_")] } else { [] } })?
+        if !needed.all({ field => seen[0].fields.any({ one => one.name == field && one.sets }) }) { return false }
+    }
+    true
+}
+
+@derive(std.Json, Row)
+priv struct Typed { type: Holds, value: std.json.Value }
+
+priv fn setting_fits(lines: Vec<Done>) needs { Records } fails { Refusal } {
+    for line in lines {
+        let found: Option<Typed> = known_one(sql"SELECT type, value FROM setting_all WHERE id = ${line.record} AND type IS NOT NULL AND value IS NOT NULL")?
+        if found is .Some(one) { let _ = clean(Records.by(), Field.plain("value", "The value", one.type), one.value)? }
+    }
+}
+
+priv fn zone_is_one(lines: Vec<Done>) needs { Records } fails { Refusal } {
+    for line in lines {
+        let zone = if line.kind == "member" { line.value("zone") } else if named_setting(line)? == "zone" { line.value("value") } else { "" }
+        if !zone.is_empty() && !zone_exists(zone) { fail Refusal.on(if line.kind == "member" { "zone" } else { "value" }, "There is no such time zone. One is Europe/Stockholm.") }
+    }
+}
+
+priv fn country_is_one(lines: Vec<Done>) needs { Records } fails { Refusal } {
+    for line in lines { if named_setting(line)? == "country" && !line.value("value").is_empty() && country_of(line.value("value")).is_none() { fail Refusal.on("value", "There is no country ${line.value("value")}. Sweden is SE.") } }
+}
+
+@derive(std.Json, Row)
+priv struct Name { name: str }
+
+priv fn named_setting(line: Done) -> str needs { Records } fails { Refusal } { (known_one<Name>(sql"SELECT name FROM setting_all WHERE id = ${line.record}")? ?? Name { name: "" }).name }
+
+pub fn setting<T: std.Json>(name: str) -> T needs { Records } fails { Refusal } {
+    let found = filled_in(name)?
+    if found is .Some(one) && one.value is .Some(value) { return decoded(std.json.encode(value))? }
+    fail Refusal.new(.Unset, "This is not set up yet: $name.")
+}
+
+pub fn setting_or<T: std.Json>(name: str, move otherwise: T) -> T needs { Records } fails { Refusal } {
+    let found = filled_in(name)?
+    if found is .Some(one) && one.value is .Some(value) { return decoded(std.json.encode(value))? }
+    otherwise
+}
+
+pub fn secret_of(name: str) -> Secret needs { Records } fails { Refusal } {
+    let found = filled_in(name)?
+    if found is .Some(one) && one.secret is .Some(sealed) { return Secret { sealed: sealed.clone(), at: "setting.secret:${one.id}" } }
+    fail Refusal.new(.Unset, "This is not set up yet: $name.")
+}
+
+pub fn outside(place: str) -> str needs { Records } fails { Refusal } { Records.abroad("https://$place") }
+
+@derive(std.Json, Row)
+priv struct Filled { id: Id, words: Option<str>, value: Option<std.json.Value>, secret: Option<str> }
+
+priv fn filled_in(name: str) -> Option<Filled> needs { Records } fails { Refusal } {
+    let found: Vec<Filled> = known_unseen("The program goes by it, whoever asks.", sql"SELECT id, words, value, secret FROM setting WHERE lower(name) = $name")?
+    found.get_cloned(0)
+}
+
+@derive(std.Json, Ts)
+pub struct Jobs { pub jobs: Vec<Job>, pub rests: Vec<str> }
+
+@derive(std.Json, Ts, Row)
+pub struct Job {
+    pub id: Id,
+    pub does: str,
+    /// `waiting`, `under way`, `unsure` or `stopped`.
+    pub state: str,
+    pub why: Option<str>,
+    pub tries: u64,
+    pub due: Option<str>,
+    pub at: str,
+}
+
+priv fn jobs_listed(_ask: Nothing) -> Jobs needs { Records } fails { Refusal } {
+    Jobs { jobs: Records.jobs()?, rests: ["job"] }
+}
+
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct ThisJob { pub job: Id }
+
+@derive(Copy, std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct TryAgain {
+    pub job: Id,
+    /// Whether it goes though some may have it already. Without this a part of a mailing that nobody knows the end of is refused as `taken`, with how many it
+    /// goes to.
+    pub once_more: bool = false,
+}
+
+priv fn job_again(ask: TryAgain) -> Nothing needs { Records } fails { Refusal } {
+    let letters: Vec<One> = known_unseen("Whoever has it tried again is told of the job.", sql"SELECT l.id FROM job j JOIN letter_all l ON l.id = j.record WHERE j.uid = ${"${ask.job}"} AND j.does = l.goes_by")?
+    for one in letters { scope.letters.goes_again(one.id)?; return Nothing {} }
+    if !ask.once_more && scope.mailings.goes_twice(ask.job)? is .Some(why) {
+        let next = "Tell your person how many that is. Only when they want it all the same, send this with once_more true."
+        fail Refusal { code: .Taken, next: .Some(next), ..Refusal.on("once_more", why) }
+    }
+    Records.job(ask.job, true)?
+    Nothing {}
+}
+
+priv fn job_drop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
+    scope.mailings.given_up(ask.job)?
+    Records.job(ask.job, false)?
+    Nothing {}
+}
+
+@derive(std.Json, Row)
+priv struct Waiting { job: str, kind: str, about: Id, at: str, due: str }
+
+pub fn stop_waiting(which: sql.Query) -> u64 needs { Records } fails { Refusal } {
+    let found: Vec<Waiting> = known_unseen("Only whose it is, is asked for.", sql"""
+        SELECT j.uid AS job, r.kind, j.record AS about, a.at, j.due FROM job j JOIN act a ON a.id = j.act JOIN record r ON r.id = j.record
+        WHERE j.began IS NULL AND j.due > :now AND r.kind IN ('letter', 'note') AND ($which)
+        """)?
+    let held = found.filter({ one => one.due == moment_after(one.at, "+2 minutes") })
+    for one in held {
+        Records.job(uuid(one.job)?, false)?
+        let _ = Records.put([Change { kind: one.kind.clone(), id: .Some(one.about), trash: .Some(true) }])?
+    }
+    held.len()
+}
+
+priv fn job_stop(ask: ThisJob) -> Nothing needs { Records } fails { Refusal } {
+    Records.acting("stopped")?
+    if stop_waiting(sql"j.uid = ${"${ask.job}"} AND a.by = ${it(Records.by().member)}")? == 0 {
+        fail Refusal.new(.Unknown, "Nothing of yours waits under that id any more. What has left cannot be stopped.")
+    }
+    Nothing {}
+}
+
+priv fn tidy(_ask: Nothing) -> Nothing needs { Records } fails { Refusal } {
+    Records.forget()?
+    Nothing {}
+}
+
+priv fn values_tidied(_ask: Nothing) -> Touched needs { Records } fails { Refusal } {
+    Records.acting("tidied")?
+    let touched: u64 = 0
+    for kind in Records.kinds()? {
+        for field in kind.fields {
+            if !(field.holds is .Phone | .Phones | .Web) || field.reads.is_some() { continue }
+            for there in known<Stands>(sql"SELECT id, ${if field.holds is .Phones { sql.ident(field.name) } else { sql"json_quote(${sql.ident(field.name)})" }} AS value FROM ${sql.ident(kind.name)} WHERE ${sql.ident(field.name)} IS NOT NULL")? {
+                let kept = clean(Records.by(), field, there.value, true)? ?? continue
+                if kept == std.json.encode(there.value) { continue }
+                if (try Records.put([Change.to(kind.name, there.id, [(field.name.clone(), std.json.decode(kept) ?? .Null)])])) is .Ok(count) { touched += count }
+            }
+        }
+    }
+    Touched { touched }
+}
+
+@derive(std.Json, Row)
+priv struct Stands { id: Id, value: std.json.Value }

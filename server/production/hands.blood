@@ -1,0 +1,100 @@
+namespace scope
+
+priv fn backed_up(bytes: str) -> str needs { Db } fails { Refusal } {
+    let size = std.num.parse_u64(bytes) catch { _ => fail Refusal.new(.Invalid, "$bytes is no number of bytes.") }
+    keep_of_itself("backup", std.json.encode(scope.production.Backup { at: .Some(Db.now()), bytes: .Some(size) }))?
+    "The backup is written down."
+}
+
+priv fn gone_since() -> str needs { Db } fails { Refusal } { "${erased_ids()?}\n${shut_ways()?}".trim().clone() }
+
+priv fn shut_ways() -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT group_concat(r.uid || ' ' || w.how, char(10)) FROM (
+          SELECT id, 'left_at ' || left_at AS how FROM member_all WHERE left_at IS NOT NULL
+          UNION ALL SELECT id, 'ends_at ' || ends_at FROM pass_all WHERE member IS NULL AND ends_at <= :now
+          UNION ALL SELECT id, 'role ' || role FROM pass_all WHERE member IS NULL
+          UNION ALL SELECT i.id, 'ends_at ' || coalesce(m.left_at, i.ends_at) FROM invitation_all i
+            LEFT JOIN member_all m ON m.id = i.came WHERE m.left_at IS NOT NULL OR i.ends_at <= :now
+          UNION ALL SELECT id, 'trash' FROM record
+            WHERE trashed AND kind IN ('member', 'holds', 'pass', 'invitation')
+          ) w JOIN record r ON r.id = w.id WHERE w.how IS NOT NULL
+        """)?
+}
+
+priv fn restored(book: Book, gone: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (erased, shut): (u64, u64) = (0, 0)
+    let kept: Vec<str> = []
+    let ids = std.text.join([line.clone() for line in gone.lines() if !line.trim().contains(" ")], "\n")
+    provide {
+        Working.Live(
+            Work { unput: Db.knows(), ..worked(book, Actor { via: .Some("by hand"), ..Actor.scope() }, .None) }
+        ), Records.Live, Outside.WhenOut
+    } {
+        for id in there_again(ids)? {
+            if (try gone_again(id)) is .Err(e) { kept.push("$id is still there: ${e.sentence}") } else { erased += 1 }
+        }
+        for line in gone.lines() {
+            match try shut_again(line.trim()) {
+                .Ok(true) => shut += 1,
+                .Ok(false) => (),
+                .Err(e) => kept.push("What was shut is open again, ${line.trim()}: ${e.sentence}"),
+            }
+        }
+        let _ = Records.put([Change { set: .Some(objected([to("ends_at", Records.now())])), ..decoded(STILL_OPEN)? }])?
+        let _ = followed(book)?
+        if Working.again() is .Some(unput) { Db.ends(.Again(unput)); return "" }
+    }
+    let said: Vec<str> = [
+        "$erased were erased again, and ${held_back(book)?} things that were due to leave wait for somebody to look.",
+        "Everybody signs in again. $shut ways in that had been shut since are shut again: $WAYS.",
+        "What each role may do is as it was when the backup was made, so look at that.",
+    ]
+    said.append_move(move kept)
+    std.text.join(said, "\n")
+}
+
+priv const WAYS: str = "colleagues who had left, roles that were taken from somebody, keys and invitations"
+
+priv fn shut_again(line: str) -> bool needs { Db, Records } fails { Refusal } {
+    let words = line.split(" ")
+    if words.len() < 2 { return false }
+    let (id, field) = (uuid(words[0])?, words[1].clone())
+    let kind = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"} AND NOT trashed")?
+    if kind.is_empty() { return false }
+    let change = Change { kind: kind.clone(), id: .Some(id) }
+    if field == "trash" { let _ = Records.put([Change { trash: .Some(true), ..change }])?; return true }
+    let value = words.get_cloned(2) ?? ""
+    let stands = Db.ask(sql"SELECT ${sql.ident(field)} FROM ${sql.ident(kind)} WHERE id = $id")?
+    if stands == value || field.ends_with("_at") && !stands.is_empty() && stands <= Records.now() {
+        return false
+    }
+    let _ = Records.put([Change { set: .Some(objected([to(field, value)])), ..change }])?
+    true
+}
+
+priv const STILL_OPEN: str = """
+    {"kind":"pass","where":{"all":[{"field":"member","empty":false},
+    {"any":[{"field":"ends_at","empty":true},{"field":"ends_at","from":"now"}]}]}}
+    """
+
+priv fn gone_again(id: Id) needs { Db, Records } fails { Refusal } {
+    let kind = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
+    if kind.is_empty() { return }
+    if kind == "field" { let _ = Records.put([Change { kind, id: .Some(id), trash: .Some(true) }])? }
+    Records.erase(id)?
+}
+
+priv fn held_back(book: Book) -> str needs { Db } fails { Refusal } {
+    let leaves = [one.name.clone() for one in book.does if one.how is .Sends && !one.harmless]
+    let waits = sql"(due <= :now OR trouble = $UNDER_WAY) AND began IS NULL AND does IN ${listed(leaves)}"
+    let held = Db.ask(sql"SELECT count(*) FROM job WHERE $waits")?
+    let _ = Db.ask(sql"""
+        UPDATE job SET due = NULL, trouble = $MAY_HAVE_GONE,
+          began = CASE WHEN record IN (SELECT id FROM record WHERE kind = 'letter') THEN :now END WHERE $waits
+        """)?
+    held
+}
+
+priv const MAY_HAVE_GONE: str =
+    "A backup was put back, and this may have gone since it was made. Look before it goes again."

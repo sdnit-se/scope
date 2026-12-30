@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+of=$(grep -om1 'refs/tags/v[0-9.]*' "$(dirname "$0")/../package.lock" | cut -dv -f2) file=blood-$of-linux-x86_64.tar.gz
+dir=$(mktemp -d "$1.get.XXXXXXXX")
+trap 'rm -rf "$dir"' EXIT
+if [[ -n ${GH_TOKEN:-} ]]; then
+  for delay in 1 2 4 8 16 0; do
+    if gh release download "v$of" --repo anomalyco/blood --pattern SHA256SUMS.txt --pattern "$file" --dir "$dir" --clobber >&2; then break; fi
+    if (( delay == 0 )); then exit 1; fi
+    sleep "$delay"
+  done
+else
+  for asset in SHA256SUMS.txt "$file"; do
+    curl -fsSL --retry 5 --retry-all-errors "https://github.com/anomalyco/blood/releases/download/v$of/$asset" > "$dir/$asset"
+  done
+fi
+sum=$(awk -v file="$file" '$2 == file {print $1}' "$dir/SHA256SUMS.txt")
+[[ $sum =~ ^[0-9a-f]{64}$ ]] || { echo "No unique SHA256 for $file" >&2; exit 1; }
+echo "$sum  $dir/$file" | sha256sum -c - > /dev/null
+mkdir -p "$1"
+tar -xzf "$dir/$file" -C "$1"
+echo "$sum"

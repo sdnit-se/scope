@@ -1,0 +1,109 @@
+namespace host
+
+@derive(Copy, Eq, Show)
+pub enum Why {
+    Alike,
+    Link,
+    Rule,
+    Empty,
+    Told,
+    TooMuch,
+    Wrong,
+}
+
+pub struct Refused { pub why: Why, pub said: str }
+
+pub struct Errand {
+    pub what: What,
+    pub again: Option<Vec<u8>> = .None,
+}
+
+pub enum What {
+    Ready,
+    Asked { head: str, body: Vec<u8> },
+    Woken,
+    Begun,
+    Outside { job: Vec<u8> },
+    Commanded { words: Vec<str>, comes: str },
+    Back { job: Vec<u8>, got: Option<Vec<u8>> },
+}
+
+pub enum End {
+    Stays,
+    Goes,
+    Again(Vec<u8>),
+    On(Vec<u8>),
+    Outside(Vec<u8>),
+    Reading(Vec<u8>),
+    Alone(Vec<u8>),
+}
+
+pub struct Answer { pub end: End = .Stays, pub status: u16 = 200, pub head: Vec<(str, str)> = [], pub body: Vec<u8> = [] }
+
+pub shareable service Database {
+    fn text(text: str, values: [sql.Val]) -> Option<str> fails { Refused };
+    fn rows(text: str, values: [sql.Val]) -> sql.Rows fails { Refused };
+    fn size() -> u64;
+    fn reads(_text: str) -> Vec<str> fails { Refused } { [] }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Digest { Sha1, Sha256 }
+
+pub fn Digest.size(how: Digest) -> u64 { if how is .Sha256 { 32 } else { 20 } }
+
+pub shareable service Crypto {
+    fn digest(how: Digest, data: [u8]) -> Vec<u8>;
+    fn hmac(how: Digest, key: [u8], data: [u8]) -> Vec<u8>;
+    fn seal(key: [u8], nonce: [u8], at: [u8], data: [u8]) -> Vec<u8>;
+    fn unseal(key: [u8], nonce: [u8], at: [u8], sealed: [u8]) -> Option<Vec<u8>>;
+    fn same(one: [u8], other: [u8]) -> bool;
+}
+
+pub shareable service Alarm {
+    fn at(moment: i64);
+    fn never();
+}
+
+pub shareable service Kept {
+    fn kept() -> u64;
+    fn keep(box: u64);
+}
+
+pub shareable service Settings { fn setting(name: str) -> Option<str>; }
+
+pub fn heard_by(words: str, what: str) -> str {
+    let (may, out): (Vec<str>, Vec<str>) = (words.split(" "), [])
+    for one in what.split(" ") {
+        let name = one.split(":")[0].clone()
+        let asked = "${name.split(".")[0]}${one[name.len()..]}"
+        if may.contains(asked) && !out.contains(name) { out.push(name) }
+    }
+    std.text.join(out, " ")
+}
+
+pub shareable service Windows {
+    fn tell(what: str);
+    fn hang_up();
+}
+
+pub struct Request {
+    pub method: str, pub url: str, pub head: Vec<(str, str)>, pub body: Vec<u8>, pub seconds: u64,
+    pub most: u64 = 33_554_432,
+    pub stranger: bool = false,
+}
+pub struct Response {
+    pub status: u16, pub head: Vec<(str, str)>, pub body: Vec<u8>,
+    pub whole: bool = true,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Lost {
+    Before,
+    Unsure,
+}
+
+pub shareable service Web {
+    fn ask(request: Request) -> Response fails { Lost };
+    fn rest(milliseconds: u64);
+}

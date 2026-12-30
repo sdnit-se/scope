@@ -1,0 +1,168 @@
+namespace scope.many
+
+priv fn about_one(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
+    for role in ["seller", "recruiter"] { b.right(role, "person.all", "do") }
+    b.right("seller", "person.erase", "do")
+    b.reads(
+        "person.all",
+        "Everything that is kept about a person and that you may see, with what becomes of each if they are erased.",
+        all_about, open: .Granted
+    )?
+    b.writes(
+        "person.erase", "Erases a person for good with everything that is only about them. $OF_OTHERS, and $WHAT_STAYS.",
+        forgotten, open: .Granted, untried: "It takes a word on each record that names the person."
+    )?
+}
+
+priv const OF_OTHERS: str = "What is about others too, or only names them, goes or stays as you say of each"
+priv const WHAT_STAYS: str = "what stays forgets what it said before"
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AllAbout { pub person: scope.Id }
+
+/// What becomes of a record when the person is erased.
+@derive(Copy, Eq, std.Json, scope.Ts)
+pub enum Ends {
+    /// It is theirs and is erased with them.
+    @std.Json(rename: "goes") Goes,
+    /// It is about others too, so somebody has to say.
+    @std.Json(rename: "shared") Shared,
+    /// It only names them, so somebody has to say.
+    @std.Json(rename: "named") Named,
+    /// It stays, without the link to them.
+    @std.Json(rename: "loses") Loses,
+    /// It stays as it is, for the reason that its kind gives.
+    @std.Json(rename: "stays") Stays
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Dossier {
+    /// First the person and those who were merged into them.
+    pub parts: Vec<Kept>,
+    pub history: Vec<scope.Told>,
+    pub rests: Vec<str>
+}
+
+/// Records of one kind that have the same end, with every field that you may see.
+@derive(std.Json, scope.Ts)
+pub struct Kept {
+    pub kind: str, pub ends: Ends, @std.Json(omit_empty) pub why: Option<str>, @std.Json(raw) pub rows: str
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Forget {
+    pub person: scope.Id,
+    /// Those that are about others too, or only name them, and go all the same.
+    pub erase: Vec<scope.Id>,
+    /// Those of them that stay. Whatever is about the person has to be taken out first.
+    pub keep: Vec<scope.Id>
+}
+
+priv fn seen_of(
+    kinds: Vec<scope.Kind>, kind: str, ids: Vec<scope.Id>
+) -> (str, u64) needs { scope.Records } fails { scope.Refusal } {
+    let .Some(at) = kinds.find_index({ one => one.name == kind }) else { return ("[]", 0) }
+    let fields = [field.name.clone() for field in kinds[at].fields if field.name != "id" && !(field.holds is .Links)]
+    let (rows, count): (Vec<str>, u64) = ([], 0)
+    let from: u64 = 0
+    while from < ids.len() {
+        let some = ids.slice(from, std.num.min(from + 1_000, ids.len()))
+        for trashed in [false, true] {
+            let these = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", some).1) }
+            let ask = scope.Find {
+                kind: kind.clone(), fields: .Some(fields.clone()), limit: .Some(2_000), trashed, fits: .Some(these)
+            }
+            let found = scope.Records.find(ask)?
+            count += found.each<scope.One>()?.len()
+            let inner = found.rows.trim().clone()
+            if inner != "[]" { rows.push(inner[1..inner.len() - 1].clone()) }
+        }
+        from += 1_000
+    }
+    ("[${std.text.join(rows, ",")}]", count)
+}
+
+priv fn person_seen(kinds: Vec<scope.Kind>, person: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    if seen_of(kinds, "person", [person])?.1 == 0 {
+        fail scope.Refusal.new(.Unknown, "That person is gone, or closed to you.")
+    }
+}
+
+priv fn all_about(ask: AllAbout) -> Dossier needs { scope.Records } fails { scope.Refusal } {
+    let kinds = scope.Records.kinds()?
+    person_seen(kinds, ask.person)?
+    let all = scope.Records.all_of(ask.person)?
+    let (parts, why): (Vec<Kept>, Map<str, str>) = ([], Map.new())
+    for one in scope.known_unseen<Stays>(
+        "Why a kind stays is told with what does.", sql"SELECT name, stays FROM kind WHERE stays IS NOT NULL"
+    )? {
+        why.insert(one.name.clone(), one.stays.clone())
+    }
+    let names = scope.once_each([one.kind.clone() for one in all.found])
+    for ends in [Ends.Goes, Ends.Shared, Ends.Named, Ends.Loses, Ends.Stays] {
+        for kind in names {
+            let ids = [one.id for one in all.found if one.kind == kind && how(one)? == ends]
+            if ids.is_empty() { continue }
+            let (rows, count) = seen_of(kinds, kind, ids)?
+            if count > 0 { parts.push(Kept { kind: kind.clone(), ends, why: why.lookup(kind), rows }) }
+        }
+    }
+    let history: Vec<scope.Told> = []
+    for id in all.ids { history.append_move(scope.Records.told(scope.Since { record: .Some(id) })?) }
+    Dossier { parts, history, rests: ["*"] }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Stays { name: str, stays: str }
+
+priv fn how(one: scope.Trace) -> Ends fails { scope.Refusal } { scope.decoded(std.json.encode(one.how))? }
+
+priv fn forgotten(ask: Forget) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
+    let kinds = scope.Records.kinds()?
+    person_seen(kinds, ask.person)?
+    kinds[kinds.find_index({ kind => kind.name == "person" }) ?? 0].needs("erase")?
+    let all = scope.Records.all_of(ask.person)?
+    let open = [one.clone() for one in all.found if one.how is "shared" | "named"]
+    everybody_has_said(ask, open, kinds)?
+
+    let goes = [one.clone() for one in all.found if one.how == "goes" || ask.erase.contains(one.id)]
+    let touched: u64 = 0
+    for kind in scope.once_each([one.kind.clone() for one in goes]) {
+        touched += seen_of(kinds, kind, [one.id for one in goes if one.kind == kind])?.1
+    }
+    scope.Records.acting("person.erase")?
+    let said = [one.id for one in goes if one.kind == "file" && ask.erase.contains(one.id)]
+    scope.Records.erase_all(said)?
+    scope.Records.erase_all([one.id for one in goes if !said.contains(one.id)])?
+    scope.Records.unsay([one.id for one in open if ask.keep.contains(one.id)], all.words)?
+    scope.Touched { touched }
+}
+
+priv fn everybody_has_said(ask: Forget, open: Vec<scope.Trace>, kinds: Vec<scope.Kind>)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let (unsaid, hidden): (u64, bool) = (0, false)
+    for one in open {
+        if ask.erase.contains(one.id) || ask.keep.contains(one.id) { continue }
+        if seen_of(kinds, one.kind, [one.id])?.1 == 0 { hidden = true } else { unsaid += 1 }
+    }
+    if hidden {
+        fail scope.Refusal.new(
+            .Forbidden, "Something that names them is closed to you, so somebody who may see that has to do this."
+        )
+    }
+    if unsaid > 0 {
+        fail scope.Refusal.new(
+            .Moved, "$unsaid records are about others too, or only name them. Say of each whether it goes or stays."
+        )
+    }
+    for id in ask.erase {
+        if open.any({ one => one.id == id }) { continue }
+        let said = scope.Refusal.new(
+            .Moved, "One of those that you say should go does not name them any more. Look again."
+        )
+        fail scope.Refusal { record: .Some(id), ..said }
+    }
+}

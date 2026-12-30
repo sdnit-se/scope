@@ -1,0 +1,1455 @@
+namespace scope
+
+priv fn browsed(
+    method: str, path: str, query: str, cookies: str, content: str = "", others: bool = false
+) -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book("https://scope.example.test")?
+    book.has_others = others
+    let head = std.text.join([
+        "Cookie: $cookies", "Origin: https://scope.example.test", "User-Agent: Trial 1.0",
+        "X-Forwarded-For: 10.0.0.1, 192.0.2.7",
+        "Accept-Language: sv-SE,sv;q=0.9", "",
+    ], "\r\n")
+    let .Some(i) = book.doors.find_index({
+        one => one.method == method && one.path == path
+    }) else { fail Refusal.new(.Unknown, "no door") }
+    let does = book.doors[i].does.clone()
+    let visit = Visit {
+        method: method.clone(), names: [], query: query.clone(), head: head.clone(),
+        content: std.enc.base64_str(content, .Standard),
+    }
+    let reply = as_a_call({ => try visited(book, visitor(book, head, method, does), does, visit) })?
+    let lines = [Header { name: one.0.clone(), value: one.1.clone() } for one in reply.head]
+    Page { status: reply.status.to_u64(), content: std.text.from_utf8_lossy(reply.body), head: lines }
+}
+
+priv fn half_back(begun: Page, cookies: str) -> (Away, Result<str, Refusal>) needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book("https://scope.example.test")?
+    let head = "Cookie: $cookies\r\nUser-Agent: Trial 1.0\r\n"
+    let visit = Visit { method: "GET", names: [], query: "code=c1&state=${query_of(sent_on(begun), "state")}", head: head.clone(), content: "" }
+    let .Away(away) = as_a_call({ => try opened_to(book, visitor(book, head, "GET", "signin.google"), "signin.google", std.json.encode(visit)) })? else { fail Refusal.broken() }
+    (away.clone(), try went_out(away, book.reach))
+}
+
+priv fn and_in(half: (Away, Result<str, Refusal>)) -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book("https://scope.example.test")?
+    let .Ended(said) = as_a_call({ => try back_from_outside(book, half.0, half.1) })? else { fail Refusal.broken() }
+    decoded(said)?
+}
+
+priv fn cookie_from(page: Page, name: str) -> str {
+    for one in page.head {
+        if one.name == "set-cookie" && one.value.starts_with("__Host-$name=") { return "${one.value.split(";")[0]}" }
+    }
+    ""
+}
+
+priv fn sent_on(page: Page) -> str {
+    for one in page.head { if one.name == "location" { return one.value.clone() } }; ""
+}
+
+priv fn query_of(address: str, name: str) -> str {
+    std.url.query_param(address.split("?")[1], name) catch { NotFound | std.Malformed { .. } => "none" }
+}
+
+priv fn google_knows(email: str, sub: str, begun: Page, more: str = "") needs { Posted } {
+    let workspace = if more.is_empty() { ",\"hd\":\"${email.split("@")[1].lower()}\"" } else { more }
+    let nonce = query_of(sent_on(begun), "nonce")
+    let name = "\"given_name\":\"Nils\",\"family_name\":\"Ny\""
+    let who = "\"sub\":\"$sub\",\"email\":\"$email\",\"email_verified\":true,$name"
+    let claims = "{\"iss\":\"https://accounts.google.com\",\"aud\":\"client-1\",$who,\"nonce\":\"$nonce\"$workspace}"
+    google_says(200, claims)
+}
+
+priv fn google_says(status: u16, claims: str) needs { Posted } {
+    Posted.answers(
+        "oauth2.googleapis.com/token", status, "{\"id_token\":\"e30.${std.enc.base64_str(claims, .UrlNoPad)}.x\"}"
+    )
+}
+
+priv fn link_to(address: str) -> str needs { Db, Vault } fails { Refusal } {
+    "proof=${letter_to(address)?.split("proof=")[1].split("\n")[0]}"
+}
+
+priv fn through_google(email: str, sub: str, cookies: str = "", back: str = "/objects/people") -> Page
+    needs { Db, Vault, Outside, Posted } fails { Refusal }
+{
+    let begun = browsed("GET", "/auth/google", "back=$back", cookies)?
+    google_knows(email, sub, begun)
+    came_back(begun, cookies)?
+}
+
+priv fn came_back(begun: Page, cookies: str = "") -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    browsed(
+        "GET", "/auth/google/redirect", "code=c1&state=${query_of(sent_on(begun), "state")}",
+        "$cookies; ${cookie_from(begun, "scope-way")}"
+    )?
+}
+
+priv fn with_google() needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([
+        Change.to("setting", id_of("setting:google.client"), [to("value", "client-1"), to("secret", "hush")]),
+    ])?
+}
+
+priv fn session_from(page: Page) -> str { cookie_from(page, SESSION) }
+
+priv fn who_comes(cookies: str) -> Actor needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book("https://scope.example.test")?
+    as_a_call({ => try caller(book, "Cookie: $cookies", "GET") })?
+}
+
+priv fn who_is(cookies: str) -> str needs { Db, Vault, Outside } {
+    whose(who_comes(cookies) catch { Refusal { .. } => return "nobody" })
+}
+
+priv fn whose(by: Actor) -> str { if by.member is .Some(id) { "$id" } else { "" } }
+
+priv fn as_it_does(does: str, input: str = "{}") -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (book, call) = (working_book()?, Call { steps: [Step { name: does.clone(), input: input.clone() }] })
+    as_a_call({ => try done(book, call, Actor.scope(), true) })?
+}
+
+priv fn the_only(kind: str) -> Id needs { Db } fails { Refusal } {
+    uuid(Db.ask(sql"SELECT uid FROM record WHERE kind = $kind")?)?
+}
+
+priv fn letters_out() -> str needs { Db } fails { Refusal } { Db.ask(sql"""
+    SELECT group_concat(recipient || ': ' || subject, '|') FROM (SELECT * FROM letter ORDER BY id)
+    """)? }
+
+priv fn letter_to(address: str) -> str needs { Db, Vault } fails { Refusal } {
+    let last = Db.ask(sql"""
+        SELECT r.uid FROM letter l JOIN record r ON r.id = l.id WHERE l.recipient = $address ORDER BY l.id DESC LIMIT 1
+        """)?
+    let sealed = Db.ask(sql"SELECT content FROM letter_content WHERE id = ${uuid(last)?}")?
+    at(decoded(Vault.open(Secret.found(sealed, "letter.content:$last"))?)?, "text")
+}
+
+priv fn inviting(email: str, role: str) -> Changes needs { Vault } {
+    these_changes([Change.make("invitation", new_id(), [to("email", email), to("role", role)])])
+}
+
+priv fn in_zone(zone: str) -> scope.signin.ProfileChange { scope.signin.ProfileChange { zone: .Some(zone.clone()) } }
+priv fn new_address(email: str) -> scope.signin.AskEmail { scope.signin.AskEmail { email: email.clone() } }
+priv fn the_domain(name: str, email: str) -> scope.signin.AskDomain {
+    scope.signin.AskDomain { name: name.clone(), email: email.clone() }
+}
+
+test "a colleague comes in with Google, and is known by Google's number from then on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let sven = hired("Sven", ["seller"])?
+            let begun = browsed("GET", "/auth/google", "back=/objects/people", "")?
+            let to_google = sent_on(begun)
+            assert begun.status == 302 && to_google.starts_with("https://accounts.google.com/o/oauth2/v2/auth?")
+            for (name, value) in [
+                ("redirect_uri", "https://scope.example.test/auth/google/redirect"), ("prompt", "select_account"),
+                ("client_id", "client-1"), ("scope", "openid email profile"),
+            ] {
+                assert query_of(to_google, name) == value
+            }
+            let page = through_google("Sven@Example.test", "g-1")?
+            assert page.status == 302 && sent_on(page) == "/objects/people" && who_is(session_from(page)) == whose(sven)
+            let start = "__Host-twenty-session=sess_"
+            assert session_from(page).starts_with(start) && session_from(page).len() == start.len() + 43
+            assert page.head.any { one => one.value.contains("HttpOnly; SameSite=Lax; Secure") }
+            let days = "CAST(round(julianday(p.ends_at) - julianday(a.at)) AS INTEGER)"
+            let made = "pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made"
+            let way = "SELECT p.browser || '|' || p.address || '|' || $days FROM $made"
+            assert Db.ask(sql"SELECT google FROM member WHERE given = 'Sven'")? == "g-1"
+                && Db.ask(sql.frag(way))? == "Trial 1.0|192.0.2.7|$SESSION_DAYS"
+                && page.head.any { one => one.value.starts_with(start) && one.value.contains("; Max-Age=${SESSION_DAYS * 86_400};") }
+            assert who_is(session_from(through_google("sven.new@example.test", "g-1")?)) == whose(sven)
+            assert sent_on(through_google(
+                "sven@example.test", "g-2"
+            )?).starts_with("/welcome?sorry=Another%20Google%20account")
+            let _ = tried(
+                olga()?, "change",
+                these_changes([Change.to("member", sven.member ?? new_id(), [to("email", "sven.new@example.test")])])
+            )?
+            assert who_is(session_from(through_google("sven.new@example.test", "g-3")?)) == whose(sven)
+        }
+    }
+}
+
+test "nobody comes in who is not a colleague, invited, or at one of the company's domains" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, before) = (olga()?, count(sql"SELECT 1 FROM member")?)
+            let stranger = sent_on(through_google("stranger@else.test", "g-9")?)
+            assert query_of(stranger, "sorry").starts_with("That address does not have access to Scope here.")
+            assert count(sql"SELECT 1 FROM member")? == before && count(sql"SELECT 1 FROM pass")? == "0"
+            let _ = tried(olga, "change", inviting("Nils@else.test", "recruiter"))?
+            assert letters_out()? == "nils@else.test: Kom med i Scope"
+                && letter_to("nils@else.test")?.contains("/welcome")
+                && letter_to("nils@else.test")?.starts_with("Olga bjuder in dig")
+            for (email, role, said) in [
+                ("nils@else.test", "seller", "taken: nils@else.test is invited already."), (
+                    "olga@example.test", "seller", "invalid: olga@example.test is a colleague already."
+                ),
+                ("x@else.test", "king", "invalid: There is no role called king."), (
+                    "x@else.test", "scope", "invalid: There is no role called scope."
+                ),
+            ] { assert refusal(olga, "change", inviting(email, role)) == said }
+            let nils = who_is(session_from(through_google("nils@else.test", "g-4")?))
+            let (his, came) = (uuid(nils)?, sql"SELECT 1 FROM invitation WHERE came = ${uuid(nils)?}")
+            assert Db.ask(sql"""
+                SELECT concat_ws(' ', given, family, language, (SELECT group_concat(role) FROM holds h
+                  WHERE h.member = m.id)) FROM member m WHERE id = $his
+                """)? == "Nils Ny sv-SE recruiter"
+            assert count(came)? == "1"
+            let _ = as_scope([Change.make("domain", new_id(), [to("name", "firm.test")])])?
+            assert sent_on(through_google("kim@firm.test", "g-5")?).contains("sorry")
+            let _ = as_scope([Change.to("domain", the_only("domain")?, [to("proven_at", "2026-12-01T00:00:00Z")])])?
+            for of in [",\"private\":true", ",\"hd\":\"else.test\""] {
+                let begun = browsed("GET", "/auth/google", "", "")?
+                google_knows("kim@firm.test", "g-5", begun, of)
+                assert sent_on(came_back(begun)?).contains("sorry=That%20address")
+            }
+            for near in ["kim@sub.firm.test", "kim@notfirm.test"] {
+                assert sent_on(through_google(near, "g-6")?).contains("sorry")
+            }
+            let kim = who_is(session_from(through_google("Kim@Firm.test", "g-5")?))
+            let hers = uuid(kim)?
+            assert Db.ask(sql"SELECT group_concat(role) FROM holds WHERE member = $hers")? == "newcomer"
+            let _ = tried(
+                olga, "change", these_changes([Change.to("member", hers, [to("left_at", "2026-12-20T00:00:00Z")])])
+            )?
+            assert query_of(
+                sent_on(through_google("kim@firm.test", "g-5")?), "sorry"
+            ).starts_with("You no longer have access")
+            let still_there = sql"SELECT 1 FROM pass WHERE member = $hers AND ends_at > :now"
+            assert count(still_there)? == "1"
+            let _ = tried(
+                olga, "change", these_changes([Change.to("member", hers, [to("left_at", Option<str>.None)])])
+            )?
+            assert count(still_there)? == "0" && who_is(session_from(through_google("kim@firm.test", "g-5")?)) == kim
+        }
+    }
+}
+
+test "what comes back from Google counts only in the browser that asked, in time, and if Google vouches for it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let _ = hired("Sven", ["seller"])?
+            let (mine, theirs) = (browsed("GET", "/auth/google", "", "")?, browsed("GET", "/auth/google", "", "")?)
+            google_knows("sven@example.test", "g-1", mine)
+            let (state, way) = (query_of(sent_on(mine), "state"), cookie_from(mine, "scope-way"))
+            for cookies in ["", cookie_from(theirs, "scope-way"), "${way}x"] {
+                assert sent_on(browsed(
+                    "GET", "/auth/google/redirect", "code=c&state=$state", cookies
+                )?).starts_with("/welcome?sorry=It%20took%20too%20long")
+            }
+            assert sent_on(browsed(
+                "GET", "/auth/google/redirect", "error=access_denied&state=$state", way
+            )?) == "/welcome?sorry=You%20chose%20no%20Google%20account."
+            let nonce = query_of(sent_on(mine), "nonce")
+            let him = "\"sub\":\"g-1\",\"email\":\"sven@example.test\""
+            for (iss, aud, verified, once) in [
+                (
+                    "https://accounts.google.com", "client-1", "false", nonce.clone()
+                ), ("https://accounts.google.com", "client-2", "true", nonce.clone()),
+                ("https://evil.test", "client-1", "true", nonce.clone()), (
+                    "https://accounts.google.com", "client-1", "true", "another"
+                ),
+            ] {
+                google_says(
+                    200,
+                    "{\"iss\":\"$iss\",\"aud\":\"$aud\",$him,\"email_verified\":$verified,\"nonce\":\"$once\"}"
+                )
+                assert sent_on(came_back(mine)?).starts_with("/welcome?sorry=Google%20")
+            }
+            google_says(400, "")
+            assert sent_on(came_back(mine)?).starts_with("/welcome?sorry=Google%20would")
+                && count(sql"SELECT 1 FROM pass")? == "0"
+            for (back, there) in [
+                ("//evil.test", "/"), ("https://evil.test", "/"), ("/%5Cevil.test", "/"),
+                ("/tasks%3Fa%3Db", "/tasks?a=b"),
+            ] {
+                assert sent_on(through_google("sven@example.test", "g-1", "", back)?) == there
+            }
+        }
+    }
+}
+
+priv fn used_ago(long: str) needs { Db } fails { Refusal } {
+    let at = moment_after(Db.now(), "-$long")
+    let _ = Db.ask(sql"UPDATE pass_used SET at = $at")?
+    assert count(sql"SELECT 1 FROM pass_used WHERE at = $at")? != "0"
+}
+
+test "a session ends when it is ended, replaced or not used, and says when it was used without a word in history" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            let (first, phone) = (
+                session_from(through_google("sven@example.test", "g-1")?),
+                session_from(through_google("sven@example.test", "g-1")?)
+            )
+            assert who_is(first) == whose(sven) && who_is(phone) == whose(sven)
+            let second = session_from(through_google("sven@example.test", "g-1", first)?)
+            assert who_is(first) == "nobody" && who_is(second) != "nobody" && who_is(phone) != "nobody"
+            let by = who_comes(second)?
+            let shown = tried(by, "ways", Nothing {})?
+            assert at(shown, "ways.*.this").split("|").filter({ one => one == "true" }).len() == 1
+                && at(shown, "ways.*.browser") == "Trial 1.0|Trial 1.0"
+            let other = if at(shown, "ways.0.this") == "true" { at(shown, "ways.1.id") } else { at(shown, "ways.0.id") }
+            let end = scope.signin.EndWays { ways: [uuid(other)?] }
+            assert at(tried(olga, "find", asking("pass", "{}"))?, "rows") == "[]"
+            let _ = tried(olga, "ways.end", end)?
+            assert who_is(phone) != "nobody"
+            let _ = tried(by, "ways.end", end)?
+            assert who_is(phone) == "nobody" && who_is(second) != "nobody"
+                && refusal(Actor { via: .Some("Claude"), ..by.clone() }, "agent.let", Nothing {}).starts_with("forbidden")
+            let lines = count(sql"SELECT 1 FROM change")?
+            used_ago("${SESSION_UNUSED_DAYS - 1} days")?
+            assert who_is(second) != "nobody"
+                && count(sql"SELECT 1 FROM pass_used WHERE at > ${moment_after(Db.now(), "-1 minute")}")? == "1"
+                && count(sql"SELECT 1 FROM change")? == lines
+            used_ago("${SESSION_UNUSED_DAYS + 1} days")?
+            assert who_is(second) == "nobody"
+            let last = session_from(through_google("sven@example.test", "g-1")?)
+            assert session_from(browsed("POST", "/auth/out", "", "")?).is_empty()
+                && session_from(browsed("POST", "/auth/out", "", last, "{\"pass\":\"$other\"}")?).is_empty()
+            assert who_is(last) != "nobody"
+                && session_from(browsed("POST", "/auth/out", "", last)?) == "__Host-twenty-session="
+                && who_is(last) == "nobody"
+            assert Db.ask(sql"""
+                SELECT group_concat(why, ' ') FROM (SELECT why FROM pass WHERE why IS NOT NULL ORDER BY ends_at)
+                """)? == "replaced ended out"
+            for (days, left) in [(ENDED_DAYS - 1, "1"), (ENDED_DAYS + 1, "0")] {
+                let _ = Db.ask(sql"UPDATE pass_all SET ends_at = ${moment_after(Db.now(), "-$days days")} WHERE why = 'out'")?
+                let _ = as_it_does("signin.tidy")?
+                assert count(sql"SELECT 1 FROM pass WHERE why = 'out'")? == left
+            }
+            assert count(sql"SELECT 1 FROM pass")? == "3"
+                && count(sql"SELECT 1 FROM erased WHERE kind = 'pass'")? == "1"
+        }
+    }
+}
+
+test "whoever was here within three weeks is still in when the release comes, and no end that was written is moved" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let sven = hired("Sven", ["seller"])?
+            let his = session_from(through_google("sven@example.test", "g-1")?)
+            assert who_is(his) == whose(sven)
+            for before in [Option<str>.Some(moment_after(Db.now(), "150 days")), .None] {
+                let _ = Db.ask(sql"UPDATE pass_all SET ends_at = $before")?
+                used_ago("21 days")?
+                let _ = as_it_does("signin.tidy")?
+                assert who_is(his) == whose(sven) && count(sql"SELECT 1 FROM pass WHERE ends_at IS $before")? == "1"
+            }
+            let _ = Db.ask(sql"UPDATE pass_all SET ends_at = ${moment_after(Db.now(), "-1 minute")}")?
+            assert who_is(his) == "nobody"
+        }
+    }
+}
+
+test "when a way in was used is written down anew only after a while" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let sven = hired("Sven", ["seller"])?
+            let his = session_from(through_google("sven@example.test", "g-1")?)
+            assert who_is(his) == whose(sven)
+            let just_now = sql"SELECT 1 FROM pass_used WHERE at > ${moment_after(Db.now(), "-30 seconds")}"
+            let _ = Db.ask(sql"DROP TRIGGER visit_UPDATE")?
+            let costs: Vec<u64> = []
+            for (ago, written) in [(USED_MINUTES - 1, "0"), (USED_MINUTES + 1, "1")] {
+                used_ago("$ago minutes")?
+                let before = sqlite.Around.read()
+                assert who_is(his) == whose(sven)
+                costs.push(sqlite.Around.read() - before)
+                assert count(just_now)? == written
+            }
+            std.test.assert_msg(costs[0] == costs[1], "To write it down reads ${costs[1]} rows, and to see that it need not be ${costs[0]}")
+        }
+    }
+}
+
+test "a session that is made by hand has the end that every other has" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (book, sven) = (whole_book()?, hired("Sven", ["seller"])?)
+            let token = as_a_call({ => try commanded(book, ["in", "sven@example.test"], "") })?
+            assert who_is("__Host-$SESSION=$token") == whose(sven)
+            assert count(sql"SELECT 1 FROM pass WHERE ends_at > ${moment_after(Db.now(), "${SESSION_DAYS - 1} days")} AND ends_at <= ${moment_after(Db.now(), "$SESSION_DAYS days")}")? == "1"
+        }
+    }
+}
+
+test "whoever is on their way in has a while for it, and then begins again" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let sven = hired("Sven", ["seller"])?
+            for (minutes, comes) in [(ON_THE_WAY_MINUTES - 1, true), (ON_THE_WAY_MINUTES + 1, false)] {
+                let begun = browsed("GET", "/auth/google", "", "")?
+                assert begun.head.any { one => one.value.starts_with("__Host-scope-way=") && one.value.contains("; Max-Age=${ON_THE_WAY_MINUTES * 60};") }
+                google_knows("sven@example.test", "g-1", begun)
+                Turned.it_is(moment_after(Db.now(), "$minutes minutes"))
+                let page = came_back(begun)?
+                assert (who_is(session_from(page)) == whose(sven)) == comes
+                    && sent_on(page).starts_with("/welcome?sorry=It%20took%20too%20long") == !comes
+            }
+        }
+    }
+}
+
+priv fn with_phone(by: Actor, seconds: i64) -> Vec<u8> needs { Db, Vault, Outside } fails { Refusal, std.Malformed } {
+    let new = tried(by, "second.begin", Nothing {})?
+    let key = std.enc.base32_decode_vec(at(new, "secret"), .StandardNoPad)?
+    let _ = tried(
+        by, "second.prove",
+        scope.signin.ProveSecond { kept: at(new, "kept"), code: scope.signin.example(key, seconds - 30) }
+    )?
+    key
+}
+
+priv fn gives(way: str, code: str) -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    browsed("POST", "/auth/second", "", way, "{\"code\":\"$code\"}")?
+}
+
+priv fn on_the_dot() -> i64 needs { Db, Turned } fails { Refusal } {
+    let seconds = (seconds_of(Db.now()) / 30 + 1) * 30
+    Turned.it_is(moment_text(seconds * 1_000_000))
+    seconds
+}
+
+test "a second factor is asked for, counts each code once and stops who guesses" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            for (moment, code) in [(59i64, "287082"), (1_111_111_109, "081804"), (20_000_000_000, "353130")] {
+                assert scope.signin.example(std.bytes.of_str("12345678901234567890"), moment) == code
+            }
+            with_google()?
+            let (sven, seconds) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let new = tried(sven, "second.begin", Nothing {})?
+            assert at(new, "link").contains("otpauth://totp/Scope:sven%40example.test?secret=")
+                && at(new, "link").ends_with("&algorithm=SHA1&digits=6&period=30")
+            assert refusal(
+                sven, "second.prove", scope.signin.ProveSecond { kept: at(new, "kept"), code: "000000" }
+            ).starts_with("invalid")
+            let key = with_phone(sven, seconds)?
+            let halfway = through_google("sven@example.test", "g-1")?
+            assert sent_on(halfway) == "/welcome?step=second" && session_from(halfway).is_empty()
+            assert at(
+                tried(
+                    olga()?, "find", asking("member", r#"{"fields":["second"],"where":{"field":"given","is":"Sven"}}"#)
+                )?,
+                "rows.0.second"
+            ) == "true"
+            let way = cookie_from(halfway, "scope-way")
+            for wrong in [scope.signin.example(key, seconds - 30), "123", ""] {
+                assert gives(way, wrong)?.status == 400
+            }
+            assert gives("", scope.signin.example(key, seconds))?.status == 401
+                && browsed("POST", "/auth/enrol", "", way, "{}")?.status == 403
+            let good = gives(way, scope.signin.example(key, seconds))?
+            assert good.status == 200 && good.content == "{\"back\":\"/objects/people\"}"
+                && who_is(session_from(good)) == whose(sven)
+            let next = cookie_from(through_google("sven@example.test", "g-1")?, "scope-way")
+            for _ in 3..WRONG_CODES { assert gives(next, "000000")?.status == 400 }
+            assert gives(next, scope.signin.example(key, seconds + 30))?.status == 503
+        }
+    }
+}
+
+priv fn on_the_way_as_sven(cookies: str = "") -> str needs { Db, Vault, Outside, Posted } fails { Refusal } {
+    "${cookie_from(through_google("sven@example.test", "g-1", cookies)?, "scope-way")}; $cookies"
+}
+
+test "who guesses is stopped for the day, and shuts nobody out who has come in before" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, olga, begun) = (hired("Sven", ["seller"])?, olga()?, on_the_dot()?)
+            let his = with_phone(sven, begun)?
+            let _ = with_phone(olga, begun)?
+            let came = gives(on_the_way_as_sven()?, scope.signin.example(his, begun))?
+            let (known, session) = (cookie_from(came, "scope-known"), session_from(came))
+            assert came.status == 200 && known.len() > 40 && !session.is_empty()
+
+            let (moment, rounds) = (begun, WRONG_CODES_A_DAY / WRONG_CODES)
+            for round in 1..=rounds {
+                let theirs = on_the_way_as_sven()?
+                for _ in 0..WRONG_CODES { assert gives(theirs, "000000")?.status == 400 }
+                let more = gives(theirs, "000000")?
+                assert more.status == 503 && more.content.contains(if round < rounds { scope.signin.too_many_wrong(true) } else { "today" })
+                moment += WRONG_CODES_MINUTES.to_i64() * 60 - 30
+                Turned.it_is(moment_text(moment * 1_000_000))
+                assert gives(on_the_way_as_sven()?, "000000")?.status == 503
+                moment += 60
+                Turned.it_is(moment_text(moment * 1_000_000))
+            }
+            let theirs = on_the_way_as_sven()?
+            assert gives(theirs, scope.signin.example(his, moment))?.content.contains("ask a colleague for a recovery code")
+            assert letters_out()? == "sven@example.test: Någon gissar din kod till Scope"
+            for made_up in ["__Host-scope-known=${known.split("=")[1].split(".")[0]}.${"A".repeat(43)}", "__Host-scope-known=.", "__Host-scope-known=${"0".repeat(16)}.${known.split(".")[1]}"] {
+                assert gives("$theirs; $made_up", scope.signin.example(his, moment))?.status == 503
+            }
+
+            let mine = on_the_way_as_sven(known)?
+            for _ in 1..WRONG_CODES { assert gives(mine, "123456")?.status == 400 }
+            let good = gives(mine, scope.signin.example(his, moment))?
+            assert good.status == 200 && who_is(session_from(good)) == whose(sven) && cookie_from(good, "scope-known") == known
+            assert gives("${cookie_from(through_google("olga@example.test", "g-2")?, "scope-way")}; $known", "000000")?.status == 400
+                && Db.ask(sql"SELECT json_array_length(codes ->> '$$.wrong') || ' ' || json_array_length(codes ->> '$$.known') FROM second WHERE member = ${it(olga.member)}")? == "1 0"
+            assert gives(on_the_way_as_sven(session_from(good))?, scope.signin.example(his, moment + 30))?.status == 200
+
+            moment += 86_400
+            Turned.it_is(moment_text(moment * 1_000_000))
+            assert gives(on_the_way_as_sven()?, scope.signin.example(his, moment))?.status == 200
+        }
+    }
+}
+
+priv fn all_need_one() needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = as_scope([Change.to("setting", id_of("setting:signin.second"), [to("value", true)])])?
+}
+
+test "a way in is good for its own step, and for coming in once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, begun) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let his = with_phone(sven, begun)?
+            let phones = sql"SELECT 1 FROM second"
+            let way = cookie_from(through_google("sven@example.test", "g-1")?, "scope-way")
+            let (again, copy) = (cookie_from(through_google("sven@example.test", "g-1")?, "scope-way"), way.clone())
+            let _ = tried(sven, "second.drop", scope.signin.DropSecond { code: scope.signin.example(his, begun) })?
+            assert browsed("POST", "/auth/enrol", "", way, "{}")?.status == 401 && count(phones)? == "0"
+            let new = with_phone(sven, begun)?
+            let into = gives(way, scope.signin.example(new, begun))?
+            assert into.status == 200 && who_is(session_from(into)) == whose(sven)
+            assert gives(copy, scope.signin.example(new, begun + 30))?.status == 401
+            Turned.it_is(moment_after(Db.now(), "30 seconds"))
+            assert gives(again, scope.signin.example(new, begun + 60))?.status == 200 && count(sql"SELECT 1 FROM pass")? == "2"
+        }
+    }
+}
+
+priv fn begun_again(email: str, sub: str, way: str) -> str needs { Db, Vault, Outside, Posted } fails { Refusal } {
+    let begun = browsed("GET", "/auth/google", "", way)?
+    google_knows(email, sub, begun)
+    cookie_from(came_back(begun)?, "scope-way")
+}
+
+test "a way in is over when somebody begins again in that browser" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, begun) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let his = with_phone(sven, begun)?
+            let way = cookie_from(through_google("sven@example.test", "g-1")?, "scope-way")
+            let next = begun_again("sven@example.test", "g-1", way)?
+            assert gives(way, scope.signin.example(his, begun))?.status == 401 && gives(next, scope.signin.example(his, begun))?.status == 200
+            all_need_one()?
+            let _ = hired("Tove", ["seller"])?
+            let hers = cookie_from(through_google("tove@example.test", "g-2")?, "scope-way")
+            let after = begun_again("tove@example.test", "g-2", hers)?
+            assert browsed("POST", "/auth/enrol", "", hers, "{}")?.status == 401 && browsed("POST", "/auth/enrol", "", after, "{}")?.status == 200
+            assert count(sql"SELECT 1 FROM pass_all")? == "1"
+        }
+    }
+}
+
+priv fn square(way: str) -> (Page, std.json.Value) needs { Db, Vault, Outside } fails { Refusal } {
+    let page = browsed("POST", "/auth/enrol", "", way, "{}")?
+    let shown: std.json.Value = if page.status == 200 { decoded(page.content)? } else { .Null }
+    (page, shown)
+}
+
+priv fn scanned(way: str, square: std.json.Value) -> Page needs { Db, Vault, Outside } fails { Refusal, std.Malformed } {
+    let key = std.enc.base32_decode_vec(at(square, "secret"), .StandardNoPad)?
+    browsed("POST", "/auth/enrol", "", way, "{\"kept\":\"${at(square, "kept")}\",\"code\":\"${scope.signin.example(key, seconds_of(Db.now()))}\"}")?
+}
+
+test "whoever sets up a phone has the time of the square for it, after Google and after a recovery code, and once" {
+    for by_code in [false, true] {
+        for (minutes, comes) in [(12u64, true), (ON_THE_WAY_MINUTES + NEW_SECOND_MINUTES + 1, false)] {
+            provide { Trying } {
+                provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                    with_google()?
+                    let (sven, olga, begun) = (hired("Sven", ["seller"])?, olga()?, on_the_dot()?)
+                    all_need_one()?
+                    let hers = with_phone(olga, begun)?
+                    if by_code { let _ = with_phone(sven, begun)? }
+                    let way = cookie_from(through_google("sven@example.test", "g-1")?, "scope-way")
+                    if by_code {
+                        Turned.it_is(moment_after(Db.now(), "9 minutes"))
+                        let ask = scope.signin.RecoverSecond { member: sven.member ?? new_id(), hash: hashed("ABCD2345EFGH2345"), code: scope.signin.example(hers, seconds_of(Db.now())) }
+                        assert at(tried(olga, "second.recover", ask)?, "sorry") == "null"
+                        way = cookie_from(gives(way, "ABCD2345EFGH2345")?, "scope-way")
+                    }
+                    let since = Db.now()
+                    let (page, shown) = square(way)?
+                    assert page.status == 200
+                    for at in [8u64, 16, 24] { if at < minutes {
+                        Turned.it_is(moment_after(since, "$at minutes"))
+                        let (page, another) = square(way)?
+                        assert page.status == 200
+                        shown = another
+                    } }
+                    Turned.it_is(moment_after(since, "$minutes minutes"))
+                    let into = scanned(way, shown)?
+                    std.test.assert_msg(into.status == (if comes { 200 } else { 401 }) && square(way)?.0.status != 200, "$by_code $minutes ${into.status} ${into.content}")
+                    assert who_is(session_from(into)) == (if comes { whose(sven) } else { "nobody" })
+                }
+            }
+        }
+    }
+}
+
+test "a colleague who has left or is thrown away gets nowhere on their way in, and nothing is written for them" {
+    for gone in ["left", "thrown away"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                let (sven, tove, begun) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, on_the_dot()?)
+                let his = with_phone(sven, begun)?
+                all_need_one()?
+                let (way, hers) = (cookie_from(through_google("sven@example.test", "g-1")?, "scope-way"), cookie_from(through_google("tove@example.test", "g-2")?, "scope-way"))
+                let new = decoded<std.json.Value>(browsed("POST", "/auth/enrol", "", hers, "{}")?.content)?
+                for who in [sven, tove] {
+                    let id = who.member ?? new_id()
+                    let _ = as_scope([if gone == "left" { Change.to("member", id, [to("left_at", Db.now())]) } else { Change { kind: "member", id: .Some(id), trash: .Some(true) } }])?
+                }
+                let lines = count(sql"SELECT 1 FROM change")?
+                let key = std.enc.base32_decode_vec(at(new, "secret"), .StandardNoPad)?
+                for page in [
+                    gives(way, "000000")?, gives(way, scope.signin.example(his, begun))?, browsed("POST", "/auth/enrol", "", hers, "{}")?,
+                    browsed("POST", "/auth/enrol", "", hers, "{\"kept\":\"${at(new, "kept")}\",\"code\":\"${scope.signin.example(key, begun)}\"}")?,
+                ] { std.test.assert_msg(page.status == 401 && session_from(page).is_empty(), "$gone: ${page.status} ${page.content}") }
+                assert count(sql"SELECT 1 FROM change")? == lines && count(sql"SELECT 1 FROM pass_all")? == "0" && letters_out()?.is_empty()
+            }
+        }
+    }
+}
+
+priv fn jar_after(jar: str, page: Page) -> str {
+    let all = [one.trim().clone() for one in jar.split(";") if !one.trim().is_empty()]
+    for one in page.head {
+        if one.name != "set-cookie" { continue }
+        let set = one.value.split(";")[0].clone()
+        let name = "${set.split("=")[0]}="
+        all.retain({ held => !held.starts_with(name) })
+        if set != name { all.push(set) }
+    }
+    std.text.join(all, "; ")
+}
+
+priv fn answered_in(begun: Page, jar: str, more: str = "code=c1") -> Page needs { Db, Vault, Outside } fails { Refusal } {
+    browsed("GET", "/auth/google/redirect", "$more&state=${query_of(sent_on(begun), "state")}", jar)?
+}
+
+test "two windows of one browser that are both at Google both end where they were going, in one session" {
+    for (was_in, how) in [(false, "first"), (false, "last"), (false, "at once"), (true, "first"), (true, "last"), (true, "at once"), (true, "one address twice")] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                let sven = hired("Sven", ["seller"])?
+                let old = if was_in { session_from(through_google("sven@example.test", "g-1")?) } else { "" }
+                let one = browsed("GET", "/auth/google", "back=/tasks", old)?
+                let jar = jar_after(old, one)
+                let other = if how == "one address twice" { one.clone() } else { browsed("GET", "/auth/google", "back=/people%3Fsort%3Dname", jar)? }
+                jar = jar_after(jar, other)
+                let ends: Vec<str> = []
+                let windows = if how == "last" { [other, one] } else { [one, other] }
+                if how is "at once" | "one address twice" {
+                    google_knows("sven@example.test", "g-1", windows[0])
+                    let first = half_back(windows[0], jar)?
+                    google_knows("sven@example.test", "g-1", windows[1])
+                    let second = half_back(windows[1], jar)?
+                    for half in [first, second] { let page = and_in(half)?; jar = jar_after(jar, page); ends.push(sent_on(page)) }
+                } else {
+                    for begun in windows {
+                        google_knows("sven@example.test", "g-1", begun)
+                        let page = answered_in(begun, jar)?
+                        jar = jar_after(jar, page)
+                        ends.push(sent_on(page))
+                    }
+                }
+                ends.sort()
+                std.test.assert_msg(std.text.join(ends, " ") == (if how == "one address twice" { "/tasks /tasks" } else { "/people?sort=name /tasks" }), "$was_in $how ${std.text.join(ends, " ")}")
+                assert who_is(jar) == whose(sven) && count(sql"SELECT 1 FROM pass WHERE ends_at > :now")? == "1"
+                assert old.is_empty() || who_is(old) == "nobody"
+                assert who_is(session_from(through_google("sven@example.test", "g-1", jar)?)) == whose(sven)
+            }
+        }
+    }
+}
+
+test "whoever goes back to Google from their phone's step comes to it again, or to that of the account they choose then" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, tove, now) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, on_the_dot()?)
+            let (his, hers) = (with_phone(sven, now)?, with_phone(tove, now)?)
+            for what in ["the same", "another", "none", "somebody unknown", "too late"] {
+                let begun = browsed("GET", "/auth/google", "back=/tasks", "")?
+                google_knows("sven@example.test", "g-1", begun)
+                let jar = jar_after("", begun)
+                jar = jar_after(jar, answered_in(begun, jar)?)
+                match what {
+                    "another" => google_knows("tove@example.test", "g-2", begun),
+                    "somebody unknown" => google_knows("x@else.test", "g-3", begun, ""),
+                    "too late" => Turned.it_is(moment_after(Db.now(), "${ON_THE_WAY_MINUTES * 60 - 1} seconds")),
+                    _ => (),
+                }
+                let again = answered_in(begun, jar, if what == "none" { "error=access_denied" } else { "code=c2" })?
+                jar = jar_after(jar, again)
+                let leads = sent_on(again)
+                std.test.assert_msg(if what is "the same" | "another" | "too late" { leads == "/welcome?step=second" } else { leads.starts_with("/welcome?sorry=") }, "$what $leads")
+                let code = scope.signin.example(if what == "another" { hers } else { his }, seconds_of(Db.now()))
+                if what is "the same" | "another" {
+                    let page = gives(jar, code)?
+                    std.test.assert_msg(page.status == 200 && at(json_of(page.content), "back") == "/tasks" && who_is(session_from(page)) == whose(if what == "another" { tove } else { sven }), "$what ${page.status}")
+                } else {
+                    std.test.assert_msg(gives(jar, "000000")?.status == 400, what)
+                }
+            }
+            all_need_one()?
+            let _ = hired("Ulf", ["seller"])?
+            let begun = browsed("GET", "/auth/google", "", "")?
+            google_knows("ulf@example.test", "g-4", begun)
+            let jar = jar_after("", begun)
+            jar = jar_after(jar, answered_in(begun, jar)?)
+            Turned.it_is(moment_after(Db.now(), "${ON_THE_WAY_MINUTES + 1} minutes"))
+            let late = answered_in(begun, jar)?
+            assert sent_on(late).starts_with("/welcome?sorry=It%20took") && jar_after(jar, late) == jar && square(jar)?.0.status == 200
+        }
+    }
+}
+
+test "what only looks at the way to Google, or fetches it ahead of time, begins nothing and ends nothing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, now) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let his = with_phone(sven, now)?
+            let (way, stands) = (on_the_way_as_sven()?, sql"SELECT (SELECT max(id) FROM act) || ' ' || (SELECT count(*) FROM erased)")
+            let before = Db.ask(stands)?
+            for (method, more, status) in [("HEAD", "", 204u16), ("GET", "Sec-Purpose: prefetch", 503), ("GET", "Sec-Purpose: prefetch;prerender", 503), ("GET", "Purpose: prefetch", 503), ("GET", "X-Moz: prefetch", 503)] {
+                let page = goes_as_far(host.Errand { what: .Asked { head: "$method /auth/google?back=/tasks HTTP/1.1\r\nHost: x\r\nCookie: $way\r\n$more\r\n\r\n", body: [] } })?
+                std.test.assert_msg(page.status == status && !page.head.any({ one => one.0 is "location" | "set-cookie" }) && Db.ask(stands)? == before, "$method $more ${page.status}")
+                assert page.head.contains(("cache-control", "no-store"))
+            }
+            assert gives(way, scope.signin.example(his, now))?.status == 200
+        }
+    }
+}
+
+test "what waited for an answer from outside is not gone on with for somebody who is out by then" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, book) = (hired("Sven", ["seller"])?, working_book("https://scope.example.test")?)
+            Posted.answers("agent.example.test/oauth/client.json", 200, "{\"client_id\":\"https://agent.example.test/oauth/client.json\",\"client_name\":\"Robot\",\"redirect_uris\":[\"http://127.0.0.1/callback\"]}")
+            let ask = Call { steps: [step("agent.asks", scope.agents.AgentAsks { client_id: "https://agent.example.test/oauth/client.json", redirect_uri: "http://127.0.0.1:7777/callback" })] }
+            for what in ["still in", "signed out", "left"] {
+                let session = session_from(through_google("sven@example.test", "g-1")?)
+                let by = who_comes(session)?
+                let .Away(away) = as_a_call({ => try taken_up(book, ask, by) })? else { fail Refusal.broken() }
+                let went = try went_out(away, book.reach)
+                match what {
+                    "signed out" => { let _ = browsed("POST", "/auth/out", "", session)? },
+                    "left" => { let _ = as_scope([Change.to("member", sven.member ?? new_id(), [to("left_at", Db.now())])])? },
+                    _ => (),
+                }
+                let back = try as_a_call({ => try back_from_outside(book, away, went) })
+                std.test.assert_msg(match back { .Ok(_) => what == "still in", .Err(e) => what != "still in" && e.code is .SignedOut }, what)
+            }
+        }
+    }
+}
+
+test "whoever has to wait on their way in is told to begin again with Google, and whoever is in already only to wait" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, begun) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let his = with_phone(sven, begun)?
+            let session = session_from(gives(on_the_way_as_sven()?, scope.signin.example(his, begun))?)
+            let (theirs, by) = (on_the_way_as_sven()?, who_comes(session)?)
+            for _ in 0..WRONG_CODES {
+                assert gives(theirs, "000000")?.status == 400
+                    && at(tried(by, "second.drop", scope.signin.DropSecond { code: "000000" })?, "sorry").starts_with("That code is wrong")
+            }
+            let more = gives(theirs, "000000")?
+            assert more.status == 503 && more.content.contains("Wait 10 minutes, and then begin again with Google.")
+            assert at(tried(by, "second.drop", scope.signin.DropSecond { code: "000000" })?, "sorry").ends_with(" Wait 10 minutes.")
+            Turned.it_is(moment_after(Db.now(), "${WRONG_CODES_MINUTES * 60 + 1} seconds"))
+            assert gives(theirs, scope.signin.example(his, seconds_of(Db.now())))?.status == 401
+                && gives(on_the_way_as_sven()?, scope.signin.example(his, seconds_of(Db.now())))?.status == 200
+        }
+    }
+}
+
+test "somebody whose code is guessed at hears of it once a day for as long as it goes on, however it is spread" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, begun) = (hired("Sven", ["seller"])?, on_the_dot()?)
+            let _ = with_phone(sven, begun)?
+            let (letters, enough) = (sql"SELECT count(*) FROM letter WHERE subject LIKE '%gissar%'", WRONG_CODES - 1)
+            let moment = begun
+            for n in 0u64..40 {
+                assert gives(on_the_way_as_sven()?, "000000")?.status == 400
+                assert Db.ask(letters)? == "${if n < enough { 0 } else { 1 + (n - enough) / 10 }}"
+                moment += 8_641
+                Turned.it_is(moment_text(moment * 1_000_000))
+            }
+            assert letter_to("sven@example.test")?.contains("minst $WRONG_CODES gånger.")
+            let before = std.num.parse_u64(Db.ask(letters)?)?
+            for day in 1u64..=3 {
+                moment += 90_000
+                for _ in 0..WRONG_CODES_A_DAY / WRONG_CODES {
+                    moment += WRONG_CODES_MINUTES.to_i64() * 60 + 30
+                    Turned.it_is(moment_text(moment * 1_000_000))
+                    let theirs = on_the_way_as_sven()?
+                    for _ in 0..WRONG_CODES { assert gives(theirs, "000000")?.status == 400 }
+                }
+                assert Db.ask(letters)? == "${before + day}"
+            }
+        }
+    }
+}
+
+test "a colleague with a second factor lets one in who has lost their phone, once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (sven, olga, seconds) = (hired("Sven", ["seller"])?, olga()?, on_the_dot()?)
+            let (his, hers) = (with_phone(sven, seconds)?, with_phone(olga, seconds)?)
+            let ask = scope.signin.RecoverSecond {
+                member: sven.member ?? new_id(), hash: hashed("ABCD2345EFGH"), code: "000000",
+            }
+            assert refusal(sven, "second.recover", ask).starts_with("forbidden")
+                && refusal(
+                    Actor { via: .Some("Claude"), ..olga.clone() }, "second.recover", ask
+                ).starts_with("forbidden")
+            assert refusal(
+                olga, "second.recover", scope.signin.RecoverSecond { member: olga.member ?? new_id(), ..ask.clone() }
+            ).starts_with("forbidden")
+            assert at(tried(olga, "second.recover", ask)?, "sorry").starts_with("That code is wrong")
+            assert at(
+                tried(
+                    olga, "second.recover",
+                    scope.signin.RecoverSecond { code: scope.signin.example(hers, seconds), ..ask.clone() }
+                )?,
+                "sorry"
+            ) == "null"
+            let first = session_from(gives(
+                cookie_from(through_google("sven@example.test", "g-1")?, "scope-way"),
+                scope.signin.example(his, seconds)
+            )?)
+            assert who_is(first) != "nobody"
+            let _ = tried(
+                olga, "change",
+                these_changes([Change.to("setting", id_of("setting:signin.second"), [to("value", true)])])
+            )?
+            let way = cookie_from(through_google("sven@example.test", "g-1")?, "scope-way")
+            for n in 0..WRONG_CODES { assert gives(way, "ABCD-2345-EFG$n")?.status == 400 }
+            assert gives(way, "ABCD-2345-EFG0")?.status == 503 && gives(way, scope.signin.example(his, seconds + 30))?.status == 503
+            let used = gives(way, "abcd-2345-efgh")?
+            assert used.content == "{\"back\":\"/welcome?step=enrol\"}" && session_from(used).is_empty()
+                && who_is(first) == "nobody" && gives(way, "abcd-2345-efgh")?.status != 200
+            assert browsed("POST", "/auth/enrol", "", way, "{}")?.status == 401
+            way = cookie_from(used, "scope-way")
+            let new = decoded<std.json.Value>(browsed("POST", "/auth/enrol", "", way, "{}")?.content)?
+            let key = std.enc.base32_decode_vec(at(new, "secret"), .StandardNoPad)?
+            let into = browsed(
+                "POST", "/auth/enrol", "", way,
+                "{\"kept\":\"${at(new, "kept")}\",\"code\":\"${scope.signin.example(key, seconds)}\"}"
+            )?
+            assert who_is(session_from(into)) == whose(sven)
+                && refusal(sven, "second.drop", scope.signin.DropSecond { code: "1" }).starts_with("forbidden")
+            let mine = uuid(Db.ask(sql"""
+                SELECT r.uid FROM second s JOIN record r ON r.id = s.id WHERE s.member = ${it(olga.member)}
+                """)?)?
+            let made = uuid(Db.ask(sql"""
+                SELECT coalesce(f.uid, a.uid) FROM record r JOIN act a ON a.id = r.made LEFT JOIN act f ON f.id = a.call
+                  WHERE r.id = $mine
+                """)?)?
+            for by in [olga.clone(), Actor { via: .Some("Claude"), ..olga.clone() }] {
+                assert refusal(by, "erase", Erase { id: mine }).starts_with("forbidden")
+                    && refusal(by, "undo", Undo { call: made }).starts_with("forbidden")
+                assert refusal(
+                    by, "change", these_changes([Change { kind: "second", id: .Some(mine), trash: .Some(true) }])
+                ).starts_with("forbidden")
+            }
+            assert !letter_to("sven@example.test")?.contains("http")
+            let (made_for, gone) = ("Har du bett om en kod för att komma in i Scope?", "Koden till ditt konto i Scope har använts")
+            assert letters_out()? == "sven@example.test: $made_for|sven@example.test: Någon gissar din kod till Scope|sven@example.test: $gone"
+        }
+    }
+}
+
+test "nobody makes a code for a colleague who may do more than they may" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["office", "seller"])?
+            office_may("member", "see")?
+            office_may("second.recover", "do")?
+            let (ada, sven, seconds) = (hired("Ada", ["seller", "admin"])?, hired("Sven", ["seller"])?, on_the_dot()?)
+            let hers = with_phone(rut, seconds)?
+            for one in [ada.clone(), sven.clone()] { let _ = with_phone(one, seconds)? }
+            for (who, said) in [(ada.clone(), "forbidden: They may do more than you may, so somebody who may as much makes the code."), (sven.clone(), "done")] {
+                let ask = scope.signin.RecoverSecond { member: who.member ?? new_id(), hash: hashed("ABCD2345EFGH2345"), code: scope.signin.example(hers, seconds) }
+                let answer = refusal(rut, "second.recover", ask)
+                std.test.assert_msg(answer == said, answer)
+                assert count(sql"SELECT 1 FROM second WHERE recovery IS NOT NULL")? == (if said == "done" { "1" } else { "0" }) && letters_out()?.contains("Har du bett") == (said == "done")
+            }
+        }
+    }
+}
+
+test "whoever has what is confidential gets a code or another address from those who may give that role, or have it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (greta, seconds) = (hired("Greta", ["seller", "confidential"])?, on_the_dot()?)
+            let _ = with_phone(greta, seconds)?
+            let hers = greta.member ?? new_id()
+            for (name, roles) in [("rut", "office seller"), ("bo", "office seller confidential"), ("eva", "office seller giver"), ("ada", "admin")] {
+                let by = hired(name, worded_list(roles))?
+                if name == "rut" { office_may("member", "see change")?; office_may("second.recover", "do")? }
+                if name == "eva" { let _ = as_scope([Change.make("rights", new_id(), [to("role", "giver"), to("kind", "holds"), to("may", worded_list("see make"))])])? }
+                let ask = scope.signin.RecoverSecond { member: hers, hash: hashed("ABCD2345EFGH2345"), code: scope.signin.example(with_phone(by, seconds)?, seconds) }
+                let (code, address) = (refusal(by, "second.recover", ask), refusal(by, "change", these_changes([Change.to("member", hers, [to("email", "$name@else.test")])])))
+                let fits = if name == "rut" { code.starts_with("forbidden: They may do more than you may") && address.starts_with("forbidden: They may do more than you may") } else { code == "done" && address == "done" }
+                std.test.assert_msg(fits, "$name: $code, $address")
+            }
+        }
+    }
+}
+
+test "a code for whoever has lost their phone counts for some minutes and no longer" {
+    for (minutes, comes) in [(RECOVERY_MINUTES - 1, true), (RECOVERY_MINUTES + 1, false)] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                let (sven, olga, seconds) = (hired("Sven", ["seller"])?, olga()?, on_the_dot()?)
+                let (_, hers) = (with_phone(sven, seconds)?, with_phone(olga, seconds)?)
+                let ask = scope.signin.RecoverSecond { member: sven.member ?? new_id(), hash: hashed("ABCD2345EFGH2345"), code: scope.signin.example(hers, seconds) }
+                assert at(tried(olga, "second.recover", ask)?, "sorry") == "null" && letter_to("sven@example.test")?.contains("$RECOVERY_MINUTES minuter")
+                Turned.it_is(moment_after(Db.now(), "$minutes minutes"))
+                let used = gives(on_the_way_as_sven()?, "abcd-2345-efgh-2345")?
+                assert used.status == (if comes { 200 } else { 400 }) && who_is(session_from(used)) == (if comes { whose(sven) } else { "nobody" })
+                assert Db.ask(sql"SELECT group_concat(a.why) FROM pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made")? == (if comes { "signed-in" } else { "" })
+            }
+        }
+    }
+}
+
+test "an app on the phone says which company's Scope it is for, whatever the company is called" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            for (company, label) in [("Fjäll", "Fj%C3%A4ll%20Scope"), ("Sten: Båt & Co", "Sten%20B%C3%A5t%20%26%20Co%20Scope"), (" : ", "Scope")] {
+                let _ = as_scope([Change.to("setting", id_of("setting:company"), [to("value", company)])])?
+                let link = at(tried(sven, "second.begin", Nothing {})?, "link")
+                std.test.assert_msg(link.starts_with("otpauth://totp/$label:sven%40example.test?secret=") && link.contains("&issuer=$label&algorithm=SHA1"), link)
+            }
+        }
+    }
+}
+
+test "somebody changes what is theirs, and an address or a domain once it has shown whose it is" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (nils, olga) = (hired("Nils", ["newcomer"])?, olga()?)
+            let his = nils.member ?? new_id()
+            let _ = tried(
+                nils, "profile.change",
+                scope.signin.ProfileChange { given: .Some("Nisse"), look: .Some("dark"), family: .Some("") }
+            )?
+            assert Db.ask(sql"SELECT given || ' ' || look FROM member WHERE id = $his")? == "Nisse dark"
+            let _ = tried(nils, "profile.change", scope.signin.ProfileChange { places: .Some(["deal", "-figures"]) })?
+            let sides = asking("member", r#"{"fields":["places"],"where":{"field":"places","empty":false}}"#)
+            assert at(tried(olga, "find", sides)?, "rows.*.places") == "[\"deal\",\"-figures\"]"
+            let mine = tried(nils, "profile", Nothing {})?
+            for (field, value) in [
+                ("given", "Nisse"), ("email", "nils@example.test"), ("waits", "true"), ("second", "false"),
+                ("second_needed", "false"), ("company", "null"), ("zone", "Europe/Stockholm"),
+            ] {
+                std.test.assert_msg(at(mine, field) == value, "$field: ${std.json.encode(mine)}")
+            }
+            assert at(mine, "rests.*").contains("letter")
+                && !at(tried(olga, "profile", Nothing {})?, "rests.*").contains("letter")
+            for set in ["{\"email\":\"x@example.test\"}", "{\"left_at\":null}", "{\"google\":\"g\"}"] {
+                assert refusal(nils, "profile.change", decoded<std.json.Value>(set)?).starts_with("invalid")
+            }
+            for none in ["Mars", "Home 5", "Europe/Stockholm5"] {
+                std.test.assert_msg(refusal(nils, "profile.change", in_zone(none)).contains("no such time zone"), none)
+            }
+            assert refusal(nils, "profile.change", in_zone("America/New_York")) == "done"
+            assert refusal(nils, "email.ask", new_address("Olga@example.test")).starts_with("taken")
+            let _ = tried(nils, "email.ask", new_address("nisse@example.test"))?
+            let proof = letter_to("nisse@example.test")?.split("proof=")[1].split("\n")[0].clone()
+            assert sent_on(browsed("GET", "/auth/email", "proof=${proof[..proof.len() - 8]}", "")?).contains("sorry")
+                && sent_on(browsed("GET", "/auth/domain", "proof=$proof", "")?).contains("sorry")
+            with_google()?
+            let (session, hers) = (
+                session_from(through_google("nils@example.test", "g-1")?),
+                session_from(through_google("olga@example.test", "g-2")?)
+            )
+            for other in ["", hers.clone()] {
+                assert sent_on(browsed("GET", "/auth/email", "proof=$proof", other)?).contains("sorry=Sign%20in")
+            }
+            assert sent_on(browsed("GET", "/auth/email", "proof=$proof", session)?) == "/settings/profile"
+                && Db.ask(sql"SELECT email FROM member WHERE id = $his")? == "nisse@example.test"
+            assert refusal(nils, "domain.ask", the_domain("firm.test", "a@firm.test")).starts_with("forbidden")
+                && refusal(
+                    Actor { via: .Some("Claude"), ..olga.clone() }, "domain.ask",
+                    the_domain("firm.test", "a@firm.test")
+                ).starts_with("forbidden")
+            assert refusal(olga, "domain.ask", the_domain("gmail.com", "a@gmail.com")).starts_with("invalid")
+                && refusal(olga, "domain.ask", the_domain("firm.test", "a@else.test")).starts_with("invalid")
+            let _ = tried(olga, "domain.ask", the_domain("Firm.test", "a@firm.test"))?
+            let (link, proven) = (
+                "proof=${letter_to("a@firm.test")?.split("proof=")[1].split("\n")[0]}",
+                sql"SELECT 1 FROM domain WHERE proven_at IS NOT NULL"
+            )
+            for other in ["", session] {
+                assert sent_on(browsed("GET", "/auth/domain", link, other)?).contains("sorry=Sign%20in")
+                    && count(proven)? == "0"
+            }
+            assert sent_on(browsed("GET", "/auth/domain", link, hers)?) == "/next/settings/entry"
+                && count(proven)? == "1"
+            assert refusal(
+                olga, "domain.ask", the_domain("firm.test", "a@firm.test")
+            ) == "taken: firm.test is the company's already."
+        }
+    }
+}
+
+test "an invitation, a new address and a domain hold for as long as their letters say, in both languages" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            for (language, invited, address, domain) in [
+                ("sv-SE", "gäller i $INVITATION_DAYS dagar", "inom $NEW_ADDRESS_MINUTES minuter", "gäller i $DOMAIN_DAYS dagar"),
+                ("en", "lasts for $INVITATION_DAYS days", "within $NEW_ADDRESS_MINUTES minutes", "lasts for $DOMAIN_DAYS days"),
+            ] {
+                for by in [olga.clone(), sven.clone()] { let _ = tried(by, "profile.change", scope.signin.ProfileChange { language: .Some(language.clone()) })? }
+                for (off, holds) in [(-1i64, true), (1, false)] {
+                    let mark = "${language.lower()}-${if holds { "in" } else { "late" }}"
+                    let id = new_id()
+                    let _ = tried(olga, "change", these_changes([Change.make("invitation", id, [to("email", "a-$mark@else.test"), to("role", "seller")])]))?
+                    let _ = Db.ask(sql"UPDATE invitation_all SET ends_at = ${moment_after(Db.now(), "1 minute")}")?
+                    let _ = tried(olga, "change", these_changes([Change.to("invitation", id, [to("ends_at", Option<str>.None)])]))?
+                    assert letter_to("a-$mark@else.test")?.contains(invited)
+                    Turned.it_is(moment_after(Db.now(), "${(INVITATION_DAYS * 24 * 60).to_i64() + off} minutes"))
+                    assert sent_on(through_google("a-$mark@else.test", "i-$mark")?).contains("sorry") == !holds
+
+                    let hers = session_from(through_google("olga@example.test", "g-2")?)
+                    let _ = tried(olga, "domain.ask", the_domain("$mark.test", "post@$mark.test"))?
+                    let link = link_to("post@$mark.test")?
+                    assert letter_to("post@$mark.test")?.contains(domain)
+                    Turned.it_is(moment_after(Db.now(), "${(DOMAIN_DAYS * 24 * 60).to_i64() + off} minutes"))
+                    let there = sent_on(browsed("GET", "/auth/domain", link, hers)?)
+                    assert if holds { there == "/next/settings/entry" } else { there == "/welcome?sorry=The%20link%20is%20too%20old.%20Ask%20for%20a%20new%20one." }
+                    assert count(sql"SELECT 1 FROM domain WHERE name = ${"$mark.test"} AND proven_at IS NOT NULL")? == (if holds { "1" } else { "0" })
+
+                    let his = session_from(through_google("sven@example.test", "g-1")?)
+                    let _ = tried(sven, "email.ask", new_address("b-$mark@else.test"))?
+                    let link = link_to("b-$mark@else.test")?
+                    assert letter_to("b-$mark@else.test")?.contains(address)
+                    Turned.it_is(moment_after(Db.now(), "${NEW_ADDRESS_MINUTES.to_i64() + off} minutes"))
+                    let there = sent_on(browsed("GET", "/auth/email", link, his)?)
+                    assert if holds { there == "/settings/profile" } else { there.starts_with("/welcome?sorry=The%20link%20is%20too%20old.") }
+                    let _ = Db.ask(sql"UPDATE member_all SET email = 'sven@example.test', google = 'g-1' WHERE id = ${it(sven.member)}")?
+                }
+            }
+        }
+    }
+}
+
+test "whoever may give access invites nobody to more than they have, and takes over nobody's address who may do more" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let office = hired("Rut", ["office", "seller"])?
+            office_may("member holds invitation", "see make change trash")?
+            let (hers, his) = (olga()?.member ?? new_id(), hired("Sven", ["seller"])?.member ?? new_id())
+            with_google()?
+            assert !session_from(through_google("sven@example.test", "g-1")?).is_empty()
+            assert refusal(office, "change", inviting("nils@else.test", "seller")) == "done"
+                && refusal(office, "change", inviting("rut@else.test", "owner")).contains("more than you may")
+            assert refusal(
+                office, "change", these_changes([Change.to("member", hers, [to("email", "rut@else.test")])])
+            ).contains("more than you may")
+            assert refusal(
+                office,
+                "change",
+                these_changes([
+                    Change.to("member", hers, [to("given", "Olga Maria")]),
+                    Change.to("member", his, [to("email", "sven@else.test")]),
+                ])
+            ) == "done"
+            assert letters_out()? == "nils@else.test: Kom med i Scope|sven@example.test: Din adress i Scope är ändrad"
+        }
+    }
+}
+
+test "nobody has Scope write to strangers as often as they like" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
+            for n in 0u64..5 { assert refusal(sven, "email.ask", new_address("sven$n@else.test")) == "done" }
+            assert refusal(sven, "email.ask", new_address("sven5@else.test")).starts_with("forbidden: So many")
+                && refusal(tove, "email.ask", new_address("sven5@else.test")) == "done"
+            let changes = [
+                Change.make("invitation", new_id(), [to("email", "new$n@else.test"), to("role", "seller")])
+                for n in 0u64..30
+            ]
+            let _ = tried(olga, "change", these_changes(changes))?
+            assert refusal(olga, "email.ask", new_address("olga@else.test")) == "done"
+            let again = these_changes([
+                Change.to("invitation", changes[0].id ?? new_id(), [to("ends_at", Option<str>.None)]),
+            ])
+            for _ in 1..LETTERS_TO_ONE { assert refusal(olga, "change", again) == "done" }
+            let before = letters_out()?
+            assert refusal(olga, "change", again) == "forbidden: So many letters have gone there or to others outside that no more go now. Try again in $LETTERS_DAYS days at the latest."
+                && letters_out()? == before
+            for (hours, comes) in [(LETTERS_DAYS * 24 - 1, false), (2, true)] {
+                Turned.it_is(moment_after(Db.now(), "$hours hours"))
+                assert (refusal(olga, "change", again) == "done") == comes
+            }
+        }
+    }
+}
+
+test "a letter that went to somebody outside counts, whatever becomes of it here" {
+    for how in ["stays", "trashed", "erased", "erased with the person"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let (olga, sven, kim) = (olga()?, hired("Sven", ["seller"])?, new_id())
+                let _ = tried(olga, "change", these_changes([Change.make("person", kim, [to("given", "Kim"), to("email", "kim@else.test")])]))?
+                for _ in 0..ADDRESSES_A_DAY { assert refusal(sven, "email.ask", new_address("kim@else.test")) == "done" }
+                let all: Vec<Id> = decoded(Db.ask(sql"SELECT json_group_array(r.uid) FROM letter_all l JOIN record r ON r.id = l.id")?)?
+                match how {
+                    "trashed" => { for one in all { let _ = refusal(olga, "change", these_changes([Change { kind: "letter", id: .Some(one), trash: .Some(true) }])) } },
+                    "erased" => { let _ = refusal(olga, "erase", Erase { id: all[0], also: all.slice(1, all.len()) }) },
+                    "erased with the person" => assert refusal(olga, "person.erase", scope.many.Forget { person: kim, erase: [], keep: [] }) == "done",
+                    _ => (),
+                }
+                std.test.assert_msg(refusal(sven, "email.ask", new_address("sven@else.test")).starts_with("forbidden: So many letters about a new address"), how)
+                std.test.assert_msg(refusal(olga, "email.ask", new_address("kim@else.test")) == "done", how)
+                std.test.assert_msg(refusal(olga, "email.ask", new_address("kim@else.test")).starts_with("forbidden: So many letters have gone there"), how)
+                std.test.assert_msg(refusal(olga, "change", inviting("tove@else.test", "seller")) == "done", how)
+                assert !Db.ask(sql"SELECT json_group_array(json_array(mark, why, by)) FROM letter_outside")?.contains("else")
+            }
+        }
+    }
+}
+
+test "who was invited and is erased stops nobody else's invitation, and what counted is forgotten after its time" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, all) = (olga()?, [new_id() for _ in 0..LETTERS_TO_ONE + 2])
+            for i in 0..all.len() {
+                let _ = tried(olga, "change", these_changes([Change.make("person", all[i], [to("given", "Kim $i"), to("email", "kim$i@else.test")])]))?
+                assert refusal(olga, "change", inviting("kim$i@else.test", "seller")) == "done"
+            }
+            for one in all { assert refusal(olga, "person.erase", scope.many.Forget { person: one, erase: [], keep: [] }) == "done" }
+            assert refusal(olga, "change", inviting("tove@else.test", "seller")) == "done"
+            assert count(sql"SELECT 1 FROM letter_outside")? == "${LETTERS_TO_ONE + 3}"
+            with_google()?
+            assert !session_from(through_google("tove@else.test", "g-1")?).is_empty() && count(sql"SELECT 1 FROM letter_outside")? == "${LETTERS_TO_ONE + 2}"
+            for (days, left) in [(LETTERS_DAYS - 1, "${LETTERS_TO_ONE + 2}"), (2, "0")] {
+                Turned.it_is(moment_after(Db.now(), "$days days"))
+                let _ = as_it_does("signin.tidy")?
+                assert count(sql"SELECT 1 FROM letter_outside")? == left
+            }
+        }
+    }
+}
+
+test "addresses that lead to one mailbox count as one" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let all = ["kim.lund@gmail.com", "kimlund@gmail.com", "k.i.m.lund@googlemail.com", "Kim.Lund+a@gmail.com", "kimlund+b@gmail.com", "kim.lund+c@googlemail.com", "k.imlund@gmail.com"]
+            for i in 0..all.len() {
+                std.test.assert_msg((refusal(olga, "change", inviting(all[i], "seller")) == "done") == (i < LETTERS_TO_ONE), all[i])
+            }
+            assert refusal(olga, "change", inviting("kim.lind@gmail.com", "seller")) == "done"
+        }
+    }
+}
+
+priv fn moved_to(who: Actor, email: str) -> Changes needs { Vault } { these_changes([Change.to("member", who.member ?? new_id(), [to("email", email)])]) }
+
+test "that an address was changed is told where somebody signed in, and counts like other letters" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            for there in ["a@else.test", "b@else.test", "c@else.test"] { assert refusal(olga, "change", moved_to(sven, there)) == "done" }
+            assert letters_out()? == ""
+            for n in 0u64..LETTERS_TO_ONE + 1 {
+                assert refusal(olga, "change", moved_to(sven, "sven@else.test")) == "done"
+                assert who_is(session_from(through_google("sven@else.test", "g-$n")?)) == whose(sven)
+                assert refusal(olga, "change", moved_to(sven, "away$n@else.test")) == "done"
+            }
+            assert count(sql"SELECT 1 FROM letter WHERE recipient = 'sven@else.test' AND subject = 'Din adress i Scope är ändrad'")? == "${LETTERS_TO_ONE + 1}"
+            assert refusal(olga, "change", inviting("sven@else.test", "seller")).starts_with("forbidden: So many letters have gone there")
+        }
+    }
+}
+
+test "whoever went to Google and no further hears nothing of a new address, and whoever was in once does, however long ago" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, sven, tove) = (olga()?, hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            assert !session_from(through_google("tove@example.test", "g-2")?).is_empty()
+            all_need_one()?
+            assert session_from(through_google("sven@example.test", "g-1")?).is_empty() && count(sql"SELECT 1 FROM member WHERE google = 'g-1'")? == "1"
+            assert refusal(olga, "change", moved_to(sven, "sven@else.test")) == "done" && letters_out()? == ""
+            assert refusal(olga, "change", moved_to(tove, "tove@else.test")) == "done" && letters_out()? == "tove@example.test: Din adress i Scope är ändrad"
+        }
+    }
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let tove = hired("Tove", ["seller"])?
+            assert !session_from(through_google("tove@example.test", "g-2")?).is_empty()
+            Turned.it_is(moment_after(Db.now(), "365 days"))
+            let _ = as_it_does("signin.tidy")?
+            assert count(sql"SELECT 1 FROM pass_all")? == "0"
+            assert refusal(olga()?, "change", moved_to(tove, "tove@else.test")) == "done" && letters_out()? == "tove@example.test: Din adress i Scope är ändrad"
+        }
+    }
+}
+
+priv fn inviting_all(from: u64, until: u64) -> Changes needs { Vault } {
+    these_changes([Change.make("invitation", new_id(), [to("email", "new$n@else.test"), to("role", "seller")]) for n in from..until])
+}
+
+test "each letter counts for what it was written for, and invitations of old cost nothing" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            for n in 0u64..4 { assert refusal(olga, "domain.ask", the_domain("firm$n.test", "a@firm$n.test")) == "done" }
+            for n in 0..ADDRESSES_A_DAY { assert refusal(olga, "email.ask", new_address("olga$n@else.test")) == "done" }
+            assert refusal(olga, "email.ask", new_address("olga@else.test")).starts_with("forbidden: So many letters about a new address")
+            assert refusal(olga, "change", inviting("kim@else.test", "seller")) == "done"
+            for _ in 0..ADDRESSES_A_DAY { assert refusal(sven, "email.ask", new_address("kim@else.test")) == "done" }
+            assert refusal(sven, "email.ask", new_address("sven@else.test")).starts_with("forbidden: So many letters about a new address")
+
+            let tove = hired("Tove", ["seller"])?
+            let costs: Vec<u64> = []
+            for n in 0u64..2 {
+                let before = sqlite.Around.read()
+                assert refusal(tove, "email.ask", new_address("tove$n@else.test")) == "done"
+                costs.push(sqlite.Around.read() - before)
+                let _ = as_scope([
+                    Change.make("invitation", new_id(), [to("email", "old$n-$i@else.test"), to("role", "seller"), to("ends_at", "2026-01-01T00:00:00Z")])
+                    for i in 0u64..200
+                ])?
+            }
+            std.test.assert_msg(costs[1] < costs[0] + 60, "${costs[0]} rows, and with 200 invitations ${costs[1]}")
+        }
+    }
+}
+
+test "an office of two hundred is invited at once, and strangers without end are not" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            assert refusal(olga, "change", inviting_all(0, 200)) == "done"
+            assert refusal(olga, "change", inviting_all(200, LETTERS_IN_ALL)) == "done"
+            assert refusal(olga, "change", inviting_all(LETTERS_IN_ALL, LETTERS_IN_ALL + 1)).starts_with("forbidden: So many")
+            assert count(sql"SELECT 1 FROM letter")? == "$LETTERS_IN_ALL"
+            assert refusal(olga, "change", these_changes([Change.to("member", hired("Sven", ["seller"])?.member ?? new_id(), [to("email", "sven@else.test")])])) == "done"
+        }
+    }
+}
+
+test "whoever has not come in yet can read how the company treats what it knows about them, and is led nowhere else" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            assert browsed("GET", "/privacy", "", "")?.status == 404
+            let setting = id_of("setting:privacy")
+            for (said, leads) in [
+                ("https://boats.example/privacy", "https://boats.example/privacy"), (
+                    "www.båtar.example/integritet?a=1#b", "https://www.båtar.example/integritet?a=1#b"
+                ),
+                (
+                    "boats.example:8443", "https://boats.example:8443"
+                ), (" Http://boats.example ", "https://boats.example"),
+            ] {
+                let _ = tried(olga, "change", these_changes([Change.to("setting", setting, [to("value", said)])]))?
+                std.test.assert_msg(
+                    sent_on(browsed("GET", "/privacy", "", "")?) == leads
+                        && Db.ask(sql"SELECT value ->> '$$' FROM setting WHERE name = 'privacy'")? == leads,
+                    said
+                )
+            }
+            for said in [
+                "javascript:alert(1)", "mailto:olga@boats.example", "our policy", "boats",
+                "https://boats.example/a\r\nset-cookie: x=1", "https://boats.example:x/",
+                "https://olga@boats.example/", "https://boats..example",
+            ] {
+                std.test.assert_msg(
+                    refusal(
+                        olga, "change", these_changes([Change.to("setting", setting, [to("value", said)])])
+                    ).contains("the address of no page"),
+                    said
+                )
+                assert sent_on(browsed("GET", "/privacy", "", "")?) == "https://boats.example"
+            }
+            let _ = Db.ask(sql"UPDATE setting_all SET value = '\"boats.example/before\"' WHERE name = 'privacy'")?
+            assert sent_on(browsed("GET", "/privacy", "", "")?) == "https://boats.example/before"
+            let _ = tried(
+                olga, "change", these_changes([Change.to("setting", setting, [to("value", std.json.Value.Null)])])
+            )?
+            assert browsed("GET", "/privacy", "", "")?.status == 404
+        }
+    }
+}
+
+test "whoever has proven a domain is led to where it stands, and to the first page where that is closed to them" {
+    for (others, named, there) in [(false, false, "/next/settings/entry"), (true, true, "/next/settings/entry"), (true, false, "/")] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                let hers = session_from(through_google("olga@example.test", "g-2")?)
+                let who = if named { "Olga@Example.test" } else { "sven@example.test" }
+                let _ = as_scope([Change.to("setting", id_of("setting:screens.for"), [to("value", worded_list(who))])])?
+                let _ = tried(olga()?, "domain.ask", the_domain("firm.test", "a@firm.test"))?
+                let page = browsed("GET", "/auth/domain", link_to("a@firm.test")?, hers, "", others)?
+                std.test.assert_msg(page.status == 302 && sent_on(page) == there, "$others $named ${sent_on(page)}")
+                assert count(sql"SELECT 1 FROM domain WHERE proven_at IS NOT NULL")? == "1"
+            }
+        }
+    }
+}
+
+test "an address and a domain are proven by a person in their browser, and by no agent of theirs" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let hers = session_from(through_google("olga@example.test", "g-2")?)
+            let by = who_comes(hers)?
+            let agent = "x=y\r\nAuthorization: Bearer ${agent_in(by)?}"
+            let _ = tried(by, "email.ask", new_address("olga.new@example.test"))?
+            let _ = tried(by, "domain.ask", the_domain("firm.test", "a@firm.test"))?
+            for (door, to) in [("/auth/email", "olga.new@example.test"), ("/auth/domain", "a@firm.test")] {
+                let link = link_to(to)?
+                std.test.assert_msg(sent_on(browsed("GET", door, link, agent)?).contains("sorry=Sign%20in"), door)
+                assert count(sql"SELECT 1 FROM member WHERE email = 'olga.new@example.test' UNION ALL SELECT 1 FROM domain WHERE proven_at IS NOT NULL")? == (if door == "/auth/email" { "0" } else { "1" })
+                assert !sent_on(browsed("GET", door, link, hers)?).contains("sorry")
+            }
+            assert count(sql"SELECT 1 FROM domain WHERE proven_at IS NOT NULL")? == "1"
+        }
+    }
+}
+
+test "a domain with letters of its own is the company's in both of its spellings" {
+    for typed in ["xn--lvsj-koa6i.example", "Älvsjö.example"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let olga = olga()?
+                with_google()?
+                let hers = session_from(through_google("olga@example.test", "g-2")?)
+                assert refusal(olga, "domain.ask", the_domain(typed, "admin@else.example")).starts_with("invalid")
+                assert refusal(olga, "domain.ask", the_domain(typed, "admin@$typed")) == "done"
+                assert Db.ask(sql"SELECT name FROM domain")? == "älvsjö.example"
+                let written = Db.ask(sql"SELECT recipient FROM letter")?
+                let link = "proof=${letter_to(written)?.split("proof=")[1].split("\n")[0]}"
+                assert sent_on(browsed("GET", "/auth/domain", link, hers)?) == "/next/settings/entry"
+                assert sent_on(through_google("kim@else.example", "g-6")?).contains("sorry")
+                assert !sent_on(through_google("kim@xn--lvsj-koa6i.example", "g-5")?).contains("sorry")
+                assert refusal(olga, "domain.ask", the_domain(typed, "admin@$typed")).starts_with("taken")
+            }
+        }
+    }
+}
+
+test "of two records of one domain the one that is proven and not thrown away counts" {
+    for proven_first in [true, false] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let (olga, wire, local) = (olga()?, "xn--lvsj-koa6i.example", "älvsjö.example")
+                let proven = Change.make("domain", new_id(), [to("name", wire), to("proven_at", "2026-12-01T00:00:00Z")])
+                let not_yet = Change.make("domain", new_id(), [to("name", local)])
+                for one in (if proven_first { [proven.clone(), not_yet.clone()] } else { [not_yet.clone(), proven.clone()] }) {
+                    let _ = as_scope([one.clone()])?
+                }
+                for typed in [wire.clone(), local.clone()] { assert refusal(olga, "domain.ask", the_domain(typed, "admin@$typed")).starts_with("taken") }
+                let _ = as_scope([Change { kind: "domain", id: proven.id, trash: .Some(true) }])?
+                assert refusal(olga, "domain.ask", the_domain(wire, "admin@$wire")) == "done"
+                with_google()?
+                let hers = session_from(through_google("olga@example.test", "g-2")?)
+                let link = "proof=${letter_to(Db.ask(sql"SELECT recipient FROM letter")?)?.split("proof=")[1].split("\n")[0]}"
+                assert sent_on(browsed("GET", "/auth/domain", link, hers)?) == "/next/settings/entry"
+                assert Db.ask(sql"SELECT group_concat(name) FROM domain WHERE proven_at IS NOT NULL")? == local
+            }
+        }
+    }
+}
+
+test "whoever was invited or is here already comes in with either spelling of their address" {
+    let (wire, local) = ("xn--lvsj-koa6i.example", "älvsjö.example")
+    for (kept, says) in [(local.clone(), wire.clone()), (wire.clone(), local.clone())] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                with_google()?
+                let gone = hired("Gone", ["seller"])?
+                let kim = hired("Kim", ["seller"])?
+                let _ = Db.ask(sql"UPDATE member_all SET email = ${"kim@$says"}, left_at = '2026-01-01T00:00:00Z' WHERE id = ${it(gone.member)}")?
+                let _ = as_scope([Change.make("invitation", new_id(), [
+                    to("email", "nils@$local"), to("role", "recruiter"), to("ends_at", moment_after(Db.now(), "+7 days")),
+                ])])?
+                let _ = Db.ask(sql"UPDATE invitation_all SET email = ${"nils@$kept"}")?
+                let _ = Db.ask(sql"UPDATE member_all SET email = ${"kim@$kept"} WHERE id = ${it(kim.member)}")?
+                assert who_is(session_from(through_google("kim@$says", "g-7")?)) == whose(kim)
+                let nils = uuid(who_is(session_from(through_google("nils@$says", "g-8")?)))?
+                assert Db.ask(sql"SELECT group_concat(role) FROM holds WHERE member = $nils")? == "recruiter"
+                assert count(sql"SELECT 1 FROM invitation WHERE came = $nils")? == "1"
+                assert sent_on(through_google("bo@$says", "g-9")?).contains("sorry")
+            }
+        }
+    }
+}
+
+test "an older database with both spellings of an address has one colleague for it, and all invitations to it are used at once" {
+    let (wire, local) = ("xn--lvsj-koa6i.example", "älvsjö.example")
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            with_google()?
+            let (olga, kim) = (olga()?, hired("Kim", ["seller"])?)
+            let soon = to("ends_at", moment_after(Db.now(), "+7 days"))
+            let _ = as_scope([Change.make("invitation", new_id(), [to("email", "nils@one.example"), to("role", "seller"), soon.clone()])])?
+            let _ = as_scope([Change.make("invitation", new_id(), [to("email", "nils@two.example"), to("role", "recruiter"), soon.clone()])])?
+            let _ = Db.ask(sql"UPDATE invitation_all SET email = ${"nils@$wire"} WHERE email = 'nils@one.example'")?
+            let _ = Db.ask(sql"UPDATE invitation_all SET email = ${"nils@$local"} WHERE email = 'nils@two.example'")?
+            let _ = Db.ask(sql"UPDATE member_all SET email = ${"kim@$wire"} WHERE id = ${it(kim.member)}")?
+            for at in [wire.clone(), local.clone()] {
+                assert refusal(olga, "change", inviting("kim@$at", "seller")).contains("is a colleague already")
+                assert refusal(olga, "change", inviting("nils@$at", "seller")).contains("is invited already")
+                assert refusal(olga, "email.ask", scope.signin.AskEmail { email: "kim@$at" }).starts_with("taken")
+            }
+            let nils = uuid(who_is(session_from(through_google("nils@$wire", "g-8")?)))?
+            assert Db.ask(sql"SELECT group_concat(role) FROM holds WHERE member = $nils")? == "recruiter"
+            assert count(sql"SELECT 1 FROM invitation WHERE came = $nils")? == "2" && count(sql"SELECT 1 FROM invitation WHERE came IS NULL")? == "0"
+            let (first, second) = (hired("Ann", ["seller"])?, hired("Bea", ["seller"])?)
+            let _ = Db.ask(sql"UPDATE member_all SET email = ${"ann@$wire"} WHERE id = ${it(first.member)}")?
+            let _ = Db.ask(sql"UPDATE member_all SET email = ${"ann@$local"}, google = 'g-10' WHERE id = ${it(second.member)}")?
+            assert sent_on(through_google("ann@$wire", "g-11")?).contains("sorry")
+            assert who_is(session_from(through_google("ann@$wire", "g-10")?)) == whose(second)
+        }
+    }
+}

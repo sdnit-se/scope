@@ -1,0 +1,92 @@
+namespace scope.files
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Read {
+    pub id: scope.Id,
+    /// Ask explicitly for the download link instead of a preview.
+    pub link: bool = false,
+    /// For code, base64 for just this part, counting from zero.
+    @std.Json(omit_empty) pub part: Option<u64> = .None,
+}
+
+@derive(std.Json)
+priv struct Reading { ask: Read, file: Whole }
+
+@derive(std.Json, scope.Ts)
+pub struct Contents {
+    pub name: str, pub type: str, pub size: u64,
+    @std.Json(omit_empty) pub text: Option<str> = .None,
+    @std.Json(omit_empty) pub image: Option<str> = .None,
+    @std.Json(omit_empty) pub bytes: Option<str> = .None,
+    @std.Json(omit_empty) pub more: Option<str> = .None,
+    @std.Json(omit_empty) pub download: Option<Link> = .None,
+}
+
+priv fn visible(id: scope.Id) -> Whole needs { scope.Records } fails { scope.Refusal } {
+    if !is_seen(id, false)? && !is_seen(id, true)? { fail missing() }
+    complete(id)?
+}
+
+priv fn choose(ask: Read) -> Reading needs { scope.Records } fails { scope.Refusal } {
+    let file = visible(ask.id)?
+    if ask.part is .Some(n) && (ask.link || n >= scope.parts_of(file.size)) {
+        fail scope.Refusal.on("part", "For bytes omit link and choose a part in the file, counting from zero.")
+    }
+    Reading { ask, file }
+}
+
+pub fn without_bytes(taken: str) -> Option<str> {
+    let .Some(one) = (try std.json.decode<Reading>(taken)).ok() else { return .None }
+    if one.ask.part.is_some() || !one.ask.link && previewable(one.file) { return .None }
+    .Some(std.json.encode(description(one.file)))
+}
+
+priv fn description(file: Whole) -> Contents {
+    Contents { name: file.name.clone(), type: file.type.clone(), size: file.size }
+}
+
+priv fn previewable(file: Whole) -> bool {
+    if PICTURES.contains(file.type) { return file.size <= 128 * 1024 }
+    let name = file.name.lower()
+    if name.ends_with(".xlsx") || name.ends_with(".docx") { return file.size <= scope.PART_OF_FILE }
+    name.ends_with(".csv") || name.ends_with(".tsv") || file.type.starts_with("text/")
+        || file.type is "application/json" | "application/xml" | "message/rfc822" | "image/svg+xml"
+}
+
+priv fn read(one: Reading) -> Contents needs { scope.Outside } fails { scope.Refusal } {
+    let (id, file) = (one.ask.id, one.file.clone())
+    let out = description(file)
+    if one.ask.part is .Some(n) {
+        out.bytes = .Some(std.enc.base64_str(scope.Outside.part(id, n)?, .Standard))
+        if n + 1 < scope.parts_of(file.size) { out.more = .Some("Next part ${n + 1}.") }
+        return out
+    }
+    if one.ask.link || !previewable(file) { return out }
+    if PICTURES.contains(file.type) {
+        out.image = .Some(std.enc.base64_str(scope.Outside.part(id, 0)?, .Standard))
+        return out
+    }
+    let name = file.name.lower()
+    let book = name.ends_with(".xlsx")
+    let sheet = name.ends_with(".csv") || name.ends_with(".tsv")
+    let word = name.ends_with(".docx")
+    let bytes = scope.Outside.part(id, 0)?
+    let partial = file.size > bytes.len()
+    out.text = if book { scope.preview.workbook_text(bytes, mut partial) }
+        else if sheet { scope.preview.delimited(name, bytes, mut partial) }
+        else if word { scope.preview.word_text(bytes, mut partial) }
+        else {
+            let prefix = std.text.from_utf8_lossy(bytes[..std.num.min(bytes.len(), scope.preview.EXCERPT)])
+            partial = partial || bytes.len() > scope.preview.EXCERPT || prefix.len() > scope.preview.EXCERPT
+            .Some(prefix[..prefix.floor_char_boundary(std.num.min(prefix.len(), scope.preview.EXCERPT))].clone())
+        }
+    if partial { out.more = .Some("Preview only. Download for the rest.") }
+    out
+}
+
+priv fn show(one: Reading, out: Contents) -> Contents needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let _ = visible(one.ask.id)?
+    if one.ask.part.is_some() || out.image.is_some() || out.text.is_some() && out.more.is_none() { return out.clone() }
+    Contents { download: .Some(link(one.ask.id, .None)?), ..out.clone() }
+}

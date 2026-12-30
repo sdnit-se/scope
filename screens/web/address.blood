@@ -1,0 +1,42 @@
+namespace web
+
+pub fn to<A: std.Json>(page: str, at: A) -> str { address_of(page, std.json.encode(at), std.json.encode(std.json.decode<A>("{}") catch { std.json.Bad { .. } => return "/$page" })) }
+
+fn text_of(c: std.json.Cursor) -> str { (try c.as_str()).ok() ?? "" }
+
+fn address_of(page: str, at: str, usual: str) -> str {
+    let first = page.clone()
+    let (out, query): (str, str) = ("", "")
+    let (c, u) = (std.json.Cursor.new(std.bytes.of_str(at).view_of()), std.json.Cursor.new(std.bytes.of_str(usual).view_of()))
+    while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(f) {
+        let name = f.key_str() catch { std.json.Bad { .. } => continue }
+        let value = text_of(f.value)
+        if name == "kind" {
+            if page == "*" { first = value }
+            continue
+        }
+        if value.is_empty() || value == text_of(u.field(name) catch { std.json.Bad { .. } => f.value }) { continue }
+        if name == "open" { out.push("/${encoded(value)}") } else { query.push("${if query.is_empty() { "?" } else { "&" }}$name=${encoded(value)}") }
+    }
+    "/$first$out$query"
+}
+
+fn read_address(address: str, aliases: Vec<(str, str)>) -> (str, str) {
+    let (path, query): (str, str) = (address.clone(), "")
+    if (try address.split_once("?")).ok() is .Some(two) { path = two.before.clone(); query = two.after.clone() }
+    let parts = [one.clone() for one in path.split("/") if !one.is_empty()]
+    if !parts.is_empty() { for (from, to) in aliases {
+        if parts[0] == from { parts[0] = to.clone(); break }
+        if parts.len() > 1 && "${parts[0]}/${parts[1]}" == from { parts = [to.clone()]; break }
+    } }
+    let out: Vec<str> = []
+    if parts.len() > 1 {
+        let open: str = ""
+        std.url.decode_segment(parts[1], mut open) catch { std.Malformed { .. } => open = "" }
+        out.push("\"open\":${std.json.encode(open)}")
+    }
+    let at: u64 = 0
+    while (try std.url.next_param(query, mut at)).ok() is .Some(one) { if !(one.key is "open" | "kind") { out.push("${std.json.encode(one.key)}:${std.json.encode(one.value)}") } }
+    if !parts.is_empty() { out.push("\"kind\":${std.json.encode(parts[0])}") }
+    (if parts.is_empty() { "" } else { parts[0].clone() }, "{${std.text.join(out, ",")}}")
+}

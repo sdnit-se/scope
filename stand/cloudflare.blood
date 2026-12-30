@@ -1,0 +1,94 @@
+namespace stand
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct ClefSetup {
+    pub account: str = "", pub token: str = "",
+    pub judges: Vec<Judgement> = [],
+    pub otherwise: f64 = 0.02,
+}
+
+@derive(std.Json) @std.Json(deny_unknown_fields)
+pub struct Judgement {
+    pub has: str = "",
+    pub question: str = "",
+    pub noul: Option<f64> = .None,
+    pub choice: Option<str> = .None, pub sure: f64 = 0.95,
+}
+
+priv const MODELS: Vec<str> = ["clef", "clef-flash"]
+
+priv fn clef_no(status: u16, code: u64, why: str) -> Answer { json(status, object([("success", flag(false)), ("errors", listed([object([("code", number(code)), ("message", text(why))])])), ("messages", listed([])), ("result", .Null)])) }
+
+pub fn World.clef_answers(w: World, asked: Asked) -> Answer {
+    let s: view ClefSetup = w.clef
+    if s.token.is_empty() || asked.bearer() != s.token { return clef_no(401, 10_000, "Authentication error") }
+    if asked.path == "/client/v4/accounts/${s.account}/ai/v1/chat/completions" { return proposal(asked) }
+    let model = asked.path.strip_prefix("/client/v4/accounts/${s.account}/ai/run/@cf/cloudflare/") catch { NotFound => return clef_no(404, 7_003, "Could not route to ${asked.path}, perhaps your object identifier is invalid?") }
+    if !MODELS.contains(model) { return clef_no(400, 5_007, "No such model @cf/cloudflare/$model or task") }
+    if asked.method != "POST" { return clef_no(405, 10_405, "Method not allowed for this authentication scheme") }
+    let sent = asked.sent()
+    let .Some(questions) = sent.get_view("questions") else { return clef_no(400, 5_006, "Error: required properties at '/' are 'questions'") }
+    let .Some(state) = sent.get_view("state") else { return clef_no(400, 5_006, "Error: required properties at '/' are 'state'") }
+    let judged = std.json.encode(state).lower()
+    let answers: Vec<(str, std.json.Value)> = []
+    for name in names_in(questions) {
+        let .Some(question) = questions.get_view(name) else { continue }
+        let whole = std.json.encode(question)
+        let offered: Vec<str> = if question.get_view("criteria") is .Some(all) { names_in(all) } else { [] }
+        let sort = text_in(question, "type")
+        let found = s.judges.find_index({ one => judged.contains(one.has.lower()) && (one.question == name || whole.contains(one.question)) && (if sort == "noul" { one.noul.is_some() } else { offered.contains(one.choice.clone() ?? "") }) })
+        match sort {
+            "noul" => answers.push((name.clone(), object([("noul", std.json.Value.from_f64(if found is .Some(i) { s.judges[i].noul ?? 0.0 } else { s.otherwise }))]))),
+            "choice" if offered.len() > 1 => {
+                let choice = if found is .Some(i) { s.judges[i].choice.clone() ?? "" } else { offered[offered.len() - 1].clone() }
+                let sure = if found is .Some(i) { s.judges[i].sure } else { 1.0 - s.otherwise }
+                let rest = (1.0 - sure) / (offered.len() - 1).to_f64()
+                answers.push((name.clone(), object([("choice", text(choice)), ("probabilities", object([(one.clone(), std.json.Value.from_f64(if one == choice { sure } else { rest })) for one in offered]))])))
+            },
+            _ => return clef_no(400, 5_006, "Error: '/questions/$name' has no type that can be answered"),
+        }
+    }
+    json(200, object([("result", object([("answers", object(answers)), ("usage", object([("input_tokens", number(asked.body.len() / 4))]))])), ("success", flag(true)), ("errors", listed([])), ("messages", listed([]))]))
+}
+
+priv fn names_in(value: std.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    if value is .Object { keys, .. } { for i in 0..keys.len() { out.push(keys.get(i).clone()) } }
+    out
+}
+
+priv fn proposal(asked: Asked) -> Answer {
+    let sent = asked.sent()
+    let no = clef_no(400, 5_006, "Give a model and a system message followed by the evidence.")
+    if asked.method != "POST" || text_in(sent, "model").is_empty() || sent.get_view("tools").is_some() { return no }
+    let .Some(messages) = sent.get_view("messages") else { return no }
+    let .Some(first) = messages.at_view(0) else { return no }
+    let .Some(second) = messages.at_view(1) else { return no }
+    if text_in(first, "role") != "system" || text_in(second, "role") != "user" { return no }
+    let .Some(content) = proposed_words(text_in(second, "content")) else { return no }
+    let message = object([("role", text("assistant")), ("content", text(content))])
+    json(200, object([("choices", listed([object([("message", message)])]))]))
+}
+
+priv fn proposed_words(data: str) -> Option<str> {
+    let evidence = std.json.decode<std.json.Value>(data) ?? .Null
+    let .Some(sources) = evidence.get_view("sources") else { return .None }
+    let lines: Vec<std.json.Value> = []
+    for i in 0..std.num.min(5, sources.len()) {
+        let .Some(source) = sources.at_view(i) else { continue }
+        let body = text_in(source, "text")
+        let original = if body.is_empty() { text_in(source, "heading") } else { body.clone() }
+        let quote = if original.len() > 150 { original[..original.floor_char_boundary(150)].clone() } else { original.clone() }
+        let words = original.replace("\n", " ").replace("\r", " ")
+        let short = if words.len() > 150 { words[..words.floor_char_boundary(150)].clone() } else { words.clone() }
+        lines.push(object([("text", text(short)), ("sources", listed([object([("id", text(text_in(source, "id"))), ("quote", text(quote))])]))]))
+    }
+    let content = if text_in(evidence, "kind") == "day" {
+        r#"{"changed":"Updated since your last visit","waiting":"Waiting for a reply","late":"Overdue tasks"}"#
+    } else if text_in(evidence, "kind") == "thread" {
+        let swedish = data.lower().contains("hej")
+        let draft = if swedish { "Hej! Tack för ditt mejl. Kan du berätta lite mer?" } else { "Hello! Thanks for writing. Could you tell us a little more?" }
+        std.json.encode(object([("draft", text(draft))]))
+    } else { std.json.encode(object([("lines", listed(lines))])) }
+    .Some(content)
+}

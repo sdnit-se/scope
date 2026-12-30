@@ -1,0 +1,71 @@
+namespace scope.prepared
+
+@derive(std.Json, scope.Ts)
+pub struct Customer {
+    pub id: scope.Id, pub name: str,
+    /// late, waiting, quiet (no contact for 30 days), or no_contact. Empty if nothing visible needs attention.
+    pub reasons: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct Row {
+    id: scope.Id, name: Option<str> = .None, last_said: Option<str> = .None,
+    target: Option<Linked> = .None,
+}
+
+priv fn every_row(kind: str, fields: Vec<str>, fits: scope.Where) -> Vec<Row> needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Row> = []
+    let after: Option<scope.Id> = .None
+    loop {
+        let page = scope.Records.find(scope.Find { kind: kind.clone(), fields: .Some(fields.clone()), fits: .Some(fits.clone()),
+            limit: .Some(2_000), after })?.each<Row>()?
+        for one in page { rows.push(one.clone()) }
+        if page.len() < 2_000 { return rows }
+        after = .Some(page[page.len() - 1].id)
+    }
+}
+
+priv fn needs_help(sights: Vec<scope.Sight>, kind: str, fits: scope.Where) -> Set<str> needs { scope.Records } fails { scope.Refusal } {
+    let ids: Set<str> = Set.new()
+    if !sees(sights, kind, "state")
+        || !sees(sights, "about", "item") || !sees(sights, "about", "target") { return ids }
+    let items = every_row(kind, [], fits)?
+    let start = 0u64
+    while start < items.len() {
+        let end = std.num.min(start + 500, items.len())
+        let links = every_row("about", ["target"], equal("item", [items[i].id for i in start..end]))?
+        for link in links {
+            if link.target is .Some(target) && target.kind == "company" { let _ = ids.insert("${target.id}") }
+        }
+        start = end
+    }
+    ids
+}
+
+priv fn customers() -> Proposal needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let sights = scope.Records.sights(scope.Records.by())?
+    if !sees(sights, "company", "customer") || !sees(sights, "company", "name") { return Proposal { state: "empty" } }
+    let contact = sees(sights, "company", "last_said")
+    let fields: Vec<str> = if contact { ["name", "last_said"] } else { ["name"] }
+    let companies = every_row("company", fields, equal("customer", "current"))?
+    let waiting = needs_help(sights, "thread", equal("state", "needs_reply"))?
+    let late = scope.customers.late_tasks()?
+    let before = scope.moment_after(scope.moment(), "-30 days")
+    let rows: Vec<Customer> = []
+    for one in companies {
+        let reasons: Vec<str> = []
+        if late.lookup("${one.id}").is_some() { reasons.push("late") }
+        if waiting.contains("${one.id}") { reasons.push("waiting") }
+        if contact {
+            if one.last_said is .Some(at) { if at < before { reasons.push("quiet") } }
+            else { reasons.push("no_contact") }
+        }
+        rows.push(Customer { id: one.id, name: (one.name ?? "").clone(), reasons })
+    }
+    let revision = std.enc.hex_str(scope.Vault.sign("customers ${std.json.encode(rows)}"))
+    let flagged = scope.known_unseen<Total>("Only an exact match tells the reader that this list was flagged.",
+        sql"SELECT value FROM self WHERE name = 'customers flagged' AND value = $revision")?
+    let rests: Vec<str> = ["setting", "proposals", "company", "note", "task", "thread", "message", "about", "clock.*"]
+    if !flagged.is_empty() { return Proposal { state: "empty", revision, rests, flagged: true } }
+    Proposal { state: "ready", customers: rows, revision, rests }
+}

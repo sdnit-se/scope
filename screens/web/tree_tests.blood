@@ -1,0 +1,130 @@
+namespace web
+
+struct Told_ { tag: Map<u64, str>, text: Map<u64, str>, attrs: Map<u64, Map<str, str>>, parent: Map<u64, u64>, inside: Map<u64, Vec<u64>>, puts: u64 = 0 }
+priv fn nothing_told() -> Told_ { Told_ { tag: Map.new(), text: Map.new(), attrs: Map.new(), parent: Map.new(), inside: Map.new() } }
+
+priv fn gone(mut t: Told_, dom: u64) {
+    if t.parent.remove(dom) is .Some(parent) {
+        let rest = [one for one in t.inside.lookup(parent) ?? [] if one != dom]
+        t.inside.insert(parent, rest)
+    }
+}
+
+priv fn number(all: Vec<std.json.Value>, k: u64) -> u64 { std.num.parse_u64(std.json.encode(all[k])) ?? 0 }
+priv fn text(all: Vec<std.json.Value>, k: u64) -> str { std.json.decode<str>(std.json.encode(all[k])) ?? "" }
+
+priv fn applies(mut t: Told_, ops: str) {
+    let all = std.json.decode<Vec<std.json.Value>>("[$ops]") ?? []
+    let i: u64 = 0
+    while i < all.len() {
+        let dom = number(all, i + 1)
+        match number(all, i) {
+            0 => { t.tag.insert(dom, text(all, i + 2)); i += 3 },
+            1 => { t.text.insert(dom, text(all, i + 2)); i += 3 },
+            2 => { let of = t.attrs.lookup(dom) ?? Map.new(); of.insert(text(all, i + 2), text(all, i + 3)); t.attrs.insert(dom, of); i += 4 },
+            3 => { let of = t.attrs.lookup(dom) ?? Map.new(); let _ = of.remove(text(all, i + 2)); t.attrs.insert(dom, of); i += 3 },
+            4 => {
+                gone(mut t, dom)
+                let (parent, before) = (number(all, i + 2), number(all, i + 3))
+                let inside = t.inside.lookup(parent) ?? []
+                let at = if before == 0 { inside.len() } else { inside.find_index({ one => one == before }) ?? inside.len() }
+                let next = inside.slice(0, at)
+                next.push(dom)
+                next.append_cloned(inside.slice(at, inside.len()))
+                t.inside.insert(parent, next)
+                t.parent.insert(dom, parent)
+                t.puts += 1
+                i += 4
+            },
+            _ => { gone(mut t, dom); i += 2 },
+        }
+    }
+}
+
+priv fn seen(t: Told_, dom: u64) -> str {
+    let out = "<${t.tag.lookup(dom) ?? ""}"
+    let names = (t.attrs.lookup(dom) ?? Map.new()).entries()
+    names.sort_by { x, y => x.0.cmp(y.0) }
+    for one in names { out.push(" ${one.0}=${one.1}") }
+    out.push(">${t.text.lookup(dom) ?? ""}")
+    for one in t.inside.lookup(dom) ?? [] { out.push(seen(t, one)) }
+    "$out</>"
+}
+
+priv fn drawn(t: Tree, n: u32) -> str {
+    let out = "<${t.nodes[n].tag}"
+    let names: Vec<(str, str)> = []
+    for i in t.nodes[n].from..t.nodes[n].to { names.push((t.attrs[i].name.clone(), t.attrs[i].value.clone())) }
+    names.sort_by { x, y => x.0.cmp(y.0) }
+    for one in names { out.push(" ${one.0}=${one.1}") }
+    out.push(">${t.nodes[n].text}")
+    let child = t.nodes[n].first
+    while child != NONE { out.push(drawn(t, child)); child = t.nodes[child].next }
+    "$out</>"
+}
+
+const REUSES: bool = true
+priv fn any_tree(mut dice: u64) -> Tree {
+    let t = Tree {}
+    let _ = t.add(Node { id: 1, own: 1, reuses: REUSES, tag: "" })
+    for group in 0..2u64 {
+        let ul = t.add(Node { id: 2 + group, own: 2 + group, reuses: REUSES, tag: "ul", parent: 0 })
+        let left: Vec<u64> = [i for i in 0..9u64]
+        while !left.is_empty() {
+            dice = dice.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407)
+            let at = (dice >> 33) % left.len()
+            let one = left[at]
+            let _ = try left.swap_remove(at)
+            if (dice >> 41) % 3 == 0 { continue }
+            let from = t.attrs.len().to_u32()
+            for name in 0..(dice >> 45) % 3 { t.attrs.push(Pair { name: "a${(name + (dice >> 50)) % 4}", value: "${(dice >> 55) % 3}" }) }
+            if t.attrs.len().to_u32() == from + 2 && t.attrs[from].name == t.attrs[from + 1].name { t.attrs.truncate(from.to_u64() + 1) }
+            let li = t.add(Node { id: 100 + group * 10 + one, own: 100 + group * 10 + one, reuses: REUSES, tag: "li", parent: ul, from, to: t.attrs.len().to_u32() })
+            let _ = t.add(Node { id: 200 + group * 10 + one, own: 200 + group * 10 + one, reuses: REUSES, tag: "#", text: "${(dice >> 57) % 4}", parent: li })
+        }
+    }
+    t
+}
+
+test "whatever changes, a browser that is told of it shows what was drawn" {
+    let (dice, browser, old) = (7u64, nothing_told(), Tree {})
+    let made: u32 = 0
+    for _ in 0..200u64 {
+        let new = any_tree(mut dice)
+        let p = Patch { out: std.bytes.Bytes.new(), made }
+        patch(old, mut new, mut p)
+        made = p.made
+        applies(mut browser, p.out.to_str()?)
+        browser.tag.insert(0, "")
+        assert seen(browser, 0) == drawn(new, 0)
+        old = move new
+    }
+}
+
+priv fn list_of(ids: Vec<u64>, reuses: bool) -> Tree {
+    let t = Tree {}
+    let _ = t.add(Node { id: 1, own: 1, reuses: REUSES, tag: "" })
+    for id in ids { let _ = t.add(Node { id, own: id, tag: "li", text: "$id", parent: 0, reuses }) }
+    t
+}
+priv fn told_of(from: Vec<u64>, to: Vec<u64>, reuses: bool = false, focus: u32 = 0) -> str {
+    let (old, new) = (list_of(from, reuses), list_of(to, reuses))
+    let p = Patch { out: std.bytes.Bytes.new(), made: 0 }
+    patch(Tree {}, mut old, mut p)
+    p.out.clear()
+    p.focus = focus
+    patch(old, mut new, mut p)
+    p.out.to_str() ?? ""
+}
+
+test "nothing that stays is touched" {
+    assert told_of([5, 6, 7], [5, 6, 7]) == ""
+    assert told_of([5, 6, 7, 8], [6, 7, 8, 5]) == "4,1,0,0"
+    assert told_of([5, 6, 7, 8], [5, 7, 8]) == "5,2"
+    assert told_of([5, 7], [5, 6, 7]) == "0,3,\"li\",1,3,\"6\",4,3,0,2"
+}
+
+test "a row among many takes over the element of one that goes, but not where the keyboard is" {
+    assert told_of([5, 6], [5, 7], true) == "1,2,\"7\""
+    assert told_of([5, 6], [5, 7], true, 2).contains("5,2")
+}

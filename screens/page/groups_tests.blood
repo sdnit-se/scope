@@ -1,0 +1,142 @@
+namespace part
+
+test "a saved question keeps its tests, both groupings and the currency when a bar is opened" {
+    let q = std.json.decode<Question>(r#"{"title":"Sold","looks":"bars","ask":{"kind":"deal","where":{"field":"won","is":true},"by":"day","per":"quarter","then":"company","sum":["price"]}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"2026-10-01","then":{"id":"a","name":"Äng"},"price":{"EUR":300,"SEK":700}},{"key":"2026-07-01","then":{"id":"a","name":"Äng"},"price":{"EUR":200}}]}"#)?
+    let parts = pieces(web.Tongue {}, q, result, .None, .None)
+    assert parts.len() == 2
+    let row = one_series(web.Tongue {}, q, parts[parts.find_index({ p => p.currency == "EUR" }) ?? 0], .None)
+    assert row.len() == 2 && row[1].value == 300.0 && row[1].label == "Q4 2026" && row[1].shown == "300\u{a0}EUR"
+    let tests = std.json.decode<Vec<scope.Where>>(r#"[{"field":"won","is":true},{"field":"day","from":"2026-10-01","before":"2027-01-01"},{"field":"company","is":"a"},{"field":"price","has":"EUR"}]"#)?
+    assert row[1].press.steps[0] is .Go(address) && address == "/deal?view=all&only=${web.encoded(std.json.encode(tests))}"
+}
+
+test "lines are only for dates in order and a number is counted once for the whole" {
+    let q = std.json.decode<Question>(r#"{"looks":"lines","ask":{"kind":"deal","by":"stage","then":"owner","figures":[{"works":"average","field":"price"}]}}"#)?
+    assert q.plot(.Some(scope.Field.plain("stage", "Stage", .Choice))) == .Bars
+    assert q.plot(.Some(scope.Field.plain("day", "Day", .Date))) == .Lines
+    assert measure(q.ask).0 == "average_price"
+    q.looks = .Pie
+    assert q.total().by == .Some("stage") && q.total().then.is_none()
+    q.looks = .Number
+    assert q.total().by.is_none() && q.total().then.is_none()
+    assert group_test("owner", .None, .Null) is .Some(empty) && empty.empty == .Some(true)
+    assert group_test("day", .Some(.Weekday), std.json.decode<std.json.Value>("2")?).is_none()
+}
+
+test "an empty stage and the saved order survive, and a count uses no money unit" {
+    let q = std.json.decode<Question>(r#"{"title":"Stage","looks":"bars","order":["won","lost"],"ask":{"kind":"deal","by":"stage"}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":null,"count":3},{"key":"lost","count":1},{"key":"won","count":4}]}"#)?
+    let parts = pieces(web.Tongue {}, q, result, .None, .None)
+    let cells = one_series(web.Tongue {}, q, parts[0], .None)
+    assert cells[0].shown == "4" && cells[0].label == "won" && cells[2].label == "No value"
+    assert behind("company", []).steps[0] is .Go(link) && link.starts_with("/customers?view=all&only=")
+}
+
+test "empty weeks are drawn at their actual distance and keep their own list" {
+    let q = std.json.decode<Question>(r#"{"title":"Written","looks":"bars","ask":{"kind":"note","by":"made_at","per":"week","where":{"field":"made_via","empty":true}}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"2026-11-02","count":20},{"key":"2026-11-30","count":4}]}"#)?
+    let all = pieces(web.Tongue {}, q, result, .None, .None)
+    assert gaps(web.Tongue {}, q, result, mut all)
+    let cells = one_series(web.Tongue {}, q, all[0], .None)
+    assert cells.len() == 5 && cells[2].value == 0.0 && cells[4].value == 4.0
+    assert cells[2].press.steps[0] is .Go(address) && address.contains("made_via") && address.contains("2026-11-16") && address.contains("2026-11-23")
+}
+
+test "a whole year of days has every quiet day, and one mistyped year does not count for ever" {
+    let q = std.json.decode<Question>(r#"{"title":"Sold","looks":"lines","ask":{"kind":"deal","by":"day","per":"day"}}"#)?
+    let year = std.json.decode<Groups>(r#"{"groups":[{"key":"2026-12-31","count":4},{"key":"2026-01-01","count":20},{"key":"2026-07-01","count":1}]}"#)?
+    let all = pieces(web.Tongue {}, q, year, .None, .None)
+    assert gaps(web.Tongue {}, q, year, mut all)
+    let cells = one_series(web.Tongue {}, q, all[0], .None)
+    assert cells.len() == 365 && cells[0].value == 20.0 && cells[181].value == 1.0 && cells[300].value == 0.0 && cells[364].value == 4.0
+    let long = std.json.decode<Groups>(r#"{"groups":[{"key":"0202-06-01","count":1},{"key":"2026-01-01","count":20}]}"#)?
+    all = pieces(web.Tongue {}, q, long, .None, .None)
+    assert !gaps(web.Tongue {}, q, long, mut all) && all[0].cells.len() == 2
+}
+
+test "the rest excludes the first five and keeps the original condition" {
+    let q = std.json.decode<Question>(r#"{"title":"Sold","looks":"pie","ask":{"kind":"deal","by":"company","where":{"field":"stage","is":"won"}}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":{"id":"a","name":"Äng"},"count":3},{"key":null,"count":2}]}"#)?
+    let all = pieces(web.Tongue {}, q, result, .None, .None)
+    assert rest_of(q, all[0].cells, false) is .Some(rest) && rest.total().by.is_none() && rest.ask.fits is .Some(fits) && fits.all is .Some(tests) && tests[0].field == .Some("stage") && tests[1].none is .Some(except) && except.len() == 2 && except[1].empty == .Some(true)
+    assert short_sum(web.Tongue {}, 8_625_000.0) == "8.6 M"
+    assert short_sum(web.Tongue {}, 210_000.0) == "210 k"
+    assert short_sum(web.Tongue { language: .Swedish }, -8_625_000.0) == "-8,6 M"
+}
+
+test "the remainder of a pie that skips empty groups also leaves them out of its list" {
+    let q = std.json.decode<Question>(r#"{"title":"Sold","looks":"pie","skip_empty":true,"ask":{"kind":"deal","by":"company"}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"a","count":3},{"key":null,"count":72}]}"#)?
+    let all = pieces(web.Tongue {}, q, result, .None, .None)
+    assert all[0].cells.len() == 1
+    assert rest_of(q, all[0].cells, false) is .Some(rest) && rest.ask.fits is .Some(fits) && fits.all is .Some(tests) && tests[1].empty == .Some(false) && tests[1].field == .Some("company") && records_of(rest.total(), .Null, .Null, "").steps[0] is .Go(address) && address.contains("empty") && address.contains("false")
+}
+
+test "a stack follows the order of its series and opens the records for just one piece" {
+    let q = std.json.decode<Question>(r#"{"title":"Sold","looks":"bars","stacked":true,"then_order":"-value","ask":{"kind":"deal","by":"stage","then":"company"}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"won","then":"a","count":3},{"key":"won","then":"b","count":7}]}"#)?
+    let total = std.json.decode<Groups>(r#"{"groups":[{"key":"won","count":10}]}"#)?
+    let by = web.Tongue {}
+    let all = pieces(by, whole_of(q), total, .None, .None)
+    all[0].combined = true
+    let parts = pieces(by, q, result, .None, .None)
+    order_series(mut parts, q, .None)
+    all.append_move(move parts)
+    let whole = one_series(by, whole_of(q), all[0], .None)
+    let layers = stack(by, q, .None, all, whole, "")
+    assert layers.len() == 2 && layers[0].point.value == 7.0 && layers[1].from == 7.0
+    assert layers[0].point.press.steps[0] is .Go(address) && address.contains("company") && address.contains("stage")
+    whole[0].value = 9.0
+    assert stack(by, q, .None, all, whole, "").is_empty()
+}
+
+test "a measure links only to contributing records and a distinct count has no such list" {
+    let yes = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","figures":[{"field":"paid","works":"yes"}]}"#)?
+    let filled = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","figures":[{"field":"paid","works":"filled"}]}"#)?
+    let distinct = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","figures":[{"field":"paid","works":"different"}]}"#)?
+    let stage = std.json.Value.Str { value: "Won" }
+    for pair in [(yes, r#"{"field":"paid","is":true}"#), (filled, r#"{"field":"paid","empty":false}"#)] {
+        let tests: Vec<scope.Where> = [std.json.decode<scope.Where>(r#"{"field":"stage","is":"Won"}"#)?, std.json.decode<scope.Where>(pair.1)?]
+        let press = records_of(pair.0, stage, .Null, "")
+        assert press.steps[0] is .Go(address) && address == "/deal?view=all&only=${web.encoded(std.json.encode(tests))}"
+    }
+    assert records_of(distinct, stage, .Null, "").steps.is_empty()
+}
+
+test "the last open stage differs from a win and a hold differs from a loss" {
+    let field = scope.Field { choices: .Some([scope.Choice { value: "offer" }, scope.Choice { value: "hired" }, scope.Choice { value: "lost" }, scope.Choice { value: "on_hold" }]), ..scope.Field.plain("stage", "Stage", .Choice) }
+    assert stage_of(field, "offer") is .Some(open) && open.passed == open.of && open.how == .Open
+    assert stage_of(field, "hired") is .Some(won) && won.passed == won.of && won.how == .Won
+    assert stage_of(field, "lost") is .Some(lost) && lost.passed == 0 && lost.how == .Lost
+    assert stage_of(field, "on_hold") is .Some(held) && held.passed == 0 && held.how == .Open
+}
+
+test "stages share one bar colour while distinct categories keep their palette positions" {
+    let by = web.Tongue {}
+    let field = scope.Field { choices: .Some([scope.Choice { value: "first" }, scope.Choice { value: "second" }, scope.Choice { value: "won" }, scope.Choice { value: "lost" }]), ..scope.Field.plain("stage", "Stage", .Choice) }
+    let q = std.json.decode<Question>(r#"{"title":"Stage","looks":"pie","ask":{"kind":"deal","by":"stage"}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"first","count":1,"amount":{"SEK":1200}},{"key":"second","count":8,"amount":{"EUR":900,"SEK":2600}}]}"#)?
+    let parts = pieces(by, q, result, .Some(field.clone()), .None)
+    let pie = one_series(by, q, parts[0], .Some(field.clone()))
+    let ordinary = scope.Field { choices: .Some([scope.Choice { value: "first" }, scope.Choice { value: "second" }]), ..scope.Field.plain("source", "Source", .Choice) }
+    let sources = one_series(by, Question { looks: .Bars, ..q.clone() }, parts[0], .Some(ordinary))
+    let bars = one_series(by, Question { looks: .Bars, lying: true, ..q }, parts[0], .Some(field))
+    assert bars[0].stage is .Some(start) && start.passed == 1 && start.of == 2
+    assert bars[1].stage is .Some(end) && end.passed == 2 && end.of == 2
+    assert bars.all({ p => p.colour.is_none() })
+    assert pie[0].colour == .Some(1) && sources[0].colour == .Some(0) && sources[1].colour == pie[0].colour
+    assert pie[0].shown == "8, ${by.whole("900", "EUR")} + ${by.whole("2600", "SEK")}"
+    assert bars[0].press.steps[0] is .Go(address) && address.contains("first") && !address.contains("SEK")
+}
+
+test "the length of each open stage is its sum even when two counts agree" {
+    let by = web.Tongue {}
+    let q = std.json.decode<Question>(r#"{"title":"Stage","looks":"bars","lying":true,"ask":{"kind":"deal","by":"stage","sum":["amount"],"where":{"field":"amount","has":"SEK"}}}"#)?
+    let result = std.json.decode<Groups>(r#"{"groups":[{"key":"first","count":15,"amount":{"SEK":8625000}},{"key":"second","count":15,"amount":{"SEK":9187500}}]}"#)?
+    let parts = pieces(by, q, result, .None, .None)
+    let bars = one_series(by, q, parts[0], .None)
+    assert bars[0].value == 8625000.0 && bars[1].value == 9187500.0
+    assert bars[0].count == "15" && bars[1].count == "15" && bars[0].shown == by.sum("8625000", "SEK")
+    assert bars[0].press.steps[0] is .Go(address) && address.contains("first") && address.split("SEK").len() == 2
+}

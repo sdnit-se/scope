@@ -1,0 +1,173 @@
+namespace part
+
+struct Hand { own: Option<web.Own<bool>> = .None, marked: u64 = 0, open: Vec<u64> = [] }
+
+const POINTS: web.Look = web.look("points", [.Points, .Shrink])
+const NUMBERS: web.Look = web.look("numbers", [.Numbers, .Shrink])
+const TASKS: web.Look = web.look("text-tasks", [.Shrink])
+const POINT: web.Look = web.look("point", [.Spaced(.S2), .Apart(.Top, .S2)])
+const TASK: web.Look = web.look("text-task", [.Row(.S4), .Across(.Start), .Apart(.Top, .S2)])
+const TASK_TEXT: web.Look = web.look("text-task-text", [.Grow, .Spaced(.S2), .Ink(.Ink), .Is("done", [.Ink(.Faint)])])
+const BOX: web.Look = web.look("text-box", [.Row(.None), .Centered, .Square(.Sign), .Round(.Small), .Edge(.All, .EdgeSeen), .Back(.Near), .Catch, .Apart(.Top, .S1), .Is("may", [.Hand]), .Is("on", [.Back(.Act), .Ink(.OnAct), .Edge(.All, .ActInk)])])
+const QUOTE: web.Look = web.look("text-quote", [.Spaced(.S4), .PadSide(.Left, .S5), .Edge(.Left, .EdgeSeen), .Ink(.Soft)])
+const FOLD: web.Look = web.look("text-fold", [.Spaced(.S4)])
+const FOLD_TOP: web.Look = web.look("text-fold-top", [.Row(.S2), .Across(.Start)])
+const FOLD_IN: web.Look = web.look("text-fold-in", [.Spaced(.S4), .PadSide(.Left, .S6)])
+const ARROW: web.Look = web.look("text-arrow", [.Row(.None), .Centered, .Square(.SignPlace), .Round(.Small), .Hand, .Catch, .Hover([.Back(.Press)])])
+const SIDEWAYS: web.Look = web.look("text-sideways", [.Scrolls, .Shrink])
+const TABLE_OF: web.Look = web.look("text-table", [.AtLeast(.Half)])
+const CELL_OF: web.Look = web.look("text-cell", [.Spaced(.S2), .Pad(.S3, .S4), .Edge(.Top, .Line), .Edge(.Bottom, .Line), .Edge(.Left, .Line), .Edge(.Right, .Line), .AtLeast(.Chart), .Up, .Is("head", [.Back(.Point), .Weight(.Strong)])])
+const TEXT_LINE: web.Look = web.look("text-line", [
+    .Written, .Shrink, .Is("h1", [.Type(.Large), .Weight(.Strong)]), .Is("h2", [.Type(.Read), .Weight(.Strong)]), .Is("h3", [.Weight(.Strong)]), .Is("code", [.Mono, .Pad(.S4, .S5), .Round(.Corner), .Back(.Well)]), .Is("center", [.Centered]), .Is("right", [.AtEnd]), .Is("grow", [.Grow]),
+])
+const RULE: web.Look = web.look("text-rule", [.Pad(.S3, .None), .Is("on", [.Back(.Chosen)])])
+const PICTURE: web.Look = web.look("text-picture", [.Wide(.Fit), .AtMost(.Whole), .Round(.Corner), .Clips, .Is("on", [.Ring(.ActInk)]), .Is("center", [.Amid]), .Is("right", [.Away])])
+const PICTURE_IN: web.Look = web.look("text-picture-in", [.AtMost(.Whole), .Round(.Corner)])
+const FILE: web.Look = web.look("text-file", [.Row(.S4), .Wide(.Fit), .AtMost(.Whole), .High(.WhoLarge), .Pad(.None, .S5), .Round(.Corner), .Edge(.All, .Edge), .OneLine, .Hover([.Back(.Point)]), .Is("on", [.Ring(.ActInk)])])
+const KEPT: web.Look = web.look("text-kept", [.Written, .Pad(.S4, .S5), .Round(.Corner), .Edge(.All, .Line), .Ink(.Soft), .Type(.Small), .Is("on", [.Ring(.ActInk)])])
+
+fn blocks(mut v: web.View, lines: Vec<prose.Line>, from: u64, to: u64, depth: u64, hand: Hand) {
+    let i = from
+    while i < to {
+        let end = prose.block_end(lines, i, depth)
+        if lines[i].within.len() > depth { around(mut v, lines, i, end, depth, hand) } else { line_of(mut v, lines[i], hand) }
+        i = end
+    }
+}
+fn around(mut v: web.View, lines: Vec<prose.Line>, from: u64, to: u64, depth: u64, hand: Hand) {
+    let a = lines[from].within[depth]
+    let inner = depth + 1
+    let (key, step) = ("${a.id}", indent(a.set))
+    match a.is {
+        "bulletList" => v.el("ul", POINTS, [.Key(key), step]) { v => blocks(mut v, lines, from, to, inner, hand) },
+        "orderedList" => v.el("ol", NUMBERS, [.Key(key), step, .Attr("start", a.has("start"))]) { v => blocks(mut v, lines, from, to, inner, hand) },
+        "taskList" => v.el("ul", TASKS, [.Key(key), step, .Role("list")]) { v => blocks(mut v, lines, from, to, inner, hand) },
+        "listItem" => v.el("li", POINT, [.Key(key)]) { v => blocks(mut v, lines, from, to, inner, hand) },
+        "taskItem" => {
+            let done = a.has("checked") == "true"
+            v.el("li", TASK, [.Key(key)]) { v =>
+                let press = if hand.own is .Some(own) { own.tell(prose.Did.Tick(a.id)) } else { web.nothing() }
+                v.el(if hand.own.is_some() { "button" } else { "span" }, BOX, [if hand.own.is_some() { .Attr("type", "button") } else { .None }, .Attr("contenteditable", "false"), .Role("checkbox"), .Aria("checked", "$done"), if hand.own.is_none() { .Aria("disabled", "true") } else { .None }, .Label(t"Done"), .IsIf("on", done), .IsIf("may", hand.own.is_some()), .Press(press)]) { v => if done { sign(mut v, .Done, same: true) } }
+                v.el("div", TASK_TEXT, [.IsIf("done", done)]) { v => blocks(mut v, lines, from, to, inner, hand) }
+            }
+        },
+        "blockquote" => v.el("blockquote", QUOTE, [.Key(key), step]) { v => blocks(mut v, lines, from, to, inner, hand) },
+        "toggle" => folds(mut v, lines, from, to, inner, hand, a),
+        "table" => v.el("div", SIDEWAYS, [.Key(key)]) { v => v.el("table", TABLE_OF, []) { v => blocks(mut v, lines, from, to, inner, hand) } },
+        "tableRow" => v.el("tr", web.PLAIN, [.Key(key)]) { v => blocks(mut v, lines, from, to, inner, hand) },
+        "tableCell" | "tableHeader" => {
+            let wide = (try std.json.decode<Vec<u64>>(a.has("colwidth"))).ok() ?? []
+            v.el(if a.is == "tableHeader" { "th" } else { "td" }, CELL_OF, [
+                .Key(key), .IsIf("head", a.is == "tableHeader"), .Attr("colspan", a.has("colspan")), .Attr("rowspan", a.has("rowspan")), if wide.len() == 1 { .Attr("width", "${wide[0]}") } else { .None },
+            ]) { v => blocks(mut v, lines, from, to, inner, hand) }
+        },
+        _ => blocks(mut v, lines, from, to, inner, hand),
+    }
+}
+fn folds(mut v: web.View, lines: Vec<prose.Line>, from: u64, to: u64, depth: u64, hand: Hand, a: prose.Around) {
+    v.el("div", FOLD, [.Key("${a.id}"), indent(a.set)]) { v =>
+        let mine = v.own("open", false)
+        let open = if hand.own.is_some() { hand.open.contains(a.id) } else { mine.now }
+        let press = if hand.own is .Some(own) { own.tell(prose.Did.Fold(a.id)) } else { mine.set(!open) }
+        let first = prose.block_end(lines, from, depth)
+        v.el("div", FOLD_TOP, []) { v =>
+            v.el("button", ARROW, [.Attr("type", "button"), .Attr("contenteditable", "false"), .Label(if open { t"Fold it" } else { t"Unfold it" }), .Aria("expanded", "$open"), .Press(press)]) { v => sign(mut v, if open { .Down } else { .Right }) }
+            blocks(mut v, lines, from, first, depth, hand)
+        }
+        if open && first < to { v.el("div", FOLD_IN, []) { v => blocks(mut v, lines, first, to, depth, hand) } }
+    }
+}
+fn indent(set: str) -> web.Set {
+    let n = prose.held_number(set, "indent")
+    if n == 0 { .None } else { .Attr("style", "margin-inline-start:calc($n*var(--space-6))") }
+}
+
+fn line_of(mut v: web.View, l: prose.Line, hand: Hand) {
+    let live = hand.own.is_some()
+    if prose.has_letters(l.is) {
+        let level = if l.is == "heading" { std.num.max(1, prose.held_number(l.set, "level")) } else { 0 }
+        let tag = if l.is == "heading" { "h${std.num.min(6, level + 2)}" } else if l.is == "codeBlock" { "pre" } else { "p" }
+        let runs = [dressed(r, live) for r in l.runs]
+        if !live { for run in mut runs { if file_address(mut v, run.to) is .Some(to) { run.to = to.clone() } } }
+        v.leaf(tag, TEXT_LINE, [.Key("${l.id}"), indent(l.set), .Is(if level > 0 { "h${std.num.min(3, level)}" } else if l.is == "codeBlock" { "code" } else { "grow" }), if prose.held_text(l.set, "textAlign") is "center" | "right" { .Is(prose.held_text(l.set, "textAlign")) } else { .None }, .Line(l.id, runs)])
+        return
+    }
+    let on = live && hand.marked == l.id
+    let place = "${l.id} 0 ${l.id} 0"
+    let press = if hand.own is .Some(own) { own.tell(prose.Did.Marks(place)) } else { web.nothing() }
+    let mine: Vec<web.Set> = if live { [.Attr("data-line", "${l.id}"), .Attr("contenteditable", "false"), .Press(press), .IsIf("on", on)] } else { [] }
+    mine.push(.Key("${l.id}"))
+    match l.is {
+        "divider" => v.el("div", RULE, mine) { v => v.leaf("hr", APART_LINE, []) },
+        "image" => {
+            let (src, side, wide) = (prose.held_text(l.set, "src"), prose.held_text(l.set, "align"), prose.held_number(l.set, "width"))
+            if side is "center" | "right" { mine.push(.Is(side)) }
+            if !src.starts_with("/file/") || (try scope.Id.parse(src[6..])).ok().is_none() { v.el("div", KEPT, mine) { v => let alt = prose.held_text(l.set, "alt"); if alt.is_empty() { v.say(t"A picture") } else { v.say(t"A picture: $alt") } }; return }
+            let image: Vec<web.Set> = [.Attr("src", src.clone()), .Attr("alt", prose.held_text(l.set, "alt")), .Attr("loading", "lazy"), if wide > 0 { .Attr("width", "$wide") } else { .None }]
+            v.el("figure", PICTURE, mine) { v =>
+                if !live && file_address(mut v, src) is .Some(to) {
+                    v.el("a", web.PLAIN, [.To(to), .Label(t"A picture")]) { v => v.leaf("img", PICTURE_IN, image) }
+                } else { v.leaf("img", PICTURE_IN, image) }
+            }
+        },
+        "file" => {
+            let (url, name) = (prose.held_text(l.set, "url"), prose.held_text(l.set, "name"))
+            if !live && file_address(mut v, url) is .Some(to) { mine.push(.To(to)) }
+            else if !live && is_way(url) { mine.push(.To(url.clone())); mine.push(.Attr("target", "_blank")); mine.push(.Attr("rel", "noopener noreferrer")) }
+            v.el(if live { "div" } else { "a" }, FILE, mine) { v =>
+                sign(mut v, .Attach)
+                v.el("span", NAMED, []) { v => if name.is_empty() && url.is_empty() { v.say(t"File") } else { v.text(if name.is_empty() { url } else { name }) } }
+            }
+        },
+        _ => v.el("div", KEPT, mine) { v => v.text(prose.plain_text([l.clone()])) },
+    }
+}
+
+const BOLD: web.Look = web.look("bold", [.Weight(.Loud)])
+const ITALIC: web.Look = web.look("italic", [.Slanted])
+const UNDER: web.Look = web.look("underlined", [.Underlined])
+const STRUCK: web.Look = web.look("struck", [.Struck])
+const UNDER_STRUCK: web.Look = web.look("underlined-struck", [.UnderlinedStruck])
+const CODE: web.Look = web.look("in-code", [.Mono, .Round(.Small), .Back(.Well), .Pad(.None, .S2)])
+const LINKED: web.Look = web.look("linked", [.Ink(.ActInk), .Underlined])
+const OURS_NAMED: web.Look = web.look("mention-ours", [.Ink(.UsInk), .Back(.UsGround), .Round(.Small), .Pad(.None, .S2), .Weight(.Firm)])
+const THEIRS_NAMED: web.Look = web.look("mention-theirs", [.Ink(.ThemInk), .Back(.ThemGround), .Round(.Small), .Pad(.None, .S2), .Weight(.Firm)])
+fn dressed(r: prose.Run, live: bool) -> web.Letters {
+    if !r.thing.is_empty() {
+        let a = prose.held(r.thing, "attrs")
+        let (kind, id, name) = (prose.held_text(a, "objectNameSingular"), prose.held_text(a, "recordId"), prose.held_text(a, "label"))
+        let looks: Vec<web.Look> = [if kind == "member" { OURS_NAMED } else { THEIRS_NAMED }]
+        for (mark, look) in [("bold", BOLD), ("italic", ITALIC), ("link", LINKED)] { if r.is(mark) { looks.push(look.clone()) } }
+        return web.Letters { text: if name.is_empty() { "…" } else { name }, looks, to: if live || id.is_empty() { "" } else { way_to(kind, id) }, thing: true }
+    }
+    let (looks, to): (Vec<web.Look>, str) = ([], "")
+    for mark in r.marks {
+        match mark {
+            "bold" => looks.push(BOLD.clone()), "italic" => looks.push(ITALIC.clone()), "underline" => looks.push(UNDER.clone()), "strike" => looks.push(STRUCK.clone()), "code" => looks.push(CODE.clone()),
+            _ => {
+                let a = prose.held(mark, "attrs")
+                if prose.mark_is(mark, "link") {
+                    looks.push(LINKED.clone())
+                    let href = prose.held_text(a, "href")
+                    if !live && is_way(href) { to = href }
+                }
+                let (ink, ground) = (prose.held_text(a, "textColor"), prose.held_text(a, "backgroundColor"))
+                for one in CHOICE_COLOURS {
+                    if ink == one.name { looks.push(one.ink.clone()) }
+                    if ground == one.name { looks.push(one.ground.clone()) }
+                }
+            },
+        }
+    }
+    if r.is("strike") && (r.is("underline") || r.is("link")) { looks.push(UNDER_STRUCK.clone()) }
+    web.Letters { text: r.text.clone(), looks, to }
+}
+fn is_way(to: str) -> bool { prose.is_safe(to) && (!to.starts_with("/") || to.starts_with("/file/")) }
+fn way_to(kind: str, id: str) -> str { "/${match kind { "company" => "customers", "person" => "people", _ => kind.clone() }}/$id" }
+
+fn file_address(mut v: web.View, src: str) -> Option<str> {
+    if !src.starts_with("/file/") { return .None }
+    let id = (try scope.Id.parse(src[6..])).ok() ?? return .None
+    if !v.gallery.contains("$id") { v.gallery.push("$id") }
+    .Some(address_of("file", "$id"))
+}

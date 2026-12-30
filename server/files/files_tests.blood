@@ -1,0 +1,601 @@
+namespace scope
+
+priv struct Came { status: u64, kind: str, head: str, bytes: Vec<u8> }
+
+priv fn come(by: Actor, does: str, visit: Visit) -> Came needs { Db, Vault, Outside } {
+    try {
+        let book = working_book()?
+        let page: Page = decoded(as_a_call({ => try attended(book, by, does, std.json.encode(visit)) })?)?
+        let (bytes, head): (Vec<u8>, str) = (std.bytes.of_str(page.content), "")
+        for one in page.head {
+            if one.name != "x-scope-pours" { head.push("${one.name}: ${one.value}\n"); continue }
+            let said = one.value.split(" ")
+            let (file, from, to) = (uuid(said[0])?, std.num.parse_u64(said[1]) ?? 0, std.num.parse_u64(said[2]) ?? 0)
+            while from < to {
+                let part = Outside.part(file, from / PART_OF_FILE)?
+                let at = from % PART_OF_FILE
+                let some = std.num.min(part.len() - at, to - from)
+                bytes.append_copy(part.slice(at, at + some))
+                from += some
+            }
+        }
+        Came { status: page.status, kind: page.kind.clone(), head, bytes }
+    } catch { e => Came { status: e.status().to_u64(), kind: "", head: said_no(e), bytes: [] } }
+}
+
+priv fn fetched(by: Actor, id: Id, head: str = "", query: str = "") -> Came needs { Db, Vault, Outside } {
+    come(by, "file.get", Visit { method: "GET", names: ["$id"], query: query.clone(), head: head.clone(), content: "" })
+}
+
+priv fn part_sent(by: Actor, id: Id, n: u64, bytes: Vec<u8>) -> Came needs { Db, Vault, Outside } {
+    let visit = Visit {
+        method: "POST", names: ["$id", "$n"], query: "", head: "x-scope-has: ${bytes.len()}\n", content: "",
+    }
+    let may = come(by, "file.part", visit)
+    if may.status != 200 || (try Outside.keep_part(id, n, bytes)).is_err() { return may }
+    let begins = std.enc.base64_str(
+        bytes.view_of()[..if n == 0 { std.num.min(bytes.len(), 1_024) } else { 0 }], .Standard
+    )
+    come(by, "file.part", Visit { head: "${visit.head}${may.head}", content: begins, ..visit })
+}
+
+priv fn sent_in(by: Actor, name: str, bytes: Vec<u8>) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let id = new_id()
+    wrote(by, [Change.make("file", id, [to("name", name)])])?
+    for n in 0..parts_of(bytes.len()) {
+        let went = part_sent(by, id, n, bytes.slice(n * PART_OF_FILE, std.num.min((n + 1) * PART_OF_FILE, bytes.len())))
+        if went.status != 200 { let _ = dbg(went.head.clone()); fail Refusal.new(.Broken, went.head) }
+    }
+    id
+}
+
+priv fn done_with(id: Id, on: Id, size: u64, picture: bool = false) -> scope.files.Finish {
+    scope.files.Finish { id, on, size, picture }
+}
+
+priv fn a_company(by: Actor, name: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let id = new_id()
+    wrote(by, [Change.make("company", id, [to("name", name)])])?
+    id
+}
+
+priv fn scope_does<I: std.Json>(does: str, input: I) needs { Db, Vault, Outside } fails { Refusal } {
+    let (book, call) = (working_book()?, Call { steps: [step(does, input)], id: .Some(new_id()) })
+    let _ = as_a_call({ => try done(book, call, Actor.scope(), true) })?
+}
+
+test "a file comes in parts, is on its record when all of it is here, and goes out whole or in pieces" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let fjall = a_company(sven, "Fjäll")?
+            let bytes = std.bytes.of_str("%PDF-1.7\n")
+            for i in 0u64..2_500_000 { bytes.push((i * 7 % 251).to_u8()) }
+            let id = sent_in(sven, "Avtal 2026 (påskrivet).pdf", bytes)?
+            assert finds(tove, "file", "{}", "rows.*.name")? == "" && fetched(sven, id).status == 404
+            assert refusal(
+                tove, "file.done", done_with(id, fjall, bytes.len())
+            ) == "unknown: That file is gone, or closed to you."
+            assert refusal(
+                sven, "file.done", done_with(id, fjall, bytes.len() + 1)
+            ).starts_with("invalid: Not all of Avtal")
+            let _ = tried(sven, "file.done", done_with(id, fjall, bytes.len()))?
+            let list = tried(tove, "find", asking("file", r#"{"fields":["name","on","type","size","picture"]}"#))?
+            assert at(list, "rows.0.on.name") == "Fjäll" && at(list, "rows.0.type") == "application/pdf"
+                && at(list, "rows.0.size") == "${bytes.len()}" && at(list, "rows.0.picture") == "false"
+            let whole = fetched(tove, id)
+            assert whole.status == 200 && whole.kind == "application/pdf" && whole.bytes == bytes
+                && whole.head.contains("inline; filename*=UTF-8''Avtal%202026%20%28p%C3%A5skrivet%29.pdf")
+                && whole.head.contains("nosniff")
+            assert fetched(tove, id, "", "save").head.contains("attachment;")
+                && fetched(tove, id, "If-None-Match: \"$id\"\r\n").status == 304
+            for (asked, from, to) in [
+                ("bytes=0-0", 0u64, 1u64), ("bytes=1048570-1048590", 1_048_570, 1_048_591),
+                ("bytes=-5", bytes.len() - 5, bytes.len()), ("bytes=9-", 9, bytes.len()),
+            ] {
+                let some = fetched(tove, id, "Range: $asked\r\n")
+                std.test.assert_msg(
+                    some.status == 206 && some.head.contains("content-range: bytes $from-${to - 1}/${bytes.len()}")
+                        && some.bytes == bytes.slice(from, to),
+                    asked
+                )
+            }
+            assert fetched(tove, id, "Range: bytes=99999999-\r\n").status == 416
+            let _ = tried(sven, "file.done", done_with(id, fjall, bytes.len()))?
+            assert part_sent(sven, id, 0, b"hi").status == 409 && fetched(sven, id).bytes == bytes
+            assert refusal(
+                sven, "change", these_changes([Change.to("file", id, [to("type", "text/html")])])
+            ).starts_with("forbidden")
+            wrote(tove, [Change.to("file", id, [to("name", "Avtal.pdf")])])?
+            assert fetched(sven, id).head.contains("Avtal.pdf")
+        }
+    }
+}
+
+test "a link brings the picture of what it leads to, for whoever asks for that, and nothing else changes" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (fjall, bare, deal, other) = (a_company(sven, "Fjäll")?, a_company(sven, "Kust")?, new_id(), new_id())
+            let bytes = std.bytes.of_str("GIF89a logo")
+            let logo = sent_in(sven, "logo.gif", bytes)?
+            let _ = tried(sven, "file.done", done_with(logo, fjall, bytes.len(), true))?
+            wrote(sven, [
+                Change.make("deal", deal, [to("name", "Nets"), to("company", fjall)]), Change.make("deal", other, [to("name", "Phones"), to("company", bare)]),
+            ])?
+            let asks = "\"fields\":[\"name\",\"company\"],\"order\":[\"name\"]"
+            let with = tried(sven, "find", asking("deal", "{$asks,\"faces\":true}"))?
+            assert at(with, "rows.0.company.name") == "Fjäll" && at(with, "rows.0.company.face") == "$logo"
+            assert at(with, "rows.1.company.name") == "Kust" && at(with, "rows.1.company.face") == "null"
+            assert at(tried(sven, "find", asking("file", r#"{"fields":["on"],"faces":true}"#))?, "rows.0.on.face") == "$logo"
+            assert !std.json.encode(tried(sven, "find", asking("deal", "{$asks}"))?).contains("\"face\"")
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: fjall })?
+            assert at(tried(sven, "find", asking("deal", "{$asks,\"faces\":true}"))?, "rows.0.company.face") == "null"
+        }
+    }
+}
+
+test "a file has the rights of its record on every road, and is gone with it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven, rut, nils) = (
+                olga()?, hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?, hired("Nils", ["newcomer"])?
+            )
+            let (deal, company) = (new_id(), a_company(sven, "Fjäll")?)
+            wrote(sven, [Change.make("deal", deal, [to("name", "Bygget")])])?
+            let (offer, logo) = (
+                sent_in(sven, "Offert.txt", std.bytes.of_str("Hemligt pris"))?,
+                sent_in(sven, "Om dem.txt", std.bytes.of_str("Bra folk"))?
+            )
+            let _ = tried(sven, "file.done", done_with(offer, deal, 12))?
+            let _ = tried(sven, "file.done", done_with(logo, company, 8))?
+            assert finds(rut, "file", "{}", "rows.*.name")? == "Om dem.txt" && fetched(rut, offer).status == 404
+                && fetched(rut, logo).bytes == b"Bra folk"
+            assert at(tried(rut, "search", Search { words: "offert" })?, "hits.*.name") == ""
+                && at(tried(rut, "changes", Since { record: .Some(offer) })?, "changes.*.id") == ""
+                && fetched(Actor.nobody("x"), logo).status == 404 && fetched(nils, logo).status == 404
+            assert refusal(
+                rut, "change", these_changes([Change { trash: .Some(true), ..Change.to("file", logo, []) }])
+            ).starts_with("forbidden: Your role may not change what that file is on")
+            let mine = sent_in(rut, "x.txt", std.bytes.of_str("x"))?
+            assert refusal(rut, "file.done", done_with(mine, company, 1)).starts_with("forbidden")
+                && refusal(rut, "file.done", done_with(mine, deal, 1)).starts_with("unknown")
+            wrote(sven, [binned("file", offer)])?
+            assert finds(sven, "file", "{}", "rows.*.name")? == "Om dem.txt"
+                && fetched(sven, offer).bytes == b"Hemligt pris" && fetched(rut, offer).status == 404
+            wrote(sven, [Change { kind: "file", id: .Some(offer), trash: .Some(false) }])?
+            let made = Db.ask(sql"SELECT a.uid FROM record r JOIN act a ON a.id = r.made WHERE r.uid = ${"$offer"}")?
+            assert undone(sven, made)? == "done" && finds(sven, "file", "{}", "rows.*.name")? == "Om dem.txt"
+            let _ = tried(olga, "erase", Erase { id: deal })?
+            assert stands_where("$offer")? == "erased.uid job.input" && Outside.part(offer, 0)? == b"Hemligt pris"
+            assert worked_off()? == 1
+            assert (try Outside.part(offer, 0)).is_err() && fetched(rut, logo).bytes == b"Bra folk"
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-35 hours")}")?
+            scope_does("files.tidy", Nothing {})?
+            assert Db.ask(sql"SELECT count(*) FROM file")? == "2"
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-2 days")}")?
+            scope_does("files.tidy", Nothing {})?
+            assert Db.ask(sql"SELECT group_concat(name, ' ') FROM file")? == "Om dem.txt"
+                && Db.ask(sql"SELECT count(*) FROM sent")? == "0"
+        }
+    }
+}
+
+test "what an applicant has sent reaches nobody who may not open the application, by any address" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let rut = hired("Rut", ["recruiter"])?
+            let desk = hired("Dag", ["desk"])?
+            let _ = as_scope([
+                Change.make("rights", new_id(), [to("role", "desk"), to("kind", "person"), to("may", worded_list("see"))]),
+                Change.make("rights", new_id(), [to("role", "desk"), to("kind", "file"), to("may", worded_list("see"))]),
+            ])?
+            let (nora, application) = (new_id(), new_id())
+            wrote(rut, [
+                Change.make("person", nora, [to("given", "Nora")]),
+                Change.make("application", application, [to("person", nora), to("stage", "application")]),
+            ])?
+            let bytes = std.bytes.of_str("%PDF-1.7 Noras hemliga meriter")
+            let cv = sent_in(rut, "Nora CV.pdf", bytes)?
+            let _ = tried(rut, "file.done", done_with(cv, application, bytes.len()))?
+            assert finds(rut, "file", "{}", "rows.*.name")? == "Nora CV.pdf" && fetched(rut, cv).bytes == bytes
+                && fetched(rut, cv).head.contains("private, no-cache") && fetched(rut, cv, "If-None-Match: \"$cv\"\r\n").status == 304
+            let sellers = hired("Sven", ["seller"])?
+            for (who, by) in [("desk", desk.clone()), ("newcomer", hired("Nils", ["newcomer"])?), ("nobody", Actor.nobody("x"))] {
+                for (head, query) in [("", ""), ("", "save"), ("Range: bytes=0-9\r\n", ""), ("If-None-Match: \"$cv\"\r\n", "")] {
+                    let came = fetched(by, cv, head, query)
+                    std.test.assert_msg(came.status == 404 && came.bytes.is_empty() && !came.head.contains("Nora"), "$who $head $query ${came.status}")
+                }
+                assert refusal(by, "file.read", scope.files.Read { id: cv }) != "done" && refusal(by, "file.read", scope.files.Read { id: cv, link: true }) != "done"
+            }
+            assert finds(desk, "file", "{}", "rows.*.name")? == "" && finds(desk, "person", "{}", "rows.*.name")? == "Nora"
+                && at(tried(desk, "search", Search { words: "nora cv" })?, "hits.*.name").contains("CV") == false
+            assert fetched(sellers, cv).status == 200
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.application"), [to("may", worded_list(""))])])?
+            assert fetched(sellers, cv, "If-None-Match: \"$cv\"\r\n").status == 404 && finds(sellers, "file", "{}", "rows.*.name")? == ""
+        }
+    }
+}
+
+priv fn a_gif(by: Actor, on: Id, says: str) -> Id needs { Db, Vault, Outside } fails { Refusal } {
+    let bytes = std.bytes.of_str("GIF89a $says")
+    let id = sent_in(by, "$says.gif", bytes)?
+    let _ = tried(by, "file.done", done_with(id, on, bytes.len()))?
+    id
+}
+
+priv fn stands_on(file: Id) -> str needs { Db } fails { Refusal } {
+    Db.ask(sql"SELECT r.uid FROM file_all f JOIN record r ON r.id = f.\"on\" WHERE f.id = $file")?
+}
+
+test "a picture that stands in another note too stays with that one when the first is erased" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let (first, copy, later, task) = (new_id(), new_id(), new_id(), new_id())
+            wrote(sven, [Change.make("note", first, [to("body", "Möte")])])?
+            let (both, alone, in_task) = (
+                a_gif(sven, first, "both")?, a_gif(sven, first, "alone")?, a_gif(sven, first, "task")?
+            )
+            wrote(sven, [
+                Change.to("note", first, [to("body", "![a](/file/$both) ![b](/file/$alone) ![c](/file/$in_task)")]),
+                Change.make("note", copy, [to("body", "Se bild"), to("blocks", "{\"src\":\"/file/$both\"}")]),
+                Change.make("note", later, [to("body", "Samma ![a](/file/$both)")]),
+                Change.make("task", task, [to("title", "Ring"), to("body", "![c](/file/$in_task)")]),
+            ])?
+            assert fetched(rut, in_task).status == 404
+            let _ = tried(sven, "erase", Erase { id: first })?
+            assert stands_on(both)? == "$copy" && fetched(sven, both).bytes == b"GIF89a both"
+                && finds(sven, "file", "{}", "rows.*.name")? == "both.gif"
+            assert fetched(sven, alone).status == 404 && fetched(sven, in_task).status == 404
+                && fetched(rut, in_task).status == 404 && fetched(rut, both).status == 404
+            assert worked_off()? == 1
+            assert Outside.part(both, 0)? == b"GIF89a both" && (try Outside.part(alone, 0)).is_err()
+                && (try Outside.part(in_task, 0)).is_err()
+            let _ = tried(sven, "erase", Erase { id: copy })?
+            assert stands_on(both)? == "$later" && fetched(sven, both).bytes == b"GIF89a both"
+            let _ = tried(sven, "erase", Erase { id: later })?
+            assert stands_on(both)? == "" && fetched(sven, both).status == 404 && worked_off()? == 1
+            assert (try Outside.part(both, 0)).is_err()
+        }
+    }
+}
+
+test "what is erased together takes its pictures along, and so does a file that is erased by itself" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven) = (olga()?, hired("Sven", ["seller"])?)
+            let (first, copy, third) = (new_id(), new_id(), new_id())
+            wrote(sven, [Change.make("note", first, [to("body", "Möte")]), Change.make("note", third, [to("body", "x")])])?
+            let (both, own) = (a_gif(sven, first, "both")?, a_gif(sven, third, "own")?)
+            wrote(sven, [
+                Change.make("note", copy, [to("body", "![a](/file/$both) ![b](/file/$own)")]),
+            ])?
+            let _ = tried(sven, "erase", Erase { id: first, also: [copy] })?
+            assert stands_on(both)? == "" && stands_on(own)? == "$third"
+            wrote(sven, [Change.make("note", copy, [to("body", "![b](/file/$own)")])])?
+            let _ = tried(olga, "erase", Erase { id: own })?
+            assert stands_on(own)? == ""
+            let named = a_gif(sven, third, "named")?
+            wrote(sven, [Change.to("note", copy, [to("body", "![n](/file/$named)")])])?
+            let _ = tried(olga, "erase", Erase { id: third, also: [named] })?
+            assert stands_on(named)? == "" && fetched(sven, named).status == 404
+        }
+    }
+}
+
+test "whoever is erased takes their pictures along, but for one that a note which stays shows" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, asa, theirs, other) = (hired("Sven", ["seller"])?, new_id(), new_id(), new_id())
+            wrote(sven, [
+                Change.make("person", asa, [to("given", "Åsa"), to("family", "Berg")]),
+                Change.make("note", theirs, [to("body", "Lunch")]),
+                Change.make("about", new_id(), [to("item", theirs), to("target", asa)]),
+            ])?
+            let (shown, only, face) = (
+                a_gif(sven, theirs, "shown")?, a_gif(sven, theirs, "only")?, a_gif(sven, asa, "face")?
+            )
+            let (fjall, shared) = (a_company(sven, "Fjäll")?, new_id())
+            wrote(sven, [
+                Change.make("note", shared, [to("body", "Möte med flera")]),
+                Change.make("about", new_id(), [to("item", shared), to("target", asa)]),
+                Change.make("about", new_id(), [to("item", shared), to("target", fjall)]),
+            ])?
+            let hers = a_gif(sven, shared, "Åsa Berg")?
+            wrote(sven, [
+                Change.to("note", theirs, [to("body", "![a](/file/$shown) ![b](/file/$only)")]),
+                Change.make(
+                    "note", other, [to("body", "Kartan ![a](/file/$shown) ![f](/file/$face) ![h](/file/$hers)")]
+                ),
+            ])?
+            let _ = tried(sven, "person.erase", scope.many.Forget { person: asa, erase: [shared, hers], keep: [] })?
+            assert Db.ask(sql"SELECT count(*) FROM person")? == "0" && stands_on(shown)? == "$other"
+                && fetched(sven, shown).bytes == b"GIF89a shown"
+            assert stands_on(only)? == "" && stands_on(face)? == "" && fetched(sven, face).status == 404
+            assert stands_on(hers)? == "" && fetched(sven, hers).status == 404
+        }
+    }
+}
+
+test "what a file is, is decided by what is in it" {
+    assert scope.files.what_it_is("a.pdf", b"%PDF-1.4") == .Some("application/pdf")
+        && scope.files.what_it_is("a.pdf", b"hello").is_none() && scope.files.what_it_is("a.docx", b"hello").is_none()
+        && scope.files.what_it_is("CV.DOCX", b"PK\x03\x04") == .Some(
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        )
+    assert scope.files.what_it_is("a.txt", b"PK\x03\x04") == .Some("application/zip")
+        && scope.files.what_it_is("a.png", b"\xff\xd8\xff\xe0") == .Some("image/jpeg")
+        && scope.files.what_it_is("a.html", b"<script>") == .Some("text/html")
+        && scope.files.what_it_is("a.ts", b"let a") == .Some("text/plain")
+    assert scope.files.what_it_is("a.xyz", b"\x00\x01") == .Some("application/octet-stream")
+        && scope.files.what_it_is("a", b"") == .Some("text/plain")
+        && scope.files.what_it_is("a.txt", b"\xff\xfe\x20") == .Some("application/octet-stream")
+}
+
+test "what a browser could run is always a download" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let on = a_company(sven, "Fjäll")?
+            for (name, text) in [
+                ("a.html", "<script>alert(1)</script>"), ("a.svg", "<svg xmlns='http://www.w3.org/2000/svg'/>"),
+            ] {
+                let id = sent_in(sven, name, std.bytes.of_str(text))?
+                let _ = tried(sven, "file.done", done_with(id, on, text.len()))?
+                let got = fetched(sven, id)
+                assert got.head.contains("attachment;") && got.head.contains("sandbox") && got.head.contains("nosniff")
+            }
+            let bad = sent_in(sven, "a.pdf", std.bytes.of_str("<script>"))?
+            assert refusal(
+                sven, "file.done", done_with(bad, on, 8)
+            ) == "invalid: a.pdf does not match its file extension. Save a fresh copy in the right format and try again."
+            let empty = sent_in(sven, "tom.txt", [])?
+            assert refusal(sven, "file.done", done_with(empty, on, 0)) == "invalid: tom.txt is empty."
+        }
+    }
+}
+
+test "a picture may fill twelve parts but cannot use another byte" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let by = hired("Eva", ["seller"])?
+            let me = by.member ?? new_id()
+            let size = 12 * PART_OF_FILE
+            let bytes = std.bytes.of_str("GIF89a${"x".repeat(size - 6)}")
+            let picture = sent_in(by, "eva.gif", bytes)?
+            let _ = tried(by, "file.done", done_with(picture, me, size, true))?
+            let larger = sent_in(by, "next.gif", bytes)?
+            assert part_sent(by, larger, 12, b"x").status == 200
+            assert refusal(by, "file.done", done_with(larger, me, size + 1, true)) ==
+                "invalid: A picture is a PNG, JPEG, GIF or WebP of 12 MiB at most."
+            assert at(tried(by, "pictures", scope.files.Pictures { of: [me] })?, "pictures.*.file") == "$picture"
+        }
+    }
+}
+
+test "a person, a colleague and the company have one picture each, and the one before is gone" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, sven, nils) = (olga()?, hired("Sven", ["seller"])?, hired("Nils", ["newcomer"])?)
+            let me = nils.member ?? new_id()
+            let first = sent_in(nils, "jag.gif", std.bytes.of_str("GIF89a one"))?
+            assert refusal(nils, "file.done", done_with(first, olga.member ?? me, 10, true)).starts_with("unknown")
+            let _ = tried(nils, "file.done", done_with(first, me, 10, true))?
+            assert at(tried(sven, "pictures", scope.files.Pictures { of: [me, first] })?, "pictures.*.file") == "$first"
+                && fetched(sven, first).bytes == b"GIF89a one"
+                && fetched(sven, first).head.contains("private, max-age=31536000, immutable")
+            let second = sent_in(nils, "jag.gif", std.bytes.of_str("GIF89a two"))?
+            let _ = tried(nils, "file.done", done_with(second, me, 10, true))?
+            assert at(tried(sven, "pictures", scope.files.Pictures { of: [me] })?, "pictures.*.file") == "$second"
+                && fetched(olga, first).status == 404
+                && Db.ask(sql"SELECT group_concat(input) FROM job WHERE does = 'files.gone'")?.contains("$first")
+            let text = sent_in(nils, "jag.txt", std.bytes.of_str("hej"))?
+            assert refusal(nils, "file.done", done_with(text, me, 3, true)).starts_with("invalid: A picture is")
+            assert at(tried(sven, "house", Nothing {})?, "faces.*.file") == "$second" && at(tried(sven, "house", Nothing {})?, "faces.*.of") == "$me"
+            let _ = tried(nils, "picture.drop", scope.files.DropPicture { of: me })?
+            assert at(tried(sven, "house", Nothing {})?, "faces.*.file") == ""
+            assert at(tried(sven, "pictures", scope.files.Pictures { of: [me] })?, "pictures.*.file") == ""
+                && fetched(nils, second).status == 404
+            let setting = id_of("setting:logo")
+            let nobody = Actor.nobody("logo.get")
+            let ask = Visit { method: "GET", names: [], query: "", head: "", content: "" }
+            let mark = come(nobody, "logo.get", ask)
+            assert mark.status == 200 && std.text.from_utf8_lossy(mark.bytes).contains("<title>Scope</title>")
+            let logo = sent_in(olga, "logo.gif", std.bytes.of_str("GIF89a logo"))?
+            let _ = tried(olga, "file.done", done_with(logo, setting, 11, true))?
+            assert at(tried(nils, "house", Nothing {})?, "logo") == "$logo"
+            assert at(tried(hired("Vera", [])?, "house", Nothing {})?, "logo") == "$logo" && at(tried(hired("Vilma", [])?, "house", Nothing {})?, "faces.*.of") == ""
+            assert come(nobody, "logo.get", ask).bytes == b"GIF89a logo" && fetched(nobody, logo).status == 404
+            assert come(
+                nobody, "logo.get", Visit { query: "v=$logo", ..ask.clone() }
+            ).head.contains("public, max-age=31536000, immutable")
+                && come(nobody, "logo.get", ask).head.contains("public, max-age=3600,")
+                    && come(
+                        nobody, "logo.get", Visit { query: "v=$setting", ..ask.clone() }
+                    ).head.contains("max-age=3600,")
+            let _ = tried(olga, "picture.drop", scope.files.DropPicture { of: setting })?
+            assert come(nobody, "logo.get", ask).bytes == mark.bytes
+            let person = new_id()
+            let made = called(sven, "change", these_changes([Change.make("person", person, [to("given", "Åsa")])]))?
+            let face = sent_in(olga, "asa.gif", std.bytes.of_str("GIF89a asa"))?
+            let _ = tried(olga, "file.done", done_with(face, person, 10, true))?
+            assert undone(sven, at(made, "id"))?.starts_with("moved")
+        }
+    }
+}
+
+priv const STYLES: str = "<html><LINK rel=\"stylesheet\" href=\"/a.css\">"
+priv const ICON: str = "<link href=\"img/big.gif?a=1&amp;b=2\" rel=\"apple-touch-icon\">"
+
+test "companies' logos come from their own websites, once for each address" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let both = called(sven, "change", these_changes([
+                Change.make("company", new_id(), [to("name", "Fjäll"), to("domain", "https://www.Fjall.test/om")]),
+                Change.make("company", new_id(), [to("name", "Inget"), to("domain", "inget.test")]),
+                Change.make("company", new_id(), [to("name", "Utan")]),
+            ]))?
+            assert Db.ask(sql"""
+                SELECT count(*) FROM job WHERE does = 'logos.fetch' AND every IS NULL
+                  AND json_array_length(input, '$$.companies') = 2
+                """)? == "1"
+            wrote(sven, [Change.make("company", new_id(), [to("name", "Här inne")])])?
+            let _ = Db.ask(sql"UPDATE company_all SET domain = '127.0.0.1' WHERE name = 'Här inne'")?
+            Posted.answers(
+                "fjall.test/",
+                200,
+                "$STYLES<link rel='shortcut icon' href='/small.gif' sizes='16x16'>\n$ICON"
+            )
+            Posted.answers("fjall.test/img/big.gif", 200, "GIF89a big")
+            Posted.answers("inget.test/", 200, "<html>")
+            assert worked_off()? == 1
+            scope_does("logos.fetch", Nothing {})?
+            assert Db.ask(sql"""
+                SELECT group_concat(name || ' ' || (logo IS NOT NULL) || ' ' || logo_of, ', ') FROM (SELECT *
+                  FROM company WHERE logo_of IS NOT NULL ORDER BY name)
+                """)? == "Fjäll 1 fjall.test, Här inne 0 127.0.0.1, Inget 0 inget.test"
+            let posted = Posted.posted()
+            assert posted.any({ one => one.contains("https://fjall.test/img/big.gif?a=1&b=2") })
+                && !posted.any({ one => one.contains("127.0.0.1") })
+            assert fetched(
+                sven,
+                uuid(finds(
+                    sven, "company", r#"{"fields":["logo"],"where":{"field":"name","is":"Fjäll"}}"#, "rows.0.logo.id"
+                )?)?
+            ).bytes == b"GIF89a big"
+            scope_does("logos.fetch", Nothing {})?
+            assert Posted.posted().len() == posted.len()
+            let which = r#"{"fields":["domain","logo"],"where":{"field":"name","is":"Fjäll"}}"#
+            let fjall = uuid(finds(sven, "company", which, "rows.0.id")?)?
+            Posted.answers("berg.test/", 200, "<link rel=icon href=/berg.gif>")
+            Posted.answers("berg.test/berg.gif", 200, "GIF89a berg")
+            let changed = called(
+                sven, "change", these_changes([Change.to("company", fjall, [to("domain", "berg.test")])])
+            )?
+            assert worked_off()? > 0
+            assert fetched(sven, uuid(finds(sven, "company", which, "rows.0.logo.id")?)?).bytes == b"GIF89a berg"
+            assert undone(sven, at(changed, "id"))? == "done"
+                && finds(sven, "company", which, "rows.0.domain")? == "fjall.test"
+            assert fetched(sven, uuid(finds(sven, "company", which, "rows.0.logo.id")?)?).bytes == b"GIF89a big"
+            assert undone(sven, at(both, "id"))? == "done"
+            assert Db.ask(sql"SELECT group_concat(name, ', ') FROM company")? == "Här inne"
+            Posted.answers("egen.test/", 200, "<link rel=icon href=/egen.gif>")
+            Posted.answers("egen.test/egen.gif", 200, "GIF89a site")
+            let own = new_id()
+            wrote(sven, [Change.make("company", own, [to("name", "Egen")])])?
+            let chosen = sent_in(sven, "egen.gif", std.bytes.of_str("GIF89a own"))?
+            let _ = tried(sven, "file.done", done_with(chosen, own, 10, true))?
+            wrote(sven, [Change.to("company", own, [to("domain", "egen.test")])])?
+            assert worked_off()? > 0
+            scope_does("logos.fetch", Nothing {})?
+            let its = r#"{"fields":["logo"],"where":{"field":"name","is":"Egen"}}"#
+            assert finds(sven, "company", its, "rows.0.logo.id")? == "$chosen"
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: own })?
+            scope_does("logos.fetch", Nothing {})?
+            assert fetched(sven, uuid(finds(sven, "company", its, "rows.0.logo.id")?)?).bytes == b"GIF89a site"
+            let another = sent_in(sven, "egen.gif", std.bytes.of_str("GIF89a own"))?
+            let _ = tried(sven, "file.done", done_with(another, own, 10, true))?
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: own })?
+            scope_does("logos.fetch", Nothing {})?
+            assert fetched(sven, uuid(finds(sven, "company", its, "rows.0.logo.id")?)?).bytes == b"GIF89a site"
+            let _ = tried(sven, "picture.drop", scope.files.DropPicture { of: own })?
+            scope_does("logos.fetch", Nothing {})?
+            assert finds(sven, "company", its, "rows.0.logo.id")? == ""
+            wrote(sven, [Change { kind: "company", id: .Some(own), trash: .Some(true) }])?
+            let berg = new_id()
+            wrote(sven, [Change.make("company", berg, [to("name", "Berg"), to("domain", "berg.test")])])?
+            assert worked_off()? > 0
+            wrote(sven, [Change.to("company", berg, [to("domain", "dal.test")])])?
+            assert worked_off()? > 0 && finds(sven, "file", "{}", "rows")? == "[]"
+            scope_does("files.tidy", Nothing {})?
+            assert finds(sven, "file", r#"{"trashed":true}"#, "rows.*.name")?.contains("berg.test")
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-8 days")}")?
+            scope_does("files.tidy", Nothing {})?
+            assert finds(sven, "file", r#"{"trashed":true}"#, "rows")? == "[]"
+        }
+    }
+}
+
+test "a program with a key sends a file too, and what it has begun no colleague sees" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (key, on) = (
+                Actor { via: .Some("Website"), roles: ["seller"], ..Actor.scope() }, a_company(sven, "Fjäll")?
+            )
+            let id = sent_in(key, "Karta.txt", std.bytes.of_str("Hitta hit"))?
+            assert finds(sven, "file", "{}", "rows")? == "[]"
+                && refusal(sven, "file.done", done_with(id, on, 9)).starts_with("unknown")
+            let _ = tried(key, "file.done", done_with(id, on, 9))?
+            assert fetched(sven, id).bytes == b"Hitta hit"
+        }
+    }
+}
+
+test "a file in a note that is still being written is its writer's alone, for as long as that takes, and goes on the note once" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["seller"])?)
+            let on = a_company(sven, "Fjäll")?
+            let id = sent_in(sven, "Karta.txt", std.bytes.of_str("Hitta hit"))?
+            let _ = tried(sven, "file.done", scope.files.Finish { draft: true, ..done_with(id, on, 9) })?
+            assert fetched(sven, id).bytes == b"Hitta hit" && finds(rut, "file", "{}", "rows")? == "[]"
+            assert refusal(rut, "file.done", done_with(id, on, 9)).starts_with("unknown")
+            let note = new_id()
+            let _ = tried(sven, "change", these_changes([Change.make("note", note, [to("body", "![Karta](/file/$id)")])]))?
+            let _ = tried(sven, "file.done", done_with(id, note, 9))?
+            assert finds(sven, "file", "{\"fields\":[\"on\"]}", "rows.0.on.id")?.contains("$note")
+            let _ = tried(sven, "file.done", done_with(id, on, 9))?
+            assert finds(sven, "file", "{\"fields\":[\"on\"]}", "rows.0.on.id")?.contains("$note")
+        }
+    }
+}
+
+test "somebody who sends a file sends all of it, and nothing else than the door says where it lies" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, tove) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?)
+            let (on, id) = (a_company(sven, "Fjäll")?, new_id())
+            let whole: Vec<u8> = Vec.filled(PART_OF_FILE, 120)
+            let last: Vec<u8> = b"and the end"
+            wrote(sven, [Change.make("file", id, [to("name", "Lång.txt")])])?
+            assert part_sent(sven, id, 2, last).status == 200 && part_sent(sven, id, 0, whole).status == 200
+            for size in [PART_OF_FILE + last.len(), PART_OF_FILE * 2 + last.len()] {
+                assert refusal(
+                    sven, "file.done", done_with(id, on, size)
+                ).starts_with("invalid: Not all of Lång.txt has come")
+            }
+            assert part_sent(sven, id, 1, last).status == 200
+                && refusal(
+                    sven, "file.done", done_with(id, on, PART_OF_FILE + last.len() * 2)
+                ).starts_with("invalid: Not all")
+            assert part_sent(sven, id, 1, whole).status == 200
+            for (who, n, bytes) in [(tove.clone(), 0u64, last.clone()), (Actor.nobody("x"), 0, last.clone())] {
+                assert part_sent(who, id, n, bytes).status == 404
+            }
+            assert part_sent(sven, id, 3, []).status == 400 && part_sent(sven, id, 1_536, last).status == 400
+            let odd = Visit {
+                method: "POST", names: ["$id", "0"], query: "", head: "x-scope-has: 5\nx-scope-takes: $on/0\n",
+                content: "aGk=",
+            }
+            let may = come(sven, "file.part", odd)
+            assert may.head.contains("x-scope-takes: $id/0")
+            assert refusal(sven, "file.done", done_with(id, on, PART_OF_FILE * 2 + last.len())).starts_with("busy")
+            assert part_sent(sven, id, 0, last).status != 200
+            let stored = Visit { head: "x-scope-has: $PART_OF_FILE\n${may.head}", content: "eHh4", ..odd }
+            assert come(sven, "file.part", stored).status == 200
+            let _ = tried(sven, "file.done", done_with(id, on, PART_OF_FILE * 2 + last.len()))?
+            let got = fetched(tove, id)
+            assert got.kind == "text/plain; charset=utf-8" && got.bytes.len() == PART_OF_FILE * 2 + last.len()
+                && std.text.from_utf8_lossy(got.bytes).ends_with("xand the end")
+            assert Db.ask(sql"SELECT count(*) FROM sent")? == "0" && part_sent(sven, id, 0, last).status == 409
+                && fetched(tove, id).bytes == got.bytes
+            let other = sent_in(sven, "Another.txt", [])?
+            assert part_sent(sven, other, 1_535, whole).status == 200
+            assert part_sent(sven, other, 0, Vec.filled(PART_OF_FILE + 1, 120)).status == 400
+            assert refusal(sven, "file.done", done_with(other, on, 1_536 * PART_OF_FILE)).starts_with("invalid: Not all")
+        }
+    }
+}

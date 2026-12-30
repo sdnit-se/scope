@@ -1,0 +1,333 @@
+namespace scope
+
+priv fn day_before(how: str) -> str needs { Db } fails { Refusal } { Db.ask(sql"SELECT date(:today, $how)")? }
+
+priv fn a_customer(name: str) -> Change needs { Vault } { Change.make("company", new_id(), [to("name", name), to("customer", "current")]) }
+priv fn works_at(company: Change, name: str, state: str) -> Change needs { Vault } { Change.make("assignment", new_id(), [to("name", name), to("company", company.id), to("state", state)]) }
+priv fn billed_in(company: Change, month: str, amount: u64) -> Change needs { Vault } { Change.make("month", new_id(), [to("company", company.id), to("month", month), to("area", "boats"), to("amount", Money { amount: std.json.decode("$amount") ?? std.json.Number { text: "0" }, currency: "SEK" })]) }
+priv fn noted_on(about: Option<Id>, body: str, day: str, more: Vec<(str, std.json.Value)> = []) -> Vec<Change> needs { Vault } {
+    let note = new_id()
+    let set: Vec<(str, std.json.Value)> = [to("body", body), to("happened", "${day}T12:00:00Z")]
+    set.append_cloned(more)
+    [Change.make("note", note, set), Change.make("about", new_id(), [to("item", note), to("target", about)])]
+}
+priv fn mailed_so(way: str, from: str) -> Vec<(str, std.json.Value)> { [to("sort", "email"), to("direction", way), to("sender", from)] }
+priv fn stands_to(by: Actor) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (all, names) = (tried(by, "customers.standing", Nothing {})?, tried(by, "find", asking("company", r#"{"fields":["name"],"order":["name"]}"#))?)
+    let out: Vec<str> = []
+    for i in 0..(std.num.parse_u64(at(names, "rows.*.id")) ?? at(names, "rows.*.id").split("|").len()) {
+        let id = at(names, "rows.$i.id")
+        for n in 0..at(all, "customers.*.id").split("|").len() { if at(all, "customers.$n.id") == id { out.push("${at(names, "rows.$i.name")} ${at(all, "customers.$n.stands")}") } }
+    }
+    std.text.join(out, ", ")
+}
+
+test "each customer stands under the first heading that is known to be true" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (lately, long_ago, this_month) = (day_before("-3 days")?, day_before("-5 months")?, Db.ask(sql"SELECT date(:today, 'start of month')")?)
+            let all = [a_customer(name) for name in ["Asks", "Close", "Ends", "Gone", "Left", "Told", "Unheard"]]
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", all[0].id), to("email", "kim@asks.example.test")])
+            wrote(sven, all)?
+            wrote(sven, [kim.clone()])?
+            wrote(sven, [Change.make("company", new_id(), [to("name", "No customer"), to("customer", "former")])])?
+            let _ = as_scope(noted_on(kim.id, "Could you be there at weekends too?\nWe need it.", lately, mailed_so("received", "Kim@asks.example.test")))?
+            let _ = as_scope(noted_on(all[5].id, "Here are two profiles.", lately, mailed_so("sent", "sven@example.test")))?
+            wrote(sven, noted_on(all[1].id, "Lunch with Bo", lately))?
+            wrote(sven, noted_on(all[6].id, "Called", long_ago))?
+            let _ = as_scope([works_at(all[2], "Ada", "may_have_ended"), works_at(all[6], "Bea", "ongoing"), works_at(all[0], "Cia", "may_have_ended"), works_at(all[4], "Dag", "ended"), billed_in(all[4], this_month, 1_000), billed_in(all[2], this_month, 500)])?
+            assert stands_to(sven)? == "Asks our_turn, Close in_touch, Ends may_have_ended, Gone new, Left nobody_there, Told their_turn, Unheard out_of_touch"
+            let said = tried(sven, "customers.standing", Nothing {})?
+            for n in 0..7 {
+                if at(said, "customers.$n.stands") == "our_turn" { assert at(said, "customers.$n.heard.line") == "Could you be there at weekends too?" && at(said, "customers.$n.heard.who.kind") == "person" && at(said, "customers.$n.heard.who.name") == "Kim" }
+                if at(said, "customers.$n.stands") == "in_touch" { assert at(said, "customers.$n.heard.who.name") == "Sven" }
+                assert at(said, "customers.$n.months.*") == ""
+            }
+            let _ = as_scope(noted_on(all[3].id, "One invoice for each site, please", lately, [to("sort", "email")]))?
+            assert stands_to(sven)?.contains("Gone in_touch")
+        }
+    }
+}
+
+test "without invoices nothing is said of them, and who sees no notes hears of none" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let one = a_customer("Quiet")
+            wrote(sven, [one.clone()])?
+            assert stands_to(sven)? == "Quiet new"
+            wrote(sven, noted_on(one.id, "An old note", day_before("-5 months")?))?
+            assert stands_to(sven)? == "Quiet new"
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-90 days")} WHERE id IN (SELECT made FROM record WHERE kind = 'company')")?
+            assert stands_to(sven)? == "Quiet quiet"
+            wrote(sven, noted_on(one.id, "They want an offer", day_before("-1 day")?))?
+            assert stands_to(sven)? == "Quiet in_touch" && !std.json.encode(tried(rut, "customers.standing", Nothing {})?).contains("offer")
+        }
+    }
+}
+
+test "what a system logged by itself is not the last that was heard of anybody" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (yesterday, long_ago) = (day_before("-1 day")?, day_before("-5 months")?)
+            let (one, below) = (a_customer("Logged"), new_id())
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", one.id)])
+            wrote(sven, [one.clone(), kim.clone(), Change.make("company", below, [to("name", "Logged below"), to("parent", one.id)])])?
+            wrote(sven, noted_on(kim.id, "Lunch with Kim", long_ago))?
+            let _ = as_scope([works_at(one, "Bea", "ongoing")])?
+            let _ = as_scope(noted_on(kim.id, "Kim history", yesterday, [to("origin", "7")]))?
+            assert stands_to(sven)? == "Logged out_of_touch"
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "Lunch with Kim"
+            let ask = asking("company", r#"{"fields":["latest","last_said"],"order":["name"]}"#)
+            assert at(tried(sven, "find", ask)?, "rows.0.latest").starts_with(yesterday) && at(tried(sven, "find", ask)?, "rows.0.last_said").starts_with(long_ago)
+            assert at(tried(sven, "find", asking("person", r#"{"fields":["last_said"]}"#))?, "rows.0.last_said").starts_with(long_ago)
+            wrote(sven, noted_on(.Some(below), "They want more", yesterday))?
+            assert at(tried(sven, "find", ask)?, "rows.0.last_said").starts_with(yesterday)
+        }
+    }
+}
+
+test "what was said last includes a contact, breaks ties by the note and takes in what has since come due" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let one = a_customer("Boats")
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", one.id)])
+            wrote(sven, [one.clone(), kim.clone()])?
+            let day = day_before("-2 days")?
+            wrote(sven, noted_on(one.id, "At the company", day))?
+            wrote(sven, noted_on(kim.id, "With Kim", day))?
+            wrote(sven, noted_on(one.id, "To come", day_before("+2 days")?))?
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "With Kim"
+            wrote(sven, noted_on(one.id, "Just passed", day_before("-1 day")?))?
+            let _ = Db.ask(sql"UPDATE last_said SET again = at, at = NULL WHERE id IN (SELECT id FROM company)")?
+            assert at(tried(sven, "customers.standing", Nothing {})?, "customers.0.heard.line") == "Just passed"
+        }
+    }
+}
+
+test "only new notes can give just the customers they reach, and only through links the caller sees" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let (one, two, other) = (a_customer("Boats"), a_customer("Cars"), a_customer("Planes"))
+            let kim = Change.make("person", new_id(), [to("given", "Kim"), to("company", two.id)])
+            wrote(sven, [one.clone(), two.clone(), other.clone(), kim.clone()])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            let note = noted_on(one.id, "Talking", day_before("-1 day")?)
+            wrote(sven, note)?
+            let some = tried(sven, "customers.standing", after)?
+            assert at(some, "after") == at(all, "revision") && at(some, "customers.*.id") == "${one.id ?? new_id()}"
+            assert at(some, "customers.0.heard.line") == "Talking"
+            wrote(sven, noted_on(kim.id, "Visiting", day_before("-1 day")?))?
+            let both = tried(sven, "customers.standing", after)?
+            assert at(both, "after") == at(all, "revision") && at(both, "customers.*.id").split("|").len() == 2
+            assert std.json.encode(both).contains("Visiting") && !std.json.encode(both).contains("${other.id ?? new_id()}")
+            let hidden = tried(rut, "customers.standing", after)?
+            assert at(hidden, "after").is_empty() && !std.json.encode(hidden).contains("Talking")
+            wrote(sven, [Change.to("note", note[0].id ?? new_id(), [to("body", "Corrected")])])?
+            assert tried(sven, "customers.standing", after)? == tried(sven, "customers.standing", Nothing {})?
+        }
+    }
+}
+
+test "a meeting comes due without a write, and a note on another company also brings it up to date" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-01T10:00:00Z")
+            let sven = hired("Sven", ["seller"])?
+            let (one, two, other) = (a_customer("Boats"), a_customer("Cars"), a_customer("Planes"))
+            wrote(sven, [one.clone(), two.clone(), other.clone()])?
+            wrote(sven, noted_on(one.id, "Meeting", "2026-12-01"))?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            assert !std.json.encode(all).contains("Meeting") && at(all, "rests.*").contains("clock:2026-12-01T12:00:00")
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            Turned.it_is("2026-12-01T13:00:00Z")
+            let due = tried(sven, "customers.standing", after)?
+            assert at(due, "after") == at(all, "revision") && at(due, "customers.*.id") == "${one.id ?? new_id()}"
+            assert at(due, "customers.0.heard.line") == "Meeting" && !at(due, "rests.*").contains("clock:")
+            wrote(sven, noted_on(two.id, "Call", "2026-11-30"))?
+            let both = tried(sven, "customers.standing", after)?
+            assert at(both, "after") == at(all, "revision") && at(both, "customers.*.id").split("|").len() == 2
+            assert std.json.encode(both).contains("Meeting") && std.json.encode(both).contains("Call")
+        }
+    }
+}
+
+test "a task that fell due also comes back with another company's new note" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-01T10:00:00Z")
+            let (sven, one, two, call) = (hired("Sven", ["seller"])?, a_customer("Boats"), a_customer("Cars"), new_id())
+            wrote(sven, [one.clone(), two.clone(), a_customer("Planes")])?
+            let _ = as_scope([
+                Change.make("task", call, [to("title", "Call back"), to("due", "2026-12-01T12:00:00Z")]),
+                about_it(call, one.id ?? new_id())?,
+            ])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            assert !std.json.encode(all).contains("Call back") && at(all, "rests.*").contains("clock:2026-12-01T12:00:00")
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            Turned.it_is("2026-12-01T13:00:00Z")
+            let due = tried(sven, "customers.standing", after)?
+            assert at(due, "after") == at(all, "revision") && at(due, "customers.*.id") == "${one.id ?? new_id()}"
+            assert at(due, "customers.0.late.id") == "$call" && !at(due, "rests.*").contains("clock:")
+            wrote(sven, noted_on(two.id, "Visit", "2026-11-30"))?
+            let both = tried(sven, "customers.standing", after)?
+            assert at(both, "after") == at(all, "revision") && at(both, "customers.*.id").split("|").len() == 2
+            assert std.json.encode(both).contains("Call back") && std.json.encode(both).contains("Visit")
+        }
+    }
+}
+
+test "what an import wrote without a line of history calls for the whole answer" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, one, two) = (hired("Sven", ["seller"])?, a_customer("Boats"), a_customer("Cars"))
+            wrote(sven, [one.clone(), two.clone()])?
+            let _ = as_scope([works_at(one, "Bea", "ongoing")])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            let _ = Db.ask(sql"INSERT INTO act (at, stays) VALUES (:now, 'untold')")?
+            let _ = Db.ask(sql"UPDATE assignment_all SET name = 'Ada' WHERE name = 'Bea'")?
+            wrote(sven, noted_on(two.id, "Visit", day_before("-1 day")?))?
+            let now = tried(sven, "customers.standing", after)?
+            assert at(now, "after").is_empty() && at(now, "customers.*.placed.*.name").contains("Ada")
+            assert now == tried(sven, "customers.standing", Nothing {})?
+        }
+    }
+}
+
+test "an answer from yesterday gives way to all the headings of today" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            Turned.it_is("2026-12-01T10:00:00Z")
+            let sven = hired("Sven", ["seller"])?
+            let one = a_customer("Boats")
+            wrote(sven, [one.clone(), a_customer("Cars")])?
+            let all = tried(sven, "customers.standing", Nothing {})?
+            let after = customers.Standings { after: .Some(std.num.parse_u64(at(all, "revision")) ?? 0) }
+            Turned.it_is("2026-12-02T10:00:00Z")
+            wrote(sven, noted_on(one.id, "Calling", "2026-12-01"))?
+            assert tried(sven, "customers.standing", after)? == tried(sven, "customers.standing", Nothing {})?
+        }
+    }
+}
+
+test "a company that is there already begins with the same days that the rule keeps from then on" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (sven, rut) = (hired("Sven", ["seller"])?, hired("Rut", ["recruiter"])?)
+            let one = a_customer("Boats")
+            let people = [Change.make("person", new_id(), [to("given", name), to("company", one.id)]) for name in ["Kim", "Bo", "Cia"]]
+            let deal = Change.make("deal", new_id(), [to("name", "Two people"), to("company", one.id), to("sort", "recruitment")])
+            let task = new_id()
+            wrote(sven, [one.clone()])?
+            wrote(sven, people)?
+            wrote(sven, [deal.clone(), Change.make("task", task, [to("title", "Call"), to("state", "done")])])?
+            wrote(sven, [Change.make("about", new_id(), [to("item", task), to("target", one.id)])])?
+            wrote(sven, noted_on(one.id, "Said", day_before("-9 days")?))?
+            wrote(sven, noted_on(people[0].id, "To come", day_before("+9 days")?))?
+            wrote(sven, noted_on(people[1].id, "About work here", day_before("-3 days")?))?
+            wrote(sven, noted_on(deal.id, "About the two", day_before("-2 days")?))?
+            let _ = as_scope(noted_on(one.id, "Boats history", day_before("-1 day")?, [to("origin", "7")]))?
+            let gone = noted_on(people[2].id, "Thrown away", day_before("-4 days")?)
+            wrote(sven, gone)?
+            wrote(sven, [Change { kind: "note", id: gone[0].id, trash: .Some(true) }])?
+            wrote(rut, [Change.to("person", people[1].id ?? new_id(), [to("candidate", "hot_lead")])])?
+            let all = "SELECT group_concat(concat_ws(' ', id, at, again, candidate), '\n') FROM (SELECT * FROM last_said WHERE at IS NOT NULL OR again IS NOT NULL ORDER BY id)"
+            let kept = Db.ask(sql.frag(all))?
+            assert kept.split("\n").len() >= 4 && !kept.contains(day_before("-4 days")?)
+            let _ = Db.ask(sql"DELETE FROM last_said")?
+            let _ = Db.ask(sql.frag("INSERT INTO last_said ${scope.customers.LAST_SAID.split("INSERT INTO last_said ")[1].replace(";", "")}"))?
+            assert Db.ask(sql.frag(all))? == kept
+        }
+    }
+}
+
+test "the last day that somebody writes says who ends soon, who has left, and never more than the books bear out" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (soon, later, past) = (day_before("+20 days")?, day_before("+5 months")?, day_before("-40 days")?)
+            let all = [a_customer(name) for name in ["Later", "Over", "Soon", "Still"]]
+            wrote(sven, all)?
+            let works = [works_at(one, "Ada", "ongoing") for one in all]
+            let _ = as_scope(works)?
+            assert stands_to(sven)? == "Later out_of_touch, Over out_of_touch, Soon out_of_touch, Still out_of_touch"
+            for (i, day) in [(0u64, later), (1u64, past.clone()), (2u64, soon.clone()), (3u64, past.clone())] { wrote(sven, [Change.to("assignment", works[i].id ?? new_id(), [to("until", day)])])? }
+            let _ = as_scope([Change.to("assignment", works[1].id ?? new_id(), [to("last", past)]), Change.to("assignment", works[3].id ?? new_id(), [to("last", Db.ask(sql"SELECT date(:today, 'start of month')")?)])])?
+            assert stands_to(sven)? == "Later out_of_touch, Over new, Soon ending, Still ending"
+            let said = tried(sven, "customers.standing", Nothing {})?
+            for n in 0..4 { if at(said, "customers.$n.stands") == "new" { assert at(said, "customers.$n.placed.*.name") == "" } }
+            assert at(said, "customers.*.placed.*.until").contains(soon)
+        }
+    }
+}
+
+test "nobody is told where we stand by what they could not see for themselves, whatever their role" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let sven = hired("Sven", ["seller"])?
+            let (lately, this_month) = (day_before("-3 days")?, Db.ask(sql"SELECT date(:today, 'start of month')")?)
+            let all = [a_customer(name) for name in ["Asks", "Close", "Ends", "Gone", "Left", "Runs out", "Told", "Unheard"]]
+            wrote(sven, all)?
+            let _ = as_scope(noted_on(all[0].id, "Could you come?", lately, mailed_so("received", "a@example.test")))?
+            let _ = as_scope(noted_on(all[6].id, "Two profiles", lately, mailed_so("sent", "sven@example.test")))?
+            wrote(sven, noted_on(all[1].id, "Lunch", lately))?
+            let ends = works_at(all[5], "Cia", "ongoing")
+            let _ = as_scope([works_at(all[2], "Ada", "may_have_ended"), works_at(all[7], "Bea", "ongoing"), ends.clone(), billed_in(all[4], this_month, 1_000)])?
+            let _ = as_scope([Change.to("assignment", ends.id ?? new_id(), [to("until", day_before("+20 days")?)])])?
+            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-90 days")} WHERE id IN (SELECT made FROM record WHERE kind = 'company')")?
+            assert stands_to(sven)? == "Asks our_turn, Close in_touch, Ends may_have_ended, Gone not_invoiced, Left nobody_there, Runs out ending, Told their_turn, Unheard out_of_touch"
+            let roles: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM role WHERE NOT coalesce(program, 0)")?)?
+            assert roles.len() >= 3
+            for i in 0..roles.len() { could_see_it(hired("Of$i", [roles[i].clone()])?, roles[i])? }
+            for (kind, all) in [("month", "Asks our_turn, Close in_touch, Ends out_of_touch, Gone quiet, Left quiet, Runs out ending, Told their_turn, Unheard out_of_touch"), ("assignment", "Asks our_turn, Close in_touch, Ends quiet, Gone quiet, Left quiet, Runs out quiet, Told their_turn, Unheard quiet")] {
+                let _ = as_scope([Change.to("rights", id_of("rights:seller.$kind"), [to("may", worded_list(""))])])?
+                could_see_it(sven, "a seller without $kind")?
+                assert stands_to(sven)? == all
+            }
+        }
+    }
+}
+priv const RESTS_ON: Vec<(str, str)> = [("our_turn", "note"), ("may_have_ended", "note assignment month"), ("ending", "note assignment"), ("their_turn", "note"), ("out_of_touch", "note assignment"), ("in_touch", "note"), ("nobody_there", "note assignment month"), ("not_invoiced", "note month"), ("new", "note"), ("quiet", "note")]
+priv fn could_see_it(by: Actor, whose: str) needs { Db, Vault, Outside, std.test.Asserts } fails { Refusal } {
+    let kinds = "|${at(tried(by, "kinds", Nothing {})?, "kinds.*.name")}|"
+    if !kinds.contains("|company|") { return }
+    let said = tried(by, "customers.standing", Nothing {})?
+    for n in 0..8 {
+        let stands = at(said, "customers.$n.stands")
+        for (heading, rests) in RESTS_ON { if heading == stands { for kind in rests.split(" ") { std.test.assert_msg(kinds.contains("|$kind|"), "$whose is told $stands and sees no $kind") } } }
+        std.test.assert_msg(stands.is_empty() != kinds.contains("|note|"), "$whose is told \"$stands\"")
+    }
+    if !kinds.contains("|month|") { assert !std.json.encode(said).contains("\"may_have_ended\":true") }
+    if !kinds.contains("|note|") { assert !std.json.encode(said).contains("heard") }
+}
+
+test "the first outstanding task and missing contact come from what the reader may see" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (owner, company, first, second) = (olga()?, new_id(), new_id(), new_id())
+            let due = moment_after(Db.now(), "-2 days")
+            let _ = as_scope([
+                Change.make("company", company, [to("name", "Example"), to("customer", "current")]),
+                Change.make("task", second, [to("title", "Later"), to("due", moment_after(Db.now(), "-1 day"))]),
+                Change.make("task", first, [to("title", "Earlier"), to("due", due)]),
+                about_it(first, company)?, about_it(second, company)?,
+            ])?
+            let answer = tried(owner, "customers.standing", Nothing {})?
+            assert at(answer, "customers.0.no_contact") == "true"
+            assert at(answer, "customers.0.late.id") == "$first" && at(answer, "customers.0.late.due") == due
+            let _ = as_scope([Change.to("task", first, [to("state", "done")])])?
+            let _ = as_scope(noted_on(.Some(company), "Contact", day_before("-1 day")?))?
+            let next = tried(owner, "customers.standing", Nothing {})?
+            assert at(next, "customers.0.no_contact") == "false" && at(next, "customers.0.late.id") == "$second"
+            let _ = as_scope([Change.to("rights", id_of("rights:seller.task"), [to("may", worded_list(""))])])?
+            let less = Actor { narrow: .Some("seller"), ..owner.clone() }
+            assert at(tried(less, "customers.standing", Nothing {})?, "customers.0.late").is_empty()
+        }
+    }
+}

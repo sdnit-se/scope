@@ -1,0 +1,38 @@
+namespace scope
+
+@derive(Copy, Eq)
+pub struct Id { priv uuid: std.Uuid }
+
+pub fn Id.parse(text: str) -> Id fails { std.Malformed } { Id { uuid: std.Uuid.parse(text)? } }
+
+impl sql.Param for Id {
+    fn write_sql(x: Self, mut b: sql.QueryBuilder) { b.push_query(sql"(SELECT id FROM record WHERE uid = ${x.uuid.text()})") }
+}
+
+impl std.Show for Id {
+    fn show(x: Self, mut s: str) { x.uuid.push_text(mut s) }
+}
+
+impl std.Json for Id {
+    fn to_json(x: Self, mut out: [u8], mut at: u64) { std.Json.to_json(x.uuid.text(), mut out, mut at) }
+    fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        let start = at
+        let text = std.Json.from_json_at<str>(bytes, mut at, depth)?
+        Id.parse(text) catch { _ => fail std.json.Bad { at: start, expected: "a UUID", found: .Other } }
+    }
+    fn absent() -> Self fails { std.json.Bad } { fail std.json.Bad { at: 0, expected: "a UUID", found: .Other } }
+}
+
+impl Ts for Id {
+    fn ts() -> str { "Id" }
+    fn declare(mut known: Known) { let _ = known.add("Id", "/** A UUID. */\nexport type Id = string", [], "\n") }
+    fn example(field: str, _full: bool) -> str { "\"<$field>\"" }
+}
+
+priv fn id_of(why: str) -> Id needs { Vault } {
+    let hex = std.enc.hex_str(Vault.name(why))
+    Id.parse("${hex[..8]}-${hex[8..12]}-8${hex[12..15]}-8${hex[15..18]}-${hex[18..30]}") ?? Id { uuid: std.Uuid.nil() }
+}
+
+pub fn uuid(text: str) -> Id fails { Refusal } { Id.parse(text) catch { _ => fail Refusal.new(.Invalid, "$text is not a UUID.") } }

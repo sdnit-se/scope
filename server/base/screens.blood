@@ -1,0 +1,49 @@
+namespace scope
+
+pub fn marked_screen(file: str) -> bool {
+    let pieces = file.split(".")
+    pieces.len() == 3 && pieces[0].len() == 20 && std.bytes.of_str(pieces[0]).all({ c => std.enc.hex_nibble(c).is_some() })
+}
+
+priv fn is_named(by: Actor, no: Refusal) needs { Db } fails { Refusal } {
+    let .Some(id) = by.member else { fail no.clone() }
+    if !by.in_person() || Db.ask(address_among("screens.for", .Some(id)))?.is_empty() { fail no.clone() }
+}
+
+priv fn address_among(setting: str, member: Option<Id>) -> sql.Query {
+    sql"""
+        SELECT m.id FROM member m, setting s, json_each(s.value) e
+        WHERE m.id = ${it(member)} AND lower(s.name) = $setting AND json_type(s.value) = 'array'
+          AND e.type = 'text' AND lower(e.value) = lower(m.email) LIMIT 1
+        """
+}
+
+pub fn opens_screens() -> bool needs { Records } fails { Refusal } {
+    if Records.alone() { return true }
+    let named: Vec<One> = known_unseen("Whoever asks hears only whether they are named.", address_among("screens.for", Records.by().member))?
+    !named.is_empty()
+}
+
+priv fn next_screen(book: Book, head: str, path: str) -> host.Answer needs { Db, Vault } fails { Refusal } {
+    let no = Refusal.new(.Unknown, "There is nothing at this address.")
+    if book.has_others { is_named(caller(book, head, "GET")?, no)? }
+    let file = if path.contains(".") { path.clone() } else { "index.html" }
+    let marked = marked_screen(file)
+    let name = if marked { file[21..].clone() } else { file.clone() }
+    let kind = match name {
+        "index.html" => "text/html; charset=utf-8",
+        "sv.txt" | "words/sv.txt" => "text/plain; charset=utf-8",
+        "host.js" => "text/javascript; charset=utf-8",
+        _ => {
+            if !std.bytes.of_str(file).all({ c => std.text.is_ascii_alnum(c) || c == '-' || c == '.' }) || file.contains("..") || file.starts_with(".") { fail no }
+            if file.ends_with(".wasm") { "application/wasm" } else if file.ends_with(".woff2") { "font/woff2" } else if file.ends_with(".svg") { "image/svg+xml" } else { fail no }
+        },
+    }
+    if marked && (name == "index.html" || name.contains("/")) { fail no }
+    let cache = if marked { "private, max-age=31536000, immutable" } else if file == "index.html" { "private, no-cache" } else { "private, no-store" }
+    let vary = if marked { "accept-encoding" } else { "cookie, accept-encoding" }
+    host.Answer { head: [
+        ("x-scope-next", file), ("content-type", kind), ("cache-control", cache), ("vary", vary),
+        ("x-content-type-options", "nosniff"), ("content-security-policy", "script-src 'self' 'wasm-unsafe-eval' 'sha256-NHiaO/jK1s53eKJK4RdSfiOG3qLz05PDCgCB2ulGfXo='; frame-ancestors 'self'; object-src 'none'; base-uri 'self'"),
+    ] }
+}

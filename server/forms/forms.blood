@@ -1,0 +1,375 @@
+namespace scope.forms
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.right("seller", "form", "see make change trash erase")
+    b.right("recruiter", "form", "see")
+    b.right("recruiter", "submission", "see")
+    for does in ["form.assign", "form.deal"] { b.right("seller", does, "do") }
+    for role in ["seller", "recruiter"] { for does in ["form.letter", "form.try"] { b.right(role, does, "do") } }
+
+    b.kind("form", "Website forms", single: "Website form", whose: "nobody")
+    b.field("name", "Name", .Text, searched: true)
+    b.field("source", "Source form id", .Text, one: true)
+    b.field("sort", "Kind of form", .Choice, choices: SORTS)
+    b.field("state", "Status", .Choice, choices: "draft=Draft, active=Active, retired=Retired")
+    b.goes_by("form.sort", "contact application newsletter event", "What becomes of a form goes by it.")
+    b.goes_by("form.state", "active", "Only a form that is active is made sense of.")
+    b.field("owner", "Follow-up owner", .Link, to: "member")
+    b.field("days", "Follow-up due (days)", .Number)
+    b.field("makes_people", "Create new people", .Flag)
+    b.field("deal_stage", "Starts a deal at", .Choice, choices: DEAL_STAGES)
+    b.field("stage", "Application stage", .Choice, choices: scope.recruitment.OPEN_STAGES)
+    b.field("opening", "Job", .Link, to: "opening")
+    b.field("yes_field", "Newsletter consent field", .Text)
+    b.field("yes_words", "Consent statement", .Text)
+    b.field("measured_field", "Box that is a yes to opens and clicks being counted", .Text)
+    b.field("measured_words", "Words beside the box about opens and clicks", .Text)
+    b.field("made_in", "Definition source", .Choice)
+    b.field("answers", "Answers at once", .Flag)
+    b.field("answer_from", "The answer goes from", .Link, to: "mailbox")
+    b.field("answer_subject", "Subject of the answer", .Text)
+    b.field("answer_text", "Words of the answer", .Prose)
+
+    b.more("opening")
+    b.field("forms", "Website forms", .Links, to: "form", formula: scope.linking("form", "opening"),
+        reads: "form.opening")
+
+    b.more("submission")
+    b.field("form", "Form", .Link, to: "form", program: true)
+    b.field("person", "Person", .Link, to: "person")
+    b.field("task", "Task", .Link, to: "task", program: true)
+    b.field("deal", "Deal", .Link, to: "deal", program: true)
+    b.field("application", "Job application", .Link, to: "application", program: true)
+    b.field("agreed", "Said yes to the newsletter", .Flag, program: true)
+    b.field("why", "Why it needs review", .Text, program: true)
+    b.field("thread", "Conversation", .Link, to: "thread", program: true)
+    b.field("answer", "The answer at once", .Link, to: "letter", program: true)
+    b.field("answer_state", "How the answer at once stands", .Choice, choices: scope.letters.STATES, formula: ANSWER_STANDS, reads: "answer letter.* job.*")
+    b.field("unanswered", "Why no answer went at once", .Text, program: true)
+    b.works_out("submission_shown", "caught INTEGER NOT NULL, page TEXT, said TEXT", "What of a submission may be read")
+    b.field("sender", "Sender", .Text, formula: scope.CALLED, reads: SHOWN)
+    b.field("email", "E-mail", .Text, formula: written("email"), reads: SHOWN)
+    b.field("company", "Company", .Text, formula: written("company"), reads: SHOWN)
+    b.field("phone", "Phone", .Text, formula: written("phone"), reads: SHOWN)
+    b.field("message", "Message", .Text, formula: written("message"), reads: SHOWN)
+    b.field("event", "Event it is about", .Text, formula: written("event"), reads: SHOWN)
+    b.field("page", "Page on the website", .Text, formula: shown("page"), reads: SHOWN)
+    b.field("said", "What the visitor said", .Data, formula: shown("said"), reads: SHOWN)
+    b.field("caught", "Caught in the trap", .Flag, formula: shown("caught"), reads: "form")
+
+    b.rule("what-may-be-read-of-it", ["submission", "form"], ["body", "form", "application", "sort"], shown_kept,
+        checks: true, keeps: true)?
+    b.rule("a-website-form-has-a-name-of-its-own", ["form"], ["source", "trashed_at"], named_alone, checks: true)?
+    b.rule("new-submission-is-sorted", ["submission"], ["state"], sort_later)?
+    b.rule("task-goes-with-its-submission", ["submission"], ["state"], task_goes_along)?
+    b.rule("submission-goes-with-its-task", ["task"], ["state", "owner"], submission_goes_along)?
+    b.writes("form.sort", "Makes sense of what a visitor wrote.", sort_form, open: .Inside)?
+    b.writes("forms.left", "Sorts what should have been sorted and was not.", sort_what_is_left, open: .Inside,
+        every: "03:20")?
+    answering(mut b)?
+    b.writes("form.assign", "Gives what a visitor sent to a colleague to answer, with a task.", assign_form,
+        open: .Granted, untried: "It takes a submission that has been sorted.")?
+    b.writes("form.deal", "Starts a deal with whoever sent it, once, and marks it done.", start_deal, open: .Granted,
+        untried: "It takes a submission that has a person.")?
+}
+
+priv const SORTS: str = std.text.join([
+    "contact=Contact", "demo=Demo", "download=File to download", "newsletter=Newsletter", "event=Sign-up for an event",
+    "application=Job application", "other=Other",
+], ", ")
+priv const DEAL_STAGES: str =
+    "qualification=Qualification, meeting=Meeting, proposal=Proposal, negotiation=Negotiation"
+
+priv fn named_alone(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let twice: Option<scope.One> = scope.known_one(sql"""
+        SELECT f.id FROM form f WHERE f.id IN ${scope.these([one.record for one in forms])} AND trim(coalesce(f.source, '')) <> ''
+          AND EXISTS (SELECT 1 FROM form_all g WHERE g.id <> f.id AND lower(trim(g.source)) = lower(trim(f.source))) LIMIT 1
+        """)?
+    if twice is .Some(one) {
+        let why = scope.Refusal.new(.Taken, "Another form has that name on the website already, also when one of them has a blank before or after it.")
+        fail scope.Refusal { record: .Some(one.id), field: .Some("source"), ..why }
+    }
+}
+
+priv const SHOWN: str = "form form.sort"
+priv fn shown(column: str) -> str { "(SELECT x.$column FROM submission_shown x WHERE x.id = t.id)" }
+priv fn written(field: str) -> str {
+    "(SELECT nullif(trim(x.said ->> '$$.$field'), '') FROM submission_shown x WHERE x.id = t.id)"
+}
+
+@derive(std.Json, scope.Row)
+priv struct Came { id: scope.Id, nr: i64, body: std.json.Value, caught: bool, open: bool }
+
+@derive(std.Json)
+priv struct Shown { id: i64, caught: bool, page: Option<str>, said: Option<std.json.Value> }
+
+priv fn shown_kept(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let ids = [line.record for line in lines if line.kind == "submission"]
+    let forms = [line.record for line in lines if line.kind == "form" && line.touched("sort")]
+    if !forms.is_empty() {
+        let of: Vec<scope.One> = scope.known(sql"SELECT id FROM submission_all WHERE form IN ${scope.these(forms)}")?
+        for one in of { ids.push(one.id) }
+    }
+    let came: Vec<Came> = scope.known(sql"""
+        SELECT t.id, t.id AS nr, x.body, trim(coalesce(x.body ->> '$$.trap', '')) <> '' AS caught,
+          coalesce(f.sort, '') <> '' AND t.application IS NULL AND NOT ${sql.frag(took_applications("f", "t"))}
+            AND NOT ${sql.frag(applied_before("t"))} AS open
+        FROM submission_all t JOIN submission_said x ON x.id = t.id LEFT JOIN form_all f ON f.id = t.form
+        WHERE t.id IN ${scope.these(ids)}
+        """)?
+    if came.is_empty() { return }
+    let rows: Vec<Shown> = []
+    for one in came {
+        let said = in_order(scope.intake.filled_in(one.body).0)
+        scope.Records.name(one.id, if one.open { sender_in(said) } else { "" })?
+        rows.push(Shown {
+            id: one.nr, caught: one.caught, page: if one.open { page_of(one.body) } else { .None },
+            said: if one.open { .Some(said) } else { .None },
+        })
+    }
+    scope.keep("submission_shown", rows)?
+}
+
+priv fn took_applications(form: str, sent: str) -> str {
+    """
+    (coalesce($form.sort = 'application', false) OR 'application' IS
+      (SELECT c.was ->> '$$.sort' FROM change c JOIN act a ON a.id = c.act
+        WHERE c.record = $form.id AND a.at > $sent.received AND c.was ->> '$$.sort' <> '' ORDER BY c.id LIMIT 1))
+    """
+}
+
+priv fn applied_before(sent: str) -> str {
+    """
+    EXISTS (SELECT 1 FROM change h LEFT JOIN record o ON o.uid = h.was ->> '$$.form'
+      LEFT JOIN form_all e ON e.id = o.id WHERE h.record = $sent.id AND h.was ->> '$$.form' <> ''
+        AND (e.id IS NULL OR ${took_applications("e", sent)}))
+    """
+}
+
+priv fn in_order(fields: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = fields else { return fields.clone() }
+    let all: Vec<(u64, str, std.json.Value)> = [
+        (keys.get(i).len(), keys.get(i).clone(), values.get(i).clone()) for i in 0..keys.len()
+    ]
+    all.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { a.0.cmp(b.0) } }
+    let out = std.json.object()
+    for one in all { out.push(one.1, one.2) }
+    out.finish()
+}
+
+priv fn page_of(body: std.json.Value) -> Option<str> {
+    if body.get_view("pageUrl") is .Some(.Str { value }) { .Some(value.clone()) } else { .None }
+}
+
+pub fn wrote(fields: std.json.Value, field: str) -> str {
+    if fields.get_view(field) is .Some(value) { told(value) } else { "" }
+}
+
+priv fn told(value: std.json.Value) -> str {
+    match value {
+        .Str { value: text } => text.trim().clone(),
+        .List { items } => std.text.join([told(items.get(i)) for i in 0..items.len()], ", "),
+        .Null => "",
+        _ => std.json.encode(value),
+    }
+}
+
+priv fn sender_in(fields: std.json.Value) -> str {
+    let (name, two) = (wrote(fields, "name"), "${wrote(fields, "firstname")} ${wrote(fields, "lastname")}")
+    if !name.is_empty() { name } else if !two.trim().is_empty() { two.trim().clone() } else { wrote(fields, "email") }
+}
+
+pub fn names_in(fields: std.json.Value) -> (str, str) {
+    let (given, family) = (wrote(fields, "firstname"), wrote(fields, "lastname"))
+    if !given.is_empty() || !family.is_empty() { return (given, family) }
+    name_parts(wrote(fields, "name"))
+}
+
+pub fn name_parts(whole: str) -> (str, str) {
+    let parts = std.text.rsplit_once(whole, " ") catch { NotFound => return (whole.clone(), "") }
+    (parts.before.trim().clone(), parts.after.clone())
+}
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct SortForm { pub submission: scope.Id }
+
+priv fn sort_later(submissions: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for one in submissions {
+        if one.before("state") == "spam" && one.value("state") != "spam" && was_caught(one.record)? {
+            let caught = "A hidden field was filled in, which no person does, so it stays among the spam."
+            fail scope.Refusal { record: .Some(one.record), ..scope.Refusal.on("state", caught) }
+        }
+        if one.value("state") != "new" { continue }
+        scope.later("form.sort", SortForm { submission: one.record }, "submission:${one.record}:${one.n}")?
+    }
+}
+
+priv fn was_caught(submission: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
+    !scope.known<scope.One>(sql"SELECT id FROM submission_shown WHERE id = $submission AND caught")?.is_empty()
+}
+
+priv fn sort_what_is_left(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let now = scope.moment()
+    let left: Vec<scope.One> = scope.known(sql"""
+        SELECT s.id FROM submission s JOIN record r ON r.id = s.id
+        WHERE s.state = 'new' AND s.received < ${scope.moment_after(now, "-10 minutes")} AND NOT EXISTS
+          (SELECT 1 FROM job j WHERE j.does = 'form.sort' AND j.due IS NOT NULL AND j.input ->> '$$.submission' = r.uid)
+        """)?
+    for one in left { scope.later("form.sort", SortForm { submission: one.id }, "submission:${one.id}:$now")? }
+    scope.Nothing {}
+}
+
+priv fn task_goes_along(submissions: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for one in submissions {
+        if one.rule == .Some("website-form") || one.is_new() || one.value("state") == "new" { continue }
+        let done = one.value("state") is "done" | "spam"
+        let tasks: Vec<scope.One> = scope.known(sql"""
+            SELECT k.id FROM submission s JOIN task k ON k.id = s.task
+            WHERE s.id = ${one.record} AND (k.state IS 'done') <> $done
+            """)?
+        let state = scope.to("state", if done { "done" } else { "todo" })
+        let changes = [scope.Change.to("task", task.id, [state.clone()]) for task in tasks]
+        changes.append_move(its_conversation(one.record, done)?)
+        let _ = scope.Records.put(changes)?
+    }
+}
+
+priv fn its_conversation(submission: scope.Id, done: bool) -> Vec<scope.Change> needs { scope.Records } fails { scope.Refusal } {
+    let threads: Vec<scope.One> = scope.known(sql"""
+        SELECT h.id FROM submission s JOIN thread h ON h.id = s.thread WHERE s.id = $submission AND (h.done_at IS NOT NULL) <> $done
+          AND ${sql.frag(scope.mailbox.is_form_alone("h"))} AND h.owner IS coalesce((SELECT k.owner FROM task k WHERE k.id = s.task), h.owner)
+        """)?
+    [scope.Change.to("thread", thread.id, [scope.to("done_at", if done { scope.moment() } else { "" })]) for thread in threads]
+}
+
+priv fn submission_goes_along(tasks: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for one in tasks {
+        if one.rule == .Some("website-form") || one.is_new() { continue }
+        if one.touched("owner") {
+            let threads: Vec<scope.One> = scope.known(sql"""
+                SELECT h.id FROM submission s JOIN thread h ON h.id = s.thread LEFT JOIN record o ON o.id = h.owner
+                WHERE s.task = ${one.record} AND o.uid IS nullif(${one.before("owner")}, '')
+                """)?
+            let to = (try scope.Id.parse(one.value("owner"))).ok()
+            let _ = scope.Records.put([scope.Change.to("thread", thread.id, [scope.to("owner", to)]) for thread in threads])?
+        }
+        if one.value("state") != "done" && one.before("state") != "done" { continue }
+        let (was, now) = if one.value("state") == "done" { ("open", "done") } else { ("done", "open") }
+        let of: Vec<scope.One> = scope.known(sql"""
+            SELECT id FROM submission WHERE task = ${one.record} AND state = $was
+            """)?
+        let _ = scope.Records.put([scope.Change.to("submission", it.id, [scope.to("state", now)]) for it in of])?
+    }
+}
+
+@derive(std.Json)
+priv struct Link { id: scope.Id, name: Option<str> }
+
+@derive(std.Json)
+priv struct Sorted {
+    id: scope.Id, state: str, sender: Option<str>, company: Option<str>, form: Option<Link>, person: Option<Link>,
+    task: Option<Link>, deal: Option<Link>, thread: Option<Link>,
+}
+
+priv fn name_in(link: Option<Link>) -> str { if link is .Some(one) { (one.name ?? "").clone() } else { "" } }
+
+priv fn seen<T: std.Json>(kind: str, id: scope.Id, fields: str) -> Vec<T>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let of = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", id).1) }
+    let ask = scope.Find { kind: kind.clone(), fields: .Some(scope.words_of(fields)), fits: .Some(of) }
+    scope.Records.find(ask)?.each()?
+}
+
+priv fn ready(id: scope.Id) -> Sorted needs { scope.Records } fails { scope.Refusal } {
+    let found: Vec<Sorted> = seen("submission", id, "state sender company form person task deal thread")?
+    let .Some(one) = found.get_cloned(0) else {
+        fail scope.Refusal.new(.Unknown, "That submission is gone, or closed to you.")
+    }
+    if one.state == "new" { fail scope.Refusal.new(.Busy, "It is being sorted right now. Try again in a moment.") }
+    if one.state == "spam" { fail scope.Refusal.on("state", "It is among the spam. Take it back first.") }
+    one
+}
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AssignForm {
+    pub submission: scope.Id,
+    /// The colleague who is to answer.
+    pub to: scope.Id,
+}
+
+priv fn assign_form(ask: AssignForm) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
+    let one = ready(ask.submission)?
+    if scope.known<scope.One>(sql"SELECT id FROM member WHERE id = ${ask.to} AND left_at IS NULL")?.is_empty() {
+        fail scope.Refusal.on("to", "That colleague is not here any more.")
+    }
+    let changes: Vec<scope.Change> = []
+    if one.task is .Some(task) { changes.push(scope.Change.to("task", task.id, [scope.to("owner", ask.to)])) }
+    if one.state == "done" { changes.push(scope.Change.to("submission", one.id, [scope.to("state", "open")])) }
+    if one.thread is .Some(thread) { changes.push(scope.Change.to("thread", thread.id, [scope.to("owner", ask.to)])) }
+    if one.task.is_some() { return scope.Touched { touched: scope.Records.put(changes)? } }
+    let task = scope.Records.fresh()?
+    changes.push(scope.Change.make("task", task, [
+        scope.to("title", "${name_in(one.form)}: ${one.sender ?? ""}"), scope.to("owner", ask.to),
+        scope.to("body", "${scope.Records.address()}/forms/${one.id}"), scope.to("state", "todo"),
+    ]))
+    if one.person is .Some(person) {
+        let link = scope.Records.fresh()?
+        changes.push(scope.Change.make("about", link, [scope.to("item", task), scope.to("target", person.id)]))
+    }
+    let touched = scope.Records.put(changes)?
+    scope.Records.acting("form-assigned")?
+    touched += scope.Records.put([scope.Change.to("submission", one.id, [scope.to("task", task)])])?
+    scope.Touched { touched }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct DealForm {
+    pub submission: scope.Id,
+    /// The company and the form when it is left out.
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    /// You when it is left out.
+    @std.Json(omit_empty) pub owner: Option<scope.Id> = .None,
+}
+
+@derive(Copy, std.Json, scope.Ts)
+pub struct DealMade { pub deal: scope.Id }
+
+@derive(std.Json)
+priv struct Works { company: Option<Link> }
+
+priv fn start_deal(ask: DealForm) -> DealMade needs { scope.Records } fails { scope.Refusal } {
+    let one = ready(ask.submission)?
+    let done = scope.Change.to("submission", one.id, [scope.to("state", "done")])
+    if one.deal is .Some(deal) {
+        if one.state != "done" { let _ = scope.Records.put([done])? }
+        return DealMade { deal: deal.id }
+    }
+    let there: Vec<scope.One> = scope.known(sql"""
+        SELECT deal AS id FROM submission WHERE id = ${one.id} AND deal IS NOT NULL
+        """)?
+    if !there.is_empty() {
+        let taken = scope.Refusal.new(.Taken, "Its deal is in the trash, or closed to you.")
+        fail scope.Refusal { record: .Some(there[0].id), ..taken }
+    }
+    let .Some(person) = one.person else { fail scope.Refusal.on("person", "Choose who it is from first.") }
+    let works: Vec<Works> = seen("person", person.id, "company")?
+    let company: Option<Link> = if works.is_empty() { .None } else { works[0].company.clone() }
+    let whose = if name_in(company).is_empty() { (one.company ?? one.sender ?? "").clone() } else { name_in(company) }
+    let made = scope.Records.id_for("submission:${one.id}:deal")?
+    let _ = scope.Records.put([
+        scope.Change.make("deal", made, [
+            scope.to("name", ask.name ?? "$whose – ${name_in(one.form)}"), scope.to("contact", person.id),
+            scope.to("company", if company is .Some(it) { Option.Some(it.id) } else { Option<scope.Id>.None }),
+            scope.to("owner", if ask.owner.is_some() { ask.owner } else { scope.Records.by().member }),
+            scope.to("sort", "consulting"), scope.to("stage", "qualification"),
+        ]),
+        done,
+    ])?
+    scope.Records.acting("deal-from-form")?
+    let _ = scope.Records.put([scope.Change.to("submission", one.id, [scope.to("deal", made)])])?
+    DealMade { deal: made }
+}

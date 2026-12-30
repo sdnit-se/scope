@@ -1,0 +1,196 @@
+namespace scope.intake
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    b.right("seller", "submission", "see change")
+    for role in ["owner", "admin"] { b.right(role, "submission", "see make change trash erase do") }
+
+    b.kind("submission", "What visitors sent", single: "What a visitor sent", label: "sender", whose: "person")
+    b.field("key", "Signed with", .Text, needed: true, fixed: true, program: true)
+    b.field("outside_id", "Id on the website", .Text, needed: true, fixed: true, program: true)
+    b.field("source", "Form on the website", .Text, needed: true, fixed: true, program: true)
+    b.field("body", "Everything that was sent", .Data, closed: true, needed: true, fixed: true, program: true,
+        beside: "said")
+    b.field("received", "Received", .Time, needed: true, fixed: true, program: true)
+    b.field("state", "Status", .Choice, choices: "new=New, open=To handle, held=Needs review, done=Done, spam=Spam")
+    b.goes_by("submission.state", "new open held done spam", "What is still to be done with a form goes by it.")
+    b.unique("submission", "key outside_id", "That has been sent already.")
+    b.index("submission", "received", "how many have come within the hour")
+    b.door("POST", "/marketing/intake/v1/submissions", "form.take")
+    b.writes("form.take", "Takes what a visitor wrote on the website.", take_form, open: .Inside)?
+}
+
+@derive(Copy, std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Taken { receipt_id: scope.Id, duplicate: bool }
+
+@derive(std.Json)
+priv struct Sorry { error: str }
+
+priv fn sorry(status: u64, error: str) -> scope.Page {
+    scope.Page.json(status, Sorry { error: error.clone() })
+}
+
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+priv struct Named {
+    submission_id: str, source_form_id: str, @std.Json(omit_empty) trap: Option<std.json.Value> = .None,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Before { id: scope.Id, body: std.json.Value }
+
+priv fn take_form(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let body = visit.bytes()
+    if body.len() > 65_536 { return sorry(413, "The submission is too large.") }
+    let (key, signature) = signed_with(visit.head)
+    let secret = scope.secret_of("form.key.$key") catch {
+        scope.Refusal { code: .Unset, .. } => return unknown_key()?,
+        _ => ?,
+    }
+    if !is_signed(signature, scope.Vault.open(secret)?, body) { return sorry(401, "The signature is not valid.") }
+
+    let whole = keepable(std.text.from_utf8_lossy(body))
+    let sent: Named = std.json.decode(whole) catch {
+        e => return sorry(400, "The submission cannot be read: ${e.format()}."),
+    }
+    let said: std.json.Value = std.json.decode(whole) ?? .Null
+    for (name, id) in [("submissionId", sent.submission_id.clone()), ("sourceFormId", sent.source_form_id.clone())] {
+        if id.trim().is_empty() || id.len() > 200 { return sorry(400, "$name is empty or too long.") }
+    }
+    let before: Option<Before> = scope.known_one(sql"""
+        SELECT s.id, x.body FROM submission_all s JOIN submission_said x ON x.id = s.id
+        WHERE s.key = $key AND s.outside_id = ${sent.submission_id}
+        """)?
+    if before is .Some(one) {
+        if !says_the_same(one.body, said) { return sorry(409, "That id was used for something else.") }
+        return scope.Page.json(200, Taken { receipt_id: one.id, duplicate: true })
+    }
+    if too_many(key, said)? { return sorry(429, "Too many at once. Try again later.") }
+
+    scope.Records.acting("website-form")?
+    let id = scope.Records.id_for("submission:$key:${sent.submission_id}")?
+    let blank = sent.trap is .None | .Some(.Null) || sent.trap is .Some(.Str { value }) && value.trim().is_empty()
+    let _ = scope.Records.put([scope.Change.make("submission", id, [
+        scope.to("key", key), scope.to("outside_id", sent.submission_id), scope.to(
+            "source", sent.source_form_id.trim()
+        ),
+        ("body", said), scope.to("received", scope.moment()), scope.to("state", if blank { "new" } else { "spam" }),
+    ])])?
+    scope.Page.json(202, Taken { receipt_id: id, duplicate: false })
+}
+
+priv fn unknown_key() -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+    let keys = sql"SELECT id FROM setting WHERE name LIKE 'form.key.%' AND secret IS NOT NULL LIMIT 1"
+    if scope.known<scope.One>(keys)?.is_empty() { return sorry(503, "No key that a website signs with is set up yet.") }
+    sorry(401, "The signature is not valid.")
+}
+
+priv fn says_the_same(one: std.json.Value, other: std.json.Value) -> bool { scope.alike(meant(one), meant(other)) }
+
+priv fn meant(body: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = body else { return without_empty(body) }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        match (keys.get(i), values.get(i)) {
+            ("trap", .Str { value }) if value.is_empty() => (),
+            ("occurredAt", .Str { value }) => out.push(
+                "occurredAt", scope.to("", scope.moment_of(value) ?? value.clone()).1
+            ),
+            (_, .Null) => (),
+            (key, value) => out.push(key, without_empty(value)),
+        }
+    }
+    out.finish()
+}
+
+priv fn without_empty(value: std.json.Value) -> std.json.Value {
+    let .Object { keys, values } = value else {
+        let .List { items } = value else { return value.clone() }
+        let all: Vec<std.json.Value> = [without_empty(items.get(i)) for i in 0..items.len()]
+        return scope.to("", all).1
+    }
+    let out = std.json.object()
+    for i in 0..keys.len() {
+        if !(values.get(i) is .Null) { out.push(keys.get(i), without_empty(values.get(i))) }
+    }
+    out.finish()
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Many { of_key: u64 }
+
+@derive(std.Json, scope.Row)
+priv struct Gave { email: Option<str> }
+
+priv fn too_many(key: str, said: std.json.Value) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let now = scope.moment()
+    let many: Option<Many> = scope.known_one(sql"SELECT count(*) AS of_key FROM submission_all WHERE key = $key AND received > ${scope.moment_after(now, "-1 minute")}")?
+    if many is .Some(one) && one.of_key >= 120 { return true }
+    let email = if said.get_view("fields") is .Some(fields) && fields.get_view("email") is .Some(.Str { value }) { value.trim().lower() } else { return false }
+    if email.is_empty() { return false }
+    let mine = scope.one_mailbox(email)
+    let (low, high) = scope.first_letters(mine)
+    let gave: Vec<Gave> = scope.known(sql"""
+        SELECT x.body ->> '$$.fields.email' AS email FROM submission_all s JOIN submission_said x ON x.id = s.id
+        WHERE s.received > ${scope.moment_after(now, "-1 hour")} AND ${sql.frag(scope.mailbox_begins("x.body ->> '$$.fields.email'"))} IN ($low, $high)
+        """)?
+    gave.filter({ one => one.email is .Some(other) && scope.one_mailbox(other) == mine }).len() >= 10
+}
+
+priv fn signed_with(head: str) -> (str, str) {
+    let lines: Vec<(str, str)> = []
+    for line in head.split("\n") {
+        let pair = line.split_once(":") catch { NotFound => continue }
+        lines.push((pair.before.trim().lower(), pair.after.trim().clone()))
+    }
+    for (name, signature) in lines {
+        let begins = name.strip_suffix("-signature") catch { NotFound => continue }
+        if !signature.contains("v1=") { continue }
+        for (other, key) in lines { if other == "$begins-key" { return (key.clone(), signature.clone()) } }
+    }
+    ("", "")
+}
+
+priv fn is_signed(signature: str, word: str, body: Vec<u8>) -> bool needs { scope.Records, scope.Vault } {
+    let (time, mark) = ("", "")
+    for part in signature.split(",") {
+        let pair = part.trim().split_once("=") catch { NotFound => continue }
+        if pair.before == "t" { time = pair.after.clone() }
+        if pair.before == "v1" { mark = pair.after.clone() }
+    }
+    let (at, now) = (std.num.parse_i64(time) ?? 0, scope.seconds_of(scope.moment()))
+    if at < now - 300 || at > now + 300 { return false }
+    let said = std.bytes.of_str("$time.")
+    said.append_copy(body)
+    let ours = std.enc.hex_str(scope.Vault.hmac(.Sha256, std.bytes.of_str(word), said))
+    scope.Vault.same(ours, mark)
+}
+
+pub fn keepable(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    let (from, at): (u64, u64) = (0, 0)
+    while at < text.len() {
+        if text.byte(at) != '\\' { at += 1; continue }
+        let (one, next) = (unit(text, at), unit(text, at + 6))
+        let whole = one >= 0xD800 && one < 0xDC00 && next >= 0xDC00 && next < 0xE000
+        if one == 0 || one >= 0xD800 && one < 0xE000 && !whole {
+            out.push_str(text[from..at])
+            if one != 0 { out.push_str("\\ufffd") }
+            at += 6
+            from = at
+        } else { at += if whole { 12 } else { 2 } }
+    }
+    out.push_str(text[std.num.min(from, text.len())..])
+    out.to_str() ?? text.clone()
+}
+
+priv fn unit(text: str, at: u64) -> u64 {
+    let none: u64 = 0x10000
+    if at + 6 > text.len() || text.byte(at) != '\\' || text.byte(at + 1) != 'u' { return none }
+    let value: u64 = 0
+    for i in at + 2..at + 6 {
+        let .Some(digit) = std.enc.hex_nibble(text.byte(i)) else { return none }
+        value = value * 16 + digit.to_u64()
+    }
+    value
+}

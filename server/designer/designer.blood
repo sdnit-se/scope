@@ -1,0 +1,455 @@
+namespace scope.designer
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    for role in ["seller", "recruiter"] {
+        b.right(role, "brand", "see change")
+        for kind in ["design", "draft", "section"] { b.right(role, kind, "see make change trash") }
+        b.right(role, "picture", "see")
+        b.right(role, "draft.save", "do")
+    }
+
+    b.kind("brand", "Brand", single: "Brand", whose: "nobody")
+    b.field("name", "Name", .Text, formula: scope.CALLED, reads: "kit")
+    b.called("brand", "kit.name")
+    b.field("kit", "Colours, typefaces and the words in the footer", .Data, needed: true)
+    b.bring("brand", "brand", [("kit", std.json.decode<std.json.Value>(PLAIN_BRAND) ?? .Null)])
+
+    b.kind("design", "Mail designs", single: "Mail design", whose: "nobody")
+    b.field("name", "Name", .Text, needed: true, searched: true)
+    b.field("content", "What it is made of", .Data, needed: true)
+    b.field("saved", "Last saved by", .Data, program: true)
+
+    b.kind("draft", "Mails to many", single: "Mail to many", whose: "nobody")
+    b.field("name", "Name", .Text, needed: true, searched: true)
+    b.field("design", "Design", .Link, to: "design")
+    b.field("content", "What it says", .Data, needed: true)
+    b.field("saved", "Last saved by", .Data, program: true)
+    b.field("list", "Goes to", .Link, to: "list")
+    b.field("ground", "Kind of mailing", .Choice, choices: "newsletter=Newsletter, business=To business contacts")
+
+    b.kind("section", "Kept sections", single: "Kept section", whose: "nobody")
+    b.field("name", "Name", .Text, needed: true)
+    b.field("content", "What it is made of", .Data, needed: true)
+
+    b.kind("picture", "Pictures in mail", single: "Picture in mail", whose: "nobody")
+    b.field("name", "Name", .Text, program: true)
+    b.field("sha", "Hash of its bytes", .Text, one: true, needed: true, fixed: true, program: true)
+    b.field("type", "Type", .Text, fixed: true, program: true)
+    b.field("size", "Bytes", .Number, fixed: true, program: true)
+
+    b.rule("mail-that-can-be-drawn", ["brand", "design", "draft", "section"], ["kit", "content", "design"],
+        can_be_drawn, checks: true)?
+
+    b.reads("draft.open", "A mail or a design with all that a window needs to write in it.", open_mail)?
+    b.writes("draft.save", "Saves what is written in a mail or a design, unless somebody else has saved it since.",
+        save_mail, open: .Granted, untried: "It takes content that can be drawn.")?
+    b.reads("draft.draw", "A mail as whoever gets it sees it, or a design with words that say what goes where.",
+        draw_mail, untried: "It takes a mail that can be drawn.")?
+    b.reads("design.history", "What a design was before each time that somebody changed it.", design_history)?
+    pictures(mut b)?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Named { name: Option<str> }
+
+pub fn brand_name() -> str needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<Named> = scope.known_one(sql"SELECT kit ->> 'name' AS name FROM brand ORDER BY id LIMIT 1")?
+    if found is .Some(one) && one.name is .Some(name) { name.clone() } else { "Scope" }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Kit { kit: Brand }
+
+pub fn brand() -> Brand needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<Kit> = scope.known_one(sql"SELECT kit FROM brand ORDER BY id LIMIT 1")?
+    if found is .Some(one) { one.kit.clone() } else { scope.decoded(PLAIN_BRAND)? }
+}
+
+pub fn html(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    for c in std.bytes.of_str(text) {
+        match c {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            _ => out.push_byte(c),
+        }
+    }
+    out.into_str_lossy().replace("\u{a0}", "&nbsp;")
+}
+
+priv fn can_be_drawn(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    for line in lines {
+        if line.touched("erased") || line.touched("trashed_at") && !line.touched("content") { continue }
+        let field = if line.kind == "brand" { "kit" } else { "content" }
+        let (now, was) = (held(line.now, field), held(line.was, field))
+        if now is .Some(content) && fault_of(line.kind, content) is .Some(why) {
+            fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on(field, why) }
+        }
+        if line.is_new() { continue }
+        if line.kind == "draft" { draft_has_room(line, was)? }
+        if line.kind == "design" && now is .Some(after) && was is .Some(before) {
+            let (before, after): (Design, Design) = (read_as(before)?, read_as(after)?)
+            followers_have_room(line.record, before, after)?
+        }
+    }
+}
+
+priv fn fault_of(kind: str, content: std.json.Value) -> Option<str> {
+    let why = match kind {
+        "design" => return fault_in(content, true),
+        "draft" => return fault_in(content, false),
+        "brand" => wrong(content, "brand", "kit"),
+        _ => wrong(content, "section", "content"),
+    }
+    why.map({ move text => "$text." })
+}
+
+priv fn read_as<T: std.Json>(content: std.json.Value) -> T fails { scope.Refusal } {
+    scope.decoded(std.json.encode(content))?
+}
+
+priv fn held(values: Option<std.json.Value>, field: str) -> Option<std.json.Value> {
+    let .Some(all) = values else { return .None }
+    if all.get_view(field) is .Some(one) && !(one is .Null) { .Some(one.to_owned()) } else { .None }
+}
+
+@derive(std.Json, scope.Row)
+priv struct OneDesign { content: Design }
+
+priv fn look(design: Option<scope.Id>) -> Design needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<OneDesign> = if design is .Some(id) {
+        scope.known_one(sql"SELECT content FROM design_all WHERE id = $id")?
+    } else { .None }
+    if found is .Some(one) { one.content.clone() } else { scope.decoded(BLANK)? }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Drafted { content: Mail, design: Option<scope.Id> }
+
+priv fn draft_has_room(line: scope.Done, was: Option<std.json.Value>)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let found: Option<Drafted> = scope.known_one(sql"SELECT content, design FROM draft_all WHERE id = ${line.record}")?
+    let one = found ?? return
+    let after = look(one.design)?
+    let other = (try scope.Id.parse(line.before("design"))).ok()
+    let before = if line.touched("design") { look(other)? } else { after.clone() }
+    let earlier: Mail = if was is .Some(content) { read_as(content)? } else { one.content.clone() }
+    room_as_before(misfits(before, earlier.sections), misfits(after, one.content.sections), "")?
+}
+
+priv const FOLLOWS: str = "NOT ${scope.mailings.locked("o.id")}"
+
+@derive(std.Json, scope.Row)
+priv struct Follows { name: str, content: Mail }
+
+priv fn followers_have_room(design: scope.Id, before: Design, after: Design)
+    needs { scope.Records } fails { scope.Refusal }
+{
+    room_as_before(misfits(before, before.starter), misfits(after, after.starter), "")?
+    let all: Vec<Follows> = scope.known(sql"""
+        SELECT name, content FROM draft o WHERE design = $design AND ${sql.frag(FOLLOWS)}
+        ORDER BY ${scope.sorted_as(sql"name")}
+        """)?
+    for one in all {
+        let sections: view Vec<Section> = one.content.sections
+        room_as_before(misfits(before, sections), misfits(after, sections), " in the mail ${one.name}")?
+    }
+}
+
+priv fn room_as_before(before: Vec<Misfit>, after: Vec<Misfit>, place: str) fails { scope.Refusal } {
+    for one in after {
+        if times(after, one.part) <= times(before, one.part) { continue }
+        let on = if one.phone { " on a phone" } else { "" }
+        let why = "The part ${one.part}$place has no room in its column$on. Make the column wider or the part smaller."
+        fail scope.Refusal.on("content", why)
+    }
+}
+
+priv fn times(all: Vec<Misfit>, part: str) -> u64 { all.filter({ it => it.part == part }).len() }
+
+@derive(Copy, Eq, std.Json, scope.Ts)
+pub enum Written {
+    @std.Json(rename: "draft") Draft,
+    @std.Json(rename: "design") Design,
+}
+
+priv fn Written.table(w: Written) -> str { if w is .Draft { "draft" } else { "design" } }
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct OpenMail { pub kind: Written, pub id: scope.Id }
+
+@derive(std.Json, scope.Ts)
+pub struct Opened {
+    pub id: scope.Id,
+    pub name: str,
+    pub trashed: bool,
+    /// Which version this is. A save says which one it builds on.
+    pub revision: u64,
+    pub content: std.json.Value,
+    /// Of a mail: the design that it follows, and all of that.
+    @std.Json(omit_empty) pub design: Option<scope.Id>,
+    @std.Json(omit_empty) pub design_name: Option<str>,
+    @std.Json(omit_empty) pub look: Option<std.json.Value>,
+    /// How many mails follow that design, with this one.
+    pub used_by: u64,
+    @std.Json(omit_empty) pub ground: Option<str>,
+    @std.Json(omit_empty) pub list: Option<scope.Id>,
+    /// Of a design: the mails that follow it and have not gone, with their sections.
+    pub followers: Vec<Followed>,
+}
+
+@derive(std.Json, scope.Ts, scope.Row)
+pub struct Followed { pub name: str, pub sections: std.json.Value }
+
+priv fn may_see(kind: Written, id: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let this = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", id).1) }
+    for trashed in [false, true] {
+        let look = scope.Find { kind: kind.table(), fields: .Some(["content"]), fits: .Some(this.clone()), trashed }
+        let there: Vec<Named> = scope.Records.find(look)?.each()?
+        if !there.is_empty() { return }
+    }
+    fail scope.Refusal { record: .Some(id), ..scope.Refusal.new(.Unknown, "That is gone, or closed to you.") }
+}
+
+@derive(std.Json, scope.Row)
+priv struct ADraft {
+    name: str, trashed: bool, content: std.json.Value, ground: Option<str>, list: Option<scope.Id>,
+    design: Option<scope.Id>, design_name: Option<str>, look: std.json.Value,
+}
+
+@derive(std.Json, scope.Row)
+priv struct ADesign { name: str, trashed: bool, content: std.json.Value }
+
+priv fn open_mail(ask: OpenMail) -> Opened needs { scope.Records } fails { scope.Refusal } {
+    may_see(ask.kind, ask.id)?
+    let revision = words_of(ask.id)?
+    if ask.kind is .Design {
+        let found: Option<ADesign> = scope.known_one(sql"""
+            SELECT name, trashed <> 0 AS trashed, content FROM design_all WHERE id = ${ask.id}
+            """)?
+        let one = found ?? fail scope.Refusal.broken()
+        return Opened {
+            id: ask.id, name: one.name, trashed: one.trashed, revision, content: one.content,
+            followers: followers(ask.id)?, used_by: 0,
+            design: .None, design_name: .None, look: .None, ground: .None, list: .None,
+        }
+    }
+    let found: Option<ADraft> = scope.known_one(sql"""
+        SELECT t.name, t.trashed <> 0 AS trashed, t.content, t.ground, t.list, t.design, d.name AS design_name,
+          json_remove(coalesce(d.content, $BLANK), '$$.starter') AS look
+        FROM draft_all t LEFT JOIN design_all d ON d.id = t.design WHERE t.id = ${ask.id}
+        """)?
+    let one = found ?? fail scope.Refusal.broken()
+    Opened {
+        id: ask.id, name: one.name, trashed: one.trashed, revision, content: one.content,
+        followers: [], used_by: if one.design is .Some(id) { following(id)?.len() } else { 0 },
+        design: one.design, design_name: one.design_name, look: .Some(one.look), ground: one.ground, list: one.list,
+    }
+}
+
+priv fn following(design: scope.Id) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let ids: Vec<scope.One> = scope.known_unseen("Only the count or the drafts that still follow come out.", sql"""
+        SELECT o.id FROM draft o WHERE o.design = $design AND ${sql.frag(FOLLOWS)}
+        """)?
+    [one.id for one in ids]
+}
+
+priv fn followers(design: scope.Id) -> Vec<Followed> needs { scope.Records } fails { scope.Refusal } {
+    if !scope.Records.sights(scope.Records.by())?.any({ one => one.kind == "draft" }) { return [] }
+    scope.known(sql"""
+        SELECT name, coalesce(content -> 'sections', '[]') AS sections FROM draft o
+        WHERE o.id IN ${scope.these(following(design)?)} ORDER BY ${scope.sorted_as(sql"name")}
+        """)?
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct SaveMail {
+    pub kind: Written,
+    pub id: scope.Id,
+    /// The version that it builds on.
+    pub revision: u64,
+    /// A UUID for the window, and how many times it has saved. A later save of the same window goes on from its own
+    /// earlier ones.
+    pub editor: scope.Id,
+    pub sequence: u64,
+    pub name: str,
+    pub content: std.json.Value,
+}
+
+@derive(Copy, std.Json, scope.Ts)
+pub struct SavedMail { pub revision: u64 }
+
+@derive(Copy, Eq, std.Json)
+priv struct Stamp { by: Option<scope.Id>, editor: scope.Id, sequence: u64 }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Stands { trashed: bool, saved: Option<Stamp> }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Line { n: u64 }
+
+priv fn last_touched(id: scope.Id, fields: Vec<str>) -> u64 needs { scope.Records } fails { scope.Refusal } {
+    let touched = [sql"json_type(was, ${"$$.$one"}) IS NOT NULL" for one in fields]
+    let last: Vec<Line> = scope.known_unseen("It says only which line was the last.", sql"""
+        SELECT id AS n FROM change WHERE record = $id AND (${sql.or_all(touched)}) ORDER BY id DESC LIMIT 1
+        """)?
+    if last.is_empty() { 0 } else { last[0].n }
+}
+
+priv fn words_of(id: scope.Id) -> u64 needs { scope.Records } fails { scope.Refusal } {
+    last_touched(id, ["name", "content", "design", "trashed_at"])?
+}
+
+priv fn save_mail(ask: SaveMail) -> SavedMail needs { scope.Records } fails { scope.Refusal } {
+    may_see(ask.kind, ask.id)?
+    let table = sql.ident("${ask.kind.table()}_all")
+    let there = sql"SELECT trashed <> 0 AS trashed, saved FROM $table WHERE id = ${ask.id}"
+    let found: Option<Stands> = scope.known_one(there)?
+    let (now, revision) = (found ?? fail scope.Refusal.broken(), words_of(ask.id)?)
+    let me = Stamp { by: scope.Records.by().member, editor: ask.editor, sequence: ask.sequence }
+    let own: Option<u64> = .None
+    if now.saved is .Some(one) && one.by == me.by && one.editor == me.editor {
+        if last_touched(ask.id, ["saved"])? >= revision { own = .Some(one.sequence) }
+    }
+    if own == .Some(ask.sequence) { return SavedMail { revision } }
+    if now.trashed {
+        let lies = scope.Refusal.on("trashed_at", "It lies in the trash. Take it back to go on writing.")
+        fail scope.Refusal { code: .Unknown, ..lies }
+    }
+    if own is .Some(before) && before > ask.sequence {
+        fail scope.Refusal.new(.Taken, "A later save from the same window has come already.")
+    }
+    if own.is_none() && revision != ask.revision {
+        let moved = scope.Refusal.on("content", "Somebody has saved it since you opened it.")
+        fail scope.Refusal { record: .Some(ask.id), code: .Moved, ..moved }
+    }
+    let set: Vec<(str, std.json.Value)> = [
+        scope.to("name", ask.name.trim()), ("content", ask.content.clone()), scope.to("saved", me),
+    ]
+    let _ = scope.Records.put_with([scope.Change.to(ask.kind.table(), ask.id, set)], ["saved"])?
+    SavedMail { revision: words_of(ask.id)? }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct DrawMail {
+    pub kind: Written,
+    pub id: scope.Id,
+    /// What stands in the fields. Somebody invented, when left out.
+    @std.Json(omit_empty) pub values: Option<Values> = .None,
+    /// Has each section, column and part say which it is, for a window that lays something over them.
+    @std.Json(omit_empty) pub marks: Option<bool> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Seen { pub subject: str, pub preheader: str, pub html: str, pub text: str, pub misfits: Vec<Misfit> }
+
+@derive(std.Json)
+pub struct Whole { pub name: str, pub content: Mail, pub look: Design, pub ground: Option<str> }
+
+@derive(std.Json, scope.Row)
+priv struct Bare { name: str, content: Mail, design: Option<scope.Id>, ground: Option<str> }
+
+pub fn whole(draft: scope.Id) -> Whole needs { scope.Records } fails { scope.Refusal } {
+    let there = sql"SELECT name, content, design, ground FROM draft_all WHERE id = $draft"
+    let one = scope.known_one<Bare>(there)? ?? fail scope.Refusal.new(.Unknown, "That mail is gone.")
+    Whole { look: look(one.design)?, name: one.name, content: one.content, ground: one.ground }
+}
+
+priv fn draw_mail(ask: DrawMail) -> Seen needs { scope.Records } fails { scope.Refusal } {
+    may_see(ask.kind, ask.id)?
+    let brand = brand()?
+    if ask.kind is .Design {
+        let design = look(.Some(ask.id))?
+        let made = drawn(design, Mail {}, brand, Values {}, .Sketch, ask.marks ?? false)
+        let misfits = misfits(design, design.starter)
+        return Seen { subject: "", preheader: "", html: made.html, text: made.text, misfits }
+    }
+    let mail = whole(ask.id)?
+    let values = ask.values ?? Values.sample()
+    let ours = if mail.ground == .Some("business") { brand.to_contacts(values.company, is_english(mail.content.lang)) } else { brand }
+    let made = drawn(mail.look, mail.content, ours, values, .Shown, ask.marks ?? false)
+    let misfits = misfits(mail.look, mail.content.sections)
+    Seen { subject: made.subject, preheader: made.preheader, html: made.html, text: made.text, misfits }
+}
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AskHistory { pub design: scope.Id }
+
+@derive(std.Json, scope.Ts)
+pub struct Versions { pub versions: Vec<Version> }
+
+/// A design as it was until somebody began to change it. To bring it back is to save it once more.
+@derive(std.Json, scope.Ts)
+pub struct Version {
+    pub revision: u64, pub name: str, pub content: std.json.Value, pub until: str,
+    @std.Json(omit_empty) pub by: Option<str>,
+}
+
+priv const MOST_VERSIONS: u64 = 30
+priv const WHOLE: str = "A design is seen whole or not at all, and `may_see` has asked that."
+
+@derive(std.Json, scope.Row)
+priv struct Earlier {
+    n: u64, at: str, by: Option<str>, name: Option<str>,
+    content: bool, saved: bool, editor: Option<str>,
+}
+
+priv struct Step { n: u64, at: str, by: Option<str>, editor: Option<str>, name: str, content: Option<u64> }
+
+@derive(std.Json, scope.Row)
+priv struct Now { name: str, content: std.json.Value, editor: Option<str> }
+
+@derive(std.Json, scope.Row)
+priv struct Was { n: u64, content: std.json.Value }
+
+priv fn design_history(ask: AskHistory) -> Versions needs { scope.Records } fails { scope.Refusal } {
+    may_see(.Design, ask.design)?
+    let there = sql"SELECT name, content, saved ->> 'editor' AS editor FROM design_all WHERE id = ${ask.design}"
+    let now = scope.known_one<Now>(there)? ?? fail scope.Refusal.broken()
+    let lines: Vec<Earlier> = scope.known_unseen(WHOLE, sql"""
+        SELECT c.id AS n, a.at, m.name AS by, c.was ->> 'name' AS name, c.was ->> '$$.saved.editor' AS editor,
+          json_type(c.was, '$$.content') IS NOT NULL AS content, json_type(c.was, '$$.saved') IS NOT NULL AS saved
+        FROM change c JOIN act a ON a.id = c.act LEFT JOIN record m ON m.id = a.by
+        WHERE c.record = ${ask.design} AND c.was IS NOT NULL ORDER BY c.id DESC
+        """)?
+    let steps = stepped_back(now, lines)
+    let held = [one.content ?? 0 for one in steps]
+    let these = sql"(SELECT value FROM json_each(${std.json.encode(held)}))"
+    let was: Vec<Was> = scope.known_unseen(WHOLE, sql"""
+        SELECT id AS n, was -> 'content' AS content FROM change WHERE id IN $these
+        """)?
+    let versions: Vec<Version> = []
+    for one in steps {
+        let from = one.content ?? 0
+        let at = was.find_index({ line => line.n == from })
+        let content = if at is .Some(i) { was[i].content.clone() } else { now.content.clone() }
+        let (name, until, by) = (one.name.clone(), one.at.clone(), one.by.clone())
+        versions.push(Version { revision: one.n, name, content, until, by })
+    }
+    Versions { versions }
+}
+
+priv fn stepped_back(now: Now, lines: Vec<Earlier>) -> Vec<Step> {
+    let (steps, name, content): (Vec<Step>, str, Option<u64>) = ([], now.name.clone(), .None)
+    let (editor, apart): (Option<str>, (str, Option<str>)) = (now.editor.clone(), ("", .None))
+    for line in lines {
+        let window: Option<str> = if apart.0 == line.at { apart.1.clone() } else { .None }
+        if line.saved { window = std.mem.replace(mut editor, line.editor.clone()) }
+        if line.name.is_none() && !line.content { apart = (line.at.clone(), window); continue }
+        if line.name is .Some(before) { name = before.clone() }
+        if line.content { content = .Some(line.n) }
+        let last = steps.len()
+        if last > 0 && window.is_some() && steps[last - 1].editor == window { steps.truncate(last - 1) }
+        if steps.len() == MOST_VERSIONS { break }
+        let (at, by, name) = (line.at.clone(), line.by.clone(), name.clone())
+        steps.push(Step { n: line.n, at, by, editor: window, name, content })
+    }
+    steps
+}

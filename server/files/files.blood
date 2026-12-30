@@ -1,0 +1,623 @@
+namespace scope.files
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    for role in ["seller", "recruiter"] { b.right(role, "file", "see make change trash") }
+    b.right("newcomer", "file", "see make change")
+    for role in ["seller", "recruiter", "newcomer"] {
+        for one in ["file.done", "file.discard", "picture.drop"] { b.right(role, one, "do") }
+    }
+
+    b.kind("file", "Files", single: "File", on: "on")
+    b.field("name", "Name", .Text, needed: true, searched: true)
+    b.field("on", "Is on", .Any, program: true)
+    b.field("type", "What it is", .Text, program: true)
+    b.field("size", "Size in bytes", .Number, program: true)
+    b.field("picture", "Is the picture of its record", .Flag, program: true)
+    b.rule("a-file-goes-by-its-record", ["file"], [], may_touch, checks: true)?
+    b.works_out("sent", "parts TEXT NOT NULL, type TEXT", "How much has come of a file that somebody is sending")
+
+    for kind in ["person", "member"] {
+        b.more(kind)
+        b.field("picture", "Picture", .Link, to: "file", program: true)
+    }
+    b.more("company")
+    b.field("logo", "Logo", .Link, to: "file", program: true)
+    b.field("logo_of", "Web address that the logo was asked from", .Text, closed: true, program: true)
+    b.setting("logo", "The company's logo", .Text)
+    b.rule("a-logo-is-on-its-setting", ["setting"], ["value"], logo_fits, checks: true)?
+
+    transfers(mut b)?
+    b.door("POST", "/file/{file}/{part}", "file.part")
+    b.writes("file.part", "Takes one of up to 1,536 parts of 1 MiB each. The last part can be shorter.", take_part, open: .Inside)?
+    b.writes(
+        "file.done", "Puts a file whose parts have all been sent on a record, or makes it the record's picture (up to 12 MiB).",
+        finish, open: .Granted, untried: "It takes the id of a file whose bytes were just sent.",
+        knows: "It asks how much has come only of a file that `find` has shown."
+    )?
+    b.writes(
+        "file.discard", "Erases the caller's own unattached uploads, even those still on the way.",
+        discard, open: .Granted,
+        knows: "Only the creator can discard an upload and only until it is attached."
+    )?
+    b.writes(
+        "picture.drop", "Takes the picture of a person, of yourself or of the company away.", drop_picture,
+        open: .Granted, knows: "It takes a picture only from what `find` has shown, and says nothing of it."
+    )?
+    b.reads("pictures", "Which records have a picture, and which file it is.", pictures)?
+    b.reads(
+        "house", "What the company is called, which file its logo is, and the pictures of colleagues.", house
+    )?
+    b.door("GET", "/file/{file}", "file.get")
+    b.reads("file.get", "Gives a file to whoever may see its record.", give, open: .Inside)?
+    b.door("GET", "/logo", "logo.get")
+    b.reads(
+        "logo.get", "Gives the company's logo to anybody, or Scope's own mark where there is none.", give_logo,
+        open: .Inside
+    )?
+    b.writes(
+        "files.tidy", "Erases incomplete uploads after 36 hours, files of an unsent reply or an unsaved note after 30 days, and old logos.", tidy,
+        open: .Inside, every: "03:50"
+    )?
+    b.sends(
+        "files.gone", "Takes the bytes of files away that nobody has any more.", taken_as_it_is, take_away,
+        nothing_more, open: .Inside, harmless: true
+    )?
+    b.rule("a-new-address-has-a-logo", ["company"], ["domain"], logo_wanted)?
+    b.sends(
+        "logos.fetch", "Asks companies' own websites for their logos.", without_logo, fetch_logos, keep_logos,
+        open: .Inside, harmless: true, every: "04:10"
+    )?
+}
+
+priv const LARGEST: u64 = 1_536 * scope.PART_OF_FILE
+priv const PICTURES: Vec<str> = ["image/png", "image/jpeg", "image/gif", "image/webp"]
+priv const LARGEST_PICTURE: u64 = 12 * scope.PART_OF_FILE
+
+@derive(std.Json, scope.Row)
+priv struct Begun { nr: i64, name: str, type: Option<str>, parts: Option<Vec<u64>>, holds: Option<str> }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Row { id: scope.Id }
+
+priv fn begun(id: scope.Id) -> Begun needs { scope.Records } fails { scope.Refusal } {
+    let gone = scope.Refusal.new(.Unknown, "That file is gone, or closed to you.")
+    if !is_seen(id, false)? { fail gone.clone() }
+    unfinished(id)?
+}
+
+priv fn unfinished(id: scope.Id) -> Begun needs { scope.Records } fails { scope.Refusal } {
+    let rows: Vec<Begun> = scope.known_unseen("The caller or the issuer of the upload link sees this file.", sql"""
+        SELECT f.id AS nr, f.name, f.type, s.parts, s.type AS holds FROM file f LEFT JOIN sent s ON s.id = f.id
+          WHERE f.id = $id
+        """)?
+    if rows.is_empty() { fail missing() }
+    let file = rows[0].clone()
+    if file.type.is_some() { fail scope.Refusal.new(.Taken, "All of that file is here already.") }
+    file
+}
+
+priv fn is_seen(id: scope.Id, trashed: bool) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let found = try seen("file", [id], trashed)
+    if found is .Err(e) && !(e.code is .Unknown) { fail e.clone() }
+    if found is .Ok(some) { !some.is_empty() } else { false }
+}
+
+priv fn seen(
+    kind: str, ids: Vec<scope.Id>, trashed: bool = false
+) -> Vec<Row> needs { scope.Records } fails { scope.Refusal } {
+    let which = scope.Where { field: .Some("id"), equals: .Some(these(ids)) }
+    let ask = scope.Find { kind: kind.clone(), fields: .Some([]), limit: .Some(2_000), fits: .Some(which), trashed }
+    scope.Records.find(ask)?.each()?
+}
+
+priv fn these(ids: Vec<scope.Id>) -> std.json.Value { std.json.decode(std.json.encode(ids)) ?? .Null }
+
+priv fn take_part(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let once = visit.asked("once")
+    let nowhere = if once.is_some() { again() } else { scope.Refusal.new(.Unknown, "There is nothing at this address.") }
+    let id = scope.Id.parse(visit.names[0]) catch { _ => fail nowhere.clone() }
+    let part = std.num.parse_u64(visit.names[1]) catch { _ => fail nowhere.clone() }
+    let size = std.num.parse_u64(visit.header("x-scope-has") ?? "") ?? 0
+    if size == 0 || size > scope.PART_OF_FILE || part >= LARGEST / scope.PART_OF_FILE {
+        if once.is_some() { fail again() }
+        fail scope.Refusal.new(.Invalid, "Send up to 1,536 MiB in parts of 1,048,576 bytes. Only the last part can be shorter.")
+    }
+    let place = "$id/$part"
+    let storing = visit.header("x-scope-takes") == .Some(place.clone())
+    let cancel = visit.header("x-scope-cancel").is_some()
+    let file = if once is .Some(token) {
+        redeem(token, id, .Some(part), storing || cancel, visit.header("x-scope-call") ?? "")?
+        if cancel { return scope.Page.json(200, scope.Nothing {}) }
+        unfinished(id)?
+    } else {
+        let own = begun(id)?
+        let nonce = if visit.header("x-scope-call") is .Some(call) { "screen/$part/$call" } else { "screen/$part" }
+        if !storing && !cancel { available(id, .Some(part))? }
+        transfer(Ticket { id, part: .Some(part), nonce, pass: "", until: "" }, storing || cancel, true)?
+        if cancel { return scope.Page.json(200, scope.Nothing {}) }
+        if !storing && own.parts is .Some(parts) && part < parts.len() && parts[part] != 0 { received(own, part, 0, [])? }
+        own
+    }
+    if !storing {
+        return scope.Page { head: [one_line("x-scope-takes", place)], ..scope.Page.json(200, scope.Nothing {}) }
+    }
+    received(file, part, size, visit.bytes())?
+    scope.Page.json(200, scope.Nothing {})
+}
+
+priv fn received(file: Begun, part: u64, size: u64, head: Vec<u8>) needs { scope.Records } fails { scope.Refusal } {
+    let parts: Vec<u64> = file.parts ?? []
+    while parts.len() <= part { parts.push(0) }
+    parts[part] = size
+    let holds = if part == 0 { what_it_is(file.name, head) } else { file.holds.clone() }
+    let type = if holds is .Some(it) { sql.text(it) } else { sql.null() }
+    scope.Records.keep("sent", ["id", "parts", "type"], [[sql.int(file.nr), sql.text(std.json.encode(parts)), type]])?
+}
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Finish {
+    pub id: scope.Id,
+    /// The record it is on.
+    pub on: scope.Id,
+    /// How many bytes were sent.
+    pub size: u64,
+    /// Whether it becomes the picture of that record, or the logo when that is the setting `logo`.
+    pub picture: bool = false,
+    /// For a reply or a note that is still being written about that record: the file is kept, and nobody else sees it
+    /// until `reply.write` takes it, or until this is said once more with the note that it stands in.
+    pub draft: bool = false,
+}
+
+priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    if !ask.draft && !ask.picture && is_kept(ask.id, false)? {
+        let _ = on_record(ask.on)?
+        if !is_kept(ask.id, true)? { return scope.Nothing {} }
+        scope.Records.acting("file")?
+        let _ = scope.Records.put([scope.Change.to("file", ask.id, [scope.to("on", ask.on)])])?
+        return scope.Nothing {}
+    }
+    let file = begun(ask.id)?
+    available(ask.id, .None)?
+    let kind = on_record(ask.on)?
+    if ask.draft && (ask.picture || scope.Records.by().member.is_none()) {
+        fail scope.Refusal.on("draft", "Only somebody who writes can keep a file for later.")
+    }
+    let parts = file.parts ?? []
+    if parts.is_empty() { fail scope.Refusal.new(.Invalid, "${file.name} is empty.") }
+    let size: u64 = 0
+    for one in parts { size += one }
+    if size != ask.size || parts.len() != scope.parts_of(size)
+        || parts[..parts.len() - 1].any({ one => one != scope.PART_OF_FILE }) {
+        fail scope.Refusal.new(.Invalid, "Not all of ${file.name} has come. Send it again.")
+    }
+    let type = file.holds ?? fail scope.Refusal.new(
+        .Invalid, "${file.name} does not match its file extension. Save a fresh copy in the right format and try again."
+    )
+    if ask.picture && (!PICTURES.contains(type) || size > LARGEST_PICTURE) {
+        fail scope.Refusal.new(.Invalid, "A picture is a PNG, JPEG, GIF or WebP of 12 MiB at most.")
+    }
+    scope.Records.acting("file")?
+    let on: Option<scope.Id> = if ask.draft { .None } else { .Some(ask.on) }
+    let _ = scope.Records.put([
+        scope.Change.to(
+            "file", ask.id,
+            [scope.to("on", on), scope.to("type", type), scope.to("size", size), scope.to("picture", ask.picture)]
+        ),
+    ])?
+    scope.Records.keep("sent", ["id"], [[sql.int(file.nr)]])?
+    if ask.picture { shows(kind, ask.on, .Some(ask.id))? }
+    scope.Nothing {}
+}
+
+priv fn is_kept(id: scope.Id, free: bool) -> bool needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
+    let mine: Vec<Row> = scope.known_unseen("Only my unlinked uploads.", sql"""
+        SELECT f.id FROM file f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
+        WHERE f.id = $id AND (f."on" IS NULL OR NOT $free) AND f.type IS NOT NULL AND m.by = $me
+        """)?
+    !mine.is_empty()
+}
+
+@derive(std.Json, scope.Row)
+priv struct Of { kind: str }
+
+priv fn on_record(id: scope.Id, trashed: bool = false) -> str needs { scope.Records } fails { scope.Refusal } {
+    let gone = scope.Refusal.new(.Unknown, "The record is gone, or closed to you.")
+    let found: Option<Of> = scope.known_one(sql"SELECT kind FROM record WHERE id = $id")?
+    let kind = (found ?? fail gone.clone()).kind
+    if scope.Records.by().member == .Some(id) { return kind }
+    let kinds = scope.Records.kinds()?.filter { one => one.name == kind }
+    if kinds.is_empty() || seen(kind, [id])?.is_empty() && (!trashed || seen(kind, [id], true)?.is_empty()) {
+        fail gone
+    }
+    if !kinds[0].may.contains("change") {
+        fail scope.Refusal.new(.Forbidden, "Your role may not change what that file is on.")
+    }
+    kind
+}
+
+priv fn may_touch(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let gone: Vec<scope.Id> = []
+    for line in lines {
+        if line.touched("erased") { gone.push(line.record) }
+        if line.touched("erased") || line.rule.is_some() { continue }
+        let on: Option<On> = scope.known_one(
+            sql"SELECT \"on\" FROM file_all WHERE id = ${line.record} AND \"on\" IS NOT NULL"
+        )?
+        if on is .Some(one) { let _ = on_record(one.on, true)? }
+    }
+    bytes_go(gone)?
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct On { on: scope.Id }
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Gone { pub files: Vec<scope.Id> }
+
+priv fn discard(ask: Gone) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let me = scope.it(scope.Records.by().member)
+    let mine: Vec<Row> = scope.known_unseen("Only my unlinked uploads.", sql"""
+        SELECT f.id FROM file f JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made
+        WHERE f.id IN ${scope.these(ask.files)} AND f."on" IS NULL AND m.by = $me
+        """)?
+    scope.Records.acting("discard-upload")?
+    scope.Records.erase_all([one.id for one in mine])?
+    scope.Nothing {}
+}
+
+priv const GO_AT_ONCE: u64 = 100
+
+pub fn bytes_go(files: Vec<scope.Id>) needs { scope.Records } fails { scope.Refusal } {
+    let from: u64 = 0
+    while from < files.len() {
+        let some = files.slice(from, std.num.min(from + GO_AT_ONCE, files.len()))
+        scope.later("files.gone", Gone { files: some }, "gone:${files[from]}")?
+        from += GO_AT_ONCE
+    }
+}
+
+priv fn taken_as_it_is(ask: Gone) -> Gone { ask.clone() }
+priv fn take_away(ask: Gone) -> scope.Nothing needs { scope.Outside } fails { scope.Refusal } {
+    for file in ask.files { scope.Outside.drop_file(file)? }
+    scope.Nothing {}
+}
+priv fn nothing_more(_ask: Gone, _went: scope.Nothing) -> scope.Nothing { scope.Nothing {} }
+
+@derive(std.Json, scope.Row)
+priv struct Named { name: str }
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Shown { file: Option<scope.Id> }
+
+priv fn shows(
+    kind: str, on: scope.Id, file: Option<scope.Id>, stays: bool = false
+) needs { scope.Records } fails { scope.Refusal } {
+    let (before, change): (Option<Shown>, scope.Change) = if kind == "setting" {
+        let logo: Option<Shown> = scope.known_one(sql"""
+            SELECT (SELECT id FROM record WHERE uid = s.value ->> '$$') AS file FROM setting s WHERE s.id = $on
+              AND s.name = 'logo'
+            """)?
+        if logo.is_none() { fail scope.Refusal.new(.Invalid, "Only the setting logo has a picture.") }
+        (logo, scope.Change.to("setting", on, [scope.to("value", file)]))
+    } else {
+        let field: Option<Named> = scope.known_one(sql"""
+            SELECT name FROM field WHERE kind = $kind AND type = 'link' AND links = 'file' ORDER BY id LIMIT 1
+            """)?
+        let .Some(one) = field else { fail scope.Refusal.new(.Invalid, "Records of this kind have no picture.") }
+        (
+            scope.known_one(
+                sql"SELECT ${sql.ident(one.name)} AS file FROM ${sql.ident("${kind}_all")} WHERE id = $on"
+            )?,
+            scope.Change.to(kind, on, [scope.to(one.name, file)])
+        )
+    }
+    let _ = scope.Records.put([change])?
+    if before is .Some(old) && old.file is .Some(gone) && old.file != file {
+        let mine: Option<On> = scope.known_one(
+            sql"SELECT \"on\" FROM file_all WHERE id = $gone AND \"on\" = $on AND picture"
+        )?
+        if mine.is_none() { return }
+        if !stays { return scope.Records.erase(gone)? }
+        let _ = scope.Records.put([scope.Change { kind: "file", id: .Some(gone), trash: .Some(true) }])?
+    }
+}
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct DropPicture { pub of: scope.Id }
+
+priv fn drop_picture(ask: DropPicture) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    let kind = on_record(ask.of)?
+    scope.Records.acting("file")?
+    if kind == "company" && has_chosen(ask.of)? {
+        let _ = scope.Records.put([scope.Change.to("company", ask.of, [scope.to<Option<str>>("logo_of", .None)])])?
+    }
+    shows(kind, ask.of, .None)?
+    scope.Nothing {}
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Pictures {
+    /// Records of any kind, at most 2,000.
+    pub of: Vec<scope.Id>,
+}
+
+@derive(Copy, std.Json, scope.Ts)
+pub struct Picture { pub of: scope.Id, pub file: scope.Id }
+
+@derive(std.Json, scope.Ts)
+pub struct Seen { pub pictures: Vec<Picture>, pub rests: Vec<str> }
+
+priv fn pictures(ask: Pictures) -> Seen needs { scope.Records } fails { scope.Refusal } {
+    if ask.of.len() > 2_000 { fail scope.Refusal.on("of", "At most 2,000 records at a time.") }
+    let there: Vec<Of> = scope.known(
+        sql"SELECT DISTINCT kind FROM record WHERE uid IN ${scope.listed(["$one" for one in ask.of])}"
+    )?
+    let (out, rests): (Vec<Picture>, Vec<str>) = ([], ["file"])
+    for kind in scope.Records.kinds()? {
+        if !there.any({ one => one.kind == kind.name }) { continue }
+        let .Some(some) = pictured(
+            kind, [scope.Where { field: .Some("id"), equals: .Some(these(ask.of)) }]
+        )? else { continue }
+        rests.push(kind.name.clone())
+        out.append_move(some)
+    }
+    Seen { pictures: out, rests }
+}
+
+priv fn pictured(
+    kind: scope.Kind, move fits: Vec<scope.Where>
+) -> Option<Vec<Picture>> needs { scope.Records } fails { scope.Refusal } {
+    let at = kind.fields.find_index({ field => field.holds is .Link && field.links == .Some("file") }) ?? return .None
+    let name = kind.fields[at].name.clone()
+    fits.push(scope.Where { field: .Some(name.clone()), empty: .Some(false) })
+    let found = scope.Records.find(scope.Find {
+        kind: kind.name.clone(), fields: .Some([name.clone()]), limit: .Some(2_000),
+        fits: .Some(scope.Where { all: .Some(fits) }),
+    })?
+    let out: Vec<Picture> = []
+    for row in found.each<std.json.Value>()? {
+        let .Some(link) = row.get_view(name) else { continue }
+        let (of, file): (Row, Row) = (scope.decoded(std.json.encode(row))?, scope.decoded(std.json.encode(link))?)
+        out.push(Picture { of: of.id, file: file.id })
+    }
+    .Some(out)
+}
+
+/// What stands around every page of the new screens, in one answer.
+@derive(std.Json, scope.Ts)
+pub struct House {
+    pub name: Option<str>, pub logo: Option<scope.Id>,
+    /// Of colleagues, by their ids.
+    pub faces: Vec<Picture>,
+    pub first: scope.menu.First = scope.menu.First {},
+    pub rests: Vec<str>,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Outside_ { name: Option<str>, logo: Option<scope.Id>, books: bool }
+
+priv fn house(_ask: scope.Nothing) -> House needs { scope.Records } fails { scope.Refusal } {
+    let seen: Vec<Outside_> = scope.known_unseen("The name and logo are public. The menu needs only whether the books are connected, never the number or key.", sql"""
+        SELECT (SELECT value ->> '$$' FROM setting WHERE lower(name) = 'company') AS name,
+          (SELECT f.id FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file f ON f.id = r.id
+            WHERE lower(s.name) = 'logo' AND f.type IS NOT NULL) AS logo,
+          EXISTS (SELECT 1 FROM setting WHERE lower(name) = 'kleer' AND value IS NOT NULL AND secret IS NOT NULL) AS books
+        """)?
+    let faces: Vec<Picture> = []
+    let kinds = scope.Records.kinds()?
+    for kind in kinds { if kind.name == "member" { faces = pictured(kind, [])? ?? [] } }
+    House { name: seen[0].name.clone(), logo: seen[0].logo, faces, first: scope.menu.first(kinds, seen[0].books)?, rests: ["setting", "member", "company", "opening", "application", "assignment"] }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Whole { name: str, type: str, size: u64, picture: bool }
+
+priv const HARMLESS: Vec<str> = [
+    "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif", "image/x-icon",
+    "text/plain", "audio/mpeg", "audio/wav", "audio/ogg", "audio/mp4", "video/mp4", "video/webm",
+]
+priv const FOR_GOOD: str = "max-age=31536000, immutable"
+
+priv fn give(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+    let gone = scope.Refusal.new(.Unknown, "That file is gone, or closed to you.")
+    let id = scope.Id.parse(visit.names[0]) catch {
+        _ => fail scope.Refusal.new(.Unknown, "There is nothing at this address."),
+    }
+    if !is_seen(id, false)? && !is_seen(id, true)? { fail gone.clone() }
+    let file = complete(id)?
+    let head: Vec<scope.Header> = [
+        one_line("content-disposition", "${way_of(file, visit)}; filename*=UTF-8''${scope.file_name(file.name)}"),
+        one_line("etag", "\"$id\""), one_line("cache-control", kept_for(file)),
+        one_line("x-content-type-options", "nosniff"), one_line("accept-ranges", "bytes"),
+    ]
+    if file.type != "application/pdf" { head.push(one_line("content-security-policy", IN_A_BOX)) }
+    if visit.header("if-none-match") == .Some("\"$id\"") { return scope.Page { status: 304, kind: file.type, head } }
+    let kind = if file.type == "text/plain" { "text/plain; charset=utf-8" } else { file.type.clone() }
+    match http.parse_byte_range(visit.header("range") ?? "", file.size) {
+        .Satisfied(some) => {
+            head.push(one_line("content-range", "bytes ${some.start}-${some.end - 1}/${file.size}"))
+            poured(206, kind, head, id, some.start, some.end)
+        },
+        .Unsatisfiable => {
+            head.push(one_line("content-range", "bytes */${file.size}"))
+            scope.Page { status: 416, kind, head }
+        },
+        _ => poured(200, kind, head, id, 0, file.size),
+    }
+}
+
+priv fn way_of(file: Whole, visit: scope.Visit) -> str {
+    if HARMLESS.contains(file.type) && visit.asked("save").is_none() { "inline" } else { "attachment" }
+}
+
+priv fn kept_for(file: Whole) -> str {
+    if file.picture { return "private, $FOR_GOOD" }
+    if file.type.starts_with("image/") { "private, max-age=86400" } else { "private, no-cache" }
+}
+
+priv const IN_A_BOX: str = "$CLOSED; style-src 'unsafe-inline'; img-src 'self'; media-src 'self'"
+priv const CLOSED: str = "sandbox; default-src 'none'"
+
+priv fn poured(status: u64, kind: str, head: Vec<scope.Header>, file: scope.Id, from: u64, to: u64) -> scope.Page {
+    let all = head.clone()
+    all.push(one_line("x-scope-pours", "$file $from $to"))
+    scope.Page { status, kind: kind.clone(), head: all }
+}
+
+priv fn one_line(name: str, value: str) -> scope.Header { scope.Header { name: name.clone(), value: value.clone() } }
+
+@derive(std.Json, scope.Row)
+priv struct Logo { id: scope.Id, type: str, size: u64 }
+
+priv fn give_logo(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { scope.Refusal } {
+    let found: Option<Logo> = scope.known_one(sql"""
+        SELECT f.id, f.type, f.size FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file f ON f.id = r.id
+          WHERE lower(s.name) = 'logo' AND f.type IS NOT NULL
+        """)?
+    let hourly = one_line("cache-control", "public, max-age=3600, stale-while-revalidate=31536000")
+    let .Some(logo) = found else {
+        return scope.Page { status: 200, kind: "image/svg+xml", content: MARK, head: [hourly, one_line("x-content-type-options", "nosniff"), one_line("content-security-policy", CLOSED)] }
+    }
+    let by_name = visit.asked("v") == .Some("${logo.id}")
+    let head: Vec<scope.Header> = [
+        one_line("etag", "\"${logo.id}\""), one_line("x-content-type-options", "nosniff"),
+        if by_name { one_line("cache-control", "public, $FOR_GOOD") } else { hourly },
+        one_line("content-security-policy", CLOSED),
+    ]
+    if visit.header("if-none-match") == .Some("\"${logo.id}\"") {
+        return scope.Page { status: 304, kind: logo.type, head }
+    }
+    poured(200, logo.type, head, logo.id, 0, logo.size)
+}
+
+priv const MARK: str = """
+    <svg xmlns="http://www.w3.org/2000/svg" width="100" height="100" viewBox="0 0 100 100">
+      <title>Scope</title>
+      <path fill="#65C9FF" d="M2 36A35 33 0 1 1 37 69H10C6.4 69 4.7 66 6.5 63L9.573 56.5A35 33 0 0 1 2 36Z"/>
+      <path fill="#807AF9" transform="translate(100 28) scale(-1 1)" d="M2 36A35 33 0 1 1 37 69H10C6.4 69 4.7 66 6.5 63L9.573 56.5A35 33 0 0 1 2 36Z"/>
+      <path fill="#464BE7" d="M71.748 32.047A35 33 0 0 1 37 69H28.404A35 33 0 0 1 71.748 32.047Z"/>
+    </svg>
+    """
+
+priv fn logo_fits(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let wrong: Vec<Row> = scope.known(sql"""
+        SELECT s.id FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file_all f ON f.id = r.id
+        WHERE s.id IN ${scope.these([line.record for line in lines])} AND lower(s.name) = 'logo'
+          AND f."on" IS NOT s.id
+        """)?
+    if !wrong.is_empty() { fail scope.Refusal.on("value", "That file stands on something else. Send the logo anew.") }
+}
+
+priv fn tidy(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
+    scope.Records.acting("unfinished-file")?
+    let (cutoff, week) = (scope.moment_after(scope.moment(), "-36 hours"), scope.moment_after(scope.moment(), "-7 days"))
+    let month = scope.moment_after(scope.moment(), "-30 days")
+    let left: Vec<Row> = scope.known(sql"""
+        SELECT f.id FROM (SELECT * FROM file_all WHERE type IS NULL OR "on" IS NULL OR trashed <> 0) f
+          JOIN record r ON r.id = f.id JOIN act m ON m.id = r.made LEFT JOIN act t ON t.id = f.trashed
+        WHERE (f.type IS NULL AND m.at < $cutoff) OR (m.why = 'logo' AND t.at < $week)
+           OR (f.type IS NOT NULL AND f."on" IS NULL AND f.trashed = 0 AND m.by IS NOT NULL AND m.at < $month)
+        LIMIT 500
+        """)?
+    scope.Records.erase_all([one.id for one in left])?
+    scope.Nothing {}
+}
+
+priv const LOOKS: Vec<(u64, str, str)> = [
+    (
+        0, "89504e470d0a1a0a", "image/png"
+    ), (0, "ffd8ff", "image/jpeg"), (
+        0, "474946383761", "image/gif"
+    ), (
+        0, "474946383961", "image/gif"
+    ), (8, "57454250", "image/webp"), (0, "00000100", "image/x-icon"), (0, "424d", "image/bmp"),
+    (0, "49492a00", "image/tiff"), (0, "4d4d002a", "image/tiff"), (
+        4, "6674797061766966", "image/avif"
+    ), (4, "6674797068656963", "image/heic"), (4, "667479704d3441", "audio/mp4"), (
+        4, "667479707174", "video/quicktime"
+    ), (4, "66747970", "video/mp4"),
+    (
+        0, "1a45dfa3", "video/webm"
+    ), (
+        8, "57415645", "audio/wav"
+    ), (
+        0, "4f676753", "audio/ogg"
+    ), (0, "494433", "audio/mpeg"), (0, "fffb", "audio/mpeg"), (0, "fff3", "audio/mpeg"), (0, "664c6143", "audio/flac"),
+    (0, "504b0304", "application/zip"), (0, "d0cf11e0a1b11ae1", "application/x-cfb"), (0, "1f8b", "application/gzip"), (
+        0, "377abcaf271c", "application/x-7z-compressed"
+    ), (0, "526172211a07", "application/vnd.rar"), (0, "7b5c727466", "application/rtf"),
+]
+
+priv const ENDINGS: Vec<(str, str, str)> = [
+    (
+        "pdf", "application/pdf", "application/pdf"
+    ), ("png", "image/png", "image/png"), (
+        "jpg jpeg", "image/jpeg", "image/jpeg"
+    ), ("gif", "image/gif", "image/gif"), ("webp", "image/webp", "image/webp"), (
+        "ico", "image/x-icon", "image/x-icon"
+    ), ("bmp", "image/bmp", "image/bmp"),
+    (
+        "tif tiff", "image/tiff", "image/tiff"
+    ), ("avif", "image/avif", "image/avif"), ("heic", "image/heic", "image/heic"), ("m4a", "audio/mp4", "audio/mp4"), (
+        "mov", "video/quicktime", "video/quicktime"
+    ), ("mp4 m4v", "video/mp4", "video/mp4"), ("webm", "video/webm", "video/webm"),
+    ("wav", "audio/wav", "audio/wav"), (
+        "ogg oga", "audio/ogg", "audio/ogg"
+    ), ("mp3", "audio/mpeg", "audio/mpeg"), ("flac", "audio/flac", "audio/flac"), (
+        "zip", "application/zip", "application/zip"
+    ), ("gz", "application/gzip", "application/gzip"),
+    (
+        "7z", "application/x-7z-compressed", "application/x-7z-compressed"
+    ), ("rar", "application/vnd.rar", "application/vnd.rar"), ("rtf", "application/rtf", "application/rtf"),
+    (
+        "docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/zip"
+    ), ("xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "application/zip"),
+    (
+        "pptx", "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/zip"
+    ), ("odt", "application/vnd.oasis.opendocument.text", "application/zip"), (
+        "ods", "application/vnd.oasis.opendocument.spreadsheet", "application/zip"
+    ),
+    (
+        "odp", "application/vnd.oasis.opendocument.presentation", "application/zip"
+    ), ("doc", "application/msword", "application/x-cfb"), ("xls", "application/vnd.ms-excel", "application/x-cfb"), (
+        "ppt", "application/vnd.ms-powerpoint", "application/x-cfb"
+    ), ("msg", "application/vnd.ms-outlook", "application/x-cfb"),
+    ("csv", "text/csv", ""), (
+        "json", "application/json", ""
+    ), ("md", "text/markdown", ""), ("html htm", "text/html", ""), ("svg", "image/svg+xml", ""), (
+        "xml", "application/xml", ""
+    ), ("ics", "text/calendar", ""), ("vcf", "text/vcard", ""), ("eml", "message/rfc822", ""),
+]
+
+priv const BEGINS: u64 = 1_024
+
+pub fn what_it_is(name: str, first: Vec<u8>) -> Option<str> {
+    let begins = std.enc.hex_str(first.view_of()[..std.num.min(first.len(), BEGINS)])
+    let looks = if begins.contains("255044462d") { "application/pdf" } else { "" }
+    for (at, sign, type) in LOOKS {
+        if looks.is_empty() && begins.len() >= at * 2 && begins[at * 2..].starts_with(sign) { looks = type.clone() }
+    }
+    let parts = name.lower().split(".")
+    let ending = if parts.len() > 1 { parts[parts.len() - 1].clone() } else { "" }
+    let .Some(at) = ENDINGS.find_index({ one => one.0.split(" ").contains(ending) }) else {
+        if !looks.is_empty() { return .Some(looks) }
+        return .Some(if first.contains(0) || !is_text(first) { "application/octet-stream" } else { "text/plain" })
+    }
+    let (_, type, begins_as) = ENDINGS[at]
+    if looks == begins_as || looks.is_empty() && begins_as.is_empty() { return .Some(type.clone()) }
+    if looks.is_empty() { .None } else { .Some(looks) }
+}
+
+priv fn is_text(first: Vec<u8>) -> bool {
+    for less in 0..if first.len() >= BEGINS { 4u64 } else {
+        1
+    } {
+        if std.bytes.is_valid_utf8_range(first, 0, first.len() - less) { return true }
+    }
+    false
+}

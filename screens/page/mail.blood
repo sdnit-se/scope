@@ -1,0 +1,628 @@
+namespace page
+
+@derive(std.Json, web.Row)
+struct Delivery { id: scope.Id, title: Option<str>, went: Option<str>, went_why: Option<str> }
+
+@derive(std.Json)
+struct Deliveries { rows: Vec<Delivery> }
+
+@derive(std.Json)
+struct QueuedLetter {
+    note: scope.Id, letter: PersonalLetter,
+    aside: bool = false,
+}
+
+@derive(std.Json, web.Row)
+struct Correspondent { id: scope.Id, sender: Option<str> }
+
+@derive(std.Json, std.Eq)
+struct KeepMail { add: Vec<scope.Id> = [], omit: Vec<scope.Id> = [] }
+
+fn KeepMail.records(choice: KeepMail, proposed: Vec<scope.mail.Proposed>) -> Vec<scope.Id> {
+    let ids = [it.id for it in proposed if it.usual && !choice.omit.contains(it.id)]
+    for id in choice.add { if !ids.contains(id) { ids.push(id) } }
+    ids
+}
+
+fn KeepMail.switched(choice: KeepMail, key: scope.Id, was: bool) -> KeepMail {
+    let next = choice.clone()
+    next.add.retain({ it => it != key })
+    next.omit.retain({ it => it != key })
+    if was { next.omit.push(key) } else { next.add.push(key) }
+    next
+}
+
+@derive(std.Json)
+struct PersonalLetter {
+    text: str = "", plain: bool = false, from: Option<str> = .None, to: Option<str> = .None,
+    asks: bool = false, answers: Option<scope.Id> = .None, original: str = "",
+    subject: str = "", copies: Vec<str> = [], show_copies: bool = false,
+    @std.Json(omit_empty) files: Vec<scope.Id> = [],
+    intended: Option<Vec<scope.mail.Addressee>> = .None,
+    copied: Option<Vec<scope.mail.Addressee>> = .None,
+    began_for: str = "", follows: bool = false, keeping: KeepMail = KeepMail {},
+    @std.Json(omit_empty) refused: str = "",
+}
+
+fn PersonalLetter.started(draft: PersonalLetter) -> bool {
+    draft.answers.is_some() || draft.to.is_some() && !draft.follows || !draft.subject.is_empty() || !draft.text.is_empty()
+        || draft.copies.any({ address => !address.trim().is_empty() }) || !draft.files.is_empty()
+}
+
+fn mail_text(text: str) -> str {
+    let lines = prose.drafted(text)
+    for line in mut lines { for run in mut line.runs { for mark in run.marks.clone() {
+        if prose.mark_is(mark, "link") {
+            let url = prose.held_text(prose.held(mark, "attrs"), "href")
+            if !url.is_empty() && url != run.text { run.text.push(" <$url>") }
+        }
+    } } }
+    prose.plain_text(lines)
+}
+
+@derive(std.Json)
+struct MailDesk {
+    named: web.Asked<web.Record> = web.Asked.none(),
+    connect: web.Learnt<scope.gmail.There> = web.Learnt.none(),
+    recent: web.Asked<Correspondent> = web.Asked.none(),
+    settling: str = "",
+    begun: web.Learnt<scope.mail.Begun> = web.Learnt.none(),
+    asked: Option<scope.mail.Draft> = .None,
+    shown: web.Learnt<scope.mail.Review> = web.Learnt.none(),
+    links: Vec<scope.Id> = [], chosen: KeepMail = KeepMail {},
+    repeat: str = "",
+    checked: web.Review = web.Review.none(),
+    sending: str = "",
+    last: Option<scope.Id> = .None,
+}
+
+@derive(std.Json)
+pub enum MailAction {
+    Look { draft: scope.mail.Draft, chosen: KeepMail }, Keep(KeepMail), Send { call: str, here: str, rest: str }, Gone(str), Withdraw(str), Elsewhere(web.InTransit),
+    Settle(scope.mail.Settle), Refresh, Repeat, Edit,
+}
+
+fn MailDesk.check(mut mail: MailDesk, mut d: web.Data) {
+    mail.repeat = ""
+    mail.checked = web.Review.none()
+    if mail.shown.now is .Some(look) {
+        mail.links = mail.chosen.records(look.links)
+        if mail.links.is_empty() || mail.links.any({ id => !look.links.any({ it => it.id == id }) }) { return }
+        mail.checked = d.preview("mail.write", scope.mail.Write { mail: look.mail.clone(), seal: look.seal.clone(), links: mail.links.clone() })
+    }
+}
+
+fn MailDesk.asks(mut mail: MailDesk, id: scope.Id, writing: str, back: str, mut d: web.Data) {
+    if writing.starts_with("mail.") && (try scope.Id.parse(writing[5..])).ok() is .Some(who) {
+        d.find(mut mail.named, scope.Find { fields: .Some(["name", "email"]), ..web.only("person", who) })
+    }
+    if !mail.settling.is_empty() && !d.flights.any({ f => f.id == mail.settling }) {
+        mail.settling = ""
+        mail.begun = web.Learnt.none()
+        d.forget_apart("mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
+    }
+    d.apart(mut mail.begun, "mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
+    if mail.begun.now is .Some(box) {
+        if !box.people.is_empty() && !box.threads.is_empty() {
+            let ids = [it.note for it in box.threads]
+            d.find(mut mail.recent, scope.Find { kind: "note", fits: .Some(scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }) })
+        }
+    }
+    mail.sending = if d.flights.find({ f => f.subject == "mail $id" }) is .Some(f) { f.id.clone() } else { "" }
+    if mail.asked is .Some(draft) && mail.shown.now.is_none() {
+        d.apart(mut mail.shown, "mail.review", draft)
+        if mail.shown.now.is_some() { mail.check(mut d) }
+    }
+    if mail.begun.now is .Some(box) && (box.sends.is_none() || box.reads.is_none() && box.no_reading.is_some() || mail.shown.refused_field == .Some("gmail")) {
+        let missing = [name.clone() for (name, lacks) in [("read", box.reads.is_none() && box.no_reading.is_some()), ("send", box.sends.is_none())] if lacks]
+        let purpose = if mail.shown.refused_field == .Some("gmail") { "read send" } else { std.text.join(missing, " ") }
+        d.asks(mut mail.connect, "gmail.connect", scope.gmail.Connect { purpose, back: .Some(back.clone()) })
+    }
+    d.collect(mut mail.checked)
+    if !mail.checked.id.is_empty() && !mail.checked.ready() && mail.checked.sorry.is_empty()
+        && !d.flights.any({ f => f.id == "preview:${mail.checked.id}" }) { mail.check(mut d) }
+}
+
+fn MailDesk.on(mut mail: MailDesk, id: scope.Id, what: MailAction, mut d: web.Data) {
+    if what is .Withdraw(call) {
+        if mail.sending == call { d.withdraw(call) }
+        return
+    }
+    if what is .Gone(rest) { d.go(rest.clone()); d.focus_gently("record"); return }
+    if !mail.sending.is_empty() { return }
+    match what {
+        .Look { draft, chosen } => {
+            if draft.about != id { return }
+            mail.chosen = chosen.clone()
+            d.forget_apart("mail.review", draft)
+            mail.shown = web.Learnt.none()
+            mail.repeat = ""
+            mail.checked = web.Review.none()
+            mail.asked = .Some(draft.clone())
+        },
+        .Repeat => {
+            if mail.checked.taken != .Some("once_more") { return }
+            let .Some(look) = mail.shown.now else { return }
+            let write = scope.mail.Write { mail: look.mail.clone(), seal: look.seal.clone(), links: mail.links.clone() }
+            if !mail.checked.matches("mail.write", write) { return }
+            mail.repeat = mail.checked.sorry.clone()
+            mail.checked = d.preview("mail.write", scope.mail.Write { once_more: true, ..write })
+        },
+        .Keep(chosen) => {
+            mail.chosen = chosen.clone()
+            mail.check(mut d)
+        },
+        .Send { call, here, rest } => {
+            if !d.may_send() { d.tell(web.not_open().key, true); return }
+            let .Some(look) = mail.shown.now else { return }
+            if mail.asked.is_none() || look.mail.draft.about != id || mail.links.is_empty() { return }
+            let write = scope.mail.Write { mail: look.mail.clone(), seal: look.seal.clone(), links: mail.links.clone(), once_more: !mail.repeat.is_empty() }
+            if d.confirm(mut mail.checked, call, "mail.write", write, t"Mail queued.", "mail $id") {
+                d.after(call, here, Carries.One { said: .Mail(.Gone(rest.clone())) })
+                mail.last = .Some(look.mail.note)
+                mail.asked = .None
+                mail.shown = web.Learnt.none()
+            }
+        },
+        .Edit => {
+            mail.last = .None
+            mail.asked = .None
+            mail.shown = web.Learnt.none()
+            mail.checked = web.Review.none()
+            mail.repeat = ""
+        },
+        .Withdraw(_) | .Gone(_) => {},
+        .Elsewhere(it) => {
+            if it.step.name != "mail.write" { return }
+            let write = std.json.decode<scope.mail.Write>(it.step.input) ?? return
+            if write.mail.draft.about == id { d.withdraw_elsewhere("mail $id", it.checking, it.step) }
+        },
+        .Settle(answer) => {
+            let .Some(box) = mail.begun.now else { return }
+            if !box.unsure.any({ it => it.note == answer.note }) && mail.last != .Some(answer.note) { return }
+            d.does("mail.settle", answer, t"Mail updated.", true)
+            mail.settling = d.flights[d.flights.len() - 1].id.clone()
+        },
+        .Refresh => {
+            mail.begun = web.Learnt.none()
+            d.forget_apart("mail.begin", scope.mail.Begin { id, with_contacts: .Some(true) })
+        },
+    }
+}
+
+fn addresses_in(text: str) -> Vec<str> {
+    [one.trim().clone() for one in text.replace(";", ",").replace("\n", ",").split(",") if !one.trim().is_empty()]
+}
+
+const ENVELOPE_LINE: web.Look = web.look("envelope-line", [.Row(.S3), .LowAtLeast(.Field), .Edge(.Bottom, .Line), .Keep, .Within([.Edge(.Bottom, .ActInk)])])
+const ENVELOPE_FIELD: web.Look = web.look("envelope-field", [.Grow, .High(.Field), .Ring(.None), .AtLeast(.Column), .Narrow([.AtLeast(.Chart)])])
+const ENVELOPE_STILL: web.Look = web.look("envelope-still", [.Row(.None), .Grow, .High(.Field), .Shrink])
+const ENVELOPE_LABEL: web.Look = web.look("envelope-label", [.Wide(.Chart), .Keep, .Ink(.Soft)])
+
+fn envelope_field(mut v: web.View, label: web.Words, value: str, edit: web.Act, people: Vec<scope.mail.Person> = [], copies: web.Act = web.nothing(), suggest: bool = false, first: bool = false) {
+    v.el("div", ENVELOPE_LINE, [.Key(label.key.clone())]) { v =>
+        v.says("span", ENVELOPE_LABEL, label)
+        if suggest && value.is_empty() { likely(mut v, people, edit) }
+        v.leaf("input", ENVELOPE_FIELD, [.Label(label.clone()), .Name(label.key.clone()), .Value(value.clone()), .Type(edit.clone()), if first { .First } else { .None }, .Attr("autocomplete", "off")])
+        if !copies.is_nothing() { part.button(mut v, t"Copies", copies, kind: .Bare) }
+        if !people.is_empty() {
+            let items: Vec<part.Item> = []
+            let picked = addresses_in(value)
+            for person in people {
+                let address = person.address.clone()
+                let has = picked.contains(address)
+                let next = if has { [it.clone() for it in picked if it != address] } else { picked.clone() }
+                if !has { next.push(address.clone()) }
+                let name = if person.name.is_empty() { address.clone() } else { "${person.name} · $address" }
+                items.push(part.Item { words: t"$name", act: edit.with(std.text.join(next, ", ")), marks: .Any, on: has })
+            }
+            part.menu(mut v, "addresses ${label.key}", t"Choose recipients for $label", items, .People)
+        }
+    }
+}
+
+const MAIL_CHOICES: web.Look = web.look("mail-choices", [.Row(.S2), .Wrap, .Keep])
+const LIKELY_ONES: web.Look = web.look("likely-ones", [.Row(.S2), .Shrink])
+const CHIP_NAME: web.Look = web.look("chip-name", [.OneLine, .AtMost(.Column)])
+const FROM_ADDRESS: web.Look = web.look("from-address", [.Grow, .OneLine])
+const LIKELY: web.Look = web.look("likely", [.Row(.S2), .Shrink, .Back(.Point), .Type(.Small), .Ink(.Soft), .Pad(.S2, .S2), .Round(.Corner), .Hand, .Hover([.Back(.Near), .Ink(.ActInk)]), .Focus([.Ring(.ActInk)])])
+
+fn likely(mut v: web.View, people: Vec<scope.mail.Person>, edit: web.Act) {
+    if people.is_empty() { return }
+    v.el("div", LIKELY_ONES, []) { v =>
+        for i in 0..std.num.min(people.len(), if v.narrow { 1 } else { 2 }) {
+            let who = people[i]
+            let name = if who.name.is_empty() { who.address.clone() } else { who.name.clone() }
+            v.el("button", LIKELY, [.Attr("type", "button"), .Attr("title", who.address.clone()), .Press(edit.with(who.address).and(web.focus("Subject")))]) { v =>
+                part.contact(mut v, name, named: false)
+                v.texts("span", CHIP_NAME, name)
+                part.sign(mut v, .New)
+            }
+        }
+    }
+}
+
+fn uncertain_mail(mut v: web.View, note: scope.Id, subject: str) {
+    v.texts("p", part.STRONG, subject)
+    v.say(t"Look in Sent in Gmail. This mail won’t go again.")
+    part.buttons(mut v) { v =>
+        for sent in [true, false] {
+            let label = if sent { t"It’s in Sent" } else { t"It was not sent" }
+            let act = one(.Mail(.Settle(scope.mail.Settle { note, sent })))
+            part.surely(mut v, "settle $note $sent", label, t"Record this answer for good?", act, false, .Some(t"Confirm"))
+        }
+    }
+}
+
+fn became_of(mut v: web.View, note: scope.Id) -> Option<Delivery> {
+    let ask = scope.Find { fields: .Some(["went", "went_why", "title"]), ..web.only("note", note) }
+    let .Here(all) = v.answer<scope.Find, Deliveries>("find", ask) else { return .None }
+    all.rows.find({ one => one.id == note })
+}
+fn did_not_go(mut v: web.View, s: Open, w: Way) {
+    if w.writing == "mail" || w.writing.starts_with("mail.") || !v.letters.contains("mail.write") { return }
+    let id = s.mails_to(w.kind, w.id) ?? return
+    let queued = v.kept<Option<QueuedLetter>>("queued mail $id", .None)
+    let .Some(copy) = queued.now else { return }
+    let went = web.or_empty((became_of(mut v, copy.note) ?? return).went)
+    if went == "sent" { v.becomes(queued, .None) }
+    if copy.aside || !(went is "not_sent" | "unsure") { return }
+    v.el("div", DID_NOT_GO, [.Key("did not go"), .Role("status")]) { v =>
+        v.el("span", UNSENT, [.Is("stuck")]) { v => v.say(how_it_went(went)) }
+        v.texts("span", FROM_ADDRESS, copy.letter.subject)
+        part.button(mut v, if went == "unsure" { t"Look at it" } else { t"Back to draft" }, web.go(w.writes.replace(web.encoded(web.TYPED), "mail")), kind: .Bare)
+        part.button(mut v, t"Got it", queued.set(.Some(QueuedLetter { aside: true, ..copy.clone() })), kind: .Bare, sign: .Close, alone: true)
+    }
+}
+const DID_NOT_GO: web.Look = web.look("did-not-go", [.Row(.S3), .Keep])
+
+fn MailDesk.status(mail: MailDesk, mut v: web.View, box: scope.mail.Begun, letter: web.Own<PersonalLetter>, queued: web.Own<Option<QueuedLetter>>) {
+    if !mail.settling.is_empty() { part.empty(mut v, t"Saving…"); return }
+    for old in box.unsure { uncertain_mail(mut v, old.note, old.subject) }
+    let id = if queued.now is .Some(copy) { copy.note } else { mail.last ?? return }
+    if box.unsure.any({ it => it.note == id }) { return }
+    let .Some(last) = became_of(mut v, id) else { return }
+    match last.went ?? "" {
+        "sent" => { if queued.now.is_some() { v.becomes(queued, .None) } },
+        "not_sent" => {
+            part.empty(mut v, t"Not sent")
+            part.sorry(mut v, web.or_empty(last.went_why))
+            if queued.now is .Some(copy) && !letter.now.started() {
+                let edit = resume_letter(letter, copy.letter).and(queued.set(.None)).and(one(.Mail(.Edit)))
+                part.button(mut v, t"Edit", edit.and(web.focus("write")), kind: .Bare, name: "edit failed mail")
+            }
+        },
+        "unsure" => uncertain_mail(mut v, id, web.or_empty(last.title)),
+        _ => (),
+    }
+}
+
+fn kept_on(mut v: web.View, links: Vec<scope.mail.Proposed>, kept: Vec<scope.Id>, change: (scope.Id) -> web.Act) {
+    v.el("div", MAIL_CHOICES, []) { v =>
+        v.say(t"Keep on")
+        for it in links {
+            let on = kept.contains(it.id)
+            part.button(mut v, t"${it.name}", change(it.id), kind: .Bare, sign: if on { .Done } else { .New }, on: on)
+        }
+    }
+}
+
+fn signed_below(mut v: web.View, below: str, counts: bool) {
+    if !below.is_empty() { v.texts("p", SIGNED, below.clone()) }
+    if counts { v.says("p", SIGNED, t"Opens and clicks are counted.") }
+}
+
+fn signed(mut v: web.View, sender: Option<scope.mail.Sender>, below: str) {
+    if sender is .Some(it) {
+        if it.signature is .Some(foot) {
+            if !foot.text.is_empty() { v.texts("p", SIGNED, foot.text.clone()) }
+            if foot.picture { v.says("p", SIGNED, t"With a picture") }
+        }
+        if !it.reply_to.is_empty() && it.reply_to != it.address { v.says("p", SIGNED, t"Answers go to ${it.reply_to}") }
+    }
+    signed_below(mut v, below, !below.is_empty())
+}
+fn counted_below(mut v: web.View, id: scope.Id, box: scope.mail.Begun, to: Vec<str>, cc: Vec<str>) -> str {
+    if box.reads.is_some() && to.len() == 1 && cc.is_empty() && to[0].contains("@")
+        && v.answer<scope.mail.Tracking, scope.mail.Footer>("mail.tracking", scope.mail.Tracking { about: id, to: to[0].clone() }) is .Here(foot) {
+        foot.below.clone()
+    } else { "" }
+}
+fn on_its_way(mut v: web.View, id: scope.Id, box: scope.mail.Begun, it: PersonalLetter, back: web.Act) {
+    let (from, to, cc) = (web.or_empty(it.from), web.or_empty(it.to), std.text.join(it.copies, ", "))
+    v.el("div", web.PLAIN, []) { v =>
+        for (label, value) in [(t"From", if box.senders.len() > 1 { from.clone() } else { "" }), (t"To", to.clone()), (t"Copies to", cc.clone()), (t"Subject", it.subject.clone())] {
+            if value.is_empty() { continue }
+            v.el("div", ENVELOPE_LINE, []) { v => v.says("span", ENVELOPE_LABEL, label); if label.key == "From" { v.texts("span", FROM_ADDRESS, value) } else { v.el("span", ENVELOPE_STILL, []) { v => v.texts("span", FROM_ADDRESS, value) } } }
+        }
+    }
+    v.el("div", part.WRITER, []) { v => v.texts("p", part.PROSE, it.text.trim()) }
+    signed(mut v, box.senders.find({ one => one.address == from }), counted_below(mut v, id, box, addresses_in(to), addresses_in(cc)))
+    part.bar(mut v) { v =>
+        part.button(mut v, t"Sending…", web.nothing(), kind: .Main, off: true)
+        if !back.is_nothing() { v.leaf("span", part.GAP, []); part.button(mut v, t"Take it back", back, kind: .Bare) }
+    }
+}
+
+fn reviewed_mail(mut v: web.View, look: scope.mail.Review) {
+    let m = look.mail
+    v.el("div", ADDRESS, []) { v =>
+        envelope(mut v, t"From", if m.from_name.is_empty() { m.from.clone() } else { "${m.from_name} <${m.from}>" })
+        envelope(mut v, t"To", std.text.join(m.draft.to, ", "))
+        if !m.draft.cc.is_empty() { envelope(mut v, t"Copies to", std.text.join(m.draft.cc, ", ")) }
+        if !m.reply_to.is_empty() && m.reply_to != m.from { envelope(mut v, t"Answers go to", m.reply_to) }
+    }
+    if look.answers is .Some(previous) {
+        v.say(t"In reply to ${previous.subject}")
+        if !previous.known { v.say(t"Starts a new conversation") }
+    }
+    envelope(mut v, t"Subject", m.draft.subject)
+    v.texts("p", SIGNED, m.said.clone())
+    signed_below(mut v, web.or_empty(look.below), m.measuring == "counts")
+    if look.signed is "unread" | "unreadable" | "no_picture" { v.say(t"Couldn’t read your Gmail signature. The mail goes without it.") }
+    if !m.answered.is_empty() { v.text(part.mail_warning(v.tongue, m.answered)) }
+    if !look.no_mailings.is_empty() {
+        let who = std.text.join(look.no_mailings, ", ")
+        v.say(t"$who declined mailings. Keep it personal.")
+    }
+    if !look.just_sent.is_empty() { v.say(t"You sent mail with this subject within the hour.") }
+}
+
+fn parked(letter: web.Own<PersonalLetter>) -> PersonalLetter {
+    PersonalLetter { refused: letter.sorry.clone(), ..letter.now.clone() }
+}
+fn resume_letter(letter: web.Own<PersonalLetter>, next: PersonalLetter) -> web.Act {
+    letter.swap(PersonalLetter { refused: "", ..next.clone() }, next.refused)
+}
+
+fn another_letter(mut v: web.View, id: scope.Id, letter: web.Own<PersonalLetter>, whom: str, address: str, name: str, back_to_mail: str) -> bool {
+    let saved = v.kept<Vec<PersonalLetter>>("other mail $id", [])
+    let to = web.or_empty(letter.now.to)
+    let begun = letter.now.started()
+    let choose = begun && !whom.is_empty() && whom != letter.now.began_for
+        && (address.is_empty() || !addresses_in(to).any({ a => a.lower() == address.lower() }))
+    if !choose && saved.now.is_empty() { return false }
+    let rest = saved.now.clone()
+    if begun { rest.push(parked(letter)) }
+    v.el("div", MAIL_CHOICES, []) { v =>
+        if choose {
+            part.button(mut v, if to.is_empty() { t"Continue this draft" } else { t"Continue to $to" }, web.go(back_to_mail))
+            if !saved.now.any({ it => it.began_for == whom }) {
+                let fresh = PersonalLetter { began_for: whom.clone(), plain: true }
+                let person = if address.is_empty() { name.clone() } else { address.clone() }
+                part.button(mut v, t"Write to $person", saved.set(rest.clone()).and(resume_letter(letter, fresh)))
+            }
+        }
+        for i in 0..saved.now.len() {
+            let other = saved.now[i]
+            let who = web.or_empty(other.to)
+            let left = rest.clone()
+            let _ = left.try_remove(i)
+            let back = saved.set(left).and(resume_letter(letter, other)).and(web.go(back_to_mail))
+            part.button(mut v, if who.is_empty() { t"Continue this draft" } else { t"Continue to $who" }, back)
+        }
+    }
+    choose
+}
+
+fn changed_contacts(addresses: Vec<str>, bound: Option<Vec<scope.mail.Addressee>>, contacts: Vec<scope.mail.Addressee>) -> Vec<str> {
+    let .Some(was) = bound else { return [] }
+    [it.clone() for it in addresses if
+        was.any({ w => w.address == it.lower() && !contacts.any({ c => c.id == w.id && c.address == w.address }) })
+        || contacts.any({ c => c.address == it.lower() && !was.any({ w => c.id == w.id && c.address == w.address }) })]
+}
+
+fn MailDesk.draw(mail: MailDesk, mut v: web.View, id: scope.Id, whom: str, log: str, back_to_mail: str, rest: str) {
+    let .Some(box) = mail.begun.now else {
+        if mail.begun.sorry.is_empty() { part.empty(mut v, t"Fetching ...") } else {
+            part.sorry(mut v, mail.begun.sorry)
+            part.button(mut v, t"Refresh", one(.Mail(.Refresh)))
+        }
+        return
+    }
+    let letter = v.kept("mail $id", PersonalLetter {})
+    let queued = v.kept<Option<QueuedLetter>>("queued mail $id", .None)
+    if v.sending(letter) || !mail.sending.is_empty() {
+        let goes = if queued.now is .Some(copy) && !letter.now.started() { copy.letter.clone() } else { letter.now.clone() }
+        let back = web.nothing()
+        if !mail.sending.is_empty() {
+            back = one(.Mail(.Withdraw(mail.sending.clone())))
+        } else if v.elsewhere(letter) is .Some(it) {
+            if it.step.name == "mail.write" && (try std.json.decode<scope.mail.Write>(it.step.input)).ok() is .Some(write) && write.mail.draft.about == id {
+                let note = write.mail.note
+                let ask = scope.Find { fields: .Some(["went"]), ..web.only("note", note) }
+                let committed = v.answer<scope.Find, Rows>("find", ask) is .Here(all) && all.rows.any({ r => r.id == "$note" && r.field("went") != "null" })
+                v.check_receipt(it, committed)
+            }
+            back = web.sends_with(letter, it.checking, one(.Mail(.Elsewhere(it.clone()))))
+        }
+        on_its_way(mut v, id, box, goes, back)
+        return
+    }
+    let named = (try scope.Id.parse(whom)).ok().is_some()
+    let person = mail.named.at(whom)
+    if named && person.is_none() && mail.named.state() is .Waits { part.waits(mut v); return }
+    let address = if person is .Some(row) { std.json.decode<str>(row.field("email")) ?? "" } else { "" }
+    if person.is_some() && address.is_empty() && box.contacts.find({ who => "${who.id}" == whom }) is .Some(other) { address = other.address.clone() }
+    let name = if person is .Some(row) { std.json.decode<str>(row.field("name")) ?? "" } else { "" }
+    if !letter.now.copies.is_empty() && letter.now.copies.all({ cc => cc.trim().is_empty() }) {
+        letter.now.copies = []
+        letter.now.copied = .None
+        v.becomes(letter, letter.now)
+    }
+    if another_letter(mut v, id, letter, whom, address, name, back_to_mail) { return }
+    if letter.now.to.is_none() {
+        letter.now.began_for = whom.clone()
+        letter.now.follows = true
+    }
+    let begun = letter.now.started()
+    if letter.now.follows && !begun {
+        letter.now.began_for = whom.clone()
+        letter.now.intended = .None
+        letter.now.to = .Some(if named { address.clone() } else { std.text.join(box.to, ", ") })
+    }
+    let to = web.or_empty(letter.now.to)
+    if !letter.now.plain {
+        if !letter.now.text.is_empty() { letter.now.text = mail_text(letter.now.text) }
+        letter.now.plain = true
+    }
+    if web.or_empty(letter.now.from).is_empty() {
+        letter.now.from = .Some(if box.senders.find({ it => it.usual }) is .Some(sender) { sender.address.clone() } else { web.or_empty(box.sends) })
+    }
+    let body = letter.now.text.replace("\r\n", "\n").replace("\r", "\n").trim().clone()
+    let from = web.or_empty(letter.now.from)
+    let cc = std.text.join(letter.now.copies, ", ")
+    let draft = scope.mail.Draft {
+        about: id, answers: letter.now.answers, asks: letter.now.asks, from: if from.is_empty() { .None } else { .Some(from.clone()) },
+        to: addresses_in(to), cc: addresses_in(cc), subject: std.text.join(letter.now.subject.split_whitespace(), " "), text: body.clone(),
+    }
+    let sender = box.senders.find({ it => it.address == from })
+    let replies = if sender is .Some(it) { it.reply_to.clone() } else { "" }
+    let signature: Option<scope.mail.Signature> = if sender is .Some(it) { it.signature.clone() } else { .None }
+    let below = counted_below(mut v, id, box, draft.to, draft.cc)
+    let bind_to = begun && letter.now.intended.is_none()
+    let bind_copies = !draft.cc.is_empty() && letter.now.copied.is_none()
+    if bind_to {
+        letter.now.intended = .Some([who.clone() for who in box.contacts if draft.to.any({ it => it.lower() == who.address })])
+    }
+    if bind_copies {
+        letter.now.copied = .Some([who.clone() for who in box.contacts if draft.cc.any({ it => it.lower() == who.address })])
+    }
+    if bind_to || bind_copies { v.becomes(letter, letter.now) }
+    let changed = changed_contacts(draft.to, letter.now.intended, box.contacts)
+    changed.append_move(changed_contacts(draft.cc, letter.now.copied, box.contacts))
+    mail.status(mut v, box, letter, queued)
+    let same = mail.asked == .Some(draft.clone()) && mail.chosen == letter.now.keeping
+    let ready = mail.begun.sorry.is_empty() && !body.is_empty() && !draft.to.is_empty() && !draft.subject.trim().is_empty() && box.sends.is_some() && !from.is_empty()
+    let look = one(.Mail(.Look { draft: draft.clone(), chosen: letter.now.keeping.clone() }))
+    if ready && !same { v.when_still(look) }
+    let checked = if same && ready && v.may_send() && mail.checked.ready() && mail.shown.now is .Some(review) {
+        let sent = PersonalLetter { to: .Some(to.clone()), follows: false, ..letter.now.clone() }
+        let keep = queued.set(.Some(QueuedLetter { note: review.mail.note, letter: sent.clone() }))
+        web.sends_with(letter, mail.checked.id, letter.set(sent).and(keep).and(one(.Mail(.Send { call: mail.checked.id.clone(), here: v.path.clone(), rest: rest.clone() }))))
+    } else { web.nothing() }
+    let outside = [it.clone() for it in addresses_in("$to, $cc")
+        if !box.to.any({ one => one.lower() == it.lower() }) && !box.people.any({ who => who.address.lower() == it.lower() })]
+    let warn = if same && mail.shown.now is .Some(review) {
+        !mail.repeat.is_empty() || !changed.is_empty() || !outside.is_empty() || !letter.sorry.is_empty() || !review.just_sent.is_empty() || !review.no_mailings.is_empty()
+            || !review.mail.answered.is_empty() || review.signed is "unread" | "unreadable" | "no_picture"
+            || draft.asks || draft.answers.is_some() && !(review.answers is .Some(previous) && previous.known && previous.subject == letter.now.original)
+            || review.mail.draft != draft || review.mail.from != from || review.mail.reply_to != replies
+            || web.or_empty(review.below) != below || (review.mail.measuring == "counts") != !below.is_empty()
+            || !(signature is .Some(shown) && shown.stamp == review.mail.signature)
+    } else { false }
+    let missing = same && mail.shown.now is .Some(review) && mail.links.any({ key => !review.links.any({ link => link.id == key }) })
+    let pending = !same || !missing && mail.shown.sorry.is_empty() && mail.checked.sorry.is_empty() && !mail.checked.ready()
+        && (mail.shown.now.is_none() || !mail.links.is_empty())
+    let send = if ready {
+        v.send_after("${std.json.encode(draft)} ${std.json.encode(letter.now.keeping)}", if same { web.nothing() } else { look.clone() }, checked, pending, warn, "write")
+    } else if !body.is_empty() && !draft.to.is_empty() && draft.subject.trim().is_empty() && v.may_send() {
+        web.focus("Subject")
+    } else { web.nothing() }
+    if v.waiting_to_send() {
+        on_its_way(mut v, id, box, letter.now, web.nothing())
+        return
+    }
+    if !mail.begun.sorry.is_empty() {
+        part.sorry(mut v, mail.begun.sorry)
+        part.button(mut v, t"Refresh", one(.Mail(.Refresh)))
+    }
+    if box.sends.is_none() || box.reads.is_none() && box.no_reading.is_some() {
+        part.bar(mut v) { v =>
+            if box.no_sending is .Some(why) { part.sorry(mut v, why) } else { v.say(t"Connect Gmail to include your signature.") }
+            connect_gmail(mut v, mail.connect)
+        }
+    }
+    let people = box.people.clone()
+    for earlier in box.threads {
+        if mail.recent.by(earlier.note) is .Some(row) && row.sender is .Some(who) && people.find_index({ p => p.address.lower() == who.lower() }) is .Some(i) {
+            if people.try_remove(i) is .Some(first) { let _ = try people.insert(0, first.clone()) }
+            break
+        }
+    }
+    if named && address.is_empty() && to.is_empty() {
+        if person is .Some(row) {
+            v.say(t"$name has no e-mail address.")
+            if part.field_of(v, "person", "email") is .Some(field) { part.value(mut v, "person", field, row) }
+        } else { part.empty(mut v, t"This record is no longer available.") }
+    }
+    let replying = letter.now.answers is .Some(previous) && v.is_new("reply $previous")
+    if letter.now.answers.is_some() {
+        part.bar(mut v) { v =>
+            v.says("span", part.PROSE, t"In reply to ${letter.now.original}")
+            part.button(mut v, t"New mail", letter.set(PersonalLetter { answers: .None, original: "", ..letter.now.clone() }), kind: .Bare)
+        }
+    }
+    let addressed = named && v.is_new("to $whom") && !begun && !to.is_empty()
+    let show = letter.now.show_copies || !cc.is_empty()
+    let copies = letter.set(PersonalLetter { show_copies: true, ..letter.now.clone() })
+    v.el("div", web.PLAIN, []) { v =>
+        if box.senders.len() > 1 { v.el("div", ENVELOPE_LINE, []) { v =>
+            v.says("span", ENVELOPE_LABEL, t"From")
+            v.texts("span", FROM_ADDRESS, from.clone())
+            let choices = [part.Item { words: t"${s.address}", act: letter.set(PersonalLetter { from: .Some(s.address.clone()), ..letter.now.clone() }), marks: .One, on: from == s.address } for s in box.senders]
+            part.menu(mut v, "sender", t"From", choices, .Down)
+        } }
+        let edit = letter.set(PersonalLetter { asks: false, to: .Some(web.TYPED), intended: .None, follows: false, ..letter.now.clone() })
+        envelope_field(mut v, t"To", to, edit, people, if show { web.nothing() } else { copies.and(web.focus("Copies to")) }, !named, replying && to.is_empty())
+        if show { envelope_field(mut v, t"Copies to", cc, letter.set(PersonalLetter { asks: false, copies: [web.TYPED], copied: .None, show_copies: true, ..letter.now.clone() }), people) }
+        envelope_field(mut v, t"Subject", letter.now.subject, letter.set(PersonalLetter { subject: web.TYPED, ..letter.now.clone() }), [], web.nothing(), false, addressed)
+    }
+    if !body.is_empty() && !draft.to.is_empty() && draft.subject.trim().is_empty() { part.sorry(mut v, t"Write a subject.".key) }
+    if same && mail.shown.now is .Some(review) {
+        if warn {
+            v.el("div", part.SAID, [.Label(t"Review mail")]) { v =>
+                if !changed.is_empty() {
+                    let who = std.text.join(changed, ", ")
+                    v.say(t"The contact for $who has changed. Check the address.")
+                }
+                if !outside.is_empty() {
+                    let who = std.text.join(outside, ", ")
+                    v.say(t"Check the address before sending to $who.")
+                }
+                reviewed_mail(mut v, review)
+            }
+        }
+        if !v.may_send() { part.empty(mut v, web.not_open()) }
+    }
+    let by_key = if warn { web.tells(t"Read the review, then press Send.".key) } else { send.clone() }
+    v.leaf("textarea", part.WRITER, [.Key("letter"), .Name("write"), .Label(t"Write mail"), .Hint(t"Write mail"), .Attr("rows", "5"),
+        if replying && !to.is_empty() { .Last } else { .None },
+        .Value(letter.now.text.clone()), .Type(letter.set(PersonalLetter { text: web.TYPED, ..letter.now.clone() })), .Keys("Mod+Enter", by_key)])
+    if !warn { signed(mut v, sender, below) }
+    let draft_warning = part.mail_warning(v.tongue, letter.sorry)
+    part.sorry(mut v, draft_warning)
+    part.bar(mut v) { v =>
+        if v.may_send() { part.button(mut v, t"Send", send, kind: .Main, off: send.is_nothing()) }
+        v.leaf("span", part.GAP, [])
+        saved_mail_text(mut v, letter)
+        if v.letters.contains("mail.log") { part.button(mut v, t"Log mail", web.go(log), kind: .Bare) }
+    }
+    if same && mail.shown.now is .Some(review) {
+        ask_to_count(mut v, letter, review)
+        if missing {
+            part.sorry(mut v, t"A record you chose is no longer available.".key)
+            part.button(mut v, t"Use suggested records", letter.set(PersonalLetter { keeping: KeepMail {}, ..letter.now.clone() }).and(one(.Mail(.Keep(KeepMail {})))))
+        }
+        if mail.links.is_empty() { part.sorry(mut v, t"Choose at least one record to keep this mail on.".key) }
+        kept_on(mut v, review.links, mail.links, { key =>
+            let choice = letter.now.keeping.switched(key, mail.links.contains(key))
+            letter.set(PersonalLetter { keeping: choice.clone(), ..letter.now.clone() }).and(one(.Mail(.Keep(choice))))
+        })
+    }
+    if same && !mail.repeat.is_empty() { let warning = part.mail_warning(v.tongue, mail.repeat); part.sorry(mut v, warning) }
+    if same && (!mail.shown.sorry.is_empty() || !mail.checked.sorry.is_empty()) {
+        part.sorry(mut v, mail.shown.sorry)
+        if mail.shown.refused_field == .Some("gmail") { connect_gmail(mut v, mail.connect, true) }
+        let warning = part.mail_warning(v.tongue, mail.checked.sorry)
+        part.sorry(mut v, warning)
+        if mail.checked.taken == .Some("once_more") { part.button(mut v, t"Review a second send", one(.Mail(.Repeat))) }
+        part.button(mut v, t"Refresh", look)
+    }
+}
+
+fn connect_gmail(mut v: web.View, link: web.Learnt<scope.gmail.There>, again: bool = false) {
+    if link.now is .Some(way) {
+        part.button(mut v, if again { t"Connect again" } else { t"Connect Gmail" }, web.leaves(way.url))
+    } else { part.sorry(mut v, link.sorry) }
+}

@@ -1,0 +1,391 @@
+namespace page
+
+@derive(std.Json)
+pub enum ListSaid {
+    EnlistAll { list: str, name: str },
+    Filter { words: str }, Only { field: str, how: str, value: std.json.Value, index: Option<u64> }, Unonly { field: str }, DropTest { index: u64 }, Tie { index: u64 },
+    Export { which: str, columns: Vec<web.Pair>, amount: str, currency: str, decimal_comma: bool },
+    Pick { id: str }, Reach { id: str }, PickAll, LetGo, Copy { id: str, columns: Vec<str> }, Put { field: str, was: Vec<web.Pair>, value: std.json.Value, shown: std.json.Value }, Land { id: str, drop: str }, OnDay { id: str, day: str }, More, Span { field: str, from: str, before: str, index: u64 }, Saved { said: SavedSaid },
+    One { said: OpenSaid },
+}
+fn import_to(lay: Lay, at: ListAt) -> web.Act {
+    web.go(web.to("import", ImportAt { open: lay.kind.clone(), back: lay.to(at) }))
+}
+
+pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d: web.Data) {
+    s.opens_up(mut at, mut lay)
+    match what {
+        .Filter(words) => at.words = words.clone(),
+        .Only { field, how, value, index } => {
+            let tab = s.tab(at, lay)
+            let (rules, given) = (rules_in(at, tab), std.json.encode(value))
+            let f = part.path_in(d.kinds, lay.kind, field)
+            let which = if index is .Some(id) { s.chips.find_index({ chip => chip == id }) } else { rules.alone(field) }
+            if which is .Some(i) && (i >= rules.tests.len() || !editable_on(rules.tests[i], field)) { return }
+            let nobody = given == "null" && f is .Some(it) && it.holds is .Link
+            if !nobody && given is "null" | "[]" | "\"\"" {
+                if which is .Some(i) && (how == "from" && rules.tests[i].to.is_some() || how == "to" && rules.tests[i].from.is_some()) {
+                    if how == "from" { rules.tests[i].from = .None } else { rules.tests[i].to = .None }
+                    asks_by(mut at, tab, rules.all())
+                    return
+                }
+                if which is .Some(i) { if index is .Some(id) { s.parted = .Some(rules.parts(i, id)) }; let _ = s.chips.try_remove(i); rules.drops(i) }
+                asks_by(mut at, tab, rules.all())
+                return
+            }
+            let moment = f is .Some(it) && it.holds is .Time
+            let id = index ?? s.next_chip
+            let i = which ?? rules.adds(mut s.chips, id, field, s.parted)
+            if id >= s.next_chip { s.next_chip = id + 1 }
+            if nobody { rules.tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
+                let was: scope.Where = if how is "from" | "to" { date_filter(rules.tests[i], web.Tongue { now: d.now, ahead: d.ahead }.today()) ?? rules.tests[i].clone() } else { rules.tests[i].clone() }
+                if how == "from" && rules.tests[i].before is .Some(end) && end.as_str() == .Some("now") { was.before = .Some(end.clone()) }
+                let one = scope.Where { empty: .None, ..was }
+                if how == "is" { one.has = .None }
+                match how { "is" => one.equals = .Some(value.clone()), "has" => one.has = (try std.json.decode<str>(std.json.encode(value))).ok(), "from" => one.from = .Some(value.clone()), _ if moment => { one.to = .None; one.before = .Some(.Str { value: day_after(value, 1) }) }, _ => { one.before = .None; one.to = .Some(value.clone()) } }
+                rules.tests[i] = one
+            }
+            asks_by(mut at, tab, rules.all())
+        },
+        .DropTest(id) => {
+            let tab = s.tab(at, lay)
+            let rules = rules_in(at, tab)
+            if s.chips.find_index({ chip => chip == id }) is .Some(i) {
+                let _ = s.chips.try_remove(i)
+                rules.drops(i)
+                asks_by(mut at, tab, rules.all())
+            }
+        },
+        .Tie(id) => {
+            let tab = s.tab(at, lay)
+            let rules = rules_in(at, tab)
+            if s.chips.find_index({ chip => chip == id }) is .Some(i) && i > 0 && i < rules.tests.len() { rules.ties[i] = !rules.ties[i]; asks_by(mut at, tab, rules.all()) }
+        },
+        .Unonly(field) => {
+            let tab = s.tab(at, lay)
+            let rules = rules_in(at, tab)
+            while rules.alone(field) is .Some(i) { rules.drops(i); let _ = s.chips.try_remove(i) }
+            asks_by(mut at, tab, rules.all())
+        },
+        .Span { field, from, before, index } => {
+            let tab = s.tab(at, lay)
+            let (rules, one) = (rules_in(at, tab), scope.Where { field: .Some(field.clone()), from: .Some(.Str { value: from.clone() }), before: .Some(.Str { value: before.clone() }) })
+            let i = s.chips.find_index({ chip => chip == index }) ?? rules.adds(mut s.chips, index, field, s.parted)
+            if index >= s.next_chip { s.next_chip = index + 1 }
+            rules.tests[i] = one
+            asks_by(mut at, tab, rules.all())
+        },
+        .Saved(said) => s.on_saved(mut at, lay, said, mut d),
+        .Pick(id) => {
+            if s.picked.contains(id) { s.picked.retain({ one => one != id }) } else { s.picked.push(id.clone()) }
+            s.last = id.clone()
+        },
+        .Reach(id) => {
+            let (from, to): (u64, u64) = (s.place_of(s.last) ?? 0, s.place_of(id) ?? return)
+            for i in std.num.min(from, to)..std.num.max(from, to) + 1 { let one = s.row(i).id.clone(); if !s.picked.contains(one) { s.picked.push(one) } }
+        },
+        .PickAll => {
+            let days = as_calendar(at, s.tab(at, lay), if d.kind(lay.kind) is .Some(k) { .Some(k.to_owned()) } else { .None }).is_some()
+            let spans: Vec<(u64, u64)> = if days { [(one.at, one.at + one.came) for one in s.lanes] } else { [(0, s.order.len())] }
+            s.picked = []
+            for (from, to) in spans { for i in from..to { s.picked.push(s.row(i).id.clone()) } }
+            s.last = ""
+        },
+        .LetGo => s.picked = [],
+        .Copy { id, columns } => {
+            let k = if d.kind(lay.kind) is .Some(it) { it.to_owned() } else { return }
+            let ids: Vec<str> = if id.is_empty() || s.picked.contains(id) { s.picked.clone() } else { [id.clone()] }
+            let n = ids.len()
+            if n > COPIES { d.tells(t"Too much to copy. Export it instead."); return }
+            let by = web.Tongue { other: d.now_here.other.clone(), language: if d.now_here.other.is_empty() { .English } else { .Swedish }, ..clock_of(d) }
+            d.copies(s.as_text(by, k, lay, columns, ids), if n == 1 { .None } else { .Some(t"$n rows copied.") })
+        },
+        .EnlistAll { list, name } => {
+            let ids = [s.row(i).id.clone() for i in 0..s.order.len()]
+            if !ids.is_empty() { part.enlists(mut d, list, name, scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }, ids.len()) }
+        },
+        .Put { field, was, value, shown } => {
+            if value.is_null() && s.needs_type(lay.kind, field, s.picked) { d.tell(part.type_needed().key, true); return }
+            let .Some(k) = d.kind(lay.kind) else { return }
+            let sums = named_in(k.fields, field) is .Some(f) && f.holds is .Money
+            let (writes, names): (Vec<web.Write>, Vec<web.Pair>) = ([], [])
+            for one in was {
+                let id = scope.Id.parse(one.name) ?? return
+                let .Some(r) = s.rows.at(one.name) else { return }
+                let name = std.json.decode<str>(r.field(k.label)) ?? one.name.clone()
+                let put = if sums { web.put_shown(field, part.for_one(value, one.value), part.for_one(shown, one.value)) } else { web.put_shown(field, value, shown) }
+                writes.push(web.set(lay.kind, id, [put.from(std.json.decode<std.json.Value>(one.value) ?? .Null)]))
+                names.push(web.Pair { name: one.name.clone(), value: name })
+            }
+            d.changes_together(writes, names)
+        },
+        .Land { id, drop } => s.lands(at, lay, id, drop, mut d),
+        .OnDay { id, day } => s.lands(at, lay, id, std.json.encode(web.Dropped { zone: std.json.encode(day), before: "" }), mut d),
+        .More => s.cards += 40,
+        .Export { which, columns, amount, currency, decimal_comma } => s.export_csv(lay, at, which, columns, amount, currency, decimal_comma, mut d),
+        .One(said) => s.one.on(lay.kind, at.open, said, mut d),
+    }
+}
+fn List.newly(s: List, at: ListAt, lay: Lay, k: scope.Kind, lane: str, me: Option<scope.Id>, clock: web.Tongue) -> part.Newly {
+    let puts: Vec<web.Put> = []
+    let tests = if s.tab(at, lay).ends { tests_of(at) } else { all_tests(at, s.tab(at, lay)) }
+    for one in part.each_of(tests) { if one.field is .Some(field) && one.equals is .Some(value) && named_in(k.fields, field) is .Some(f) && f.sets && !(f.holds is .Date | .Time | .Money) {
+        let now = std.json.encode(value)
+        let all: Vec<std.json.Value> = if now.starts_with("[") { (try std.json.decode<Vec<std.json.Value>>(now)).ok() ?? [] } else { [value.clone()] }
+        if all.len() != 1 { continue }
+        if f.holds is .Choices { puts.push(web.put(field, all)) } else if f.holds is .Link && std.json.encode(all[0]) == "\"me\"" { if me is .Some(it) { puts.push(web.put(field, it)) } } else { puts.push(web.put(field, all[0])) }
+    } }
+    let board = as_board(at, s.tab(at, lay), .Some(k.clone()))
+    for (field, value) in lay.gives { if !puts.any({ one => one.field == field }) && (lane.is_empty() || !(board is .Some(f) && f.name == field)) { puts.push(web.put(field, value)) } }
+    if board is .Some(f) {
+        if !lane.is_empty() { puts.retain({ one => one.field != f.name }); puts.push(web.put_shown(f.name, value_of(bare(lane)), value_of(lane))) } else if !puts.any({ one => one.field == f.name }) { for one in f.choices ?? [] { if one.is_given() { puts.push(web.shows_as(f.name, one.value)); break } } }
+        puts.push(web.shows_as<f64>("place", -1_000_000.0))
+    }
+    if as_calendar(at, s.tab(at, lay), .Some(k.clone())) is .Some(f) && day_of(lane) is .Some(on) {
+        let (value, shown) = on_day(f, on, "", clock)
+        puts.retain({ one => one.field != f.name })
+        puts.push(web.put_shown(f.name, value, shown))
+    }
+    if !lay.whose.is_empty() { puts.retain({ one => one.field != lay.whose }) }
+    part.Newly { kind: k.name.clone(), given: puts, leads: lay.to(ListAt { open: web.TYPED, write: "", ..at.clone() }), whose: lay.whose.clone() }
+}
+pub fn List.place_of(s: List, id: str) -> Option<u64> {
+    if id.is_empty() { return .None }
+    for i in 0..s.order.len() { if s.rows.key(s.order[i]) == id { return .Some(i) } }
+    .None
+}
+fn begun(r: web.Record) -> str { part.first_words(r.text("begins")) }
+fn called(r: web.Record, kind: Option<view scope.Kind>) -> str {
+    if kind is .Some(k) && k.name == "application" { return part.applicant_name(r) }
+    let begins = begun(r)
+    if !begins.is_empty() { return begins }
+    r.text(if kind is .Some(k) { k.label.clone() } else { "name" })
+}
+
+fn column(f: scope.Field, leads: bool, by: web.Tongue = web.Tongue {}) -> part.Column {
+    let px: u64 = if leads { 200 } else { match f.holds {
+        .Number | .Flag => 80, .Money => 110, .Date | .Time => 100, .Phone => 110, .Email | .Web | .Emails => 180, .Link if f.name == "owner" => 60, .Link => 150, .Any | .Links | .Choices | .Prose => 180, .Choice => std.num.max(120u64, part.stage_width(by, f)), _ => 140,
+    } }
+    part.Column { key: f.name.clone(), words: web.Words { key: f.words.clone() }, px, leads, grows: leads, gains: !leads && f.holds is .Link && f.links is .Some(to) && to != "member", end: f.holds is .Number | .Money, signs: if f.holds is .Choice { part.stage_signs(f) } else { 0 }, sorts: !(f.holds is .Prose | .Data | .Links | .Any), spot: if leads { .Name } else { .Nowhere } }
+}
+fn columns_drawn(names: Vec<str>, lay: Lay, k: scope.Kind, by: web.Tongue = web.Tongue {}) -> Vec<part.Column> {
+    let (out, spots): (Vec<part.Column>, Vec<part.Spot>) = ([], [])
+    let one_grows = lay.extra.any({ x => x.grows && names.contains(x.key) })
+    for name in names {
+        for x in lay.extra { if x.key == name { out.push(x.clone()); spots.push(x.spot) } }
+        for f in k.fields { if f.name == name && !lay.extra.any({ x => x.key == name }) {
+            let one = column(f, f.name == k.label, by)
+            if one_grows { one.grows = false }
+            if one.spot == .Nowhere {
+                let wants: part.Spot = match f.holds { .Date | .Time => .Corner, .Money => .Foot, .Link if f.links == .Some("member") => .Foot, .Text | .Link | .Links | .Choice | .Email => .Below, _ => .Nowhere }
+                if !spots.contains(wants) && !lay.extra.any({ x => x.spot == wants && names.contains(x.key) }) { one.spot = wants }
+            }
+            spots.push(one.spot)
+            out.push(one)
+        } }
+    }
+    out
+}
+
+fn on(s: List, at: ListAt, lay: Lay, r: web.Record, letters: Vec<str>) -> part.On {
+    part.On { letters: letters.clone(), r: r.clone(), opens: to_another(lay, at, r.id, ""), writes: if at.open == r.id { to_another(lay, at, r.id, at.full) } else { "" }, leaves: if at.open == r.id { closed(lay, at) } else { "" }, picks: web.say(ListSaid.Pick { id: r.id.clone() }), picked: s.picked.contains(r.id), makes: s.makes.clone(), trashed: !at.trashed.is_empty() }
+}
+
+fn across_of(mut v: web.View, at: ListAt, lay: Lay) -> i64 { part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 }) }
+fn goes_by(s: List, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> str { if s.goes_instead(at, tab, lay, k) { tab.instead.clone() } else if at.sort.is_empty() { if tab.order.is_empty() { k.label.clone() } else { tab.order.clone() } } else { at.sort.clone() } }
+pub fn List.draws(s: List, asked: ListAt, move lay: Lay, mut v: web.View, cell: (mut web.View, web.Record, str) -> ()) {
+    let at = asked.clone()
+    s.opens_up(mut at, mut lay)
+    if v.bars(lay.kind) || lay.kind_of(s.tab(at, lay)) != lay.kind { part.shut(mut v, ""); return }
+    let k = if v.kind(lay.kind) is .Some(it) { it.to_owned() } else { nothing_yet(lay) }
+    let alone = !at.open.is_empty() && at.full == "yes"
+    let ids: Vec<str> = if !alone && !s.picked.is_empty() { s.picked.clone() } else if !at.open.is_empty() { [at.open.clone()] } else { [] }
+    v.about = web.About { kind: k.name.clone(), opens: to_another(lay, at, web.TYPED, ""), writes: to_another(lay, at, web.TYPED, at.full), leaves: if ids.contains(at.open) { closed(lay, at) } else { "" }, ids, picks: !alone && !s.picked.is_empty(), files: !alone && !lay.own && at.trashed.is_empty() }
+    if alone { opened(mut v, s, at, lay, k); return }
+    let tab = s.tab(at, lay)
+    let by = if at.columns.is_empty() && !(named_in(k.fields, grouped_by(at, tab)) is .Some(f) && is_day(f)) { grouped_by(at, tab) } else { "" }
+    let whole = visible_columns(v, s, at, tab, lay, k)
+    let columns = columns_drawn([one.clone() for one in whole if one != by], lay, k, v.tongue)
+    let (hidden, firm) = (at.implied.split(","), firm_in(k.name))
+    for one in mut columns {
+        one.firm = one.firm || firm.contains(one.key)
+        one.faces = named_in(k.fields, one.key) is .Some(f) && is_face(k.name, f)
+        one.chosen = lay.own || tab.saved || !at.columns.is_empty() && !hidden.contains(one.key)
+        one.stays = one.chosen || named_in(k.fields, one.key).is_none()
+    }
+    for one in mut columns { if s.needs.lookup(one.key) is .Some(its) {
+        one.needs = its.most
+        one.fair = its.fair
+        one.widest = its.widest
+        one.whole = named_in(k.fields, one.key) is .Some(f) && f.holds is .Phone | .Money | .Date | .Time
+    } }
+    let names = [one.key.clone() for one in part.arranged(columns_drawn(whole, lay, k, v.tongue), v.kept("${lay.kind}-${tab.key}.columns", part.Columns {}).now)]
+    let sums = sums_of(at, tab, k.fields)
+    if !s.sums.is_empty() && sums.any({ one => names.contains(one.0) }) && (s.order.len() > 1 || !at.sums.is_empty()) { for n in 0..columns.len() { for f in k.fields { if f.name == columns[n].key && !lay.fills.contains(f.name) {
+        if sums.find_index({ one => one.0 == f.name }) is .Some(i) { columns[n].sum = sum_said(v.tongue, f, sums[i].1, s.sums); columns[n].sort_of = figure_is(f, sums[i].1) }
+        columns[n].below = .Some(sums_offered(at, lay, sums, f))
+    } } } }
+    let (away, signs): (Vec<str>, Vec<str>) = ([], [])
+    if !(v.narrow || as_list(at, tab) || as_board(at, tab, .Some(k.clone())).is_some() || as_calendar(at, tab, .Some(k.clone())).is_some()) {
+        let (own, sort, across) = (v.part<part.Columns, part.Shift>("${lay.kind}-${tab.key}.columns", true, part.Columns {}).now, goes_by(s, at, tab, lay, k), across_of(mut v, at, lay))
+        away = part.away(columns, own, sort, !at.open.is_empty(), across, v.tongue)
+        signs = part.by_signs([one.clone() for one in columns if !away.contains(one.key)], own, sort, !at.open.is_empty(), across, v.tongue)
+    }
+    let fields = k.fields.clone()
+    let letters = v.letters.clone()
+    let keys = keys_of_list(lay, at, !s.picked.is_empty())
+    let mine = mine_tab(mut v, at, tab, lay, k)
+    let press = if !mine.to.is_empty() { mine.does.clone().and(web.go(mine.to)) } else if mine.on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "me" } }) }
+    if has_owners(v, lay, k) { keys.push(.Keys("m", press.clone())) }
+    keys.append_move(s.steps(at, lay))
+    if !at.open.is_empty() { keys.append_move(undoes_here(s.one)) }
+    let all: web.Set = if lay.own { .None } else { .Keys("Mod+a", web.say(ListSaid.PickAll)) }
+    let copies: web.Set = if s.picked.is_empty() { .None } else { .Keys("Mod+c", web.say(ListSaid.Copy { id: "", columns: names.clone() })) }
+    if at.open.is_empty() { keys.push(all.clone()); keys.push(copies.clone()) }
+    part.beside(mut v, keys) { v =>
+        v.el("section", part.PANE, [.Label(web.Words { key: k.words.clone() }), if !lay.own && (k.may.contains("make") || k.may.contains("change")) { .Files(import_to(lay, at).and(web.say(ImportSaid.File { picked: web.TYPED }))) } else { .None }, all.clone(), copies.clone()]) { v =>
+            top(mut v, s, at, lay, k, tab, columns, away, mine, press)
+            if v.narrow { v.el("div", SEARCH_ROW, []) { v =>
+                part.field(mut v, t"Search", at.words, web.say(ListSaid.Filter { words: web.TYPED }), sign: .Find, name: "words")
+                if !lay.own { view_buttons(mut v, looks_offered(at, tab, lay, k), false) }
+            } }
+            tests_shown(mut v, s, at, tab, k, lay)
+            if lay.kind == "file" { v.gallery = [s.rows.key(i) for i in s.order] }
+            let nothing = if at.words.is_empty() && at.only.is_empty() { lay.nothing.clone() ?? t"Nothing here yet." } else { t"Nothing here fits." }
+            let start: Vec<part.Item> = []
+            if !v.first.consulting && !lay.own && s.order.is_empty() && at.view.is_empty() && at.words.is_empty() && at.only.is_empty() && at.trashed.is_empty() && k.may.contains("make") && k.name is "company" | "person" | "deal" {
+                nothing = match k.name {
+                    "company" => t"No companies yet",
+                    "person" => t"No people yet",
+                    _ => t"No deals yet",
+                }
+                start.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) })
+            }
+            let compact = as_list(at, tab)
+            if compact && !columns.any({ one => one.leads || one.spot == .Name }) && named_in(k.fields, k.label) is .Some(f) { columns.push(column(f, true)) }
+            let sort = goes_by(s, at, tab, lay, k)
+            if v.narrow && k.name == "deal" && at.trashed.is_empty() {
+                let show = if ordered_by(at.sort) == "closes" { "closes" } else { "amount" }
+                if columns.any({ one => one.key == show }) {
+                    for i in 0..columns.len() {
+                        if columns[i].key == show { columns[i].spot = .Corner }
+                        else if columns[i].spot == .Corner { columns[i].spot = .Nowhere }
+                    }
+                }
+            }
+            let across = across_of(mut v, at, lay)
+            let list = part.Table {
+                compact,
+                name: "${lay.kind}-${tab.key}", marked: lay.kind is "company" | "person" | "member" | "assignment" | "application", words: at.words.clone(), label: web.Words { key: k.words.clone() }, count: s.order.len(), state: if v.kind(lay.kind).is_none() { .Waits } else { s.rows.state() }, nothing, start, icon: part.sign_in(v, k.name),
+                chosen: s.place_of(at.open), sort, sorts: web.go(lay.to(ListAt { sort: web.TYPED, ..at.clone() })),
+                presses: s.presses(at, lay, k, opens_as(mut v, lay, at)), menu: !lay.own, room: if at.open.is_empty() { .None } else { .Some(across) }, across, away: away.clone(), columns: columns.clone(), groups: heads(v, s, at, lay, tab, k),
+            }
+            if as_board(at, tab, .Some(k.clone())) is .Some(by) { s.draws_board(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else if as_calendar(at, tab, .Some(k.clone())) is .Some(by) { s.draws_days(at, lay, k, by, columns_of(at, tab, lay, .Some(k.clone())), new_said(v, lay, k), mut v) } else { part.table_with_mark(mut v, list, { i => s.rows.key(s.order[i]) }, { which =>
+                let place = which.place({ id => s.place_of(id) })
+                if place is .Some(i) && i < s.order.len() { let r = s.row(i).to_owned(); (place, r.id.clone(), if which is .At(_) { [] } else if lay.own { part.can(k, on(s, at, lay, r, letters)) } else { s.with_copy(part.can(k, on(s, at, lay, r, letters)), names, r.id) }) } else { (place, "", []) }
+            }, { v, i, now =>
+                if lay.kind == "task" && at.trashed.is_empty() {
+                    let r = s.row(i)
+                    let state = r.text("state")
+                    if state == "done" { v.el("span", FINISHED, [.Label(t"Done"), .Role("img")]) { v => part.sign(mut v, .Done, same: true) } }
+                    else if k.may.contains("change") && fields.any({ f => f.name == "state" && f.sets }) {
+                        part.task_ring(mut v, r.id, part.task_label(r.text("title"), task_subject(r)), web.writes("task", r.id, "state", r.field("state"), v.tongue.says(t"Marked done.")).with("done"), now, state == "doing")
+                    }
+                }
+            }) { v, i, key =>
+                let r = s.row(i)
+                if lay.extra.any({ x => x.key == key }) { cell(mut v, r, key) } else { for f in fields { if f.name == key { stands_there(mut v, lay.kind, f, r, f.name == k.label, signs.contains(key)) } } }
+            } }
+            outside(mut v, s, at, lay)
+            chosen(mut v, s, at, lay, k, names)
+        }
+        if !at.open.is_empty() && !lay.own { opened(mut v, s, at, lay, k) }
+    }
+}
+fn keys_of_list(lay: Lay, at: ListAt, has_picked: bool) -> Vec<web.Set> {
+    [.Keys("/", web.focus("words")), if has_picked { .Keys("Escape", web.say(ListSaid.LetGo)) } else if at.open.is_empty() { .None } else { .Keys("Escape", web.go(closed(lay, at))) }]
+}
+fn List.steps(s: List, at: ListAt, lay: Lay) -> Vec<web.Set> {
+    if at.open.is_empty() { return [.Keys("j", web.focus(web.NOW))] }
+    let (before, after) = around(s, at, lay)
+    keys_between(before, after)
+}
+fn around(s: List, at: ListAt, lay: Lay) -> (str, str) {
+    let .Some(i) = s.place_of(at.open) else { return ("", "") }
+    let side: str = if lay.kind == "application" && is_cv(at.side) { CV.clone() } else { "" }
+    let to = [if n < s.order.len() { lay.to(ListAt { open: s.row(n).id.clone(), side: side.clone(), write: "", ..at.clone() }) } else { "" } for n in [if i > 0 { i - 1 } else { s.order.len() }, i + 1]]
+    (to[0].clone(), to[1].clone())
+}
+const OUTSIDE: web.Look = web.look("outside", [.Row(.S5), .Keep, .High(.Field), .Pad(.None, .S6), .Edge(.Top, .Line), .Ink(.Soft), .Type(.Small)])
+const BESIDE_IT: web.Look = web.look("beside-it", [.Row(.None), .High(.Button), .Ink(.ActInk), .Weight(.Firm), .Hand, .OnOneLine, .Hover([.Underlined])])
+fn outside(mut v: web.View, s: List, at: ListAt, lay: Lay) {
+    if s.outside.is_empty() { return }
+    let tabs = s.tabs(lay)
+    v.el("div", OUTSIDE, [.Role("status")]) { v => for one in s.outside { for tab in tabs { if tab.key == one.name {
+        let (n, words) = (one.value.clone(), v.tongue.says(tab.words))
+        v.el("a", BESIDE_IT, [.Key(one.name.clone()), .To(lay.to(ListAt { kind: at.kind.clone(), view: tab.key.clone(), only: at.only.clone() }))]) { v => v.say(t"$n more under $words") }
+    } } } }
+}
+fn opened(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind) {
+    let alone = at.full == "yes"
+    let (place, (before, after)) = (s.place_of(at.open), around(s, at, lay))
+    let w = Way {
+        kind: lay.kind.clone(), id: at.open.clone(), alone: alone && !v.narrow, shuts: closed(lay, at), turns: to_another(lay, at, at.open, if alone { "" } else { "yes" }),
+        told: at.told.clone(), tells: lay.to(ListAt { told: web.TYPED, ..at.clone() }), side: at.side.clone(), leads: lay.to(ListAt { side: web.TYPED, ..at.clone() }), writing: at.write.clone(), writes: lay.to(ListAt { write: web.TYPED, side: if lay.kind == "opening" { "history" } else { "" }, ..at.clone() }),
+        place: place ?? 0, count: if place.is_some() { if at.words.is_empty() { std.num.max(s.count, s.order.len()) } else { s.order.len() } } else { 0 },
+        before, after,
+        halves: lay.kind == "application" && (v.kind("file").is_some() && (!s.one.sent_in.has_all || !s.one.sent().is_empty()) || has_written(v, s.one)),
+    }
+    if is_cv(at.side) && has_two(v, w) { w.writes = lay.to(ListAt { write: web.TYPED, ..at.clone() }) }
+    let first: Option<web.Record> = if s.rows.at(at.open) is .Some(it) { .Some(it.to_owned()) } else { .None }
+    let (whole, trashed): (Option<web.Record>, bool) = if s.one.whole.at(at.open) is .Some(it) { (.Some(it.to_owned()), false) } else if s.one.gone.at(at.open) is .Some(it) { (.Some(it.to_owned()), true) } else { (first.clone(), !at.trashed.is_empty()) }
+    let does = if whole is .Some(r) { part.can(k, part.On { trashed, ..on(s, at, lay, r, v.letters) }) } else { [] }
+    if s.one.whole.at(at.open).is_some() && at.trashed.is_empty() { does.push(list_csv(mut v, lay, s.tab(at, lay), own_columns(k), "one")) }
+    w.calls = [it.clone() for it in does if it.sign == .Call]
+    s.one.draws(w, first, [it.clone() for it in does if it.key != "Enter" && it.key != "X"], mut v)
+}
+fn opens_as(mut v: web.View, lay: Lay, at: ListAt) -> str { if at.full.is_empty() && !lay.own && !v.narrow && (lay.kind == "opening" || part.opens_whole(mut v)) { "yes" } else { at.full.clone() } }
+fn closed(lay: Lay, at: ListAt) -> str { lay.to(ListAt { open: "", full: "", told: "", side: "", write: "", ..at.clone() }) }
+fn to_another(lay: Lay, at: ListAt, open: str, full: str) -> str { lay.to(ListAt { open: open.clone(), full: full.clone(), side: "", write: "", ..at.clone() }) }
+fn nothing_yet(lay: Lay) -> scope.Kind { scope.Kind { name: lay.kind.clone(), words: "", label: "name", may: [], fields: [] } }
+
+const FINISHED: web.Look = web.look("task-finished", [.Keep, .Row(.None), .Ink(.Good)])
+const TASK_COMPANY: web.Look = web.look("task-company", [.OneLine, .Weight(.Plain), .Ink(.Soft)])
+fn is_face(kind: str, f: scope.Field) -> bool { f.name == "owner" || kind == "note" && f.name == "made_by" && f.links == .Some("member") }
+fn stands_there(mut v: web.View, kind: str, f: scope.Field, r: web.Record, leads: bool, by_sign: bool = false) {
+    if !leads { part.value(mut v, kind, f, r, place: .Cell, short: by_sign || is_face(kind, f) || v.narrow && f.links == .Some("member")); return }
+    let name = if kind == "file" { file_called(v.tongue, r.text("name"), r.text("type"), r.text("made_at")) } else { part.said(v.tongue, f, r.field(f.name)) }
+    let begins = begun(r)
+    if !begins.is_empty() { name = begins }
+    if kind == "file" { file_mark(mut v, r) }
+    if (try scope.Id.parse(r.id)).ok() is .Some(id) && kind is "company" | "person" | "member" { part.face(mut v, kind, web.Link { id, name: .Some(name.clone()) }, r.link(if kind == "company" { "logo" } else { "picture" })) }
+    if kind == "assignment" && (try scope.Id.parse(r.id)).ok() is .Some(id) { part.face(mut v, "member", web.Link { id, name: .Some(name.clone()) }) }
+    if name.is_empty() { v.says("span", part.QUIET, t"Without a name") } else { part.named(mut v, name) }
+    if kind == "task" {
+        let company = task_subject(r)
+        if !part.task_mentions(name, company) { v.el("span", TASK_COMPANY, [.Attr("title", company.clone())]) { v => v.text(company) } }
+    }
+}
+
+fn heads(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Group> {
+    let by = grouped_by(at, tab)
+    let out: Vec<part.Group> = []
+    for g in s.groups {
+        let sums = [web.Pair { name: one.key.clone(), value: amount_said(v.tongue, one.amounts) } for one in g.totals]
+        if by.is_empty() { for h in lay.heads { if h.key == g.key {
+            let does: Option<part.Item> = .None
+            if !h.deed.is_empty() && g.count > 0 {
+                let (ids, n) = ([s.row(i).id.clone() for i in g.at..g.at + g.count], g.count)
+                let leaves: str = if ids.contains(at.open) { closed(lay, at) } else { "" }
+                if part.can_one(h.deed, k, part.On { r: s.row(g.at).to_owned(), ids, rows: [s.row(i).to_owned() for i in g.at..g.at + g.count], opens: "", leaves }) is .Some(it) { let words = v.tongue.says(it.words); does = .Some(part.Item { words: if n == 1 { it.words.clone() } else { t"$words these $n" }, ..it.clone() }) }
+            }
+            if h.mends is .Some(it) && part.may(v, it.2) { does = .Some(part.Item { words: it.0.clone(), act: web.go(it.1), sign: .Settings }) }
+            out.push(part.Group { at: g.at, sums: sums.clone(), words: h.words.clone(), count: g.count, late: g.late, does })
+        } } } else { for f in k.fields { if f.name == by {
+            let name = if is_day(f) { if g.key == "null" { "" } else { part.key_said(v.tongue, .None, .Some(per_of(at, tab)), value_of(g.key)) } } else { part.said(v.tongue, f, g.key) }
+            out.push(part.Group { at: g.at, sums: sums.clone(), words: if name.is_empty() { t"None" } else { t"$name" }, count: g.count, late: g.late, key: g.key.clone() })
+        } } }
+    }
+    if by.is_empty() && out.len() == 1 && lay.heads.any({ h => h.quiet && s.groups.any({ g => g.key == h.key }) }) { return [] }
+    out
+}

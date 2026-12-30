@@ -1,0 +1,128 @@
+name: Scope in every browser
+
+on:
+  schedule:
+    - cron: '23 1 * * *'
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: Which plays of the new screens, such as "keys line". All of them when it is empty
+      browsers:
+        description: In which browsers, as JSON
+        default: '["webkit@1.60.0", "firefox"]'
+      at_once:
+        description: How many machines play beside each other
+        default: '4'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.browsers }}-${{ inputs.parts }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  screens:
+    name: the new screens
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: bun node
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum=$(scripts/blood "$RUNNER_TEMP/blood")
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"; echo "KEPT=screens-$sum-" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/scope-stores
+            ~/.cache/scope-built
+            ~/.cache/scope-try
+            ~/.cache/blood
+          key: ${{ env.KEPT }}
+          restore-keys: ${{ env.KEPT }}
+      - run: scripts/wasm cloud
+      - run: screens/make
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: screens
+          path: screens/dist
+          retention-days: 3
+
+  plays:
+    needs: screens
+    name: ${{ matrix.browser }} ${{ matrix.of }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ fromJSON(inputs.at_once || '4') }}
+      matrix:
+        browser: ${{ fromJSON(inputs.browsers || '["webkit@1.60.0", "firefox", "chromium"]') }}
+        of: ${{ fromJSON(inputs.parts && '["1/1"]' || '["1/4", "2/4", "3/4", "4/4"]') }}
+        include: ${{ fromJSON(inputs.parts && '[]' || '[{"browser":"chromium","of":"wraps"}]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: bun node
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum=$(scripts/blood "$RUNNER_TEMP/blood")
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"; echo "KEPT=screens-$sum-" >> "$GITHUB_ENV"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/scope-stores
+            ~/.cache/scope-built
+            ~/.cache/scope-try
+            ~/.cache/blood
+          key: ${{ env.KEPT }}
+          restore-keys: ${{ env.KEPT }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: screens
+          path: screens/dist
+      - run: |
+          CHROMIUM=$(command -v google-chrome); export CHROMIUM
+          if [ "${PARTS:-$OF}" = wraps ]; then screens/play --built --wraps; else screens/play --built --each ${PARTS:-$OF}; fi 2>&1 | tee "$RUNNER_TEMP/said.txt"
+        env:
+          BROWSER: ${{ matrix.browser }}
+          OF: ${{ matrix.of }}
+          PARTS: ${{ inputs.parts }}
+      - if: ${{ !cancelled() && (matrix.of == '1/4' || contains(inputs.parts, 'kept')) }}
+        run: |
+          CHROMIUM=$(command -v google-chrome); export CHROMIUM
+          { echo "== kept"; screens/play --built --kept; } 2>&1 | tee -a "$RUNNER_TEMP/said.txt"
+        env:
+          BROWSER: ${{ matrix.browser }}
+      - if: always()
+        run: |
+          mkdir -p .look; cp "$RUNNER_TEMP/said.txt" .look/; { echo '```'; grep -E -A40 '^(== |webkit|firefox|chromium|[0-9]+ findings)' "$RUNNER_TEMP/said.txt" | tail -c 60000; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          echo "NAME=$(echo "$BROWSER-$OF" | tr '/@' '--')" >> "$GITHUB_ENV"
+        env:
+          BROWSER: ${{ matrix.browser }}
+          OF: ${{ matrix.of }}
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: said-${{ env.NAME }}
+          path: .look
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 7

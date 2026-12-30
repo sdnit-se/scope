@@ -1,0 +1,249 @@
+namespace page
+
+@derive(std.Json)
+pub enum KeepSaid {
+    Switch(scope.mail.Automatic), Preview, Accept, Cancel, After(Option<scope.Id>), Remove(scope.mail.RemoveAuto),
+}
+
+@derive(std.Json, web.Row)
+pub struct SavedLetter { pub id: scope.Id, pub title: Option<str>, pub at: Option<str>, pub sender: Option<str>, pub thread_id: Option<str> }
+
+@derive(std.Json)
+pub struct MyMail {
+    know: web.Learnt<scope.mail.Keeping> = web.Learnt.none(),
+    notes: web.Asked<SavedLetter> = web.Asked.none(),
+    after: Option<scope.Id> = .None, changing: str = "", month: LastMonth = LastMonth {},
+}
+
+@derive(std.Json)
+struct LastMonth {
+    call: str = "", count: u64 = 0, people: Vec<scope.Id> = [], names: web.Asked<Colleague> = web.Asked.none(),
+    approvals: Vec<str> = [], importing: bool = false, ready: bool = false, kept: u64 = 0, why: str = "",
+}
+
+fn kept_action(said: KeepSaid) -> web.Act { web.say(SettingsSaid.Keep(said.clone())) }
+
+fn take_mail_back(ask: scope.mail.RemoveAuto, mut d: web.Data) {
+    let steps: Vec<scope.Step> = [scope.Step { name: "mail.remove", input: std.json.encode(ask) }]
+    let encoded = std.json.encode(steps)
+    if d.flights.any({ f => f.steps == encoded }) { return }
+    let id = d.fresh()
+    let undo: Vec<scope.Step> = [scope.Step { name: "mail.restore", input: std.json.encode(scope.mail.Removal { ticket: id }) }]
+    d.other_ways.push(web.Pair { name: "$id", value: std.json.encode(undo) })
+    let says = if ask.all { t"The automatic copies will be removed in 15 seconds." } else { t"This conversation will be made private in 15 seconds." }
+    d.flights.push(web.Flight { id: "$id", steps: encoded, says: std.json.encode(says), turn: d.turn })
+}
+
+fn MyMail.on(mut s: MyMail, what: KeepSaid, mut d: web.Data) {
+    match what {
+        .Switch(ask) => {
+            if !s.changing.is_empty() { return }
+            s.month = LastMonth {}
+            let steps: Vec<scope.Step> = [scope.Step { name: "mail.automatic", input: std.json.encode(ask) }]
+            s.changing = d.sends_here(steps, if ask.on { t"Customer mail will be kept from now on." } else { t"Stopped. What is already kept stays on the customer." })
+        },
+        .Preview => {
+            if !s.month.call.is_empty() { return }
+            s.month = LastMonth {}
+            s.month.seek("", mut d)
+        },
+        .Accept => {
+            if !s.month.ready || s.month.approvals.is_empty() || s.month.importing { return }
+            s.month.importing = true
+            s.month.ready = false
+            s.month.take(mut d)
+        },
+        .Cancel => s.month = LastMonth {},
+        .After(id) => s.after = id,
+        .Remove(ask) => take_mail_back(ask, mut d),
+    }
+}
+
+fn LastMonth.send(mut m: LastMonth, step: scope.Step, mut d: web.Data) {
+    let left = if !m.importing { t"Preview closed. No messages were kept." }
+        else if m.approvals.len() > 1 { t"Import stopped. Look at the last 30 days again to keep the rest." }
+        else { t"Import finished. Check the saved messages in Your Gmail." }
+    m.call = d.sends_here([step.clone()], left, true)
+    d.stays()
+    d.flights[d.flights.len() - 1].report = true
+}
+
+fn LastMonth.seek(mut m: LastMonth, next: str, mut d: web.Data) {
+    m.send(scope.Step { name: "mail.month", input: std.json.encode(scope.sorting.Past { next: next.clone() }) }, mut d)
+}
+
+fn LastMonth.take(mut m: LastMonth, mut d: web.Data) {
+    if m.approvals.is_empty() { m.ready = true; return }
+    m.send(scope.Step { name: "mail.import", input: std.json.encode(scope.sorting.Approved { approval: m.approvals[0].clone() }) }, mut d)
+}
+
+fn LastMonth.heard(mut m: LastMonth, mut d: web.Data) {
+    if m.call.is_empty() { return }
+    if d.fate(m.call) is .Goes | .Late { return }
+    let call = m.call.clone()
+    m.call = ""
+    if d.fate(call) is .No { why, .. } { m.why = why.clone(); return }
+    let lost = t"Look at the last 30 days again.".key
+    let .Some(reply) = d.now_here.receipt else { m.why = lost; return }
+    if reply.call != call || reply.answers.is_empty() { m.why = lost; return }
+    if m.importing {
+        let .Some(done) = (try std.json.decode<scope.sorting.BroughtIn>(reply.answers[0])).ok() else { m.why = lost; return }
+        m.kept += done.kept
+        let _ = m.approvals.try_remove(0)
+        m.take(mut d)
+    } else {
+        let .Some(page) = (try std.json.decode<scope.sorting.PastPage>(reply.answers[0])).ok() else { m.why = lost; return }
+        if page.retry { m = LastMonth { why: t"Could not read the last month. Try again.".key }; return }
+        m.count += page.count
+        for id in page.people { if !m.people.contains(id) { m.people.push(id) } }
+        if !page.approval.is_empty() { m.approvals.push(page.approval.clone()) }
+        if !page.next.is_empty() { m.seek(page.next, mut d) } else { m.ready = true }
+    }
+}
+
+fn kept_rows(kind: str, ids: Vec<scope.Id>) -> scope.Find {
+    let fits = scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
+    scope.Find { kind: kind.clone(), fits: .Some(fits), limit: .Some(ids.len()), order: .Some([if kind == "note" { "-at" } else { "name" }]) }
+}
+
+fn MyMail.asks(mut s: MyMail, mut d: web.Data) {
+    if !d.named.contains("mail.keeping") { s = MyMail {}; return }
+    if !s.changing.is_empty() && !(d.fate(s.changing) is .Goes | .Late) { s.changing = "" }
+    d.asks(mut s.know, "mail.keeping", scope.mail.KeptPage { after: s.after, former: true })
+    if s.know.now is .Some(current) && !current.on { s.month = LastMonth {} }
+    else { s.month.heard(mut d) }
+    let .Some(info) = s.know.now else { return }
+    if info.on {
+        if s.month.ready && !s.month.importing && !s.month.people.is_empty() { d.find(mut s.month.names, kept_rows("person", s.month.people)) }
+    }
+    if info.notes.is_empty() { s.notes = web.Asked.none() } else { d.find(mut s.notes, kept_rows("note", info.notes)) }
+}
+
+fn kept_on_customers(mut v: web.View, m: Mine) {
+    let s = m.keeping
+    let .Some(info) = s.know.now else {
+        if !s.know.sorry.is_empty() { part.empty(mut v, web.Words { key: s.know.sorry.clone() }) }
+        return
+    }
+    let read = m.way("read")
+    let show = info.allowed && part.may(v, "mail.automatic do")
+    if !show && info.held == 0 && info.notes.is_empty() && info.former_mail.is_empty() && s.after.is_none() { return }
+    part.settings_group(mut v, t"Mail with customers") { v =>
+        if show && read is .Some(it) && it.ended_at.is_none() {
+            let words = t"Keep customer mail automatically"
+            v.says("p", part.QUIET_LINES, t"Mail with people at our customers is kept on the customer from now on. Whoever reads the customer's notes can read it. Private mail, candidates and everybody unknown stay out.")
+            let account = web.or_empty(it.account)
+            part.setting(mut v, "keep", t"Keep automatically", .Some(t"$account"), false) { v =>
+                let ask = scope.mail.Automatic { on: !info.on, connection: it.id }
+                part.switch(mut v, words, info.on, kept_action(.Switch(ask)), !s.changing.is_empty())
+            }
+            if info.stale { v.el("p", part.PROSE, [.Role("status")]) { v => v.say(t"Some mail may be missing. Turn this off and on to start again, then look at the last 30 days.") } }
+            if info.on && part.may(v, "mail.month do") && part.may(v, "mail.import do") { last_month(mut v, s.month) }
+        } else if show {
+            v.says("p", part.PROSE, t"Connect Gmail for reading to keep customer mail automatically.")
+        }
+        held_notice(mut v, info.held)
+        if !info.notes.is_empty() || s.after.is_some() {
+            v.says("p", part.QUIET_LINES, t"Making a conversation private removes automatic copies for everybody and keeps it out from now on. Nothing changes in Gmail.")
+            part.setting(mut v, "kept", t"Kept by itself", .None, false) { v =>
+                if part.may(v, "mail.remove do") {
+                    part.surely(mut v, "remove mine", t"Remove all mine", t"Stop keeping mail and remove your automatic copies from customers. Mail kept by hand or by other colleagues stays.", kept_action(.Remove(scope.mail.RemoveAuto { all: true })), false, .Some(t"Stop and remove my copies"))
+                }
+            }
+            saved_conversations(mut v, s, info)
+        }
+        if part.may(v, "mail.remove do") && part.may(v, "person.erase do") {
+            for person in info.former_mail {
+                let who = person.name.clone()
+                part.setting(mut v, "former ${person.id}", t"$who", .Some(t"No longer connected"), false) { v =>
+                    held_notice(mut v, person.held)
+                    if person.removable {
+                        part.surely(mut v, "remove ${person.id}", t"Remove their copies", t"Remove automatic mail kept by $who? Mail kept by hand or by other colleagues stays.", kept_action(.Remove(scope.mail.RemoveAuto { all: true, member: .Some(person.id) })), false, .Some(t"Remove their copies"))
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn held_notice(mut v: web.View, n: u64) {
+    if n > 0 { v.el("p", part.PROSE, [.Role("status")]) { v =>
+        v.say(if n == 1 { t"One message must stay on legal hold." } else { t"$n messages must stay on legal hold." })
+    } }
+}
+
+const KEEP_CUSTOMER_MAIL: web.Look = web.look("keep-customer-mail", [.Row(.S4), .Wrap, .Shrink])
+const KEPT_ROW: web.Look = web.look("kept-row", [.Row(.S4), .Edge(.Top, .Line), .Pad(.S3, .S4), .Beyond(.S4), .Keep])
+const KEPT_SUBJECT: web.Look = web.look("kept-subject", [.Grow, .Stack(.None)])
+const KEPT_TITLE: web.Look = web.look("kept-title", [.Weight(.Strong), .OneLine])
+const KEPT_FROM: web.Look = web.look("kept-from", [.Ink(.Soft), .Type(.Small), .OneLine])
+
+fn saved_conversations(mut v: web.View, s: MyMail, info: scope.mail.Keeping) {
+    let (seen, newest): (Vec<str>, Vec<u64>) = ([], [])
+    for i in 0..s.notes.len() {
+        let thread = web.or_empty(s.notes.row(i).thread_id)
+        if !thread.is_empty() && seen.contains(thread) { continue }
+        seen.push(thread)
+        newest.push(i)
+    }
+    let many = v.own(if s.after is .Some(id) { "kept after $id" } else { "newest kept" }, 10u64)
+    for i in 0..std.num.min(many.now, newest.len()) {
+        let n = s.notes.row(newest[i])
+        let title = web.or_empty(n.title)
+        let sender = web.or_empty(n.sender)
+        let who = if web.moment(web.or_empty(n.at)) is .Some(when) { t"$sender, $when" } else { t"$sender" }
+        v.el("div", KEPT_ROW, [.Key("kept ${n.id}"), .Role("group"), .Label(if title.is_empty() { t"Email" } else { t"$title" })]) { v =>
+            v.el("a", KEPT_SUBJECT, [.To(part.address_of("note", "${n.id}")), .Attr("title", title.clone())]) { v =>
+                v.el("span", KEPT_TITLE, []) { v => if title.is_empty() { v.say(t"Email") } else { v.text(title) } }
+                v.says("span", KEPT_FROM, who)
+            }
+            if part.may(v, "mail.remove do") {
+                part.button(mut v, t"Make private", kept_action(.Remove(scope.mail.RemoveAuto { note: .Some(n.id) })))
+            }
+        }
+    }
+    part.bar(mut v) { v =>
+        if s.after.is_some() { part.button(mut v, t"Newest", kept_action(.After(.None))) }
+        if newest.len() > many.now { part.button(mut v, t"Show more", many.set(many.now + 10)) }
+        else if info.more && !info.notes.is_empty() { part.button(mut v, t"Show older", kept_action(.After(.Some(info.notes[info.notes.len() - 1])))) }
+    }
+}
+
+fn last_month(mut v: web.View, m: LastMonth) {
+    let hint: Option<web.Words> = if v.narrow || m.ready || !m.why.is_empty() || !m.call.is_empty() { .None } else { .Some(t"See how many messages and with whom before you decide.") }
+    part.setting(mut v, "month", t"Last 30 days", hint, false) { v =>
+        v.el("div", KEEP_CUSTOMER_MAIL, []) { v => month_actions(mut v, m) }
+    }
+}
+
+fn month_actions(mut v: web.View, m: LastMonth) {
+    if !m.why.is_empty() {
+        v.el("p", part.PROSE, [.Role("status")]) { v => v.say(web.Words { key: m.why.clone() }) }
+    } else if !m.call.is_empty() {
+        let (n, kept) = (m.count, m.kept)
+        v.el("p", part.PROSE, [.Role("status")]) { v => v.say(if m.importing { t"Keeping mail. $kept saved so far." } else { t"Looking in Gmail. $n found so far." }) }
+        if !m.importing { part.button(mut v, t"Cancel", kept_action(.Cancel)) }
+        return
+    } else if m.ready {
+        let (n, kept) = (m.count, m.kept)
+        if m.importing || n == 0 {
+            v.el("p", part.PROSE, [.Role("status")]) { v => v.say(if !m.importing { t"No more customer mail to keep." } else if kept == 1 { t"One message kept." } else { t"$kept messages kept." }) }
+        } else {
+            let names = [web.or_empty(m.names.row(i).name) for i in 0..m.names.len()]
+            v.says("p", part.PROSE, if n == 1 { t"One message" } else { t"$n messages" })
+            if names.len() == m.people.len() && !names.contains("") {
+                v.texts("p", part.PROSE, std.text.join(names, ", "))
+                if m.approvals.len() > 1 { v.says("p", part.PROSE, t"Stay on this page until all messages are saved.") }
+                v.el("div", KEEP_CUSTOMER_MAIL, []) { v =>
+                    part.button(mut v, t"Keep these messages", kept_action(.Accept), kind: .Main)
+                    part.button(mut v, t"Cancel", kept_action(.Cancel))
+                }
+            } else {
+                part.empty(mut v, if m.names.state() is .Waits { t"Fetching ..." } else { t"Look at the last 30 days again." })
+                part.button(mut v, t"Cancel", kept_action(.Cancel))
+            }
+            return
+        }
+    }
+    part.button(mut v, t"Look first", kept_action(.Preview))
+}

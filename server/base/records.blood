@@ -1,0 +1,386 @@
+namespace scope
+
+pub service Records {
+    fn find(ask: Find) -> Found fails { Refusal };
+    fn file_visible(pass: str, file: Id, trashed: bool, upload: bool) -> bool fails { Refusal };
+    fn beside(ask: Beside) -> Neighbours fails { Refusal };
+    fn total(ask: Total) -> Totals fails { Refusal };
+    fn total_for(member: Id, ask: Total) -> Totals fails { Refusal };
+    fn search(ask: Search) -> Hits fails { Refusal };
+    fn tidy_search(kind: str, after: u64) -> Option<u64> fails { Refusal };
+    fn told(ask: Since) -> Vec<Told> fails { Refusal };
+    fn told_upto(ask: Since) -> (Vec<Told>, Option<u64>) fails { Refusal };
+    fn kinds() -> Vec<Kind> fails { Refusal };
+
+    fn put(changes: Vec<Change>) -> u64 fails { Refusal };
+    fn mail_targets(member: Id, people: Vec<Id>, companies: Vec<Id>) -> bool fails { Refusal };
+    fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal };
+    fn change(ask: Changes) -> Changed fails { Refusal };
+    fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal };
+    fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal };
+    fn erase(id: Id) fails { Refusal };
+    fn erase_all(ids: Vec<Id>) fails { Refusal };
+    fn undo(calls: Vec<Id>, skip_moved: bool) -> Undone fails { Refusal };
+
+    fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal };
+    fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal };
+    fn lead(from: Vec<Id>, into: Id) -> Vec<(str, u64)> fails { Refusal };
+    fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal };
+    fn table_changed(table: str) fails { Refusal };
+    fn name(id: Id, name: str) fails { Refusal };
+    fn remember(name: str, value: str) fails { Refusal };
+    fn size() -> u64;
+    fn now() -> str;
+    fn acting(why: str) fails { Refusal };
+    fn following(why: str) fails { Refusal };
+    fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal };
+    fn job(id: Id, again: bool) fails { Refusal };
+    fn lessened(id: Id, input: str) fails { Refusal };
+    fn stands_for(what: str) fails { Refusal };
+    fn over(does: str, about: Id) fails { Refusal };
+    fn came(_file: Id, _n: u64, _size: u64) fails { Refusal } {}
+    fn let_go(kind: str, beside: str, id: Id) fails { Refusal };
+    fn forget() fails { Refusal };
+    fn all_of(person: Id) -> Somebody fails { Refusal };
+    fn unsay(ids: Vec<Id>, words: KnownBy) fails { Refusal };
+
+    fn by() -> Actor;
+    fn may(what: str) -> bool;
+    fn may_for(member: Id, what: str) -> bool;
+    fn sights(by: Actor) -> Vec<Sight> fails { Refusal };
+    fn runs(roles: Vec<str>) -> bool;
+    fn jobs() -> Vec<Job> fails { Refusal };
+    fn address() -> str;
+    fn alone() -> bool;
+    fn abroad(url: str) -> str;
+    fn fresh() -> Id fails { Refusal };
+    fn id_for(why: str) -> Id fails { Refusal };
+}
+
+pub const PART_OF_FILE: u64 = 1_048_576
+
+priv service Working {
+    fn now() -> Work;
+    fn turn(rule: Option<str>, free: bool);
+    fn knowing();
+    fn acting(why: str);
+    fn following(why: str);
+    fn made() -> u64;
+    fn wrote(line: Done);
+    fn lines(after: u64) -> Vec<Done>;
+    fn puts() -> (u64, Option<Refusal>);
+    fn spoiled(put: u64, why: Refusal);
+    fn again() -> Option<Vec<Unput>>;
+    fn pen() -> Option<Pen>;
+    fn takes(pen: Pen);
+    fn counted() -> i64;
+    fn stands_for(what: str);
+    fn stood_for() -> str;
+}
+
+@derive(Eq)
+priv struct Pen { call: i64, act: i64, member: Option<Id>, rule: Option<str>, acted: bool, untold: bool }
+
+@derive(Eq, std.Json)
+priv struct Unput { put: u64, why: Refusal }
+
+pub layer Working.Live(move work: Work): Working {
+    let held: std.sync.Mutex<Work> = std.sync.Mutex.new(move work)
+    let done: std.sync.Mutex<Written> = std.sync.Mutex.new(Written {})
+
+    fn now() -> Work { held.with({ w => w.clone() }) }
+    fn turn(rule: Option<str>, free: bool) { held.with({ mut w => { w.rule = rule.clone(); w.acted = false; w.free = free; w.knows = false } }) }
+    fn knowing() { held.with({ mut w => w.knows = true }) }
+    fn acting(why: str) { held.with({ mut w => { w.acted = w.acted || w.rule.is_none(); w.rule = .Some(why.clone()) } }) }
+    fn following(why: str) { held.with({ mut w => { w.acted = false; w.rule = .Some(why.clone()) } }) }
+    fn made() -> u64 { held.with({ mut w => { w.made += 1; w.made } }) }
+    fn wrote(line: Done) { done.with({ mut d => d.lines.push(line.clone()) }) }
+    fn lines(after: u64) -> Vec<Done> { done.with({ d => d.lines.slice(after, d.lines.len()) }) }
+    fn puts() -> (u64, Option<Refusal>) {
+        let nr = done.with({ mut d => { d.puts += 1; d.puts } })
+        (nr, held.with({ w => { for one in w.unput { if one.put == nr { return .Some(one.why.clone()) } }; .None } }))
+    }
+    fn spoiled(put: u64, why: Refusal) {
+        let known = held.with({ w => w.unput.clone() })
+        done.with({ mut d => { if d.unput.is_none() { d.unput = .Some(known.clone()) }; if d.unput is .Some(all) { let more = all.clone(); more.push(Unput { put, why: why.clone() }); d.unput = .Some(more) } } })
+    }
+    fn again() -> Option<Vec<Unput>> { done.with({ d => d.unput.clone() }) }
+    fn pen() -> Option<Pen> { done.with({ d => d.pen.clone() }) }
+    fn takes(pen: Pen) { done.with({ mut d => { d.pen = .Some(pen.clone()); d.count = 0 } }) }
+    fn counted() -> i64 { done.with({ mut d => { d.count += 1; d.count } }) }
+    fn stands_for(what: str) { done.with({ mut d => d.stands_for.push(" $what") }) }
+    fn stood_for() -> str { done.with({ d => d.stands_for.clone() }) }
+}
+
+priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None, pen: Option<Pen> = .None, count: i64 = 0, stands_for: str = "" }
+
+pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, false)?)? }
+
+pub fn known_unseen<T: Row + std.Json>(_why: str, query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, true)?)? }
+
+pub fn sees(kind: str, id: Id, trashed: bool = false) -> bool needs { Records } fails { Refusal } {
+    let which = Where { field: .Some("id"), equals: .Some(.Str { value: "$id" }) }
+    let found = Records.find(Find { kind: kind.clone(), fields: .Some([]), fits: .Some(which), trashed })?
+    !found.each<One>()?.is_empty()
+}
+
+pub fn known_one<T: Row + std.Json>(query: sql.Query) -> Option<T> needs { Records } fails { Refusal } {
+    let found: Vec<T> = known(query)?
+    (try found.swap_remove(0)).ok()
+}
+
+pub fn keep<T: std.Json>(table: str, rows: Vec<T>) needs { Records } fails { Refusal } {
+    let (columns, all): (Vec<str>, Vec<Vec<sql.Val>>) = ([], [])
+    for row in rows {
+        let .Object { keys, values } = decoded<std.json.Value>(std.json.encode(row))? else { fail Refusal.broken() }
+        columns = [keys.get(i).clone() for i in 0..keys.len()]
+        let one = [as_kept(values.get(i)) for i in 0..keys.len()]
+        all.push(if one[1..].all({ value => value.is_null() }) { [one[0].clone()] } else { one })
+    }
+    Records.keep(table, columns, all)?
+}
+
+priv fn as_kept(value: std.json.Value) -> sql.Val {
+    match value {
+        .Null => sql.null(),
+        .Str { value: text } => sql.text(text),
+        .Bool { value: yes } => sql.bool(yes),
+        .Number { value: number } => if value.as_i64() is .Some(whole) { sql.int(whole) } else { sql.real(std.num.parse_f64(number.text) ?? 0.0) },
+        _ => sql.text(std.json.encode(value)),
+    }
+}
+
+pub fn leaves_at() -> Option<str> needs { Records } fails { Refusal } {
+    let agents: Vec<One> = known_unseen("Only the way in that the caller came by is asked for.", sql"SELECT id FROM pass WHERE lower(hash) = ${Records.by().pass} AND name IS NOT NULL AND member IS NOT NULL")?
+    if agents.is_empty() { .None } else { .Some(moment_after(Records.now(), "+2 minutes")) }
+}
+
+pub fn later<I: std.Json>(does: str, input: I, why: str, at: Option<str> = .None, about: Option<Id> = .None) needs { Records } fails { Refusal } {
+    Records.leave(does, std.json.encode(input), why, at, about)?
+}
+
+@derive(std.Json, Row)
+priv struct Kept_of { value: str }
+
+pub fn remembered(name: str) -> Option<str> needs { Records } fails { Refusal } {
+    let found: Option<Kept_of> = known_one(sql"SELECT value FROM self WHERE name = $name")?
+    if found is .Some(one) { .Some(one.value.clone()) } else { .None }
+}
+
+pub fn moment() -> str needs { Records } { Records.now() }
+
+@derive(Copy)
+priv enum Side { Within, Out, Reading }
+
+priv struct Work {
+    by: Actor,
+    call: Id,
+    home: str,
+    alone: bool,
+    reach: Reach,
+    leaves: str = "",
+    harmless: str = "",
+    rule: Option<str>,
+    acted: bool = false,
+    free: bool = false,
+    knows: bool = false,
+    made: u64 = 0,
+    side: Side = .Within,
+    whole: Option<Id> = .None,
+    untold: bool = false,
+    unput: Vec<Unput> = [],
+    ours: Vec<str> = [],
+}
+
+priv fn hand(w: Work) -> Actor { if w.rule.is_some() { Actor.scope() } else { w.by.clone() } }
+
+priv fn worked(book: Book, by: Actor, id: Option<Id>) -> Work needs { Vault } {
+    let call = id ?? drawn_id()
+    Work {
+        by: by.clone(), call, home: book.address.clone(), alone: !book.has_others, reach: book.reach.clone(), rule: .None,
+        leaves: " ${std.text.join([one.name.clone() for one in book.does if !(one.how is .Reads)], " ")} ",
+        harmless: " ${std.text.join([one.name.clone() for one in book.does if one.harmless], " ")} ",
+    }
+}
+
+pub layer Records.Live: Records needs { Db, Vault, Working } {
+    fn find(ask: Find) -> Found fails { Refusal } { let w = at_home()?; rows_found(hand(w), w.by, ask)? }
+    fn file_visible(pass: str, file: Id, trashed: bool, upload: bool) -> bool fails { Refusal } {
+        let _ = at_home()?
+        let by = let_in(pass)?
+        if upload && !may(by, "file.done")? { return false }
+        let which = Where { field: .Some("id"), equals: .Some(.Str { value: "$file" }) }
+        let ask = Find { kind: "file", fields: .Some([]), fits: .Some(which), trashed }
+        !rows_found(by, by, ask)?.each<One>()?.is_empty()
+    }
+    fn beside(ask: Beside) -> Neighbours fails { Refusal } { let w = at_home()?; neighbours(hand(w), w.by, ask)? }
+    fn total(ask: Total) -> Totals fails { Refusal } { let w = at_home()?; added_up(hand(w), w.by, ask)? }
+    fn total_for(member: Id, ask: Total) -> Totals fails { Refusal } {
+        let w = at_home()?
+        let by = if is_scope(w.by) { colleague(member, "later")? } else {
+            if w.by.member != .Some(member) { fail Refusal.new(.Forbidden, "Only a colleague sees their own overview.") }
+            w.by.clone()
+        }
+        added_up(by, by, ask)?
+    }
+    fn search(ask: Search) -> Hits fails { Refusal } { searched(at_home()?.by, ask)? }
+    fn tidy_search(kind: str, after: u64) -> Option<u64> fails { Refusal } { let _ = at_home()?; words_tidied(kind, after)? }
+    fn told(ask: Since) -> Vec<Told> fails { Refusal } { recalled(at_home()?.by, ask)?.0 }
+    fn told_upto(ask: Since) -> (Vec<Told>, Option<u64>) fails { Refusal } { recalled(at_home()?.by, ask)? }
+    fn kinds() -> Vec<Kind> fails { Refusal } { shapes(at_home()?.by)? }
+    fn put(changes: Vec<Change>) -> u64 fails { Refusal } { let w = at_home()?; if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? } }
+    fn change(ask: Changes) -> Changed fails { Refusal } {
+        let w = at_home()?
+        if ask.changes.is_empty() { Changed { touched: 0 } } else { apart({ => try changed_together(w, ask.changes, ask.skip_moved == .Some(true)) })? }
+    }
+    fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal } {
+        let w = Work { untold: true, ..at_home()? }
+        if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? }
+    }
+    fn mail_targets(member: Id, people: Vec<Id>, companies: Vec<Id>) -> bool fails { Refusal } {
+        let w = at_home()?
+        if !w.free { fail Refusal.broken() }
+        let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
+        for (name, ids) in [("person", people.clone()), ("company", companies.clone())] {
+            let kind = shape(by, name)?
+            if Db.ask(sql"SELECT count(*) FROM ${kind.rows()} WHERE t.id IN ${these(ids)} AND t.trashed = 0 AND ${kind.guard()}")? != "${ids.len()}" { return false }
+        }
+        true
+    }
+    fn keep_mail(member: Id, changes: Vec<Change>) fails { Refusal } {
+        let w = at_home()?
+        if !w.free || changes.is_empty() || changes[0].kind != "note" || !changes.all({ c => c.make && (c.kind is "note" | "about") }) {
+            fail Refusal.broken()
+        }
+        let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
+        if !may(by, "mail.log")? || !may(by, "mail.automatic")? { fail Refusal.broken() }
+        for kind in ["person", "company"] { shape(by, kind)?.needs("change")? }
+        let _ = call_act(w)?
+        let own = Work { by, rule: .None, acted: false, ours: ["sender", "direction", "message_id", "mailed_at", "thread_id"], ..w }
+        let _ = apart({ => try written(own, changes) })?
+    }
+    fn put_with(changes: Vec<Change>, ours: Vec<str>) -> u64 fails { Refusal } {
+        let w = Work { ours: ours.clone(), ..at_home()? }
+        if !w.free { fail Refusal.new(.Broken, "An operation that is open to everybody fills in nothing for Scope.") }
+        apart({ => try written(w, changes) })?
+    }
+    fn erase(id: Id) fails { Refusal } { let w = at_home()?; apart({ => try erased(w, [id]) })? }
+    fn erase_all(ids: Vec<Id>) fails { Refusal } {
+        let w = at_home()?
+        if !ids.is_empty() { apart({ => try erased(w, ids) })? }
+    }
+    fn undo(calls: Vec<Id>, skip_moved: bool) -> Undone fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls, skip_moved) })? }
+    fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
+    fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal } {
+        if at_home()?.rule.is_none() { fail Refusal.new(.Broken, "Only Scope reads all of a record, whatever the caller may see of it.") }
+        let whole = shape_of(kind)?
+        let names = [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()]
+        let all = [json_of_row(whole, names, id)? for id in ids]
+        [decoded(one)? for one in all if !one.is_empty()]
+    }
+    fn lead(from: Vec<Id>, into: Id) -> Vec<(str, u64)> fails { Refusal } {
+        let w = at_home()?
+        if w.rule.is_none() { fail Refusal.new(.Broken, "Only Scope leads everything elsewhere, whatever the caller may see of it.") }
+        led(w, from, into)?
+    }
+    fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } { let _ = at_home()?; worked_out(table, columns, rows)? }
+    fn table_changed(table: str) fails { Refusal } { let _ = at_home()?; Db.touches([table.clone()], false) }
+    fn name(id: Id, name: str) fails { Refusal } { let _ = at_home()?; named_by_rule(id, name)? }
+    fn remember(name: str, value: str) fails { Refusal } { let _ = at_home()?; keep_of_itself(name, value)? }
+    fn size() -> u64 { Db.size() }
+    fn now() -> str { Db.now() }
+    fn acting(why: str) fails { Refusal } {
+        if !at_home()?.free { fail Refusal.new(.Broken, "An operation that is open to everybody cannot act as Scope.") }
+        Working.acting(why)
+    }
+    fn following(why: str) fails { Refusal } {
+        if !at_home()?.free { fail Refusal.new(.Broken, "An operation that is open to everybody cannot act as Scope.") }
+        Working.following(why)
+    }
+    fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal } { left(at_home()?, does, input, why, when, about)? }
+    fn job(id: Id, again: bool) fails { Refusal } {
+        let w = at_home()?
+        let waited = !again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND began IS NULL")?.is_empty()
+        Working.stands_for("$id ${Db.ask(sql"SELECT concat_ws(' ', ${sql.frag(JOB_STATE)}, tries, began) FROM job WHERE uid = ${"$id"}")?}")
+        job_turned(id, again)?
+        if waited { stays_done(act_of(w)?, "dropped")? }
+    }
+    fn lessened(id: Id, input: str) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"UPDATE job SET input = $input WHERE uid = ${"$id"}")? }
+    fn stands_for(what: str) fails { Refusal } { let _ = at_home()?; Working.stands_for(what) }
+    fn over(does: str, about: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM job WHERE record = $about AND does = $does")? }
+    fn let_go(kind: str, beside: str, id: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM ${sql.ident("${kind}_$beside")} WHERE id = $id")? }
+    fn forget() fails { Refusal } { let _ = at_home()?; calls_forgotten()?; texts_joined()? }
+    fn all_of(person: Id) -> Somebody fails { Refusal } { let _ = at_home()?; everything_about(person)? }
+    fn unsay(ids: Vec<Id>, words: KnownBy) fails { Refusal } { let _ = at_home()?; unsaid(ids, words)? }
+    fn sights(by: Actor) -> Vec<Sight> fails { Refusal } { let _ = at_home()?; sights(whole_shape()?, by) }
+    fn runs(roles: Vec<str>) -> bool { runs_all(roles) ?? false }
+    fn jobs() -> Vec<Job> fails { Refusal } { let _ = at_home()?; jobs_listed_now()? }
+    fn may(what: str) -> bool { may(Working.now().by, what) ?? false }
+    fn may_for(member: Id, what: str) -> bool {
+        let .Ok(now) = try colleague(member, "later") else { return false }
+        may(now, what) ?? false
+    }
+    fn by() -> Actor { let w = Working.now(); if w.side is .Within { w.by } else { Actor.scope() } }
+    fn address() -> str { let w = Working.now(); if w.side is .Within { w.home } else { "" } }
+    fn alone() -> bool { let w = Working.now(); w.side is .Within && w.alone }
+    fn abroad(url: str) -> str { let w = Working.now(); if w.side is .Within { w.reach.of(url) } else { "" } }
+    fn fresh() -> Id fails { Refusal } { id_of("${at_home()?.call}:${Working.made()}") }
+    fn id_for(why: str) -> Id fails { Refusal } { let _ = at_home()?; id_of(why) }
+}
+
+priv fn at_home() -> Work needs { Working } fails { Refusal } {
+    let w = Working.now()
+    if !(w.side is .Within) { fail Refusal.new(.Broken, "An operation reads and writes before and after it reaches outside, never while it does.") }
+    w
+}
+
+pub layer Outside.WhenOut: Outside needs { Outside, Working } {
+    fn web(move ask: Ask) -> Got fails { Refusal } { on_its_way_out()?; Outside.web(move ask)? }
+    fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } { on_its_way_out()?; Outside.part(file, n)? }
+    fn keep_part(file: Id, n: u64, bytes: Vec<u8>) fails { Refusal } { on_its_way_out()?; Outside.keep_part(file, n, bytes)? }
+    fn drop_file(file: Id) fails { Refusal } { on_its_way_out()?; Outside.drop_file(file)? }
+    ..
+}
+
+priv fn on_its_way_out() needs { Working } fails { Refusal } { if !(Working.now().side is .Out) { fail Refusal.new(.Broken, "Nothing outside is reached inside a transaction.") } }
+
+priv fn reading(home: str, reach: Reach) -> Work { Work { by: Actor.scope(), call: Id { uuid: std.Uuid.nil() }, home: home.clone(), alone: false, reach: reach.clone(), rule: .None, side: .Reading } }
+
+priv fn apart<T>(work: () -> Result<T, Refusal> from {}) -> T needs { Db, Working } fails { Refusal } {
+    let (nr, before) = Working.puts()
+    if before is .Some(why) { fail why }
+    let from = Db.writes()
+    match move work() {
+        .Ok(done) => done,
+        .Err(e) => { if Db.writes() != from { Working.spoiled(nr, e) }; fail e },
+    }
+}
+
+priv fn worked_out(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) needs { Db } fails { Refusal } {
+    if Db.ask(sql"SELECT 1 FROM once WHERE name = ${"works out $table"}")?.is_empty() { fail Refusal.new(.Broken, "$table is no table that is worked out.") }
+    for row in rows { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE ${sql.ident(columns[0])} = ${row[0]}")? }
+    for row in rows {
+        if row.len() > 1 { let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries([sql.ident(one) for one in columns], ", ")}) VALUES (${sql.join_queries([sql"$one" for one in row], ", ")})")? }
+    }
+}
+
+priv fn drawn_id() -> Id needs { Vault } {
+    let hex = std.enc.hex_str(Vault.random(16))
+    Id.parse("${hex[..8]}-${hex[8..12]}-4${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}") ?? Id { uuid: std.Uuid.nil() }
+}
+
+priv fn kind_of(by: Actor, id: Id) -> Kind needs { Db } fails { Refusal } {
+    let kind = shape(by, Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?) catch { _ => fail Refusal.new(.Unknown, "That record is gone, or closed to you.") }
+    if Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${kind.guard()}")?.is_empty() { fail Refusal.new(.Unknown, "That record is gone, or closed to you.") }
+    kind
+}
+
+pub fn only_ones_own(kind: str, owner: str, lines: Vec<Done>, sentence: str) needs { Records } fails { Refusal } {
+    if Records.may(kind) { return }
+    let (all, given) = ([one.record for one in lines], [one.record for one in lines if !one.is_new() && one.touched(owner)])
+    let shared: Vec<One> = known(sql"SELECT id FROM ${sql.ident("${kind}_all")} WHERE id IN ${these(all)} AND (${sql.ident(owner)} IS NULL OR id IN ${these(given)}) LIMIT 1")?
+    if !shared.is_empty() { fail Refusal.new(.Forbidden, sentence) }
+}
+
+@derive(Copy, std.Json, Row)
+pub struct One { pub id: Id }

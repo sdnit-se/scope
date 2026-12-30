@@ -1,0 +1,32 @@
+#!/bin/bash
+set -euo pipefail
+of=$(printf '%s\n' /usr/bin/clang-* | grep -oP '^/usr/bin/clang-\K[0-9]+$' | sort -n | tail -1)
+dir=$RUNNER_TEMP/wasm
+mkdir -p "$dir"
+missing=()
+[[ -x /usr/bin/wasm-ld-$of ]] || missing+=("lld-$of")
+if [[ $1 == cloud ]]; then
+  command -v brotli >/dev/null || missing+=(brotli)
+  if ! command -v wasm-opt >/dev/null; then
+    file=binaryen_120-4build1_amd64v3.deb
+    sum=7b8ee92b8bfc32b2a59a10335833a83741ff9414372b84003ef36a8f39b9ea22
+    if [[ ${ImageOS:-} == ubuntu26 && $RUNNER_ARCH == X64 ]] && curl -fsSL --retry 2 "https://archive.ubuntu.com/ubuntu/pool/universe/b/binaryen/$file" -o "$dir/$file"; then
+      echo "$sum  $dir/$file" | sha256sum -c -
+      dpkg-deb -x "$dir/$file" "$dir"
+      export PATH="$dir/usr/bin:$PATH"
+      export LD_LIBRARY_PATH="$dir/usr/lib/x86_64-linux-gnu${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+      echo "LD_LIBRARY_PATH=$LD_LIBRARY_PATH" >> "$GITHUB_ENV"
+      echo "$dir/usr/bin" >> "$GITHUB_PATH"
+    else
+      missing+=(binaryen)
+    fi
+  fi
+fi
+if (( ${#missing[@]} )); then
+  sudo apt-get update -qq
+  sudo apt-get install -qq -y --no-install-recommends "${missing[@]}"
+fi
+ln -s "/usr/bin/wasm-ld-$of" "$dir/wasm-ld"
+echo "$dir" >> "$GITHUB_PATH"
+"$dir/wasm-ld" --version
+if [[ $1 == cloud ]]; then wasm-opt --version; brotli --version; fi

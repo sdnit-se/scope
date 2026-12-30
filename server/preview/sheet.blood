@@ -1,0 +1,88 @@
+namespace scope.preview
+
+@derive(std.Json)
+pub struct Sheet { pub name: str, pub frozen: bool = false, pub more_rows: bool = false, pub more_columns: bool = false, pub rows: Vec<SheetRow> = [] }
+@derive(std.Json)
+pub struct SheetRow { pub nr: u64, @std.Json(omit_empty) pub numbers: Vec<u64> = [], pub cells: Vec<str> = [] }
+pub fn SheetRow.at(row: SheetRow, i: u64) -> str { if i < row.cells.len() { row.cells[i].clone() } else { "" } }
+
+priv fn old_mark(text: str) -> bool {
+    text.len() > 3 && text.starts_with("\u{200d}") && (text.byte(3) is '=' | '+' | '-' | '@' | '\t' | '\r')
+}
+
+fn unguard(move text: str) -> str {
+    if text.starts_with(TEXT_MARK) && guarded(text) { return text[TEXT_MARK.len()..].clone() }
+    if old_mark(text) { return text[3..].clone() }
+    text
+}
+
+fn delimiter(data: [u8]) -> u8 {
+    let (best, most): (u8, u64) = (',', 0)
+    let marks: Vec<u8> = [',', ';', '\t']
+    for mark in marks {
+        let rec = csv.OwnedRecord.new()
+        let (at, count): (u64, u64) = (0, 0)
+        for _ in 0..12 {
+            let row = (try csv.parse_record(data, at, csv.Options { delimiter: mark, max_fields_per_row: 1024 }, 1, mut rec)).ok() ?? break
+            if row is .Some(r) { at = r.next; if rec.len() > 1 { count += rec.len() - 1 } } else { break }
+        }
+        if count > most { most = count; best = mark }
+    }
+    best
+}
+pub fn text_sheet(name: str, bytes: [u8], preview: bool = false) -> Option<Sheet> {
+    let large = false
+    read_sheet(name, bytes, preview, mut large)
+}
+pub fn read_sheet(name: str, bytes: [u8], preview: bool, mut large: bool) -> Option<Sheet> {
+    let words = Words {}
+    sheet_or_words(name, bytes, preview, mut large, mut words)
+}
+
+fn sheet_or_words(name: str, bytes: [u8], preview: bool, mut large: bool, mut words: Words) -> Option<Sheet> {
+    if bytes.len() >= 2 && bytes[0] == 255 && bytes[1] == 254 {
+        if bytes.len() % 2 != 0 { return .None }
+        let units = [std.bytes.load_u16_le(bytes, i * 2) for i in 1..bytes.len() / 2]
+        let text = (try std.utf16.utf16_to_utf8_strict(units)).ok() ?? return .None
+        return csv_sheet(name, std.bytes.of_str(text), preview, mut large, mut words)
+    }
+    let data = if bytes.len() >= 3 && bytes[0] == 239 && bytes[1] == 187 && bytes[2] == 191 { bytes[3..] } else { bytes }
+    if std.bytes.is_valid_utf8(data) { return csv_sheet(name, data, preview, mut large, mut words) }
+    let text = std.text.from_windows_1252(data)
+    csv_sheet(name, std.bytes.of_str(text), preview, mut large, mut words)
+}
+fn csv_sheet(name: str, data: [u8], preview: bool, mut large: bool, mut words: Words) -> Option<Sheet> {
+    let opts = csv.Options { delimiter: if name.lower().ends_with(".tsv") { '\t' } else { delimiter(data) }, strict_quotes: true, max_fields_per_row: 1024 }
+    let sheet = Sheet { name: name.clone() }
+    let rec = csv.OwnedRecord.new()
+    let (at, line, nr, cells): (u64, u64, u64, u64) = (0, 1, 0, 0)
+    while at < data.len() {
+        let row = (try csv.parse_record(data, at, opts, line, mut rec)).ok() ?? return .None
+        if row is .Some(r) { at = r.next; line = r.line } else { break }
+        nr += 1
+        cells += rec.len()
+        if preview && (nr > 10_012 || cells > 150_000) {
+            if sheet.rows.is_empty() { large = true; return .None }
+            sheet.more_rows = true
+            break
+        }
+        if cells > 500_000 { return .None }
+        let one = SheetRow { nr }
+        for i in 0..rec.len() {
+            if preview && i >= 128 { sheet.more_columns = true; break }
+            if preview && rec.field(i).len() > 64_000 { large = true; return .None }
+            let raw = (try std.text.from_utf8_slice(rec.field(i))).ok() ?? return .None
+            let text = unguard(move raw)
+            if preview && !words.brief && !text.is_empty() && (try std.num.parse_f64(text.trim().replace(",", "."))).ok().is_some() { one.numbers.push(i) }
+            one.cells.push(text)
+        }
+        if one.cells.any({ s => !s.trim().is_empty() }) {
+            if words.brief {
+                words.row(one.cells)
+                if words.full { large = true; break }
+            } else { sheet.rows.push(one) }
+        }
+        if sheet.rows.len() > 10_012 { break }
+    }
+    .Some(sheet)
+}

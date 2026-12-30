@@ -1,0 +1,139 @@
+namespace scope.mailbox
+
+priv fn spam_in(lines: str) -> bool { is_spam(scope.mail.part_of("$lines\r\n\r\n").heads) }
+
+test "only the first filter speaks, before the sender could have written anything" {
+    let received = "Received: from sender.test by mx.example.test"
+    for (name, yes, no) in [
+        ("X-Spam-Flag", "yEs", "No"), ("X-Spam", "Yes", "No"), ("X-Gm-Spam", "1", "0"),
+        ("X-SES-Spam-Verdict", "FaIl", "PASS"), ("X-Spam-Status", "Yes, score=7.1 required=5", "No, score=0"),
+        ("X-Forefront-Antispam-Report", "DIR:INB;\r\n\tSfV:sPm;CAT:HSPM;", "SFV:NSPM;CAT:NONE;"),
+    ] {
+        let (good, bad) = ("$name: $no", "$name: $yes")
+        assert spam_in("$bad\r\n$received\r\n$good")
+        assert !spam_in("$good\r\n$received\r\n$bad")
+        assert !spam_in("$received\r\n$bad\r\nReceived: by another.test")
+        assert !spam_in("$good\r\n$bad") && spam_in("$bad\r\n$good")
+        assert !spam_in("X-Spam-Flag: NO\r\n$bad") && spam_in("X-Spam-Flag: YES\r\n$good")
+    }
+    assert !is_spam([]) && !spam_in("Authentication-Results: mx.example.test; spam=fail")
+}
+
+test "what each filter says has to be clear and in its own words" {
+    for line in [
+        "X-Spam-Flag:", "X-Spam-Flag: YES, NO", "X-Spam-Flag: YES\r\n NO", "X-Spam-Flag: yes; score=6",
+        "X-Spam: yes please", "X-Spam: 1", "X-Gm-Spam: YES", "X-Gm-Spam: 1,0", "X-Gm-Spam: 10",
+        "X-SES-Spam-Verdict: yes", "X-SES-Spam-Verdict: FAIL PASS", "X-SES-Spam-Verdict: GRAY",
+        "X-Spam-Status: Yes, score=no", "X-Spam-Status: Yesterday", "X-Spam-Status: yes, no", "X-Spam-Status: No, tests=YES",
+    ] { assert !spam_in(line) }
+    assert spam_in("x-SpAm-fLag:\tYeS  ") && spam_in("X-Spam-Status: YES,\r\n score=7.3 tests=ONE,TWO")
+    assert !spam_in("X-Spam-Flag: ${"Y".repeat(200_000)}\r\nX-Spam-Flag: yes")
+}
+
+test "a Microsoft report names spam as the verdict or category, without a contrary finding" {
+    let name = "X-Forefront-Antispam-Report"
+    for yes in ["SFV:SPM", "CAT:spm;", "scl:9; CAT:HSPM; DIR:INB", "${"IPV:NLI;".repeat(10_000)}sfv:spm;"] {
+        assert spam_in("$name: $yes")
+    }
+    for no in ["SCL:9", "CAT:BULK", "SFV:SKQ", "SFV:SPM;SFV:NSPM", "SFV:NSPM;CAT:SPM", "CAT:SPM;DIR:OUT",
+        "SFV:SPM;SFV", "H:SFV:SPM", "CAT:SPMish", "xsfv:spm", "SFV:SPM;CAT:NONE", "CAT:SPM;CAT:BULK"] {
+        assert !spam_in("$name: $no")
+    }
+}
+
+test "on a delivery through Amazon the scan follows its own Received line" {
+    let first = "Received: from mx.example.test by inbound-smtp.us-east-1.amazonaws.com with SMTP id abc"
+    let scan = "X-SES-Spam-Verdict: FAIL\r\nX-SES-Virus-Verdict: PASS"
+    assert spam_in("$first\r\n$scan")
+    assert !spam_in("$first\r\nX-SES-Spam-Verdict: PASS\r\n$scan")
+    assert !spam_in("$first\r\nX-Gm-Spam: 1")
+    assert !spam_in("Received: by mx.example.test\r\n$first\r\n$scan")
+    assert !spam_in("${first.replace(".com ", ".com.example ")}\r\n$scan")
+}
+
+test "the sender cannot name Amazon as the receiver in a comment" {
+    let host = "inbound-smtp.us-east-1.amazonaws.com"
+    let scan = "X-SES-Spam-Verdict: FAIL\r\nX-SES-Virus-Verdict: PASS"
+    for said in [
+        "from evil (x by $host ) by mx.company.se",
+        "from evil (one (two) three \\) by $host ) by mx.company.se",
+        "from evil (x by $host with no closing bracket",
+        "from evil \"x by $host \" by mx.company.se",
+        "from evil by mx.company.se by $host with SMTP",
+        "from evil by $host)extra with SMTP",
+        "from evil; by $host with SMTP",
+    ] { assert !spam_in("Received: $said\r\n$scan") }
+}
+
+test "the receiving server follows by outside comments, with any spacing" {
+    let host = "inbound-smtp.us-east-1.amazonaws.com"
+    let scan = "X-SES-Spam-Verdict: FAIL\r\nX-SES-Virus-Verdict: PASS"
+    for said in [
+        "from mx.google.com (sent by another.test) by $host with SMTP",
+        "from mx.google.com\tBY\t${host.upper()} with SMTP",
+        "from mx.google.com by  $host; today",
+        "from mx.google.com by $host(local time); today",
+        "by $host; today",
+    ] { assert spam_in("Received: $said\r\n$scan") }
+    let pass = scan.replace("FAIL", "PASS")
+    assert !spam_in("Received: from mx.google.com by $host with SMTP\r\n$pass\r\nX-Gm-Spam: 1")
+}
+
+test "a summary from Resend has lost the order of the lines and cannot say that a mail is spam" {
+    let mail = scope.mail.part_of("X-Spam-Flag: YES\r\nFrom: Kim <kim@kund.test>\r\n\r\nHello")
+    assert !read(mail, false)?.spam && read(mail)?.spam
+}
+
+priv fn ancestry(lines: str) -> Vec<str> { refers_in(scope.mail.part_of("$lines\r\n\r\n").heads) }
+
+test "the names of earlier mails stand once in order, even when the fields repeat or the parent stands first" {
+    let first = "In-Reply-To: <last@boats.test>\r\nReferences: (from Kim) <first@boats.test><Then@boats.test>\r\n"
+    let more = "References: <then@boats.test>\r\n\t<again@boats.test>\r\nIn-Reply-To: <last@boats.test>"
+    assert ancestry("$first$more") == ["first@boats.test", "Then@boats.test", "again@boats.test", "last@boats.test"]
+    assert ancestry("In-Reply-To: <one@boats.test>") == ["one@boats.test"]
+    assert ancestry("References: <one@boats.test><two@boats.test>\r\nIn-Reply-To: <two@boats.test>") == ["one@boats.test", "two@boats.test"]
+}
+
+test "an empty or broken reference names nobody and does not take the next one's place" {
+    assert refers_in([]).is_empty()
+    let broken = "References: bare@boats.test <> < \t > <bad\u{1}id> <bad\u{7f}id> <bad\u{80}id>"
+    assert ancestry("$broken <open@boats.test").is_empty()
+    let noise = "(old (<hidden@boats.test>)) <${"å".repeat(10_000)}@test> <${"s".repeat(501)}> <unfinished"
+    assert ancestry("$broken $noise <real+tag@boats.test> <two@[127.0.0.1]>") == ["real+tag@boats.test", "two@[127.0.0.1]"]
+}
+
+test "a reference keeps the same bare id as the mail it names" {
+    let full = "å".repeat(250)
+    for id in ["ticket-4711", "case:42@kund.test", "foo..bar@kund.test", "\"quoted.id\"@kund.test",
+        "a1@älvsjö.example", "folded\r\n\t.id@kund.test", "part(1)@kund.test", "open(@kund.test", full.clone()] {
+        assert ancestry("References: (ignore <another>) <$id> <next>") == [scope.mail.bare_id(id), "next"]
+    }
+    assert ancestry("References: <${" ".repeat(20_000)}$full> <${full}a>") == [full]
+}
+
+test "the first id stays in place and the repeated parent stands last" {
+    let middle = std.text.join(["<$i@boats.test>" for i in 1..15], "")
+    let chain = "References: <root@boats.test> <parent@boats.test> $middle <root@boats.test>"
+    let found = ancestry("$chain\r\nIn-Reply-To: <parent@boats.test>")
+    assert found.len() == 16 && found[0] == "root@boats.test" && found[15] == "parent@boats.test"
+    let more = ancestry("$chain <parent@boats.test> <other@boats.test>")
+    assert more.len() == 16 && more[0] == "root@boats.test" && more[1] == "2@boats.test"
+    assert more[14] == "parent@boats.test" && more[15] == "other@boats.test"
+}
+
+test "a long conversation is known by its beginning and the latest distinct mails, including its parent" {
+    let all = std.text.join(["<$i@boats.test>" for i in 0..50_000], "")
+    let end = "${"<49999@boats.test>".repeat(100)} <0@boats.test>"
+    let found = ancestry("In-Reply-To: <last@boats.test>\r\nReferences: $all$end")
+    assert found.len() == 16 && found[0] == "0@boats.test" && found[15] == "last@boats.test"
+    for i in 1..15 { assert found[i] == "${49_985 + i}@boats.test" }
+}
+
+test "a reply has room for its own parent beside the beginning and the latest mails" {
+    let long = "x".repeat(220)
+    let all = std.text.join(["<$i$long@boats.test>" for i in 0..8], " ")
+    let found = ancestry("Message-ID: <today$long@boats.test>\r\nReferences: $all")
+    assert found == ["0$long@boats.test", "6$long@boats.test", "7$long@boats.test"]
+    let big = "${"x".repeat(495)}@test"
+    assert ancestry("References: <a$long@test> <b$long@test> <$big>") == ["a$long@test", "b$long@test", big]
+}

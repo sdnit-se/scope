@@ -1,0 +1,264 @@
+namespace scope
+
+priv const A_SECOND: i64 = 1_000_000
+priv const A_DAY: i64 = 86_400 * A_SECOND
+priv const FIRST_YEAR: i64 = 1970
+priv const LAST_YEAR: i64 = 2060
+
+@derive(Copy)
+priv struct ClockStep { at: i64, ahead: i64 }
+
+priv fn numeral(at: u64) -> u64 {
+    let sign = ZONES.byte(at)
+    sign.to_u64() - 33 - (if sign > '"' { 1 } else { 0 }) - (if sign > ';' { 1 } else { 0 })
+}
+
+priv fn zone_at(name: str) -> Option<u64> {
+    if std.bytes.of_str(name).any({ c => !std.text.is_ascii_alnum(c) && !(c is '/' | '_' | '-' | '+') }) { return .None }
+    let said = name.lower()
+    let start = if (try said.find("/")).ok() is .Some(at) { at + 1 } else { 0 }
+    for area in AREAS {
+        if area[1..] != said[..start] { continue }
+        let at = ZONES.find("${area[..1]}${said[start..]};") catch { NotFound => return .None }
+        return .Some((ZONES.find_from("=", at) ?? return .None) + 1)
+    }
+    .None
+}
+
+pub fn zone_exists(name: str) -> bool { zone_at(name) is .Some(_) }
+
+priv fn clock_steps(zone: str, from: i64, to: i64) -> Vec<ClockStep> {
+    let .Some(start) = zone_at(zone) else { return [ClockStep { at: std.i64.MIN, ahead: 0 }] }
+    let out: Vec<ClockStep> = [ClockStep { at: std.i64.MIN, ahead: AHEAD[numeral(start)] }]
+    clock_lines(start + 1, ZONES.find_from("\n", start) ?? ZONES.len(), from, to, mut out)
+    out
+}
+
+pub fn clocks_in(zone: str, from: i64, to: i64) -> Vec<(i64, i64)> { [(one.at, one.ahead) for one in clock_steps(zone, from, to)] }
+
+priv fn put_in_order(mut all: Vec<ClockStep>, step: ClockStep) {
+    all.push(step)
+    let i = all.len() - 1
+    while all[i - 1].at > step.at {
+        all[i] = all[i - 1]
+        i -= 1
+    }
+    all[i] = step
+}
+
+priv fn clock_lines(start: u64, end: u64, from: i64, to: i64, mut out: Vec<ClockStep>) {
+    let at = start
+    while at < end {
+        let one = numeral(at)
+        if one == 91 {
+            let place = ((numeral(at + 1) * 92 + numeral(at + 2)) * 92 + numeral(at + 3)) * 92 + numeral(at + 4)
+            clock_lines(place, place + 6 * numeral(at + 5), from, to, mut out)
+        } else {
+            let (first, last) = (FIRST_YEAR + one.to_i64(), FIRST_YEAR + numeral(at + 1).to_i64())
+            let end_year = if last == LAST_YEAR || last > to { to } else { last }
+            let when = numeral(at + 2) * 92 + numeral(at + 3)
+            let (month, day, weekday) = (std.time.Month((when / 248 + 1).to_u8()), std.time.Day((when / 8 % 31 + 1).to_u8()), (when % 8).to_i64())
+            for year in std.num.max(first, std.num.min(from, end_year))..=end_year {
+                let since = std.time.days_from_civil(std.time.Date { year: year.to_i32(), month, day })
+                let wait = if weekday == 7 { 0 } else { (weekday - weekday_of(since) + 7) % 7 }
+                put_in_order(mut out, ClockStep { at: (since + wait) * 86_400 + TIMES[numeral(at + 4)], ahead: AHEAD[numeral(at + 5)] })
+            }
+        }
+        at += 6
+    }
+}
+
+priv fn weekday_of(day: i64) -> i64 { day + 3 - std.i64.div_floor(day + 3, 7) * 7 }
+
+priv fn holds_at(all: [ClockStep], second: i64) -> u64 {
+    let i = all.len() - 1
+    while all[i].at > second { i -= 1 }
+    i
+}
+
+priv fn shown_at(all: [ClockStep], at: i64) -> i64 { at + all[holds_at(all, std.i64.div_floor(at, A_SECOND))].ahead * A_SECOND }
+
+priv fn moment_meant(all: [ClockStep], shows: i64) -> i64 {
+    let i = holds_at(all, std.i64.div_floor(shows, A_SECOND) - 86_400)
+    if i + 1 < all.len() {
+        let after = shows - all[i + 1].ahead * A_SECOND
+        if after >= all[i + 1].at * A_SECOND { return after }
+    }
+    shows - all[i].ahead * A_SECOND
+}
+
+priv fn year_of(micros: i64) -> i64 { std.time.civil_from_days(std.i64.div_floor(micros, A_DAY)).year.to_i64() }
+
+priv fn steps_near(zone: str, micros: i64) -> Vec<ClockStep> {
+    let year = std.num.clamp(year_of(micros), 0, 9999)
+    clock_steps(zone, year - 1, year + 1)
+}
+
+priv fn part_of(text: str, at: u64, len: u64) -> i64 {
+    let out: i64 = 0
+    if text.len() < at + len { return out }
+    for i in at..at + len {
+        assert std.text.is_ascii_digit(text.byte(i))
+        out = out * 10 + (text.byte(i) - '0').to_i64()
+    }
+    out
+}
+
+priv fn micros_of(text: str) -> i64 {
+    let date = std.time.Date { year: part_of(text, 0, 4).to_i32(), month: std.time.Month(part_of(text, 5, 2).to_u8()), day: std.time.Day(part_of(text, 8, 2).to_u8()) }
+    std.time.days_from_civil(date) * A_DAY + ((part_of(text, 11, 2) * 60 + part_of(text, 14, 2)) * 60 + part_of(text, 17, 2)) * A_SECOND + part_of(text, 20, 6)
+}
+
+priv fn second_text(at: i64) -> str {
+    let day = std.i64.div_floor(at, 86_400)
+    let second = at - day * 86_400
+    let time = std.time.TimeOfDay { hour: std.time.Hour((second / 3_600).to_u8()), minute: std.time.Minute((second / 60 % 60).to_u8()), second: std.time.Second((second % 60).to_u8()), nano: std.time.Nano(0) }
+    let out = std.time.format_date(std.time.civil_from_days(day))
+    out.push("T")
+    out.push(std.time.format_time(time))
+    out
+}
+
+priv fn moment_text(micros: i64) -> str {
+    let kept = std.num.clamp(micros, -719_528 * A_DAY, 2_932_897 * A_DAY - 1)
+    let second = std.i64.div_floor(kept, A_SECOND)
+    "${second_text(second)}.${"${A_SECOND + kept - second * A_SECOND}"[1..]}Z"
+}
+
+priv fn stretch_of(words: str) -> (i64, i64, i64) {
+    let parts = words.replace("+", "").split(" ")
+    let read: Option<i64> = try std.num.parse_i64(parts[0])
+    assert read.is_some()
+    let count = read ?? 0
+    match parts[1] {
+        "millisecond" | "milliseconds" => (0, 0, count * 1_000),
+        "second" | "seconds" => (0, 0, count * A_SECOND),
+        "minute" | "minutes" => (0, 0, count * 60 * A_SECOND),
+        "hour" | "hours" => (0, 0, count * 3_600 * A_SECOND),
+        "day" | "days" => (0, count, 0),
+        "week" | "weeks" => (0, count * 7, 0),
+        "month" | "months" => (count, 0, 0),
+        "year" | "years" => (count * 12, 0, 0),
+        _ => {
+            assert false
+            (0, 0, 0)
+        },
+    }
+}
+
+priv fn stretch_begins(shows: i64, what: str) -> i64 {
+    let day = std.i64.div_floor(shows, A_DAY)
+    let date = std.time.civil_from_days(day)
+    let first: std.time.Day = std.time.Day(1)
+    A_DAY * match what {
+        "now" => return shows,
+        "hour" => return std.i64.div_floor(shows, 3_600 * A_SECOND) * 3_600 * A_SECOND,
+        "day" | "today" => day,
+        "week" => day - weekday_of(day),
+        "month" => std.time.days_from_civil(std.time.Date { day: first, ..date }),
+        "quarter" => std.time.days_from_civil(std.time.Date { year: date.year, month: std.time.Month((date.month - 1) / 3 * 3 + 1), day: first }),
+        _ => {
+            assert what == "year"
+            std.time.days_from_civil(std.time.Date { year: date.year, month: std.time.Month(1), day: first })
+        },
+    }
+}
+
+pub fn start_of(zone: str, now: str, what: str, after: str) -> str {
+    let (at, (months, days, micros)) = (micros_of(now), stretch_of(after))
+    let all = steps_near(zone, at)
+    let shows = shown_at(all, at)
+    let clock = stretch_begins(shows, what)
+    if months == 0 && days == 0 { return moment_text(micros + (if what is "now" | "hour" { at - (shows - clock) } else { moment_meant(all, clock) })) }
+    let day = std.i64.div_floor(clock, A_DAY)
+    let there = (std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(day), months)) + days) * A_DAY + clock - day * A_DAY
+    moment_text(moment_meant(steps_near(zone, there), there))
+}
+
+pub fn moment_after(at: str, by: str) -> str { start_of("UTC", at, "now", by) }
+
+pub fn moment_in(zone: str, day: str, time: str) -> str {
+    let shows = micros_of("${day}T$time")
+    moment_text(moment_meant(steps_near(zone, shows), shows))
+}
+
+pub fn clock_in(zone: str, at: str) -> str {
+    let moment = micros_of(at)
+    moment_text(shown_at(steps_near(zone, moment), moment))[..26].clone()
+}
+
+pub fn day_in(zone: str, at: str) -> str { clock_in(zone, at)[..10].clone() }
+
+pub fn day_from(zone: str, at: str) -> str {
+    let moment = micros_of(at)
+    moment_text(shown_at(steps_near(zone, moment), moment) + A_DAY - 1)[..10].clone()
+}
+
+pub fn moment_of(text: str) -> str fails { std.Malformed } { moment_text(std.i64.div_floor(std.time.parse_rfc3339(text)?.ns, 1_000)) }
+
+pub fn seconds_of(at: str) -> i64 { std.i64.div_floor(micros_of(at), A_SECOND) }
+
+pub fn micros_between(from: str, to: str) -> i64 { micros_of(to) - micros_of(from) }
+
+pub fn letter_date(at: str) -> str {
+    let date = std.time.civil_from_days(std.i64.div_floor(micros_of(at), A_DAY))
+    "${std.time.weekday_short(std.time.weekday(date))}, ${at[8..10]} ${std.time.month_short(date.month)} ${at[..4]} ${at[11..19]} +0000"
+}
+
+pub fn amazon_stamp(at: str) -> str { "${at.replace("-", "").replace(":", "")[..15]}Z" }
+
+priv const MONTHS: [str; 12] = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"]
+
+pub fn swedish_month(day: str) -> str { MONTHS[(part_of(day, 5, 2) - 1).to_u64()].clone() }
+
+pub fn next_time(every: str, zone: str, now: str) -> str {
+    let at = micros_of(now)
+    if !every.contains(":") {
+        let (_, days, micros) = stretch_of(every)
+        let long = days * A_DAY + micros
+        return moment_text((std.i64.div_floor(at, long) + 1) * long)
+    }
+    let all = steps_near(zone, at)
+    let today = std.i64.div_floor(shown_at(all, at), A_DAY) * A_DAY + micros_of("1970-01-01T$every")
+    let then = moment_meant(all, today)
+    moment_text(if then > at { then } else { moment_meant(all, today + A_DAY) })
+}
+
+pub fn local_day(zone: str, at: sql.Query) -> sql.Query {
+    let all = clock_steps(zone, FIRST_YEAR, LAST_YEAR)
+    let (least, most): (i64, i64) = (0, 0)
+    let steps: str = ""
+    for i in 0..all.len() {
+        let step = all[all.len() - 1 - i]
+        least = std.num.min(least, step.ahead)
+        most = std.num.max(most, step.ahead)
+        if i + 1 < all.len() {
+            steps.push(" WHEN a >= '")
+            let enough: u64 = if step.at % 3_600 == 0 { 13 } else { 19 }
+            steps.push(second_text(step.at)[..enough])
+            steps.push("' THEN ")
+        } else { steps.push(" ELSE ") }
+        steps.push_i64(step.ahead / 60)
+        if step.ahead % 60 != 0 { steps.push(".5") }
+    }
+    if least == 0 && most == 0 { return sql"substr($at, 1, 10)" }
+    let (from, to) = (100 + (3_599 - least) / 3_600, 123 - (3_599 + most) / 3_600)
+    let ahead: str = if all.len() == 1 { steps[6..].clone() } else { "CASE$steps END" }
+    let text: str = "SELECT CASE WHEN substr(a, 12, 2) BETWEEN '${"$from"[1..]}' AND '${"$to"[1..]}' THEN substr(a, 1, 10) ELSE date(substr(a, 1, 19), $ahead || ' minutes') END"
+    sql"(${sql.frag(text)} FROM (SELECT $at AS a))"
+}
+
+pub fn sql_after(at: sql.Query, by: sql.Query) -> sql.Query { sql"(SELECT strftime('%Y-%m-%dT%H:%M:%S', substr(a, 1, 19), $by, 'floor') || substr(a, 20) FROM (SELECT $at AS a))" }
+
+pub fn sql_per(day: sql.Query, per: Per) -> sql.Query {
+    match per {
+        .Day => day.clone(),
+        .Week => sql"date($day, 'weekday 0', '-6 days')",
+        .Month => sql"(substr($day, 1, 8) || '01')",
+        .Quarter => sql"(SELECT substr(d, 1, 5) || substr('01-0101-0101-0104-0104-0104-0107-0107-0107-0110-0110-0110-01', substr(d, 6, 2) * 5 - 4, 5) FROM (SELECT $day AS d))",
+        .Year => sql"(substr($day, 1, 5) || '01-01')",
+        .Weekday => sql"CAST(strftime('%u', $day) AS INTEGER)",
+        .MonthOfYear => sql"CAST(substr($day, 6, 2) AS INTEGER)",
+        .QuarterOfYear => sql"((substr($day, 6, 2) + 2) / 3)",
+    }
+}

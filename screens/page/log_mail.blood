@@ -1,0 +1,158 @@
+namespace page
+
+@derive(std.Json)
+struct LogDesk {
+    link: web.Learnt<scope.gmail.There> = web.Learnt.none(),
+    search: Option<scope.mail.SearchMail> = .None,
+    found: web.Learnt<scope.mail.Hits> = web.Learnt.none(),
+    pick: Option<scope.mail.Open> = .None,
+    opened: web.Learnt<scope.mail.Opened> = web.Learnt.none(),
+    links: Vec<scope.Id> = [],
+    people: Vec<scope.mail.NewPerson> = [],
+    busy: str = "",
+}
+
+@derive(std.Json)
+pub enum LogAction {
+    Search(scope.mail.SearchMail), Open(scope.mail.Open), Back, Keep(scope.Id), Add(scope.mail.NewPerson), Save(str),
+}
+
+fn LogDesk.asks(mut log: LogDesk, box: web.Learnt<scope.mail.Begun>, back: str, mut d: web.Data) {
+    if !log.busy.is_empty() && !d.flights.any({ f => f.id == log.busy }) {
+        log.busy = ""
+    }
+    if box.now is .Some(it) && it.reads.is_none() { d.asks(mut log.link, "gmail.connect", scope.gmail.Connect { purpose: "read", back: .Some(back.clone()) }) }
+    if log.pick is .Some(what) {
+        if log.opened.now.is_none() {
+            d.apart(mut log.opened, "mail.open", what)
+            if log.opened.now is .Some(there) { log.links = [it.id for it in there.links if it.usual] }
+        }
+    } else if log.search is .Some(how) && log.found.now.is_none() { d.apart(mut log.found, "mail.search", how) }
+}
+
+fn LogDesk.on(mut log: LogDesk, id: scope.Id, what: LogAction, mut d: web.Data) {
+    if !log.busy.is_empty() && !(what is .Back) { return }
+    match what {
+        .Search(how) => {
+            d.forget_apart("mail.search", how)
+            log.found = web.Learnt.none()
+            log.search = .Some(how.clone())
+        },
+        .Open(which) => {
+            if which.about != id { return }
+            d.forget_apart("mail.open", which)
+            log.opened = web.Learnt.none()
+            log.pick = .Some(which.clone())
+            log.people = []
+            log.links = []
+        },
+        .Back => { log.pick = .None; log.opened = web.Learnt.none() },
+        .Keep(link) => {
+            if log.links.contains(link) { log.links = [it for it in log.links if it != link] } else { log.links.push(link) }
+        },
+        .Add(person) => {
+            if log.people.any({ p => p.address == person.address }) { log.people.retain({ p => p.address != person.address }) }
+            else { log.people.push(person.clone()) }
+        },
+        .Save(here) => {
+            let .Some(there) = log.opened.now else { return }
+            if log.links.is_empty() && log.people.is_empty() { return }
+            let keep = scope.mail.Log { mails: there.mails.clone(), found_in: there.found_in.clone(), links: log.links.clone(), people: log.people.clone() }
+            d.does("mail.log", keep, t"Mail saved.")
+            log.busy = d.flights[d.flights.len() - 1].id.clone()
+            d.after(log.busy, here, Carries.One { said: .Log(.Back) })
+        },
+    }
+}
+
+fn log_it(what: LogAction) -> web.Act { one(.Log(what.clone())) }
+
+fn LogDesk.draw(log: LogDesk, mut v: web.View, id: scope.Id, box: web.Learnt<scope.mail.Begun>, here: str) {
+    let source = v.kept("source $id", "")
+    if log.pick is .Some(pick) {
+        let back = log_it(.Back)
+        let .Some(opened) = log.opened.now else {
+            if log.opened.sorry.is_empty() { part.empty(mut v, t"Fetching ...") } else { part.sorry(mut v, log.opened.sorry) }
+            part.button(mut v, t"Back", back)
+            return
+        }
+        for item in opened.mails {
+            let m = item.mail
+            v.el("div", part.SAID, []) { v =>
+                v.texts("strong", part.STRONG, m.subject.clone())
+                if m.from is .Some(person) { envelope(mut v, t"From", person.address) }
+                envelope(mut v, t"To", std.text.join([it.address.clone() for it in m.to], ", "))
+                if !m.cc.is_empty() { envelope(mut v, t"Copies to", std.text.join([it.address.clone() for it in m.cc], ", ")) }
+                if item.note.is_some() { v.say(t"Already saved. You can add links.") }
+                v.texts("p", SIGNED, m.text.clone())
+            }
+        }
+        kept_on(mut v, opened.links, log.links, { id => log_it(.Keep(id)) })
+        if !opened.strangers.is_empty() {
+            part.bar(mut v) { v =>
+                v.say(t"Add contacts")
+                for person in opened.strangers {
+                    let names = (try person.name.split_once(" ")).ok()
+                    let first = if names is .Some(two) { two.before.clone() } else { person.name.clone() }
+                    let last = if names is .Some(two) { two.after.clone() } else { "" }
+                    let add = scope.mail.NewPerson { address: person.address.clone(), given: first, family: last, company: person.company }
+                    let chosen = log.people.any({ p => p.address == person.address })
+                    part.button(mut v, t"${person.address}", log_it(.Add(add)), sign: if chosen { .Done } else { .New }, on: chosen)
+                }
+            }
+        }
+        part.buttons(mut v) { v =>
+            let save = log_it(.Save(here.clone()))
+            if pick.source == .Some(source.now.clone()) { save = web.sends_along(source, "", save) }
+            part.button(mut v, t"Save mail", save, kind: .Main, off: log.links.is_empty() && log.people.is_empty(), waits: !log.busy.is_empty())
+            part.button(mut v, t"Back", back, off: !log.busy.is_empty())
+        }
+        return
+    }
+    let paste = v.own("paste source", !source.now.is_empty())
+    if paste.now {
+        part.text(mut v, t"Mail source", source, web.nothing(), name: "write")
+        part.buttons(mut v) { v =>
+            part.button(mut v, t"Open mail", log_it(.Open(scope.mail.Open { about: id, source: .Some(source.now.clone()) })), kind: .Main, off: source.now.trim().is_empty())
+            part.button(mut v, t"Back to Gmail", paste.set(false), kind: .Bare)
+        }
+        return
+    }
+    let words = v.own("gmail words", if log.search is .Some(how) { how.text.clone() } else { "" })
+    if box.now is .Some(begun) && begun.reads.is_some() {
+        let search = log_it(.Search(scope.mail.SearchMail { text: words.now.clone() }))
+        envelope_field(mut v, t"Search Gmail", words.now, words.set(web.TYPED))
+        part.buttons(mut v) { v =>
+            part.button(mut v, t"Search Gmail", search, kind: .Main, off: words.now.trim().is_empty())
+            part.button(mut v, t"Paste source", paste.set(true), kind: .Bare)
+        }
+    } else {
+        if box.now is .Some(it) && it.no_reading is .Some(why) { part.sorry(mut v, why) }
+        part.sorry(mut v, box.sorry)
+        part.bar(mut v) { v =>
+            connect_gmail(mut v, log.link)
+            part.button(mut v, t"Paste source", paste.set(true))
+        }
+    }
+    if log.search is .Some(how) {
+        let .Some(result) = log.found.now else {
+            if log.found.sorry.is_empty() { part.empty(mut v, t"Fetching ...") } else { part.sorry(mut v, log.found.sorry) }
+            return
+        }
+        if result.hits.is_empty() { part.empty(mut v, t"No mail found.") }
+        for hit in result.hits {
+            v.el("div", part.SAID, [.Key(hit.id.clone())]) { v =>
+                v.texts("strong", part.STRONG, hit.subject.clone())
+                v.texts("span", part.PROSE, hit.from.clone())
+                v.texts("p", part.QUIET, hit.begins.clone())
+                part.buttons(mut v) { v =>
+                    part.button(mut v, t"One message", log_it(.Open(scope.mail.Open { about: id, message: .Some(hit.id.clone()) })))
+                    part.button(mut v, t"Whole conversation", log_it(.Open(scope.mail.Open { about: id, thread: .Some(hit.thread.clone()) })))
+                }
+            }
+        }
+        if result.next is .Some(after) {
+            part.button(mut v, t"More", log_it(.Search(scope.mail.SearchMail { text: how.text.clone(), after: .Some(after.clone()) })))
+        }
+    }
+}

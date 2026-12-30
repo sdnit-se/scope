@@ -1,0 +1,96 @@
+namespace page
+
+fn without_dashboards(may: Vec<str>, invoiced: bool = true, address: str = "/figures", pages: str = "[]", amount: bool = true) -> web.Trial {
+    let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
+    let owner = scope.Field { links: .Some("member"), ..scope.Field.plain("owner", "Owner", .Link) }
+    let fields: Vec<scope.Field> = [scope.Field { links: .Some("company"), ..scope.Field.plain("company", "Company", .Link) }, scope.Field.plain("month", "Month", .Date)]
+    if invoiced { fields.push(scope.Field.plain("amount", "Invoiced", .Money)) }
+    let kinds: Vec<scope.Kind> = [
+        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: may.clone(), fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
+        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [owner.clone(), scope.Field.plain("amount", "Amount", .Money), scope.Field.plain("stage", "Stage", .Choice), scope.Field.plain("sort", "Engagement type", .Choice), scope.Field.plain("closes", "Closes", .Date)] },
+        scope.Kind { name: "task", words: "Tasks", label: "name", may: ["see"], fields: [owner.clone(), scope.Field.plain("state", "State", .Choice), scope.Field.plain("due", "Due", .Time)] },
+        scope.Kind { name: "company", words: "Companies", label: "name", may: ["see"], fields: [owner] },
+        scope.Kind { name: "month", words: "Months", label: "name", may: ["see"], fields },
+    ]
+    if !amount { kinds[1].fields.retain({ field => field.name != "amount" }) }
+    web.trial(site, address, [("dashboard", pages.clone())], kinds: std.json.encode(kinds), says: [("total", r#"{"groups":[{"key":"proposal","count":3,"amount":{"SEK":1000}}],"rests":["deal"]}"#)])
+}
+
+test "a seller's first figures ask for their open and late work, the two quarters and their customers' invoices" {
+    let p = without_dashboards(["see", "make", "change"])
+    assert p.address() == "/figures" && p.shows("My figures") && !p.shows("No dashboards")
+    assert p.shows("Open deals by stage · SEK") && !p.shows("stage · SEK kr") && p.shows("Won this quarter") && p.shows("3 last quarter") && p.shows("Open deals") && !p.shows("Open deals · SEK") && !p.has_attr("aria-label", "Dashboard tabs") && p.shows("Late tasks") && p.shows("Late deals") && p.shows("Invoiced by month")
+    assert p.sent.any({ a => a.contains("\"by\":\"stage\"") && a.contains("\"not\":[\"won\",\"lost\"]") && a.contains("\"is\":\"me\"") })
+    for (from, until) in [("quarter", "quarter+3m"), ("quarter-3m", "quarter")] {
+        assert p.sent.any({ a => a.contains("\"is\":\"won\"") && a.contains("\"from\":\"$from\"") && a.contains("\"before\":\"$until\"") && a.contains("\"is\":\"me\"") })
+    }
+    assert p.sent.any({ a => a.contains("\"field\":\"due\"") && a.contains("\"before\":\"today\"") && a.contains("\"not\":[\"done\"]") })
+    assert p.sent.any({ a => a.contains("\"field\":\"closes\"") && a.contains("\"before\":\"today\"") && a.contains("\"not\":\"recruitment\"") })
+    assert p.sent.any({ a => a.contains("\"field\":\"company.owner\",\"is\":\"me\"") && a.contains("\"per\":\"month\"") && a.contains("\"sum\":[\"amount\"]") })
+    p.press("Show table")
+    p.press("Show chart")
+    p.press("Late tasks 3")
+    assert p.address().starts_with("/task?view=all&only=") && p.address().contains("today") && p.address().contains("owner")
+    assert !p.sent.any({ a => a.contains("\"do\":\"change\"") })
+}
+
+test "a reader sees only the questions they may ask and an absent dashboard stays absent" {
+    let counts = without_dashboards(["see"], false, "/figures", "[]", false)
+    assert counts.shows("Open deals by stage") && !counts.shows("Open deals by stage · SEK")
+    assert counts.sent.any({ a => a.contains("\"by\":\"stage\"") && !a.contains("SEK") })
+    let p = without_dashboards(["see"], false)
+    assert p.shows("Late tasks") && !p.shows("Add block") && !p.shows("Invoiced by month")
+    assert !p.sent.any({ a => a.contains("\"kind\":\"month\"") || a.contains("\"do\":\"change\"") })
+    assert !without_dashboards(["see"], true, "/figures/$A").shows("My figures")
+    let shared = without_dashboards(["see"], true, "/figures", "[{\"id\":\"$A\",\"name\":\"Team sales\",\"layout\":{\"tabs\":[]}}]")
+    assert shared.shows("Team sales") && !shared.shows("My figures") && !shared.sent.any({ a => a.contains("\"do\":\"total\"") })
+}
+
+test "only the first edit makes a dashboard and carries each viewer's own questions with it" {
+    let p = without_dashboards(["see", "make", "change", "trash"])
+    p.press("Dashboard settings")
+    p.press("New dashboard")
+    p.press("Cancel")
+    assert !p.sent.any({ a => a.contains("\"do\":\"change\"") })
+    p.widens("Width of Open deals by stage · SEK", 7)
+    assert p.sent.any({ a => a.contains("\"make\":true") && a.contains("\"columns\":7") && a.contains("\"is\":\"me\"") && a.contains("Won this quarter") })
+    assert p.address().starts_with("/figures/")
+    p.widens("Width of Open deals by stage · SEK", 6)
+    p.settles()
+    assert p.sent.any({ a => a.contains("\"make\":false") && a.contains("\"from\":{\"layout\"") })
+}
+
+test "on a shared dashboard last quarter opens its own deals and a lone tab leaves room in the head" {
+    let shared = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Sales","blocks":[{"type":"chart","title":"Won this quarter","looks":"number","ask":{"kind":"deal","where":{"all":[{"field":"stage","is":"won"},{"field":"closes","from":"quarter","before":"quarter+3m"}]}}}]}]}}]"#
+    let p = without_dashboards(["see", "change"], true, "/figures", shared)
+    assert p.shows("Sales") && !p.has_attr("aria-label", "Dashboard tabs") && p.shows("Add block")
+    p.press("Period")
+    p.press("This month")
+    p.settles()
+    assert p.shows("Won · This month") && !p.shows("3 last quarter")
+    assert p.sent.any({ a => a.contains("\"from\":\"month\"") && a.contains("\"before\":\"month+1m\"") && a.contains("\"is\":\"won\"") })
+    p.press("This month")
+    p.press("Saved period")
+    p.settles()
+    p.press("3 last quarter")
+    assert p.address().starts_with("/deal?view=all&only=") && p.address().contains("quarter-3m") && p.address().contains("won")
+}
+
+test "the first resize keeps both the note being added and the chart being edited at their saved address" {
+    let p = without_dashboards(["see", "make", "change"])
+    p.press("Add block")
+    p.press("Text")
+    p.types("Text", "Remember the sales call")
+    p.press("Settings for Won this quarter")
+    p.press("Edit chart")
+    p.types("Chart title", "My wins")
+    assert !p.sent.any({ a => a.contains("\"do\":\"change\"") })
+    p.widens("Width of Open deals by stage · SEK", 7)
+    let made = p.app.d.pending[0]
+    assert made.make && made.kind == "dashboard"
+    p.has.insert("dashboard", "[{\"id\":\"${made.id}\",${made.set[1..]}]")
+    p.settles()
+    assert p.address().starts_with("/figures/")
+    assert p.holds("Text") == "Remember the sales call"
+    assert p.holds("Chart title") == "My wins"
+}

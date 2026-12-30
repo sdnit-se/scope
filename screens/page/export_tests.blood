@@ -1,0 +1,169 @@
+namespace page
+
+test "formatted money, links, numbers and a secret in a file" {
+    let cells: Vec<str> = []
+    csv_fields(mut cells, scope.Field.plain("secret", "Secret", .Secret), "\"should not appear\"")
+    csv_fields(mut cells, scope.Field.plain("value", "Amount", .Money), r#"{"amount":124.375,"currency":"EUR"}"#)
+    csv_fields(mut cells, scope.Field.plain("company", "Company", .Link), "{\"id\":\"$A\",\"name\":\"Å\"}")
+    csv_fields(mut cells, scope.Field.plain("note", "Note", .Text), "\"-1+2\"")
+    assert std.text.join(cells, ",") == "124.3750,EUR,$A,› -1+2"
+}
+
+test "the file follows the filter, visible columns and order of the list" {
+    let p = a_list("/deal?sort=-amount&columns=name,amount&words=c")
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded == "\u{feff}Record Id,Name,Amount,Amount (Currency)\r\n$B,Switches,210000,SEK\r\n$C,Cameras,9000,SEK\r\n"
+}
+test "a Swedish file for Excel has semicolons between columns and decimal commas in them" {
+    let k = scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("amount", "Amount", .Money), scope.Field.plain("closes", "Closes", .Date)] }
+    let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
+    let rows = "[{\"id\":\"$A\",\"name\":\"Åsa; Bo\",\"amount\":{\"amount\":1250.75,\"currency\":\"SEK\"},\"closes\":\"2026-03-15\"}]"
+    let kinds: Vec<scope.Kind> = [k]
+    let p = web.trial(site.clone(), "/deal?view=all&columns=name,amount,closes", [("deal", rows.clone())], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish, words: "Record Id = Post-id\nName = Namn\nAmount = Belopp\nCurrency = Valuta" })
+    p.press("Display")
+    p.press("Export list as CSV")
+    if !(p.downloaded.starts_with("\u{feff}Post-id;Namn;Belopp;Belopp (Valuta);")) { std.test.fail_msg(p.downloaded) }
+    if !(p.downloaded.contains("\r\n$A;\"Åsa; Bo\";1250,75;SEK;2026-03-15\r\n")) { std.test.fail_msg(p.downloaded) }
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str(p.downloaded)
+    assert scope.preview.text_sheet("deal.csv", bytes.view_of()) is .Some(s) && s.rows[1].at(1) == "Åsa; Bo" && s.rows[1].at(2) == "1250,75"
+    let english = web.trial(site, "/deal?view=all&columns=name,amount,closes", [("deal", rows)], kinds: std.json.encode(kinds))
+    english.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"dot_comma\"}" })
+    english.press("Display")
+    english.press("Export list as CSV")
+    assert english.downloaded.contains("\r\n$A;\"Åsa; Bo\";1250,75;SEK;2026-03-15\r\n")
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"comma_dot\"}" })
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains(",1250.75,SEK,2026-03-15\r\n")
+    assert csv_number("124.375", true) == "124,3750"
+    assert as_exported(scope.Field.plain("amount", "Amount", .Money), r#"{"amount":124.375,"currency":"EUR"}"#, "124,3750", "EUR")
+    assert as_exported(scope.Field.plain("hours", "Hours", .Number), "124.375", "124,3750", "")
+}
+test "a list that has not come yet is not said to be empty" {
+    let p = a_list("/deal")
+    p.goes("/deal?view=won")
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.shows("The list is not here yet.") && !p.shows("There is nothing to export.") && p.downloaded.is_empty()
+    p.settles()
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Network")
+}
+
+test "the file of one record has no column for what the record does not bring along" {
+    let made = scope.Field { common: true, ..scope.Field.plain("made_at", "Added", .Time) }
+    let k = scope.Kind { name: "deal", words: "Deals", label: "name", may: [], fields: [scope.Field.plain("name", "Name", .Text), made] }
+    assert [c.key.clone() for c in own_columns(k)] == ["name"]
+}
+
+test "list phones are ready for a dialer while the same digits in text stay marked for spreadsheets" {
+    let phone = scope.Field.plain("phone", "Phone", .Phone)
+    for value in ["+46701234567", "+4520123456"] {
+        let cells: Vec<str> = []
+        csv_fields(mut cells, phone, std.json.encode(value))
+        csv_fields(mut cells, scope.Field.plain("note", "Note", .Text), std.json.encode(value))
+        assert cells == [value.clone(), "› $value"]
+        let sheet = scope.preview.text_sheet("people.csv", std.bytes.of_str("Record Id,Phone,Note\r\nx,${cells[0]},${cells[1]}")) ?? scope.preview.Sheet { name: "" }
+        assert sheet.rows.len() == 2 && sheet_text(phone, sheet.rows[1].at(1)) == .Some(value.clone())
+        assert sheet.rows[1].at(2) == value
+    }
+    let cells: Vec<str> = []
+    csv_fields(mut cells, phone, std.json.encode("+1+2"))
+    assert cells == ["› +1+2"]
+    assert scope.preview.csv_cell("=SUM(1)") == "› =SUM(1)" && scope.preview.csv_cell("@name") == "› @name"
+}
+
+test "customer columns use the latest note and its day, all the consultants and the sum of the months" {
+    let site = a_site([web.page<Customers, ListAt, ListSaid>("customers")])
+    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("customer", "Type of customer", "choice", ",\"choices\":[]")},${field("owner", "Owner", "link")},${field("last_said", "Last in touch", "time")},${field("months", "Months", "links")},${field("consultants", "Consultants", "links")}]}]"
+    let stood = "{\"id\":\"$A\",\"stands\":\"in_touch\",\"heard\":{\"at\":\"2026-03-19T13:00:00Z\",\"line\":\"A call, a visit\"},\"placed\":[{\"id\":\"$B\",\"name\":\"Åsa\",\"may_have_ended\":false},{\"id\":\"$C\",\"name\":\"Kim\",\"may_have_ended\":false}],\"months\":[12,0,45],\"late\":{\"title\":\"Call them\",\"due\":\"2026-03-20T09:00:00Z\"}}"
+    let p = web.trial(site, "/customers", [("company", companies())], kinds: kinds.clone(), says: [("customers.standing", "{\"customers\":[$stood],\"rests\":[\"company\"]}")])
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Name,Latest,When,Consultants [placed],Invoiced,Owner (ID)")
+    assert p.downloaded.split("\r\n")[1] == "$A,Öberg Data,\"A call, a visit\",2026-03-19T13:00:00Z,\"Åsa, Kim\",57.00,$A"
+    let again = a_site([web.page<Customers, ListAt, ListSaid>("customers")])
+    let q = web.trial(again, "/customers", [("company", companies())], kinds: kinds, says: [("customers.standing", "{\"customers\":[$stood],\"rests\":[\"company\"]}")], begins: web.Begins { language: .Swedish })
+    q.press("Display")
+    q.press("Export list as CSV")
+    assert q.downloaded.split("\r\n")[1].contains(";57,00;")
+}
+
+test "a change overtakes a page on its way to a hidden export" {
+    let d = web.Data { turn: 1 }
+    let ask = scope.Find { kind: "deal" }
+    let out: Vec<web.Errand> = []
+    let _ = d.fresh_page(ask, true)
+    d.sends(mut out)
+    assert d.flights.len() == 1
+    let id = d.flights[0].id.clone()
+    d.hidden = true
+    d.touched(["*"])
+    let reply = std.bytes.of_str(r#"{"answers":[{"rows":[],"rests":["deal"]}]}"#)
+    d.turn += 1
+    d.came(id, 200, reply.view_of())
+    assert d.fresh_page(ask, false) is .Waits
+    let _ = d.look<scope.Find, part.Rows>("find", ask)
+    d.sends(mut out)
+    assert d.flights.len() == 1
+    let next = d.flights[0].id.clone()
+    d.turn += 1
+    d.came(next, 200, reply.view_of())
+    assert d.fresh_page(ask, false) is .Here(rows) && rows.is_empty()
+    d.turn += 1
+    d.touched(["deal"])
+    let _ = d.look<scope.Find, part.Rows>("find", ask)
+    d.sends(mut out)
+    assert d.flights.is_empty()
+}
+
+test "two paged exports ask anew for every page and stop at an empty answer even after a short one" {
+    let d = web.Data { turn: 1, kinds: [scope.Kind { name: "deal", label: "name", words: "Deals", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text)] }] }
+    for name in ["First", "Revised"] {
+        d.hidden = false
+        d.turn += 1
+        let e = Export { ask: .Some(scope.Find { kind: "deal" }), columns: [web.Pair { name: "name", value: "Name" }] }
+        e.next("deal", mut d)
+        for rows in ["[{\"id\":\"$A\",\"name\":\"$name\"}]", "[{\"id\":\"$C\",\"name\":\"Last\"}]", "[]"] {
+            let out: Vec<web.Errand> = []
+            d.sends(mut out)
+            assert d.flights.len() == 1
+            let id = d.flights[0].id.clone()
+            let reply = "{\"answers\":[{\"rows\":$rows,\"rests\":[\"deal\"]}]}"
+            d.turn += 1
+            d.hidden = true
+            d.came(id, 200, std.bytes.of_str(reply).view_of())
+            e.next("deal", mut d)
+        }
+        let files = std.mem.take(mut d.now_here.local_files)
+        assert files.len() == 1 && files[0] is .Download { body, .. } && body == "$A,$name\r\n$C,Last\r\n"
+        d.touched(["deal"])
+    }
+}
+
+test "the picked bar exports only the selection and puts trash after copy" {
+    let p = a_list("/deal?view=all&columns=name,amount")
+    p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: B })
+    assert in_order(p, ["1 picked", "Export as CSV", "Copy", "Move to trash"])
+    p.press("Export as CSV")
+    assert p.downloaded.contains("$B,Switches") && !p.downloaded.contains("$C,Cameras") && !p.downloaded.contains("$A,")
+    p.press("Clear selection")
+    assert !p.shows("1 picked")
+}
+
+test "a list exports the headings the server gave the seller for adding and editing records" {
+    provide { std.sys.Host } {
+        let company = std.sys.Fs.read("screens/hand/company.json")?
+        let seller = std.json.Cursor.new(company).field("people")?.field("seller")?
+        let kinds = std.text.from_utf8_slice(seller.field("kinds")?.field("kinds")?.raw()?)?
+        let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
+        let rows = "[{\"id\":\"$A\",\"name\":\"Boats\",\"made_at\":\"2026-03-19T13:00:00Z\"}]"
+        let p = web.trial(site, "/deal?view=all&columns=name,made_at,made_by,made_via,changed_at,changed_by,changed_via", [("deal", rows)], kinds: kinds)
+        p.press("Display")
+        p.press("Export list as CSV")
+        assert p.downloaded.starts_with("\u{feff}Record Id,Name,Added,Added by (ID),Added via,Last edited,Last edited by (ID),Last edited via\r\n")
+    }
+}

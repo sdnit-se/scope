@@ -1,0 +1,165 @@
+name: Scope CI
+
+on:
+  push:
+    branches: ['try/**']
+  merge_group:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      refresh:
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  rules:
+    permissions:
+      contents: read
+      actions: read
+    uses: ./.github/workflows/scope-rules.yaml
+    with:
+      refresh: ${{ inputs.refresh || false }}
+
+  check:
+    needs: rules
+    permissions:
+      contents: read
+      actions: read
+    if: needs.rules.outputs.checks != ''
+    name: check (${{ matrix.part }}${{ matrix.own && ' + own' || '' }}${{ matrix.of && format(' {0}', matrix.of) }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AGAINST: ${{ github.event.merge_group.base_sha || (github.ref == 'refs/heads/main' && github.event.before) || 'main' }}
+    strategy:
+      fail-fast: ${{ github.event_name == 'merge_group' }}
+      matrix: ${{ fromJSON(needs.rules.outputs.checks) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        with:
+          version: 2026.12.14
+          install_args: bun node
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum=$(scripts/blood "$RUNNER_TEMP/blood")
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          printf '%s\n' "KEPT=${{ matrix.part == 'own' && 'screens' || matrix.part }}-$sum-" "TURN=$(($(date +%s) / 1200))" >> "$GITHUB_ENV"
+      - if: matrix.part == 'cloud' || matrix.part == 'screens'
+        run: scripts/wasm ${{ matrix.part }}
+      - if: matrix.part == 'cloud'
+        run: |
+          inputs=$({ git ls-files -s -z -- ':!screens'; git ls-files -s -z -- 'screens/*package.blood'; } | sha256sum | cut -d' ' -f1)
+          echo "PROOF=${KEPT}${ImageOS}-$inputs" >> "$GITHUB_ENV"
+      - if: matrix.screens
+        id: proof
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &proof |
+            cloud/build/scope.wasm
+            cloud/build/program.by
+            cloud/build/program.made
+            cloud/build/counted.json
+            cloud/build/types.made
+            server/client/scope.ts
+            .look/proved
+          key: ${{ env.PROOF }}
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &kept |
+            ~/.cache/scope-stores
+            ~/.cache/scope-built
+            ~/.cache/scope-try
+            ~/.cache/blood
+          key: ${{ env.KEPT }}${{ env.TURN }}
+          restore-keys: ${{ env.KEPT }}
+      - if: matrix.part == 'cloud'
+        id: first
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .look/first.bytes
+          key: screens-first-${{ env.AGAINST }}
+          restore-keys: screens-first-
+      - run: ${{ matrix.part }}/check.sh ${{ matrix.of }}
+        env:
+          SCOPE_CI: ${{ matrix.part }}
+          BLOOD_NO_VERDICT_CACHE: 1
+          FIRST_KEY: ${{ steps.first.outputs.cache-matched-key }}
+          PROVED: ${{ steps.proof.outputs.cache-hit }}
+      - if: matrix.part == 'cloud' && github.event_name == 'merge_group'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: screens
+          path: .look/now.bytes
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 14
+      - name: What the screens cost on a first visit
+        if: matrix.measure
+        env:
+          FIRST_KEY: ${{ steps.first.outputs.cache-matched-key }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/size.py --queue
+      - if: matrix.own
+        run: own/check.sh
+        env:
+          SCOPE_CI: own
+          BLOOD_NO_VERDICT_CACHE: 1
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main' && github.event_name == 'schedule'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *proof
+          key: ${{ env.PROOF }}
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main'
+        run: mv .look/now.bytes .look/first.bytes
+      - if: matrix.part == 'cloud' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .look/first.bytes
+          key: screens-first-${{ github.sha }}
+      - if: matrix.part == 'cloud'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build
+          path: |
+            cloud/build
+            server/client/scope.ts
+          if-no-files-found: error
+          include-hidden-files: true
+          retention-days: 14
+      - if: matrix.keeps && github.ref == 'refs/heads/main'
+        run: |
+          rm -f ~/.cache/scope-built/tests-*.tar
+          blood cache prune --max-gb 1
+      - if: matrix.keeps && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *kept
+          key: ${{ env.KEPT }}${{ env.TURN }}
+
+  holds:
+    needs: [rules, check]
+    if: >-
+      always() && (needs.rules.result != 'success' ||
+      (needs.check.result != 'success' && !(github.event_name == 'schedule' && needs.rules.outputs.checks == '' && needs.check.result == 'skipped')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - run: exit 1

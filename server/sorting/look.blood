@@ -1,0 +1,608 @@
+namespace scope.sorting
+
+@derive(std.Json)
+priv struct Listed { @std.Json(omit_empty) messages: Vec<scope.mail.GmailMessage> = [] }
+
+@derive(std.Json)
+priv struct Heads { mails: Vec<Envelope> = [], unread: u64 = 0 }
+
+priv fn heads(gmail: scope.gmail.Gmail, ids: Vec<str>, own: Vec<str>) -> Heads
+    needs { scope.Outside } fails { scope.Refusal }
+{
+    let (out, names) = (Heads {}, std.text.join(["&metadataHeaders=$name" for name in HEADS], ""))
+    for id in ids {
+        match (try gmail.get<scope.mail.GmailMessage>("messages/$id?format=metadata$names")) {
+            .Ok(message) => if envelope_of(message, own) is .Some(mail) {
+                out.mails.push(mail)
+            } else {
+                out.unread += 1
+            },
+            .Err(e) => {
+                if scope.gmail.is_shut(e) { fail e.clone() }
+                if e.code is .Unknown { continue }
+                out.unread += 1
+                if out.unread == 3 { fail e.clone() }
+            },
+        }
+    }
+    out
+}
+
+priv const RANKS: Vec<str> = [
+    "unknown", "colleague", "customer", "candidate", "partner", "customer", "prospect", "contact",
+]
+
+@derive(std.Json, scope.Row)
+priv struct Whom {
+    known_as: Vec<str>,
+    candidate: bool,
+    company: Option<str>,
+    won: bool,
+    company_deal: bool,
+    own_deal: bool,
+}
+
+priv struct May { person: bool, known: bool, candidate: bool, company: bool, customer: bool, deal: bool }
+
+priv fn may(member: scope.Id) -> May needs { scope.Records } fails { scope.Refusal } {
+    let roles: Vec<Name> = scope.known(sql"SELECT role AS name FROM holds WHERE member = $member")?
+    let (narrow, nobody) = (scope.Records.by().narrow.clone(), scope.Actor.nobody("sorting"))
+    let sights = scope.Records.sights(scope.Actor { roles: [one.name.clone() for one in roles], narrow, ..nobody })?
+    May {
+        person: sees(sights, "person", "email more_emails"), known: sees(sights, "person", "known_as"),
+        candidate: sees(sights, "person", "candidate") && sees(sights, "application", ""),
+        company: sees(sights, "person", "company"), customer: sees(sights, "company", "customer"),
+        deal: sees(sights, "deal", "stage sort company contact"),
+    }
+}
+
+priv fn sees(sights: Vec<scope.Sight>, kind: str, fields: str) -> bool {
+    sights.any { one => one.kind == kind && scope.words_of(fields).all({ field => one.sees.contains(field) }) }
+}
+
+priv fn senders(member: scope.Id, mails: Vec<Envelope>) -> Vec<str> needs { scope.Records } fails { scope.Refusal } {
+    let (may, known): (May, Map<str, str>) = (may(member)?, Map.new())
+    for address in scope.once_each([one.from.address.clone() for one in mails]) {
+        known.insert(address.clone(), RANKS[rank(may, address)?].clone())
+    }
+    [known.lookup(one.from.address) ?? "unknown" for one in mails]
+}
+
+priv fn rank(may: May, address: str) -> u64 needs { scope.Records } fails { scope.Refusal } {
+    if address.is_empty() { return 0 }
+    let ours: Option<scope.One> = scope.known_one(sql"SELECT id FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(address))} LIMIT 1")?
+    if ours.is_some() { return 1 }
+    if !may.person { return 0 }
+    let open = "d.sort IS NOT 'recruitment' AND d.stage NOT IN ('won', 'lost')"
+    let all: Vec<Whom> = scope.known(sql"""
+        SELECT coalesce(p.known_as, '[]') AS known_as, c.customer AS company,
+          p.subcontractor IS TRUE OR EXISTS (SELECT 1 FROM candidate x WHERE x.id = p.id) AS candidate,
+          EXISTS (SELECT 1 FROM deal d WHERE d.company = p.company AND d.sort IS NOT 'recruitment'
+            AND d.stage = 'won') AS won,
+          EXISTS (SELECT 1 FROM deal d WHERE d.company = p.company AND ${sql.frag(open)}) AS company_deal,
+          EXISTS (SELECT 1 FROM deal d WHERE d.contact = p.id AND ${sql.frag(open)}) AS own_deal
+        FROM person_email e JOIN person p ON p.id = e.person LEFT JOIN company c ON c.id = p.company
+          WHERE e.email IN ${scope.listed(scope.mail_spellings(address))}
+        """)?
+    let least: u64 = 0
+    for one in all {
+        let nr = weight(may, one)
+        if least == 0 || nr < least { least = nr }
+    }
+    least
+}
+
+priv fn weight(may: May, one: Whom) -> u64 {
+    if may.known && one.known_as.contains("customer") { return 2 }
+    if may.known && one.known_as.contains("recruitment") || may.candidate && one.candidate { return 3 }
+    if may.known && one.known_as.contains("broker") { return 4 }
+    let buys = may.customer && one.company is .Some(sort) && (sort is "current" | "former")
+    if may.company && (buys || may.deal && one.won) { return 5 }
+    if may.company && may.customer && one.company == .Some("desired") { return 6 }
+    if may.deal && (one.own_deal || may.company && one.company_deal) { return 6 }
+    7
+}
+
+@derive(std.Json)
+priv struct Bench { way: scope.gmail.Way, model: str, token: scope.Secret, labels: Vec<Label> }
+
+priv fn bench(way: scope.gmail.Way, labels: Vec<Label>) -> Bench needs { scope.Records } fails { scope.Refusal } {
+    let at = scope.model_at(scope.setting<str>("sorting")?, "run/@cf/cloudflare/clef")?
+    Bench {
+        way: way.clone(), model: at, token: scope.secret_of("sorting")?, labels: labels.clone(),
+    }
+}
+
+@derive(std.Json)
+priv struct Judging {
+    bench: Bench, mails: Vec<Envelope>, senders: Vec<str>, picks: Vec<Pick> = [], unread: u64 = 0,
+    looks: bool = false,
+}
+
+@derive(std.Json)
+priv struct Judged { mails: Vec<Evidence>, unread: u64 = 0, refused: u64 = 0 }
+
+priv fn asked(one: Bench, questions: Vec<str>) -> Vec<Option<std.json.Value>>
+    needs { scope.Outside, scope.Vault } fails { scope.Refusal }
+{
+    if questions.is_empty() { return [] }
+    let (out, silent): (Vec<Option<std.json.Value>>, u64) = ([], 0)
+    for question in questions {
+        if silent == 3 { out.push(.None); continue }
+        let got = try scope.ask_model(one.model, one.token, question)
+        let .Ok(answer) = got else { out.push(.None); silent += 1; continue }
+        silent = if answer.status >= 500 { silent + 1 } else { 0 }
+        out.push(said_by_model(answer)?)
+    }
+    out
+}
+
+priv fn said_by_model(answer: scope.Got) -> Option<std.json.Value> fails { scope.Refusal } {
+    if answer.status is 401 | 403 | 404 {
+        fail scope.Refusal.new(.Unset, "The model that judges mail does not know the account that is set up for it.")
+    }
+    if answer.status == 429 && std.text.from_utf8_lossy(answer.body).contains("4006") {
+        fail scope.Refusal.new(.Busy, "The model that judges mail has done all it may today.")
+    }
+    if answer.status is 400 | 413 | 422 { return .Some(.Null) }
+    if !answer.good() { return .None }
+    let whole: std.json.Value = std.json.decode_bytes(answer.body) ?? .Null
+    let .Some(result) = whole.get_view("result") else { return .None }
+    let .Some(answers) = result.get_view("answers") else { return .None }
+    .Some(answers.to_owned())
+}
+
+priv fn judged(one: Judging) -> Judged needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let before = [one.picks.find_index({ pick => pick.message == mail.id }) for mail in one.mails]
+    let (found, questions, asking): (Vec<Option<Seen>>, Vec<str>, Vec<u64>) = ([], [], [])
+    for i in 0..one.mails.len() {
+        let seen: Option<Seen> = if before[i] is .Some(at) { one.picks[at].seen.clone() } else { .None }
+        if seen.is_none() { seen = plain_to_see(one.mails[i], one.senders[i]) }
+        if seen.is_none() { questions.push(question(one.mails[i], one.senders[i])); asking.push(i) }
+        found.push(seen)
+    }
+    let (answers, out) = (asked(one.bench, questions)?, Judged { mails: [], unread: one.unread })
+    for n in 0..asking.len() {
+        let .Some(answer) = answers[n] else { continue }
+        if answer is .Null { out.refused += 1 }
+        found[asking[n]] = seen_in(answer, one.mails[asking[n]], one.senders[asking[n]])
+    }
+    for i in 0..one.mails.len() {
+        let .Some(seen) = found[i] else { out.unread += 1; continue }
+        let scores: Vec<Score> = if before[i] is .Some(at) { one.picks[at].scores.clone() } else { [] }
+        out.mails.push(
+            Evidence { mail: one.mails[i].clone(), sender: one.senders[i].clone(), seen: seen.clone(), scores }
+        )
+    }
+    out.mails = scored(one.bench, written_to(one.bench, out.mails, one.looks)?)?
+    out
+}
+
+priv fn written_to(bench: Bench, mails: Vec<Evidence>, looks: bool) -> Vec<Evidence>
+    needs { scope.Outside, scope.Vault } fails { scope.Refusal }
+{
+    let all_leave = [Label { key: key.clone(), name: key.clone(), on: true, leaves: true } for key in BUILT_IN]
+    let doubtful = mails.filter { one =>
+        !one.mail.says.bulk() && one.sender == "unknown" && !one.mail.from.address.is_empty()
+            && (decide(all_leave, one).leaves || decide(bench.labels, one).leaves || looks && decide(ruled(one), one).leaves)
+    }
+    if doubtful.is_empty() { return mails.clone() }
+    let (gmail, out) = (scope.gmail.opened(bench.way)?, mails.clone())
+    for address in scope.once_each([one.mail.from.address.clone() for one in doubtful]) {
+        let asks = "messages?maxResults=1&q=${scope.gmail.percent("in:sent to:$address")}"
+        match (try gmail.get<Listed>(asks)) {
+            .Ok(found) => if found.messages.is_empty() { continue },
+            .Err(e) => if scope.gmail.is_shut(e) { fail e.clone() },
+        }
+        for one in mut out { if scope.same_mail(one.mail.from.address, address) { one.sender = "correspondent" } }
+    }
+    out
+}
+
+priv fn ruled(one: Evidence) -> Vec<Label> {
+    let rule = Rule { field: "from", contains: one.mail.from.address.clone(), careful: .Some(true) }
+    [Label { key: BUILT_IN[0].clone(), name: "", on: true, leaves: true, rules: [rule] }]
+}
+
+priv fn scored(one: Bench, mails: Vec<Evidence>) -> Vec<Evidence>
+    needs { scope.Outside, scope.Vault } fails { scope.Refusal }
+{
+    let (questions, of, asks): (Vec<str>, Vec<u64>, Vec<Vec<str>>) = ([], [], [])
+    for i in 0..mails.len() {
+        for part in in_parts(unasked(one.labels, mails[i]), 7) {
+            questions.push(description_question(mails[i].mail, part))
+            of.push(i)
+            asks.push(part.clone())
+        }
+    }
+    let (answers, out) = (asked(one, questions)?, mails.clone())
+    for n in 0..questions.len() {
+        let .Some(answer) = answers[n] else { continue }
+        for i in 0..asks[n].len() {
+            if yes(answer, "label$i") is .Some(fits) {
+                out[of[n]].scores.push(Score { asked: asks[n][i].clone(), fits })
+            }
+        }
+    }
+    out
+}
+
+priv fn in_parts<T: std.Clone>(all: Vec<T>, most: u64) -> Vec<Vec<T>> {
+    [all.slice(from * most, std.num.min((from + 1) * most, all.len())) for from in 0..(all.len() + most - 1) / most]
+}
+
+pub fn unasked(labels: Vec<Label>, one: Evidence) -> Vec<str> {
+    let missing = labels.filter { label =>
+        label.on && !BUILT_IN.contains(label.key) && !label.asks.trim().is_empty() && !fits(label, one.mail)
+            && !one.scores.any({ score => score.asked == label.asks })
+    }
+    scope.once_each([label.asks.clone() for label in missing])
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Latest {
+    /// The messages, the latest first.
+    pub ids: Vec<str>,
+    /// The addresses that are yours in Gmail. `sort.preview` takes them.
+    pub own: Vec<str>,
+    pub done: Vec<Already>,
+}
+
+/// A message that is sorted already, and the labels it got.
+@derive(std.Json, scope.Ts, scope.Row)
+pub struct Already { pub message: str, pub keys: Vec<str> }
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Listing {
+    /// The Gmail that is meant. When another one is connected by now, this says so.
+    @std.Json(omit_empty) pub connection: Option<scope.Id> = .None,
+    /// Only what is in the inbox. The rest cannot be sorted.
+    pub inbox: bool = false,
+}
+
+@derive(std.Json)
+priv struct Lists { way: scope.gmail.Way, inbox: bool }
+
+priv fn list(ask: Listing) -> Lists needs { scope.Records } fails { scope.Refusal } {
+    Lists { way: way_meant(ask.connection)?, inbox: ask.inbox }
+}
+
+priv fn way_meant(connection: Option<scope.Id>) -> scope.gmail.Way needs { scope.Records } fails { scope.Refusal } {
+    let way = scope.gmail.way("sort")?
+    if connection is .Some(meant) && meant != way.connection {
+        fail scope.Refusal.new(.Moved, "Another Gmail is connected by now. Look again.")
+    }
+    way
+}
+
+priv fn listed(ask: Lists) -> Latest needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let gmail = scope.gmail.opened(ask.way)?
+    let which = scope.gmail.percent("${if ask.inbox { "in:inbox " } else { "" }}-in:sent -in:draft -in:chats")
+    let found: Listed = gmail.get("messages?maxResults=200&q=$which")?
+    Latest { ids: [one.id.clone() for one in found.messages], own: own_in(gmail, ask.way.account), done: [] }
+}
+
+priv fn as_listed(_ask: Lists, found: Latest) -> Latest needs { scope.Records } fails { scope.Refusal } {
+    let member = scope.Records.by().member ?? fail nobodys()
+    Latest { done: done_with(member, found.ids)?, ..found.clone() }
+}
+
+priv fn nobodys() -> scope.Refusal { scope.Refusal.new(.Forbidden, "Only a colleague has a mailbox.") }
+
+priv fn own_in(gmail: scope.gmail.Gmail, account: str) -> Vec<str> needs { scope.Outside } {
+    let all: Vec<scope.mail.Sender> = scope.mail.senders_in(gmail, account) ?? []
+    let out = [one.address.clone() for one in all]
+    if !out.contains(account) { out.push(account.clone()) }
+    out
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Preview {
+    pub ids: Vec<str>,
+    pub own: Vec<str>,
+    /// The labels to decide with, which need not be saved.
+    pub labels: Vec<Label>,
+    /// The Gmail that is meant.
+    @std.Json(omit_empty) pub connection: Option<scope.Id> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Previewed {
+    pub mails: Vec<Decided>,
+    /// How many could not be read.
+    pub unread: u64,
+}
+
+@derive(std.Json, scope.Ts)
+pub struct Decided {
+    /// Send it back to `sort.decide` or `sort.mail` as it is.
+    pub evidence: Evidence,
+    pub verdict: Verdict,
+    /// Labels that the model has not been asked about for this mail.
+    pub unasked: Vec<str>,
+}
+
+@derive(std.Json)
+priv struct Looking { ask: Preview, member: scope.Id, bench: Bench }
+
+priv fn preview(ask: Preview) -> Looking needs { scope.Records } fails { scope.Refusal } {
+    if ask.ids.is_empty() || ask.ids.len() > 10 { fail scope.Refusal.on("ids", "Ask for ten mails at a time.") }
+    if !ask.ids.all({ id => is_message(id) }) { fail scope.Refusal.on("ids", "That is no message in Gmail.") }
+    let member = scope.Records.by().member ?? fail nobodys()
+    Looking { ask: ask.clone(), member, bench: bench(way_meant(ask.connection)?, ask.labels)? }
+}
+
+priv fn is_message(id: str) -> bool {
+    !id.is_empty() && std.bytes.of_str(id).all({ c => std.enc.hex_nibble(c).is_some() })
+}
+
+priv fn shown(one: Looking) -> Heads needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    heads(scope.gmail.opened(one.bench.way)?, one.ask.ids, one.ask.own)?
+}
+
+priv fn with_senders(one: Looking, found: Heads) -> scope.Then<Judging, Previewed>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    if found.mails.is_empty() { return .End(Previewed { mails: [], unread: found.unread }) }
+    let of = senders(one.member, found.mails)?
+    .Out(Judging { bench: one.bench.clone(), mails: found.mails.clone(), senders: of, unread: found.unread, looks: true })
+}
+
+priv fn as_judged(one: Judging, found: Judged) -> Previewed {
+    Previewed { mails: [with_verdict(one.bench.labels, mail) for mail in found.mails], unread: found.unread }
+}
+
+priv fn with_verdict(labels: Vec<Label>, one: Evidence) -> Decided {
+    let missing = unasked(labels, one)
+    let keys = [label.key.clone() for label in labels if missing.contains(label.asks)]
+    Decided { evidence: one.clone(), verdict: decide(labels, one), unasked: keys }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct DecideAgain { pub mails: Vec<Evidence>, pub labels: Vec<Label>, pub ask: bool = false }
+
+@derive(std.Json)
+priv struct Again { ask: DecideAgain, bench: Option<Bench> }
+
+priv fn decide_again(ask: DecideAgain) -> Again needs { scope.Records } fails { scope.Refusal } {
+    if ask.mails.len() > 200 { fail scope.Refusal.on("mails", "A preview has 200 mails at most.") }
+    if scope.Records.by().member.is_none() { fail nobodys() }
+    let asks: Option<Bench> = if ask.ask { .Some(bench(scope.gmail.way("sort")?, ask.labels)?) } else { .None }
+    Again { ask: ask.clone(), bench: asks }
+}
+
+priv fn decided(one: Again) -> Judged needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
+    let .Some(bench) = one.bench else { return Judged { mails: one.ask.mails.clone() } }
+    Judged { mails: scored(bench, one.ask.mails)? }
+}
+
+priv fn as_decided(one: Again, found: Judged) -> Previewed {
+    Previewed { mails: [with_verdict(one.ask.labels, mail) for mail in found.mails], unread: 0 }
+}
+
+/// A mail that is to be sorted: with labels that somebody chose, or as it was judged in a preview.
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Pick {
+    pub message: str,
+    /// The keys of labels that somebody chose by hand. Then it stays in the inbox.
+    @std.Json(omit_empty) pub labels: Option<Vec<str>> = .None,
+    /// What a preview has found. Nothing of who wrote or about what needs to come along.
+    @std.Json(omit_empty) pub seen: Option<Seen> = .None,
+    pub scores: Vec<Score> = [],
+    /// Where it was said to go. If it would go anywhere else by now, nothing is done with it.
+    @std.Json(omit_empty) pub shown: Option<Shown> = .None,
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Shown {
+    pub labels: Vec<str>, pub leaves: bool,
+    /// What they were called, in the order of the labels.
+    @std.Json(omit_empty) pub names: Vec<str> = [],
+}
+
+/// Without `picks` it is new mail.
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct Look { pub connection: scope.Id, pub picks: Vec<Pick>, pub run: str = "" }
+
+@derive(std.Json)
+priv struct Reading {
+    collecting: Option<Collect> = .None,
+    picks: Vec<Pick> = [],
+    box: Option<Box> = .None,
+    way: Option<scope.gmail.Way> = .None,
+    topic: str = "",
+}
+
+@derive(std.Json)
+priv struct Found { outcome: str, place: str = "", until: str = "", more: bool = false, heads: Heads = Heads {}, customer: CheckedMail = CheckedMail {}, private_ids: Vec<str> = [] }
+
+@derive(std.Json)
+priv struct Sifting { reading: Reading, found: Found, judging: Option<Judging> = .None, matched: Vec<Matched> = [] }
+
+@derive(std.Json)
+priv struct Sifted { outcome: str, judged: Judged = Judged { mails: [] }, kept: Option<CheckedMail> = .None }
+
+priv fn begin(ask: Look) -> Reading needs { scope.Records } fails { scope.Refusal } {
+    if ask.picks.is_empty() {
+        let all = scope.mail.readers(sql"""
+            c.id = ${ask.connection} OR EXISTS (
+                SELECT 1 FROM connection s WHERE s.id = ${ask.connection} AND s.purpose = 'sort'
+                  AND s.sorts AND s.account = c.account AND s.member = c.member AND s.over_at IS NULL)
+            """)?
+        if all.get_view(0) is .Some(r) && r.reads() {
+            if r.current()? {
+                if r.busy > scope.moment() && ask.connection != r.id {
+                    look_later(ask.connection, "5 minutes")?
+                    return Reading {}
+                }
+                return collect(r, ask.connection != r.id)?
+            }
+            scope.mail.stop_reading(r.nr)?
+        }
+    }
+    let found: Option<Box> = scope.known_one(boxes(sql"c.id = ${ask.connection}"))?
+    let .Some(box) = found else { return Reading {} }
+    if box.ending { return Reading {} }
+    if !ask.picks.is_empty() && ask.run != box.run { left_alone(box, ask.picks, [], "paused")?; return Reading {} }
+    go_on(box)?
+    let done = [one.message.clone() for one in done_with(box.member, [pick.message.clone() for pick in ask.picks])?]
+    reading(box, [pick.clone() for pick in ask.picks if !done.contains(pick.message)], !ask.picks.is_empty())?
+}
+
+priv fn reading(box: Box, picks: Vec<Pick>, by_hand: bool) -> Reading needs { scope.Records } fails { scope.Refusal } {
+    if !box.changes || by_hand && picks.is_empty() || !by_hand && !box.sorts { return Reading {} }
+    let way: Option<scope.gmail.Way> = try scope.gmail.way_for(.Some(box.member), "sort")
+    Reading { picks: picks.clone(), box: .Some(box.clone()), way, topic: scope.setting<str>("gmail.topic") ?? "" }
+}
+
+@derive(std.Json)
+priv struct Changes {
+    @std.Json(rename: "historyId", omit_empty) place: str = "",
+    @std.Json(rename: "nextPageToken", omit_empty) next: str = "",
+    @std.Json(omit_empty) history: Vec<Turn> = [],
+}
+@derive(std.Json)
+priv struct Turn {
+    @std.Json(omit_empty) id: str = "",
+    @std.Json(rename: "messagesAdded", omit_empty) added: Vec<Added> = [],
+    @std.Json(rename: "labelsAdded", omit_empty) labelled: Vec<Labelled> = [],
+}
+@derive(std.Json)
+priv struct Added { message: scope.mail.GmailMessage }
+@derive(std.Json)
+priv struct Labelled { message: scope.mail.GmailMessage, @std.Json(rename: "labelIds") labels: Vec<str> }
+@derive(std.Json)
+priv struct Position { @std.Json(rename: "historyId", omit_empty) place: str = "" }
+
+priv fn read(one: Reading) -> Found needs { scope.Outside, scope.Vault } {
+    if one.collecting is .Some(plan) {
+        return together(one, plan) catch { e => Found { outcome: if scope.gmail.is_shut(e) { "shut" } else if e.code is .Unknown { "forgotten" } else { "failed" } } }
+    }
+    let (.Some(box), .Some(way)) = (one.box.clone(), one.way.clone()) else { return Found { outcome: "failed" } }
+    try {
+        let gmail = scope.gmail.opened(way)?
+        if !one.picks.is_empty() {
+            let ids = [pick.message.clone() for pick in one.picks]
+            return Found { outcome: "read", heads: heads(gmail, ids, own_in(gmail, way.account))? }
+        }
+        let watch = watched(gmail, one.topic, box.until)
+        let found = if box.place.is_empty() { from_now(gmail)? } else { since(gmail, box.place, way.account)? }
+        Found { until: watch, ..found }
+    } catch { e => Found { outcome: if scope.gmail.is_shut(e) { "shut" } else { "failed" } } }
+}
+
+priv fn from_now(gmail: scope.gmail.Gmail) -> Found needs { scope.Outside } fails { scope.Refusal } {
+    let now: Position = gmail.get("profile")?
+    Found { outcome: if now.place.is_empty() { "failed" } else { "read" }, place: now.place }
+}
+
+priv const TURNS: u64 = 20
+
+priv fn since(
+    gmail: scope.gmail.Gmail, place: str, account: str
+) -> Found needs { scope.Outside } fails { scope.Refusal } {
+    let from = "startHistoryId=${scope.gmail.percent(place)}"
+    let changes = gmail.get<Changes>("history?$from&historyTypes=messageAdded&labelId=INBOX&maxResults=$TURNS") catch {
+        scope.Refusal { code: .Unknown, .. } => return Found { outcome: "forgotten" },
+        _ => ?,
+    }
+    let (more, last) = (!changes.next.is_empty(), if changes.history.is_empty() { "" } else {
+        changes.history[changes.history.len() - 1].id.clone()
+    })
+    let to = if more { last } else { changes.place.clone() }
+    if to.is_empty() { return Found { outcome: "failed" } }
+    let ids: Vec<str> = []
+    for turn in changes.history { for added in turn.added { ids.push(added.message.id.clone()) } }
+    let all = if ids.is_empty() { Heads {} } else { heads(gmail, scope.once_each(ids), own_in(gmail, account))? }
+    Found { outcome: if all.unread > 0 { "failed" } else { "read" }, place: to, more, heads: all }
+}
+
+@derive(std.Json)
+priv struct Watch {
+    @std.Json(rename: "topicName") topic: str,
+    @std.Json(rename: "labelIds", omit_empty) labels: Vec<str> = [],
+    @std.Json(rename: "labelFilterBehavior", omit_empty) how: str = "",
+}
+@derive(std.Json)
+priv struct Watching { expiration: std.json.Value }
+
+priv fn watched(gmail: scope.gmail.Gmail, topic: str, until: str, all: bool = false) -> str needs { scope.Outside } {
+    if topic.is_empty() || !until.is_empty() { return until.clone() }
+    let ask = Watch { topic: topic.clone(), labels: if all { [] } else { ["INBOX"] }, how: if all { "" } else { "INCLUDE" } }
+    let .Ok(said) = (try gmail.has_done<Watch, Watching>(.Post, "watch", ask)) else { return "" }
+    scope.moment_of(scope.mail.came_at(scope.text_of(said.expiration)) ?? "") ?? ""
+}
+
+priv fn sift(one: Reading, found: Found) -> scope.Then<Sifting, scope.Nothing> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let .Some(plan) = one.collecting else { return sort_only(one, found)? }
+    let matched = if found.outcome == "read" && plan.reader.current()? { matches_for(plan.reader.member, found.customer)? } else { [] }
+    let short = Found { customer: CheckedMail { own: found.customer.own.clone() }, ..found.clone() }
+    let turn: scope.Then<Sifting, scope.Nothing> = if found.outcome == "read" { sort_only(one, short)? } else { .End(scope.Nothing {}) }
+    if turn is .Out(work) { return .Out(Sifting { matched, ..work.clone() }) }
+    if matched.is_empty() {
+        finished_reading(plan, short, [], .Some(CheckedMail {}))?
+        return .End(scope.Nothing {})
+    }
+    .Out(Sifting { reading: one.clone(), found: short, matched })
+}
+
+priv fn sort_only(
+    one: Reading, found: Found
+) -> scope.Then<Sifting, scope.Nothing> needs { scope.Records } fails { scope.Refusal } {
+    let (.Some(box), .Some(way)) = (one.box.clone(), one.way.clone()) else { return .End(write_down(one, found, [])?) }
+    if found.outcome != "read" || found.heads.mails.is_empty() { return .End(write_down(one, found, [])?) }
+    if !one.picks.is_empty() && one.picks.all({ pick => pick.labels.is_some() }) {
+        let (mails, of) = (found.heads.mails.clone(), senders(box.member, found.heads.mails)?)
+        let all = [Evidence { mail: mails[i].clone(), sender: of[i].clone(), seen: nothing_seen(), scores: [] } for i in 0..mails.len()]
+        return .End(write_down(one, found, all)?)
+    }
+    let bench = bench(way, as_labels(labels_of(box.member)?)) catch { scope.Refusal { .. } =>
+        return .End(write_down(one, Found { outcome: "failed", ..found.clone() }, [])?)
+    }
+    let picks = [Pick { seen: .Some((pick.seen ?? nothing_seen()).clone()), ..pick.clone() } for pick in one.picks]
+    let (mails, of) = (found.heads.mails.clone(), senders(box.member, found.heads.mails)?)
+    let judging = Judging { bench, mails, senders: of, picks, unread: found.heads.unread }
+    .Out(Sifting { reading: one.clone(), found: Found { heads: Heads {}, ..found.clone() }, judging: .Some(judging) })
+}
+
+priv fn nothing_seen() -> Seen {
+    Seen {
+        who: "stranger", sure_who: 0.0, what: "conversation", sure_what: 0.0, needs_me: 0.0, now: 0.0, money: 0.0,
+        recruiting: 0.0, many: 0.0,
+    }
+}
+
+pub const MOST_FAILURES: u64 = 12
+priv const PATIENT: u64 = 6
+
+priv fn sifted(one: Sifting) -> Sifted needs { scope.Outside, scope.Vault } {
+    let done = sorted_mail(one)
+    if one.reading.collecting is .Some(plan) {
+        done.kept = try bodies(plan.way, one.matched, plan.reader.since)
+    }
+    done
+}
+
+priv fn sorted_mail(one: Sifting) -> Sifted needs { scope.Outside, scope.Vault } {
+    let .Some(judging) = one.judging else { return Sifted { outcome: "read" } }
+    let judged = judged(judging) catch { e =>
+        return Sifted { outcome: if scope.gmail.is_shut(e) { "shut" } else { "failed" } }
+    }
+    let failures = if one.reading.box is .Some(box) { box.failures } else { 0 }
+    let passes = !one.reading.picks.is_empty() || judged.unread <= (if failures < PATIENT { 0 } else { judged.refused })
+    Sifted { outcome: if passes { "read" } else { "failed" }, judged }
+}
+
+priv fn as_sifted(one: Sifting, said: Sifted) -> scope.Nothing needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    if one.reading.collecting is .Some(plan) {
+        finished_reading(plan, one.found, one.matched, said.kept)?
+    }
+    if one.judging.is_none() { return scope.Nothing {} }
+    write_down(one.reading, Found { outcome: said.outcome.clone(), ..one.found.clone() }, said.judged.mails)?
+}

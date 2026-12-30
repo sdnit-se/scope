@@ -1,0 +1,92 @@
+namespace scope
+
+test "every kind that somebody's words may stand in says whose they are, or they could not be found" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", ""), Db.Tried, Vault.Live(WORD), Outside.Nobody } {
+            let forgot = nobody_said_whose(whole_book()?)
+            must(
+                forgot.is_empty(),
+                "These do not say `whose` they are where their kind is declared: ${std.text.join(forgot, "; ")}"
+            )
+            let book = whole_book()?
+            book.kind("diary", "Diaries")
+            book.field("name", "Name", .Text)
+            book.field("page", "Page", .Prose)
+            assert nobody_said_whose(book) == ["diary, which keeps diary.name, diary.page"]
+            book.kind("meeting", "Meetings", label: "id")
+            book.field("guest", "Guest", .Link, to: "person")
+            book.kind("letterbox", "Letterboxes", label: "id", whose: "guest")
+            book.field("guest", "Guest", .Link, to: "person")
+            assert nobody_said_whose(book)
+                == ["diary, which keeps diary.name, diary.page", "meeting, which keeps meeting.guest"]
+        }
+    }
+}
+
+test "somebody is found in the fields that a company adds, and not in what is nobody's" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, asa, note, task) = (olga()?, new_id(), new_id(), new_id())
+            let added: Vec<Change> = []
+            for kind in ["note", "company"] {
+                let set: Vec<(str, std.json.Value)> = [
+                    to("kind", kind), to("name", "c_motto"), to("words", "Motto"), to("type", "text"),
+                ]
+                added.push(Change.make("field", new_id(), set))
+            }
+            let _ = tried(olga, "change", these_changes(added))?
+            let _ = tried(
+                olga, "change",
+                these_changes([
+                    Change.make("person", asa, [to("given", "Åsa"), to("family", "Berg")]),
+                    Change.make("note", note, [to("c_motto", "As Åsa Berg says")]),
+                    Change.make("company", new_id(), [to("name", "Acme"), to("c_motto", "As Åsa Berg says")]),
+                    Change.make("task", task, [to("title", "Call")]),
+                    Change.make("about", new_id(), [to("item", task), to("target", asa)]),
+                ])
+            )?
+            let found = ["${one.kind} ${one.how}" for one in everything_about(asa)?.found]
+            assert found == ["person goes", "task goes", "note named"]
+        }
+    }
+}
+
+test "what was erased is erased once more in a backup that is put back, also when it was on hold then" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let (asa, hold, field, kind, note) = (new_id(), new_id(), new_id(), new_id(), new_id())
+            let _ = tried(
+                olga, "change",
+                these_changes([
+                    Change.make("person", asa, [to("given", "Åsa"), to("email", "asa@fjall.test")]),
+                    Change.make("person", new_id(), [to("given", "Bo")]),
+                    Change.make("hold", hold, [to("held", asa), to("why", "A case")]),
+                    Change.make("note", note, [to("body", "Called")]),
+                    Change.make("about", new_id(), [to("item", note), to("target", asa)]),
+                ])
+            )?
+            let boats: Vec<(str, std.json.Value)> = [to("name", "c_boat"), to("words", "Boats"), to("label", "id")]
+            let _ = tried(olga, "change", these_changes([Change.make("kind", kind, boats)]))?
+            let theirs: Vec<(str, std.json.Value)> = [
+                to("kind", "person"), to("name", "c_boat"), to("words", "Boat"), to("type", "link"), to("links", "c_boat")
+            ]
+            let _ = tried(olga, "change", these_changes([Change.make("field", field, theirs)]))?
+            let said = put_back_again("$kind\n$asa\n\n$field\n$hold\n${new_id()}\n")?
+            must(said.starts_with("4 were erased again, and 0 things that were due to leave wait"), said)
+            assert Db.ask(sql"SELECT group_concat(given, ' ') FROM person")? == "Bo"
+            assert count(sql"SELECT 1 FROM pragma_table_info('person_all') WHERE name = 'c_boat'")? == "0"
+            assert count(sql"SELECT 1 FROM sqlite_master WHERE instr(name, 'c_boat') = 1")? == "0"
+            assert count(sql"SELECT 1 FROM about_all")? == "0" && says_so("fjall")? == ""
+            let all = erased_ids()?
+            for id in [asa, hold, field, kind] { assert all.contains("$id") }
+            assert put_back_again(all)?.starts_with("0 were erased again")
+            assert (try put_back_again("nonsense")).is_err()
+        }
+    }
+}
+
+priv fn put_back_again(ids: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let book = working_book()?
+    as_a_call({ => try restored(book, ids) })?
+}

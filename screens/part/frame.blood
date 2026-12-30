@@ -1,0 +1,351 @@
+namespace part
+
+const BESIDE: web.Look = web.look("beside", [.Grow, .Row(.None), .Across(.Stretch), .Holds, .Narrow([.BehindPanel])])
+pub const PANE: web.Look = web.look("pane", [.Grow, .Stack(.None)])
+pub const TOP: web.Look = web.look("top", [.Holds, .Row(.S4), .High(.Bar), .Pad(.None, .Line), .Keep])
+pub const INNER_TOP: web.Look = web.look("inner-top", [.Row(.S4), .LowAtLeast(.Bar), .Keep, .Wrap])
+pub const TOP_NAME: web.Look = web.look("top-name", [.Type(.Read), .Weight(.Strong), .Shrink, .Lines])
+pub const FINDS: web.Look = web.look("finds", [.Row(.None), .Grow, .AtLeast(.Column), .AtMost(.Name), .Narrow([.Keep, .AtMost(.Whole), .Pad(.None, .Line)]), .Is("alone", [.Keep, .AtLeast(.Field), .Wide(.Field), .Clips, .Within([.Over(.All), .AtMost(.Whole), .Wide(.Whole), .Pad(.None, .Line), .Back(.Sheet), .Above])]), .Is("on", [.Round(.Corner), .Ring(.ActInk), .Within([.Flat])])])
+pub fn list_wide(mut v: web.View, has_panel: bool) -> i64 { v.wide.to_i64() - side_wide(v) - (if has_panel && !v.narrow { panel_px(mut v).0 } else { 0 }) }
+fn side_wide(v: web.View) -> i64 { if v.narrow { 0 } else { (if v.wide < 1_200 || v.is_folded() { 56 } else { 224i64 }) * v.tongue.likes.scale() / 100 } }
+pub const WAITS_PX: i64 = 344
+fn panel_px(mut v: web.View) -> (i64, i64) {
+    let own = v.kept("panel", "")
+    let usual = (if v.wide < 1_200 { WAITS_PX } else { 424i64 }) * v.tongue.likes.scale() / 100
+    let most = std.num.max(usual, v.wide.to_i64() - side_wide(v) - LEAST)
+    let px = std.num.parse_i64(own.now) ?? 0
+    (if px == 0 { usual } else { std.num.max(LEAST, std.num.min(most, px)) }, most)
+}
+const LEAST: i64 = 300
+pub fn panel_wide(mut v: web.View) -> i64 {
+    let scale = v.tongue.likes.scale()
+    if v.narrow { v.wide.to_i64() - 40 * scale / 100 } else { panel_px(mut v).0 - 1 - 44 * scale / 100 }
+}
+const PANEL: web.Look = web.look("panel", [.Wide(.Waits), .Keep, .Stack(.S5), .Pad(.S5, .S6), .Scrolls, .Edge(.Left, .Line), .Back(.Sheet), .Broad([.Wide(.Panel)]), .Is("reading", [.Grow]), .Is("edge", [.Edge(.Left, .Line), .PadSide(.Left, .S7), .PadSide(.Right, .S5)]), .Narrow([.Over(.All), .Wide(.Whole)])])
+const BAR: web.Look = web.look("bar", [.Row(.S2), .Along(.Between), .Keep])
+const BUTTONS: web.Look = web.look("buttons", [.Row(.S4), .Wrap, .Keep])
+const FACTS: web.Look = web.look("facts", [.Row(.S5), .Wrap, .Keep, .Ink(.Soft)])
+const EMPTY: web.Look = web.look("empty", [.Pad(.S6, .S6), .Ink(.Soft), .Centered])
+pub const SAID: web.Look = web.look("said-by", [.Stack(.S2), .Keep, .PadSide(.Top, .S5), .Edge(.Top, .Line)])
+pub const STRONG: web.Look = web.look("strong", [.Weight(.Strong), .Shrink])
+pub const QUIET: web.Look = web.look("quiet", [.Ink(.Soft), .Type(.Small), .Keep])
+pub const QUIET_LINES: web.Look = web.look("quiet-lines", [.Ink(.Soft), .Type(.Small)])
+pub const LOW: web.Look = web.look("low", [.OneLine, .Ink(.Soft)])
+pub const TOGETHER: web.Look = web.look("together", [.Weight(.Strong), .PadSide(.Bottom, .S2)])
+pub const ONLY_SAID: web.Look = web.look("only-said", [.OnlySaid])
+pub const OUR_LOGO: web.Look = web.look("our-logo", [.Square(.LogoLarge), .Keep, .Is("drawn", [.Fits, .Round(.Tile)])])
+pub const LINES_CLOSE: web.Look = web.look("lines-close", [.Stack(.S3), .Keep])
+pub const PROSE: web.Look = web.look("prose", [.Lines, .Shrink])
+pub const LINES: web.Look = web.look("lines", [.Stack(.None), .Keep])
+pub const ONE_LINE: web.Look = web.look("one-line", [.OneLine])
+pub const WRAPS: web.Look = web.look("wraps", [.Row(.S4), .Wrap, .Keep])
+pub const WRAPS_CLOSE: web.Look = web.look("wraps-close", [.Row(.S3), .Wrap, .Keep])
+
+@inline
+pub fn beside(mut v: web.View, move keys: Vec<web.Set>, body: (mut web.View) -> ()) { v.el("div", BESIDE, keys, body) }
+
+@inline
+pub fn pane(mut v: web.View, name: web.Words, count: u64, words: str, typed: web.Act, body: (mut web.View) -> ()) {
+    v.el("section", PANE, [.Label(name.clone())]) { v =>
+        v.el("header", TOP, []) { v =>
+            v.says("h1", TOP_NAME, name)
+            v.el("span", FAINT, [.Aria("live", "polite")]) { v => v.say(t"$count") }
+            v.leaf("div", GAP, [])
+            v.el("div", FINDS, []) { v => field(mut v, t"Search", words, typed, sign: .Find) }
+        }
+        body(mut v)
+    }
+}
+
+@inline
+pub fn panel_of_record(mut v: web.View, id: str, name: str, shuts: str, turns: str, body: (mut web.View) -> ()) {
+    let style = panel_edge(mut v)
+    v.el("aside", PANEL, [.Attr("data-panel", ""), .IsIf("edge", !v.narrow), if style.is_empty() { .None } else { .Attr("style", style) }, .Key(id.clone()), .Called(name.clone()), .Keys("Escape", web.go(shuts)), if turns.is_empty() { .None } else { .Keys("Mod+Enter", web.go(turns)) }], body)
+}
+const EDGE_AT: web.Look = web.look("panel-edge", [.Holds, .Keep, .Above, .Narrow([.Gone])])
+const EDGE_IN: web.Look = web.look("panel-edge-in", [.Over(.Left), .Wide(.Button), .High(.Whole), .Widens, .StillUnderFinger, .NoMarking, .Grip, .Hover([.Back(.Edge)]), .Focus([.Back(.Act)])])
+fn panel_edge(mut v: web.View) -> str {
+    if v.narrow { return "" }
+    let ((now, most), own) = (panel_px(mut v), v.kept("panel", ""))
+    let label = t"Panel width"
+    let opens = web.opens("panel width", "$now")
+    v.el("div", EDGE_AT, [.Key("edge")]) { v =>
+        v.leaf("div", EDGE_IN, [
+            .Menu(opens.clone()), .Keys("Enter Space", opens), .Aria("haspopup", "dialog"),
+            web.widens(web.Widen { list: "panel", key: "open", now: now.to_u64(), least: LEAST.to_u64(), most: most.to_u64(), called: v.tongue.says(label), done: own.set(web.TYPED) }),
+        ])
+        if v.open == "panel width" { popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", PAGE_OF, []) { v =>
+            width_field(mut v, LEAST.to_u64(), most.to_u64(), own.set(web.TYPED))
+        } } }
+    }
+    if own.now is "" | "0" { "" } else { "width:${now}px" }
+}
+@inline
+pub fn panel(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.View) -> ()) { panel_of_record(mut v, id, name, shuts, "", body) }
+@inline
+pub fn reading(mut v: web.View, id: str, name: str, shuts: str, body: (mut web.View) -> ()) {
+    v.el("aside", PANEL, [.Key(id.clone()), .Called(name.clone()), .Keys("Escape", back_to_waiting(shuts, id)), .Is("reading")], body)
+}
+@inline
+pub fn bar(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", BAR, [], body) }
+@inline
+pub fn buttons(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", BUTTONS, [], body) }
+@inline
+pub fn facts(mut v: web.View, body: (mut web.View) -> ()) { v.el("div", FACTS, [], body) }
+pub fn fact(mut v: web.View, label: web.Words, value: str, compact: bool = false) {
+    if value.is_empty() { return }
+    v.el("div", FACT, [.IsIf("compact", compact)]) { v =>
+        v.says("span", FACT_KEY, label)
+        v.texts("span", PROSE, value)
+    }
+}
+pub const FACT: web.Look = web.look("fact", [.Row(.S4), .LowAtLeast(.Field), .Keep, .Is("compact", [.Touch([.LowAtLeast(.Catch)])])])
+const FACT_KEY: web.Look = web.look("fact-key", [.Ink(.Soft), .Keep, .OnOneLine, .AtLeast(.Column)])
+@inline
+pub fn each<T>(mut v: web.View, a: web.Asked<T>, nothing: web.Words, row: (mut web.View, T) -> ()) {
+    stands(mut v, a.state(), a.len(), nothing)
+    for i in 0..a.len() { row(mut v, a.row(i)) }
+}
+pub fn stands(mut v: web.View, state: web.State, count: u64, nothing: web.Words) {
+    match state {
+        .Waits => empty(mut v, t"Fetching ..."),
+        .Sorry(why) => empty(mut v, web.Words { key: why.clone() }),
+        .Here => { if count == 0 { empty(mut v, nothing) } },
+    }
+}
+pub fn empty(mut v: web.View, words: web.Words) { v.el("p", EMPTY, [.Role("status")]) { v => v.say(words) } }
+const NOWHERE: web.Look = web.look("nowhere", [.Stack(.None), .Across(.Middle), .Keep, .PadSide(.Bottom, .S6)])
+pub fn nowhere(mut v: web.View, words: web.Words, way: web.Words, to: str) { v.el("div", NOWHERE, []) { v => { empty(mut v, words); button(mut v, way, web.go(to)) } } }
+const BEGIN: web.Look = web.look("begin-actions", [.Row(.S3), .Wrap, .Along(.Middle), .Pad(.None, .Line)])
+pub fn begin(mut v: web.View, words: web.Words, items: Vec<Item>, icon: Sign = .None) {
+    v.el("div", NOWHERE, []) { v =>
+        if icon == .None { empty(mut v, words) }
+        else { v.el("div", EMPTY, [.Role("status"), .Attr("title", v.tongue.says(words))]) { v =>
+            sign(mut v, icon, place: true)
+            v.says("span", ONLY_SAID, words)
+        } }
+        v.el("div", BEGIN, []) { v => actions(mut v, "begin", items) }
+    }
+}
+pub fn gone(mut v: web.View, back: str) { nowhere(mut v, t"Gone, or closed to you", t"Back to list", back) }
+const CHOICES_OF: web.Look = web.look("choices-of", [.Stack(.None), .Pad(.S3, .Line)])
+pub const WAY: web.Look = web.look("way", [.Row(.S4), .High(.Catch), .Keep, .Beyond(.S4), .Pad(.None, .S4), .Round(.Corner), .AtMost(.Dialog), .Weight(.Firm), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)])])
+pub fn of_which(mut v: web.View, heading: web.Words, kinds: Vec<str>, to: str) {
+    v.el("section", PANE, [.Label(heading.clone())]) { v =>
+        v.el("header", TOP, []) { v => v.says("h1", TOP_NAME, heading) }
+        v.el("div", CHOICES_OF, []) { v => for name in kinds { if v.kind(name) is .Some(k) {
+            let (its, said) = (sign_in(v, name), v.tongue.word(k.words))
+            v.el("a", WAY, [.Key(name.clone()), .To("$to/$name")]) { v => v.el("span", LEVEL, []) { v => sign(mut v, its) }; v.text(said) }
+        } } }
+    }
+}
+
+const SKIP: web.Look = web.look("skip", [.Over(.Top), .Above, .High(.Catch), .Apart(.All, .S4), .Back(.Near), .Ink(.ActInk), .Round(.Corner), .Weight(.Firm), .Ring(.ActInk), .UntilFocus([.OnlySaid]), .Print([.Gone])])
+const SITE: web.Look = web.look("site", [.Back(.Outside), .Row(.None), .Across(.Stretch), .Holds, .High(.Screen), .Narrow([.Upwards]), .Is("report", [.Print([.Back(.None), .Seen, .Flow])])])
+const SIDE: web.Look = web.look("side", [.Edge(.Right, .Line), .Stack(.S1), .Pad(.S5, .S3), .Wide(.Rail), .Keep, .Unfolded([.Wide(.Side), .Stack(.None)]), .Narrow([.Row(.None), .Wide(.Whole), .Pad(.S3, .S2), .Back(.Sheet), .Edge(.Right, .None), .Edge(.Top, .Line)]), .Is("report", [.Print([.Gone])])])
+const BRAND: web.Look = web.look("brand", [.Row(.S4), .Centered, .Keep, .High(.Bar), .Weight(.Strong), .Type(.Read), .Unfolded([.Along(.Start), .Pad(.None, .S4)]), .Narrow([.Gone])])
+const BRAND_SIGN: web.Look = web.look("brand-sign", [.Square(.Who), .Keep])
+const ONLY_BROAD: web.Look = web.look("only-broad", [.Gone, .Shrink, .OneLine, .Unfolded([.Seen])])
+const PLACE: web.Look = web.look("place", [
+    .Stack(.S1), .Across(.Middle), .Along(.Middle), .High(.Catch), .Keep, .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Chosen), .Ink(.Ink), .Weight(.Strong), .Hover([.Back(.Chosen), .Ink(.Ink)])]),
+    .Unfolded([.Row(.S4), .Along(.Start), .High(.Field), .Pad(.None, .S4), .Type(.Text), .Round(.Full)]), .Narrow([.Grow, .High(.Place), .Is("here", [.Back(.None), .Flat])]),
+])
+const PLACE_NAME: web.Look = web.look("place-name", [.Gone, .Shrink, .OneLine, .Unfolded([.Seen]), .Narrow([.Seen])])
+const SIDE_GAP: web.Look = web.look("side-gap", [.Grow, .Narrow([.Gone])])
+const MAIN: web.Look = web.look("main", [.Focus([.Ring(.ActInk)]), .Grow, .Row(.None), .Across(.Stretch), .Holds, .Clips, .Back(.Sheet), .Is("report", [.Print([.Seen, .Flow, .Flat])])])
+const PAGE: web.Look = web.look("page", [.Grow, .Row(.None), .Across(.Stretch), .Is("report", [.Print([.Seen, .Flow])])])
+
+pub fn site(a: web.Around, mut v: web.View) {
+    v.dressed(BY_SIGN)
+    let is_out = a.signed_out.is_some()
+    let at_door = a.page == "welcome" || a.page == "authorize" && !is_out
+    let waits_ = v.waits() && !is_out
+    if at_door || waits_ || is_out {
+        v.el("div", SITE, [.Attr("data-title", "Scope")]) { v =>
+            if waits_ { waiting(mut v) } else if !at_door { signed_out(mut v, a.signed_out ?? "") } else { v.el("div", PAGE, []) { v => v.here() } }
+            if !is_out { notices(mut v, a.notices) }
+        }
+        return
+    }
+    v.character_keys = v.kept("character keys", true).now
+    let keys: Vec<web.Set> = [.IsIf("report", a.page == "figures"), .Keys("Mod+z", web.Act { steps: [.Undo] }), .Keys("Mod+k", if v.open == "line" { web.shuts() } else { web.opens("line") }), .Keys("/", web.opens("line")), .Keys("?", web.opens("keys").and(web.focus("shuts keys")))]
+    for one in jumps(v) { keys.push(.Keys("g>${one.letter.lower()}", web.go(one.to))) }
+    let behind: web.Set = if a.covered { .Attr("inert", "") } else { .None }
+    if a.covered { keys.clear() }
+    keys.push(.Attr("data-title", page_title(v, a)))
+    if v.is_low() { keys.push(.Attr("style", "height:${v.high.to_u64()}px")) }
+    v.el("div", SITE, keys) { v =>
+        v.el("button", SKIP, [behind.clone(), .Attr("type", "button"), .Press(web.focus("main"))]) { v => v.say(t"Skip to content") }
+        v.el("nav", SIDE, [if v.is_low() { .Attr("style", "display:none") } else { .None }, behind.clone(), .IsIf("report", a.page == "figures"), .Label(t"Pages")]) { v =>
+            let own = own_places(mut v)
+            let all = menu_places(v, own)
+            if v.builds { all.push(("parts", t"Parts", .Board)) }
+            let own_ = v.own("arranges", false)
+            let (arranging, arranges, done) = (own_.now, web.shuts().and(own_.set(true)).and(web.focus("arranged")), own_.set(false))
+            v.el("div", BRAND, []) { v =>
+                v.el("svg", BRAND_SIGN, [.Aria("hidden", "true")]) { v => v.leaf("use", web.PLAIN, [.Attr("href", "#scope")]) }
+                v.texts("span", ONLY_BROAD, if v.house.name.is_empty() { "Scope" } else { v.house.name.clone() })
+                if v.wide >= 1_200 { v.leaf("div", GAP, []); if arranging { arranged_done(mut v, done) } else { menu(mut v, "the menu", t"The menu", [Item { words: t"Arrange the menu", act: arranges.clone(), sign: .Grip }, new_folder(false)]) } }
+            }
+            let s = side_of(mut v, all)
+            let places = in_own_order(all, own)
+            places.retain({ one => own.contains(one.0) || match one.0 {
+                "assignment" => v.first.consulting,
+                "application" => v.first.hiring,
+                _ => true,
+            } })
+            let here = s.here(a.address)
+            if !v.narrow { finder(mut v) }
+            if v.narrow {
+                for i in 0..std.num.min(3, places.len()) { place(mut v, a, places[i].0, places[i].1, places[i].2, [], false, places.any({ one => one.0 == "list" })) }
+                finder(mut v)
+                behind_more(mut v, a, places, s, here, all, own, arranging, own_.set(true), done)
+            } else if v.wide >= 1_200 && !v.is_folded() {
+                v.el("div", SIDE_IN, []) { v => {
+                    if arranging { arranged_lines(mut v, places, all, own); return }
+                    placed(mut v, a, places, own, !here.is_empty(), arranges)
+                    side_lists(mut v, s, a.address, here, web.nothing())
+                } }
+                place(mut v, a, "settings/wrong", t"Report a problem", .Warning)
+                place(mut v, a, "settings", t"Settings", .Settings)
+            } else {
+                placed(mut v, a, places, own, !here.is_empty(), arranges)
+                on_the_rail(mut v, s, a.address, here, places, all, own, arranging, own_.set(true), done)
+                v.leaf("div", SIDE_GAP, [])
+                place(mut v, a, "settings", t"Settings", .Settings)
+            }
+        }
+        v.el("main", MAIN, [behind.clone(), .Name("main"), .Attr("tabindex", "-1"), .IsIf("report", a.page == "figures")]) { v =>
+            notices(mut v, a.notices)
+            paused(mut v)
+            v.el("div", PAGE, [.IsIf("report", a.page == "figures"), .Key(a.page.clone()), .Attr("data-page", a.page.clone())]) { v => if v.bars(kind_open(a)) { shut(mut v, first_of(a)) } else { v.here() } }
+        }
+        left_texts(mut v)
+        v.over()
+    }
+}
+pub fn character_switch(mut v: web.View) {
+    let keys = v.kept("character keys", true)
+    switch(mut v, t"Character shortcuts", keys.now, keys.set(!keys.now))
+}
+
+fn kind_open(a: web.Around) -> str {
+    if a.page == "*" { first_of(a) } else if a.page == "designer" && a.address.contains("what=design") { "design" } else if a.page == "designs" && a.address.contains("show=brand") { "brand" } else { kind_at(a.page) }
+}
+fn page_title(v: web.View, a: web.Around) -> str {
+    let page = first_of(a)
+    for one in all_places() { if one.0 == page { return "${v.tongue.says(one.1)} · Scope" } }
+    if AMONG_SETTINGS.contains(page) {
+        let path = a.address.split("?")[0].clone()
+        for group in settings() { for one in group.all {
+            if one.to == path || one.to == "/$page" { return "${v.tongue.says(one.words)} · Scope" }
+        } }
+        return "${v.tongue.says(t"Settings")} · Scope"
+    }
+    let words = match page {
+        "files" => t"Files", "trash" => t"Trash", "everything" => t"Everything about a person",
+        "import" => t"Import a spreadsheet", "doubles" => t"Find doubles", "parts" => t"Parts",
+        "designs" => t"Designs", "lists" => t"Mailing lists", "designer" => if a.address.contains("what=design") { t"Design" } else { t"Mailing" },
+        _ => if v.kind(page) is .Some(k) { web.Words { key: k.words.clone() } } else { return "Scope" },
+    }
+    "${v.tongue.says(words)} · Scope"
+}
+fn first_of(a: web.Around) -> str { let parts = a.address.split("?")[0].split("/"); if a.page == "*" && parts.len() > 1 { parts[1].clone() } else { a.page.clone() } }
+pub const OWN_KINDS: str = "about address application assignment brand company connection consent dashboard deal design domain draft entry field file form hold holds invitation kind label letter list listed mailbox mailed mailing mark measured member message month news night note opening page pass pause person phrase picture reply report rights role sealed second section setting sorted submission task thread unlike view wrong"
+fn nearest(v: web.View, page: str) -> Option<(web.Words, str)> {
+    let word = page.lower()
+    for one in places(v) { if v.tongue.says(one.1).lower() == word || one.1.key.lower() == word { return .Some((one.1.clone(), way_of(one.0))) } }
+    for k in v.kinds { if k.words.lower() == word || web.or_empty(k.single).lower() == word || "${k.name}s" == word { return .Some((web.Words { key: k.words.clone() }, list_of(k.name))) } }
+    .None
+}
+pub fn shut(mut v: web.View, page: str) {
+    if !page.is_empty() && !page.starts_with("c_") && !OWN_KINDS.split(" ").contains(page) && !all_places().any({ one => one.0 == page }) {
+        let (words, to) = nearest(v, page) ?? (t"Today", "/today")
+        v.el("section", PANE, []) { v => nowhere(mut v, t"There is no page called $page.", t"Go to $words", to) }
+        return
+    }
+    let what = ""
+    for one in all_places() { if one.0 == page { what = v.tongue.says(one.1).lower() } }
+    v.el("section", PANE, []) { v => empty(mut v, if what.is_empty() { t"You may not see this." } else { t"You may not see $what." }) }
+}
+pub fn places(v: web.View) -> Vec<(str, web.Words, Sign)> { [one.clone() for one in all_places() if !v.bars(kind_at(one.0))] }
+fn menu_places(v: web.View, own: Vec<str>) -> Vec<(str, web.Words, Sign)> {
+    let all = places(v)
+    let first: Vec<str> = []
+    if own.is_empty() && v.knows && !v.me.roles.contains("owner") && !v.me.roles.contains("admin") {
+        if v.kind("deal").is_some() { first = ["today", "customers", "people", "deal", "note"] }
+        else if v.letters.contains("mailing.write") && v.kind("mailing").is_some() { first = ["today", "mailings", "list", "people"] }
+        else if v.first.hiring && v.kind("application").is_some() { first = ["today", "application", "opening"] }
+    }
+    for key in (if own.is_empty() { first.clone() } else { own.clone() }) {
+        let page = if key.starts_with("-") { key[1..].clone() } else { key.clone() }
+        if all.any({ one => one.0 == page }) { continue }
+        if v.kind(page) is .Some(k) && list_of(page).split("?")[0] == way_of(page) {
+            all.push((page.clone(), web.Words { key: k.words.clone() }, match page { "opening" => .Board, "list" => .List, _ => sign_in(v, page) }))
+        }
+    }
+    in_own_order(all, first)
+}
+fn all_places() -> Vec<(str, web.Words, Sign)> {
+    [("today", t"Today", .Today), ("customers", t"Companies", .Customers), ("people", t"People", .People), ("deal", t"Deals", .Deals), ("assignment", t"Consultants", .Consultants), ("application", t"Recruitment", .Recruitment), ("mailings", t"Mailings", .Mailings), ("figures", t"Figures", .Figures)]
+}
+pub struct Jump { pub letter: str, pub to: str, pub words: web.Words }
+const JUMPS: [(str, str, web.Words, str); 8] = [
+    ("C", "/customers", t"Companies", "company"),
+    ("P", "/people", t"People", "person"),
+    ("D", "/deal", t"Deals", "deal"),
+    ("T", "/today?only=task", t"Tasks", "task"),
+    ("N", "/note", t"Notes", "note"),
+    ("M", "/mailings", t"Mailings", "mailing"),
+    ("F", "/figures", t"Figures", "dashboard"),
+    ("S", "/settings", t"Settings", ""),
+]
+pub fn jumps(v: web.View) -> Vec<Jump> {
+    [Jump { letter: one.0.clone(), to: one.1.clone(), words: one.2.clone() } for one in JUMPS if !v.bars(one.3)]
+}
+const FINDER_KEY: web.Look = web.look("finder-key", [.Gone, .Unfolded([.Seen, .Away, .Ink(.Faint), .Weight(.Plain)])])
+fn finder(mut v: web.View) {
+    v.el("button", PLACE, [.Attr("type", "button"), .Label(t"Search"), .Attr("title", v.tongue.says(t"Search")), .Aria("haspopup", "dialog"), .Aria("keyshortcuts", "Control+K"), .Press(web.opens("line"))]) { v =>
+        sign(mut v, .Find, place: true)
+        v.says("span", PLACE_NAME, t"Search")
+        v.texts("kbd", FINDER_KEY, "Ctrl K")
+    }
+}
+@derive(std.Json)
+struct Pauses { rows: Vec<Paused> = [] }
+@derive(std.Json)
+struct Paused { id: scope.Id, starts_at: Option<str>, ends_at: Option<str>, link: Option<str> }
+const PAUSED: web.Look = web.look("paused", [.Over(.Top), .Above, .Row(.S4), .Along(.Middle), .Pad(.S2, .S5), .Back(.Message), .Ink(.MessageInk)])
+fn paused(mut v: web.View) {
+    if v.kind("pause").is_none() { return }
+    let today = iso(v.tongue.today())
+    let .Some(all) = v.looks<scope.Find, Pauses>("find", scope.Find { kind: "pause", fields: .Some(["starts_at", "ends_at", "link"]), order: .Some(["starts_at"]), limit: .Some(20), fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: today }) }) }).1 else { return }
+    for one in all.rows {
+        let (.Some(from), .Some(to)) = (web.moment(web.or_empty(one.starts_at)), web.moment(web.or_empty(one.ends_at))) else { continue }
+        let (seen, this): (web.Own<Vec<str>>, str) = (v.kept("pause", []), "${one.id} ${from.ms} ${to.ms}")
+        if to.ms <= v.tongue.now || seen.now.contains(this) { continue }
+        let closed = [it.clone() for it in seen.now]
+        closed.push(this.clone())
+        if closed.len() > 20 { let _ = closed.try_remove(0) }
+        v.el("div", PAUSED, [.Role("status"), .Key(this.clone())]) { v =>
+            sign(mut v, .Time, same: true)
+            v.say(t"Scope pauses $from to $to")
+            let link = web.or_empty(one.link)
+            if !link.is_empty() { v.el("a", NOTICE_ACT, [.To(link), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Read more") } }
+            v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(seen.set(closed))]) { v => v.say(t"Close") }
+        }
+        return
+    }
+}
+pub fn way_of(page: str) -> str { if page == "list" { "/lists" } else { "/$page" } }
+fn place(mut v: web.View, a: web.Around, page: str, words: web.Words, of: Sign, move more: Vec<web.Set> = [], beaten: bool = false, has_lists: bool = false) {
+    let here = first_of(a) == page || way_of(page) == "/${first_of(a)}" || page == "settings" && AMONG_SETTINGS.contains(a.page) || page == "mailings" && (first_of(a) is "designer" | "designs" || first_of(a) is "list" | "lists" && !has_lists)
+    let to = way_of(page)
+    let set: Vec<web.Set> = [.Attr("data-step", words.key.clone()), .To(to.clone()), .Label(words.clone()), .Attr("title", v.tongue.says(words)), .IsIf("here", here && !beaten), if here && !beaten { .Aria("current", "page") } else { .None }]
+    if v.character_keys { for one in JUMPS { if one.1 == to && !v.bars(one.3) { set.push(.Attr("data-keys", "G ${one.0}")) } } }
+    set.append_move(more)
+    v.el("a", PLACE, set) { v =>
+        sign(mut v, of, place: true, meets: here)
+        v.says("span", PLACE_NAME, words)
+    }
+}

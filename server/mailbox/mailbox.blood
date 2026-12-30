@@ -1,0 +1,266 @@
+namespace scope.mailbox
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
+    b.right("seller", "mailbox", "see")
+    b.right("seller", "thread", "see change")
+    b.right("seller", "message", "see")
+
+    b.kind("mailbox", "Shared mailboxes", single: "Shared mailbox", whose: "nobody")
+    b.field("name", "Name", .Text)
+    b.field("address", "Address that customers write to", .Email, one: true, needed: true)
+    b.field("forwards_to", "Address that it forwards to", .Email, one: true, needed: true, fixed: true)
+
+    b.kind("thread", "Conversations", single: "Conversation", label: "subject", whose: "about")
+    b.field("mailbox", "Shared mailbox", .Link, to: "mailbox", needed: true, fixed: true, program: true)
+    b.field("subject", "Subject", .Text, searched: true, program: true)
+    let about = scope.linking_by("about", "item", "target")
+    b.field("about", "Is about", .Links, formula: about, reads: "about.item about.target")
+    b.field("owner", "Assignee", .Link, to: "member")
+    b.field("until", "Set aside until", .Time)
+    b.field("done_at", "Marked done", .Time)
+    b.field("latest", "Latest message", .Time, formula: LATEST, reads: "message.thread $MOVES")
+    b.field("state", "State", .Choice, choices: STATES, formula: STATE, reads: "done_at message.direction $MOVES")
+    let (named, theirs) = (of_last("coalesce(m.answer_name, m.answer_to)"), of_last("m.answer_to"))
+    b.field("who", "With", .Text, formula: named, reads: "message.answer_to message.answer_name reply.*")
+    b.field("address", "Their address", .Text, formula: theirs.clone(), reads: "message.answer_to reply.*")
+    let who = "message.answer_to person.email person.more_emails reply.*"
+    b.field("person", "Person", .Link, to: "person", formula: person_of(theirs), reads: who)
+    b.field("words", "The latest words", .Text, formula: WORDS, reads: "message.body $MOVES")
+    let who = "message.thread message.sender message.sender_name message.answer_to message.answer_name"
+    b.field("talk", "Everything in it", .Prose, formula: TALK, reads: "subject $who message.body reply.* letter.*")
+    b.works_out("thread_now", NOW,
+        "How a conversation stands: when the latest came or went, that of theirs and of ours, the message that says who it is with and how it begins, and the reply of ours that has no end yet")
+    let parts: Vec<str> = ["message", "reply", "letter"]
+    let moves: Vec<str> = ["thread", "trashed_at", "sent_at", "held", "known_as"]
+    b.rule("how-a-conversation-stands", parts, moves, kept_now, checks: true, keeps: true)?
+
+    b.kind("message", "Messages", single: "Message", label: "subject", on: "thread")
+    b.field("thread", "Conversation", .Link, to: "thread", needed: true, fixed: true, program: true)
+    b.field("subject", "Subject", .Text, program: true)
+    b.field("message_id", "Message id", .Text, one: true, needed: true, fixed: true, program: true)
+    b.field("refers", "Ids of the messages before it", .Choices, fixed: true, program: true)
+    b.field("direction", "Direction", .Choice, choices: "received=Received, sent=Sent", needed: true, program: true)
+    b.field("at", "Time", .Time, needed: true, fixed: true, program: true)
+    b.field("sender", "From", .Text, fixed: true, program: true)
+    b.field("sender_name", "Name of the sender", .Text, fixed: true, program: true)
+    b.field("answer_to", "A reply goes to", .Email, fixed: true, program: true)
+    b.field("answer_name", "Name of whom a reply goes to", .Text, fixed: true, program: true)
+    b.field("others", "Who else got it", .Data, fixed: true, program: true)
+    b.field("body", "Text", .Prose, searched: true, fixed: true, program: true)
+    b.field("quoted", "What it quotes", .Prose, fixed: true, program: true)
+    b.field("left_out", "Files that are not here", .Choices, fixed: true, program: true)
+    b.field("machine", "Sent by a program", .Flag, fixed: true, program: true)
+    b.field("automatic", "Automatic answer", .Flag, formula: "NOT ${is_said("t")}", reads: "machine thread direction")
+    let tells = "thread message_id direction answer_to reply.* letter.*"
+    b.field("reply", "The reply that this is", .Link, to: "reply", formula: copy_of("t"), reads: tells)
+    b.once("works out mail_mark", MARKS)
+    b.rule("a-message-is-found-by-who-is-in-it", ["message"], ["message_id"], marked, checks: true, keeps: true)?
+    b.rule("mail-stands-on-who-is-in-it", ["message"], ["message_id"], came_in)?
+    b.rule("mail-stands-on-its-person", ["person"], ["email", "more_emails", "company", "trashed_at"], people_changed)?
+
+    arriving(mut b)?
+    replies(mut b)?
+}
+
+priv const OURS_NOW: str = "replied=Replied, sending=Sending, unsure=Check before replying"
+priv const STATES: str = "needs_reply=Needs reply, $OURS_NOW, done=Done"
+priv const MOVES: str = "reply.* letter.* job.*"
+
+priv const OF_LETTER: str = "letter INTEGER, letter_at TEXT, letter_words TEXT"
+priv const NOW: str = "at TEXT, theirs TEXT, ours TEXT, last INTEGER, words TEXT, $OF_LETTER"
+
+priv const OPEN: str = "coalesce((SELECT ${scope.letters.STATE} FROM letter_all t WHERE t.id = n.letter), 'stopped')"
+
+priv fn is_spoken_in(thread: str, before: str) -> str {
+    "EXISTS (SELECT 1 FROM message_all o WHERE o.thread = $thread AND o.id < $before AND o.direction = 'received' AND NOT o.machine)"
+}
+
+priv fn is_said(m: str) -> str { "(NOT coalesce($m.machine, false) OR NOT ${is_spoken_in("$m.thread", "$m.id")})" }
+
+priv const LATEST: str = """
+    (SELECT CASE WHEN $OPEN = 'stopped' THEN n.at ELSE max(coalesce(n.at, ''), n.letter_at) END
+      FROM thread_now n WHERE n.id = t.id)
+    """
+priv const WORDS: str = """
+    (SELECT CASE WHEN n.letter_at < n.at OR $OPEN = 'stopped' THEN n.words ELSE n.letter_words END
+      FROM thread_now n WHERE n.id = t.id)
+    """
+priv const STATE: str = """
+    (SELECT CASE $OPEN WHEN 'unsure' THEN 'unsure' WHEN 'waiting' THEN 'sending' WHEN 'sending' THEN 'sending' ELSE
+      CASE WHEN t.done_at >= n.at THEN 'done' WHEN n.theirs >= coalesce(n.ours, '') THEN 'needs_reply'
+        ELSE 'replied' END END
+      FROM thread_now n WHERE n.id = t.id)
+    """
+priv const TALK: str = """
+    concat_ws(' ', t.subject,
+      (SELECT group_concat(concat_ws(' ', m.sender, m.sender_name, m.answer_to, m.answer_name, m.body), ' ')
+        FROM message m WHERE m.thread = t.id),
+      (SELECT group_concat(concat_ws(' ', l.recipient, r.body), ' ')
+        FROM reply_all r JOIN letter_all l ON l.id = r.letter WHERE r.thread = t.id))
+    """
+
+priv fn of_last(what: str) -> str {
+    "(SELECT $what FROM thread_now n JOIN message_all m ON m.id = n.last WHERE n.id = t.id)"
+}
+
+priv fn person_of(address: str) -> str {
+    """
+    (SELECT coalesce((SELECT p.id FROM person p WHERE lower(p.email) = lower(a.one)),
+      (SELECT min(p.id) FROM person_email e JOIN person p ON p.id = e.person WHERE e.email = a.one HAVING count(*) = 1))
+      FROM (SELECT $address AS one) a)
+    """
+}
+
+@derive(std.Json, scope.Row)
+priv struct Piece { thread: i64, id: i64, at: str, came: bool, ours: bool, copy: bool, known: bool, said: bool, words: str }
+
+@derive(std.Json, scope.Row)
+priv struct Reply { thread: i64, letter: i64, at: str, sent: bool, held: bool, words: str }
+
+priv struct Now {
+    at: str = "", theirs: str = "", ours: str = "", words: str = "", last: Option<Piece> = .None,
+    open: Option<Reply> = .None,
+}
+
+priv fn kept_now(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let gone = [line.before("thread") for line in lines if line.touched("erased") && line.kind != "letter"]
+    let all: Vec<Number> = scope.known(sql"""
+        SELECT id FROM thread_all WHERE id IN (SELECT thread FROM message_all WHERE id IN ${touched(lines, "message")}
+          UNION ALL SELECT thread FROM reply_all WHERE id IN ${touched(lines, "reply")}
+          UNION ALL SELECT thread FROM reply_all WHERE letter IN ${touched(lines, "letter")}
+          UNION ALL SELECT id FROM record WHERE uid IN ${scope.listed(gone)})
+        """)?
+    if all.is_empty() { return }
+    let these = sql"(SELECT value FROM json_each(${std.json.encode([one.id for one in all])}))"
+    let pieces: Vec<Piece> = scope.known(sql"""
+        SELECT m.thread, m.id, a.at, m.direction = 'received' AS came, m.direction = 'sent' AS ours,
+          ${sql.frag(copy_of("m"))} IS NOT NULL AS copy, m.answer_to IS NOT NULL AS known, ${sql.frag(is_said("m"))} AS said,
+          coalesce(substr(m.body, 1, 1000), '') AS words
+        FROM message m JOIN record r ON r.id = m.id JOIN act a ON a.id = r.made WHERE m.thread IN $these ORDER BY m.id
+        """)?
+    let replies: Vec<Reply> = scope.known(sql"""
+        SELECT r.thread, r.letter, a.at, l.sent_at IS NOT NULL AS sent, l.held IS NOT NULL AS held,
+          substr(r.body, 1, 1000) AS words
+        FROM reply_all r JOIN letter_all l ON l.id = r.letter JOIN record k ON k.id = r.id JOIN act a ON a.id = k.made
+        WHERE r.thread IN $these AND NOT coalesce(r.automatic, false) ORDER BY r.id
+        """)?
+    let columns: Vec<str> = ["id", "at", "theirs", "ours", "last", "words", "letter", "letter_at", "letter_words"]
+    scope.Records.keep("thread_now", columns, [now_of(one.id, pieces, replies).row(one.id) for one in all])?
+}
+
+priv fn touched(lines: Vec<scope.Done>, kind: str) -> sql.Query {
+    scope.these([line.record for line in lines if line.kind == kind])
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Number { id: i64 }
+
+priv fn now_of(thread: i64, pieces: Vec<Piece>, replies: Vec<Reply>) -> Now {
+    let now = Now {}
+    for one in pieces {
+        if one.thread != thread || !one.said { continue }
+        if !one.copy { now.hears(one.at, one.ours, one.words) }
+        let less = if now.last is .Some(before) { one.says_who() < before.says_who() } else { false }
+        if !less { now.last = .Some(one.clone()) }
+    }
+    for one in replies {
+        if one.thread != thread || one.held { continue }
+        if one.sent { now.hears(one.at, true, one.words) } else { now.open = .Some(one.clone()) }
+    }
+    now
+}
+
+priv fn Piece.says_who(p: Piece) -> u64 { (if p.came && !p.copy { 2 } else { 0 }) + if p.known { 1 } else { 0 } }
+
+priv fn Now.hears(mut n: Now, at: str, ours: bool, words: str) {
+    if ours && at > n.ours { n.ours = at.clone() }
+    if !ours && at > n.theirs { n.theirs = at.clone() }
+    if at < n.at { return }
+    n.at = at.clone()
+    n.words = words.clone()
+}
+
+priv fn Now.row(n: Now, thread: i64) -> Vec<sql.Val> {
+    let row: Vec<sql.Val> = [sql.int(thread), or_none(n.at), or_none(n.theirs), or_none(n.ours)]
+    row.push(if n.last is .Some(piece) { sql.int(piece.id) } else { sql.null() })
+    row.push(or_none(in_short(n.words)))
+    let open: Vec<sql.Val> = [sql.null(), sql.null(), sql.null()]
+    if n.open is .Some(one) { open = [sql.int(one.letter), sql.text(one.at), sql.text(in_short(one.words))] }
+    row.append_move(open)
+    row
+}
+
+priv fn or_none(text: str) -> sql.Val { if text.is_empty() { sql.null() } else { sql.text(text) } }
+
+priv fn in_short(words: str) -> str {
+    let line = std.text.join(words.split_whitespace(), " ")
+    let (at, count): (u64, u64) = (0, 0)
+    for c in line.chars() { if count == 200 { break }; count += 1; at += std.text.from_scalar(c).len() }
+    line[..at].clone()
+}
+
+priv const MARKS: str = """
+    CREATE TABLE mail_mark (/* What a mail is found by: who is in it, and the ids of those before it. */ id INTEGER NOT NULL REFERENCES message_all ON DELETE CASCADE, mark TEXT NOT NULL,
+      PRIMARY KEY (mark, id)) STRICT, WITHOUT ROWID;
+    CREATE INDEX mail_mark_id ON mail_mark (id);
+    """
+
+@derive(std.Json, scope.Row)
+priv struct Marks { id: i64, refers: Option<Vec<str>>, answer_to: Option<str>, others: Option<Vec<scope.mail.Person>> }
+
+priv fn marked(messages: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let which = scope.these([line.record for line in messages])
+    let rows: Vec<Vec<sql.Val>> = []
+    let addresses: Vec<str> = []
+    let asks = sql"SELECT id, refers, answer_to, others FROM message_all WHERE id IN $which"
+    for one in scope.known<Marks>(asks)? {
+        let marks = ["<${id.lower()}>" for id in one.refers ?? []]
+        if one.answer_to is .Some(address) { marks.push(address.clone()); addresses.push(address.clone()) }
+        for person in one.others ?? [] { marks.push(person.address.clone()); addresses.push(person.address.clone()) }
+        rows.push([sql.int(one.id)])
+        for mark in scope.once_each(marks) { rows.push([sql.int(one.id), sql.text(mark)]) }
+    }
+    scope.customers.recognise(addresses)?
+    scope.Records.keep("mail_mark", ["id", "mark"], rows)?
+}
+
+priv fn came_in(messages: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let threads: Vec<scope.One> = scope.known(sql"""
+        SELECT DISTINCT t.id FROM message m JOIN thread t ON t.id = m.thread
+        WHERE m.id IN ${scope.these([line.record for line in messages if line.is_new()])}
+        """)?
+    if threads.is_empty() { return }
+    scope.Records.acting("mail-arrived")?
+    stands_on([one.id for one in threads])?
+}
+
+@derive(Copy, std.Json, scope.Row)
+priv struct Pair { thread: scope.Id, target: scope.Id }
+
+priv fn stands_on(threads: Vec<scope.Id>) needs { scope.Records } fails { scope.Refusal } {
+    let new: Vec<Pair> = scope.known(sql"""
+        WITH who AS MATERIALIZED (SELECT DISTINCT m.thread, p.id, p.company,
+            EXISTS (SELECT 1 FROM candidate c WHERE c.id = p.id) AS candidate
+          FROM message m JOIN mail_mark k ON k.id = m.id AND substr(k.mark, 1, 1) <> '<'
+          JOIN person p ON p.id = ${sql.frag(person_of("k.mark"))} WHERE m.thread IN ${scope.these(threads)})
+        SELECT x.thread, x.target FROM (SELECT thread, id AS target FROM who
+          UNION SELECT thread, company FROM who WHERE company IS NOT NULL AND NOT candidate
+          UNION SELECT w.thread, d.id FROM who w CROSS JOIN deal d ON d.contact = w.id WHERE NOT w.candidate) x
+        WHERE NOT EXISTS (SELECT 1 FROM about_all a WHERE a.item = x.thread AND a.target = x.target)
+        """)?
+    let links: Vec<scope.Change> = []
+    for one in new {
+        let link = scope.Records.fresh()?
+        links.push(scope.Change.make("about", link, [scope.to("item", one.thread), scope.to("target", one.target)]))
+    }
+    let _ = scope.Records.put(links)?
+}
+
+priv fn people_changed(people: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let threads: Vec<scope.One> = scope.known(sql"""
+        SELECT DISTINCT m.thread AS id FROM person_email e JOIN person p ON p.id = e.person
+        JOIN mail_mark k ON k.mark = e.email JOIN message m ON m.id = k.id
+        WHERE e.person IN ${scope.these([one.record for one in people])}
+        """)?
+    if !threads.is_empty() { stands_on([one.id for one in threads])? }
+}

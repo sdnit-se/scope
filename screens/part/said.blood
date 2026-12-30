@@ -1,0 +1,188 @@
+namespace part
+
+fn iso(d: std.time.Date) -> str { std.time.format_date(d) }
+fn weekday(d: std.time.Date) -> i64 { std.i64.rem_floor(std.time.days_from_civil(d) + 3, 7) }
+fn after(d: std.time.Date, days: i64) -> std.time.Date { std.time.add_days(d, days) }
+
+const DAYS_SAID: [(str, i64); 14] = [("monday", 0), ("måndag", 0), ("tuesday", 1), ("tisdag", 1), ("wednesday", 2), ("onsdag", 2), ("thursday", 3), ("torsdag", 3), ("friday", 4), ("fredag", 4), ("saturday", 5), ("lördag", 5), ("sunday", 6), ("söndag", 6)]
+const MONTHS_SAID: [(str, u64); 20] = [("january", 1), ("januari", 1), ("february", 2), ("februari", 2), ("march", 3), ("mars", 3), ("april", 4), ("may", 5), ("maj", 5), ("june", 6), ("juni", 6), ("july", 7), ("juli", 7), ("august", 8), ("augusti", 8), ("september", 9), ("october", 10), ("oktober", 10), ("november", 11), ("december", 12)]
+
+fn one_of<T: std.Copy>(word: str, among: [(str, T)]) -> Option<T> {
+    let n = 0u64
+    for _ in word.chars() { n += 1 }
+    if n < 3 { return .None }
+    for one in among { if one.0.starts_with(word) { return .Some(one.1) } }
+    .None
+}
+
+pub fn day_said(text: str, today: std.time.Date, ahead: bool = false) -> Option<std.time.Date> {
+    let low = day_alone(text)
+    if (try std.time.parse_date(low)).ok() is .Some(day) { return .Some(day) }
+    match low { "today" | "idag" | "i dag" => return .Some(today), "tomorrow" | "imorgon" | "i morgon" => return .Some(after(today, 1)), "yesterday" | "igår" | "i går" => return .Some(after(today, -1)), _ => () }
+    if low.starts_with("+") {
+        let digits: str = std.text.from_utf8_lossy([c for c in std.bytes.of_str(low) if std.text.is_ascii_digit(c)])
+        let .Some(many) = (try std.num.parse_i64(digits)).ok() else { return .None }
+        if !(low.replace(digits, "").replace(" ", "") is "+" | "+d" | "+w" | "+v" | "+m") { return .None }
+        if many > 5_000 { return .None }
+        return .Some(if low.contains("m") { std.time.add_months(today, many) } else if low.contains("w") || low.contains("v") { after(today, many * 7) } else { after(today, many) })
+    }
+    let (on, month, numbers): (Option<i64>, Option<u64>, Vec<u64>) = (.None, .None, [])
+    for word in low.replace("/", " ").replace(".", " ").replace(",", " ").split(" ") {
+        if word.is_empty() { continue }
+        if (try std.num.parse_u64(word)).ok() is .Some(n) { numbers.push(n) } else if one_of(word, DAYS_SAID) is .Some(d) { on = .Some(d) } else if one_of(word, MONTHS_SAID) is .Some(m) { month = .Some(m) } else { return .None }
+    }
+    if numbers.is_empty() { return if on is .Some(d) && month.is_none() { .Some(after(today, 1 + std.i64.rem_floor(d - weekday(today) - 1, 7))) } else { .None } }
+    let day = numbers[0]
+    let more: u64 = if month.is_none() && numbers.len() > 1 { month = .Some(numbers[1]); 2 } else { 1 }
+    if numbers.len() > more + 1 { return .None }
+    if day == 0 || day > 31 { return .None }
+    let .Some(m) = month else {
+        for i in 0..800i64 { let one = after(today, i); if one.day.to_u64() == day && (on.is_none() || on == .Some(weekday(one))) { return .Some(one) } }
+        return .None
+    }
+    if numbers.len() > more { return dated((if numbers[more] < 100 { 2_000 + numbers[more] } else { numbers[more] }).to_i64(), m, day) }
+    let nearest: Option<std.time.Date> = .None
+    for year in [today.year.to_i64() - 1, today.year.to_i64(), today.year.to_i64() + 1] {
+        if dated(year, m, day) is .Some(one) && !(ahead && apart_from(one, today) < 0) && (nearest.is_none() || apart(one, today) < apart(nearest ?? one, today)) { nearest = .Some(one) }
+    }
+    nearest
+}
+fn dated(year: i64, month: u64, day: u64) -> Option<std.time.Date> {
+    if month == 0 || month > 12 || year < 1_900 || year > 2_200 { return .None }
+    (try std.time.parse_date("$year-${if month < 10 { "0" } else { "" }}$month-${if day < 10 { "0" } else { "" }}$day")).ok()
+}
+fn apart_from(a: std.time.Date, b: std.time.Date) -> i64 { std.time.days_from_civil(a) - std.time.days_from_civil(b) }
+fn apart(a: std.time.Date, b: std.time.Date) -> i64 { let days = std.time.days_from_civil(a) - std.time.days_from_civil(b); if days < 0 { 0 - days } else { days } }
+
+pub fn time_said(text: str) -> Option<i64> {
+    let low = text.lower().replace("\u{a0}", "").replace(" ", "")
+    for (half, more) in [("am", 0i64), ("pm", 720)] { if low.ends_with(half) {
+        let n = time_said(low[..low.len() - 2]) ?? return .None
+        return if n < 60 || n >= 780 { .None } else { .Some(n % 720 + more) }
+    } }
+    let digits = text.trim().replace(":", "").replace(".", "")
+    if digits.is_empty() || digits.len() > 4 { return .None }
+    let .Some(n) = (try std.num.parse_i64(digits)).ok() else { return .None }
+    let (hour, minute): (i64, i64) = if digits.len() <= 2 { (n, 0) } else { (n / 100, n % 100) }
+    if hour < 0 || hour > 23 || minute > 59 { .None } else { .Some(hour * 60 + minute) }
+}
+
+pub fn number_said(text: str) -> Option<str> {
+    let bare = text.trim().replace(" ", "").replace("\u{a0}", "").replace("\u{202f}", "").replace("−", "-").replace("%", "").replace("'", "").replace("’", "")
+    let (points, commas) = (bare.split(".").len() - 1, bare.split(",").len() - 1)
+    if points + commas > 1 && (points == 0 || commas == 0) {
+        let parts = bare.split(if points > 0 { "." } else { "," })
+        if parts[0].replace("-", "").len() > 3 || parts[0].replace("-", "").is_empty() { return .None }
+        for i in 1..parts.len() { if parts[i].len() != 3 { return .None } }
+        bare = std.text.join(parts, "")
+    } else if points > 0 && commas > 0 {
+        let (thousands, last) = if (bare.find(",") ?? 0) < (bare.find(".") ?? 0) { (",", ".") } else { (".", ",") }
+        bare = bare.replace(thousands, "").replace(last, ".")
+    } else {
+        let parts = bare.replace(",", ".").split(".")
+        let whole = parts[0].replace("-", "")
+        if parts.len() == 2 && parts[1].len() == 3 && whole.len() > 0 && whole.len() <= 3 && whole != "0" { return .None }
+        bare = bare.replace(",", ".")
+    }
+    if bare.starts_with(".") { bare = "0$bare" } else if bare.starts_with("-.") { bare = "-0${bare[1..]}" }
+    if bare.is_empty() || bare.ends_with(".") || !(try std.num.parse_f64(bare)).is_ok() || std.bytes.of_str(bare).any({ c => !(std.text.is_ascii_digit(c) || c == '.' || c == '-') }) { .None } else { .Some(bare) }
+}
+
+const CURRENCIES: Vec<str> = ["SEK", "EUR", "USD", "NOK", "DKK", "GBP", "ISK", "CHF", "PLN", "CZK", "HUF", "RON", "TRY", "CAD", "AUD", "NZD", "JPY", "CNY", "HKD", "SGD", "INR", "KRW", "AED", "ZAR", "BRL", "MXN"]
+fn currency_said(word: str, before: str) -> Option<str> {
+    match word {
+        "KR" | "KRONOR" => .Some(if before is "NOK" | "DKK" { before.clone() } else { "SEK" }), "€" | "EURO" => .Some("EUR"), "$$" => .Some("USD"), "£" => .Some("GBP"),
+        _ => if word == before && !word.is_empty() || CURRENCIES.contains(word) { .Some(word.clone()) } else { .None },
+    }
+}
+fn scale_said(words: Vec<str>, before: str) -> Option<(u64, str)> {
+    let scales: [(str, u64); 8] = [("MILJONER", 6), ("MILJON", 6), ("MILJ", 6), ("TUSEN", 3), ("MN", 6), ("M", 6), ("T", 3), ("K", 3)]
+    if words.is_empty() { return .Some((0, "")) }
+    if words.len() > 2 { return .None }
+    let one = words[0].clone()
+    if words.len() == 1 && currency_said(one, before) is .Some(is) { return .Some((0, is)) }
+    for (scale, places) in scales {
+        if one == scale && scale != "M" { return .Some((places, if words.len() == 2 { currency_said(words[1], before) ?? return .None } else { "" })) }
+        if words.len() == 1 && (try one.strip_prefix(scale)).ok() is .Some(rest) && currency_said(rest, before) is .Some(is) { return .Some((places, is)) }
+    }
+    .None
+}
+fn moved_on(number: str, places: u64) -> str {
+    let (sign, bare): (str, str) = if number.starts_with("-") { ("-", number[1..].clone()) } else { ("", number.clone()) }
+    let two = bare.split(".")
+    let (whole, rest): (str, str) = (two[0].clone(), if two.len() > 1 { two[1].clone() } else { "" })
+    while rest.len() < places { rest.push("0") }
+    whole.push(rest[..places])
+    if whole.is_empty() { whole = "0" }
+    while rest.len() > places && rest.ends_with("0") { rest = rest[..rest.len() - 1].clone() }
+    while whole.len() > 1 && whole.starts_with("0") { whole = whole[1..].clone() }
+    if rest.len() > places { "$sign$whole.${rest[places..]}" } else { "$sign$whole" }
+}
+fn either_way() -> (str, str) { ("", "") }
+pub fn sum_said(text: str, before: str, signs: (str, str) = either_way()) -> Option<(str, str)> {
+    let bare = text.clone()
+    for space in ["\u{a0}", "\u{202f}", "\u{2009}", "\u{2007}", "\u{9}"] { bare = bare.replace(space, " ") }
+    bare = bare.trim().upper()
+    for end in [":-", ",-", ".-", ":–", ",–", ".–", ":—", ",—", ".—"] { if (try bare.strip_suffix(end)).ok() is .Some(rest) { bare = rest.trim().clone(); break } }
+    let below = bare.starts_with("-") || bare.starts_with("−")
+    if below { bare = bare.replace("−", "-")[1..].trim().clone() }
+    let (head, number, tail): (str, str, str) = ("", "", "")
+    for c in bare.chars() {
+        let one = std.text.from_scalar(c)
+        if c >= 'A' && c <= 'Z' || c > 0xbf && c != 0x2212 && c != 0x2019 || c == 0xa3 || c == '$' { if number.trim().is_empty() { head.push(one) } else { tail.push(one) } }
+        else if c == '.' && head == "KR" && number.is_empty() { continue }
+        else if !tail.is_empty() { tail.push(if c == '.' { " " } else { one }) } else { number.push(one) }
+    }
+    if number.contains("%") { return .None }
+    let named = if head.is_empty() { "" } else { currency_said(head, before) ?? return .None }
+    let (places, behind) = scale_said([one.clone() for one in tail.split(" ") if !one.is_empty()], before) ?? return .None
+    if !named.is_empty() && !behind.is_empty() && named != behind { return .None }
+    let digits = number.replace(" ", "")
+    if below { if digits.starts_with("-") || digits.starts_with("−") { return .None }; digits = "-$digits" }
+    if signs.0 is "," | "." { digits = without_thousands(digits, signs.0) }
+    if digits.len() > 1 && (digits.ends_with(".") || digits.ends_with(",")) && std.text.is_ascii_digit(digits.byte(digits.len() - 2)) { digits = digits[..digits.len() - 1].clone() }
+    if signs.1 == "," && digits.split(",").len() == 2 && !digits.contains(".") && std.bytes.of_str(digits).any({ c => std.text.is_ascii_digit(c) }) { digits = "${digits.replace(",", ".")}0000" }
+    let currency = if !named.is_empty() { named } else if !behind.is_empty() { behind } else { before.clone() }
+    .Some((moved_on(number_said(digits) ?? return .None, places), currency))
+}
+fn without_thousands(digits: str, sign: str) -> str {
+    let parts = digits.split(sign)
+    let out = parts[0].clone()
+    for i in 1..parts.len() {
+        let end: u64 = 0
+        while end < parts[i].len() && std.text.is_ascii_digit(parts[i].byte(end)) { end += 1 }
+        if end != 3 || out is "" | "0" | "-0" | "−0" || !std.text.is_ascii_digit(out.byte(out.len() - 1)) { out.push(sign) }
+        out.push(parts[i])
+    }
+    out
+}
+
+fn day_alone(text: str) -> str {
+    let low = text.trim().lower()
+    for one in ["on ", "på ", "den "] { if low.starts_with(one) { return low[one.len()..].trim().clone() } }
+    low
+}
+fn like_a_day(text: str) -> bool {
+    let words = [one.clone() for one in text.lower().replace("/", " ").replace(".", " ").replace(",", " ").split(" ") if !one.is_empty()]
+    !words.is_empty() && words.all({ one =>
+        one.starts_with("+") || std.text.is_ascii_digit(std.bytes.of_str(one)[0]) || " next this in on the day days week weeks month months nästa på om den dag dagar vecka veckan veckor månad månaden månader ".contains(" $one ")
+            || DAYS_SAID.any({ day => day.0.starts_with(one) }) || MONTHS_SAID.any({ month => month.0.starts_with(one) })
+    })
+}
+pub fn parted(text: str, today: std.time.Date) -> (str, Option<std.time.Date>) {
+    let words = [one.clone() for one in text.trim().split(" ") if !one.is_empty()]
+    for many in [4u64, 3, 2, 1] {
+        if words.len() <= many { continue }
+        let (from, tail): (u64, str) = (words.len() - many, std.text.join([words[i].clone() for i in words.len() - many..words.len()], " "))
+        let .Some(day) = day_said(tail, today, true) else { continue }
+        let before = words[from - 1].lower()
+        let led = before is "on" | "på" | "den"
+        if before != "den" && (try std.num.parse_u64(tail)).ok().is_some() { continue }
+        let low = tail.lower()
+        if !led && !(low is "today" | "idag" | "i dag" | "tomorrow" | "imorgon" | "i morgon") && !DAYS_SAID.any({ one => one.0 == low.split(" ")[0] }) && !(many > 1 && MONTHS_SAID.any({ one => low.contains(one.0[..3]) })) && !low.starts_with("+") { continue }
+        let to = if led { from - 1 } else { from }
+        if to == 0 { return (text.trim().clone(), .None) }
+        return (std.text.join([words[i].clone() for i in 0..to], " "), .Some(day))
+    }
+    (text.trim().clone(), .None)
+}

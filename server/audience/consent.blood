@@ -1,0 +1,423 @@
+namespace scope.audience
+
+pub fn latest(about: str, address: str = "t.id") -> str {
+    let of = "c.address = $address AND c.about = '$about'"
+    "(SELECT c.said FROM consent_all c WHERE $of ORDER BY c.happened DESC, c.said LIMIT 1)"
+}
+
+pub fn last_word(keys: sql.Query, about: str) -> sql.Query {
+    sql"""
+    (SELECT c.said FROM address_all x JOIN consent_all c ON c.address = x.id WHERE lower(x.key) IN $keys
+      AND c.about = $about ORDER BY c.happened DESC, c.said LIMIT 1)
+    """
+}
+
+pub fn keys_of(address: scope.Id) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found: Vec<Its> = scope.known_unseen("Only what the mailbox has said comes of it.", sql"""
+        SELECT lower(a.key) AS key, (SELECT e.email FROM person_email e WHERE e.hash = lower(a.key) LIMIT 1) AS email
+        FROM address_all a WHERE a.id = $address
+        """)?
+    if found.is_empty() { return [] }
+    if found[0].email is .Some(email) { scope.address_keys(email) } else { [found[0].key.clone()] }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Its { key: str, email: Option<str> }
+
+priv const YES_OR_NO: str = "no=No, yes=Yes"
+priv const SAID: str = "consent.address consent.said consent.about consent.happened"
+priv const STAYS: str =
+    "A yes can have to be proven and a no has to be respected. All that is left of the address is its hash."
+priv const ABOUT: str =
+    "newsletters=Mailings, measuring=Opens and clicks in mailings, personal=Opens and clicks in personal mail"
+
+priv const BLOCKED_NAME: str = "coalesce(nullif(trim(c.name), ''), (SELECT uid FROM record WHERE id = c.id))"
+
+priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    for role in ["seller", "recruiter"] { for kind in ["address", "consent"] { b.right(role, kind, "see") } }
+
+    b.kind("address", "Mail addresses", single: "Mail address", label: "key", whose: "key", stays: STAYS)
+    b.field("key", "Hash of the address", .Text, closed: true, one: true, needed: true, fixed: true, program: true)
+    b.field("stopped_at", "Nothing is sent there since", .Time, program: true)
+    b.field("stopped_why", "Why nothing is sent there", .Text, program: true)
+    b.field("blocked", "A colleague has stopped mailings", .Flag, program: true)
+    b.field("newsletters", "Last said to mailings", .Choice, choices: YES_OR_NO, formula: latest("newsletters"),
+        reads: SAID)
+    b.field("measuring", "Last said to being measured", .Choice, choices: YES_OR_NO, formula: latest("measuring"),
+        reads: SAID)
+    b.field("personal", "Last said to being measured in personal mail", .Choice, choices: YES_OR_NO,
+        formula: latest("personal"), reads: SAID)
+    b.field("asked_at", "Asked about personal mail, without an answer", .Time, program: true)
+    b.field("ever_no", "Has ever said no to mailings", .Flag, formula: said_no("t.id"),
+        reads: "consent.address consent.said consent.about")
+
+    b.kind("consent", "What people have said to mail", single: "A yes or a no", label: "source", whose: "address",
+        stays: STAYS)
+    b.field("address", "Mail address", .Link, to: "address", needed: true, fixed: true, program: true)
+    b.field("about", "About", .Choice, choices: ABOUT, needed: true, fixed: true, program: true)
+    b.field("said", "Said", .Choice, choices: YES_OR_NO, needed: true, fixed: true, program: true)
+    b.field("source", "The words and where they come from", .Text, needed: true, fixed: true, program: true)
+    b.field("told_by", "Written down by", .Text, fixed: true, program: true)
+    b.field("happened", "Happened", .Time, needed: true, fixed: true, program: true)
+    b.index("consent", "address about happened said", "what an address last said of something")
+    b.rule("evidence-stays", ["consent", "address"], [], evidence_stays, checks: true)?
+
+    for kind in ["company", "person"] {
+        b.more(kind)
+        b.field("blocked_at", "Mailings blocked", .Time)
+        b.field("blocked_why", "Mailings: reason", .Text)
+    }
+    b.more("company")
+    b.field("blocked_by", "Mailings blocked by", .Link, to: "member", program: true)
+    b.index("company", "blocked_at", "companies that have stopped mailings", only: "blocked_at IS NOT NULL")
+    b.view("blocked_company", BLOCKED_COMPANY, "Each company that gets no mailings, and which company stopped them.")
+    b.view("blocked_address", BLOCKED_ADDRESS, "Each spelling of a living contact’s address at a company that gets no mailings.")
+    b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
+        "CASE WHEN t.parent IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT stopped FROM blocked_company WHERE id = t.parent)) END",
+        reads: "parent name blocked_at trashed_at")
+    b.rule("mailings-blocked-since", ["person", "company"], ["blocked_at"], { lines =>
+        let now = scope.Records.now()
+        let changes: Vec<scope.Change> = []
+        for line in lines {
+            let when = line.value("blocked_at")
+            if when <= now { continue }
+            if when > scope.moment_after(now, "+2 minutes") {
+                fail scope.Refusal.on("blocked_at", "A mailing block starts at once. Choose a time that has passed.")
+            }
+            changes.push(scope.Change.to(line.kind, line.record, [scope.to("blocked_at", now)]))
+        }
+        if !changes.is_empty() { let _ = scope.Records.put(changes)? }
+    })?
+    b.rule("who-stopped-mailings", ["company"], ["blocked_at"], company_block)?
+
+    b.more("person")
+    b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
+        "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT stopped FROM blocked_company WHERE id = t.company)) END",
+        reads: "company company.parent company.name company.blocked_at company.trashed_at")
+    b.field("blocked_for_address", "Same address on another record with mailings blocked at", .Text, formula:
+        "CASE WHEN EXISTS (SELECT 1 FROM blocked_company) AND (t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company)) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id)) END",
+        reads: "company email more_emails trashed_at company.parent company.name company.blocked_at company.trashed_at")
+    b.field("not_measured", "Declined email tracking", .Flag)
+    b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
+        reads: "email address.*")
+    b.rule("block-follows-the-address", ["person"], ["blocked_at", "blocked_why", "email", "more_emails", "trashed_at"],
+        blocks_follow)?
+
+    for role in ["seller", "recruiter"] { b.right(role, "consent.record", "do") }
+    b.writes("consent.record",
+        "Writes down that a person has said yes or no to mailings, or to being measured, with where that comes from.",
+        record_consent, open: .Granted, untried: "It takes the address that the person has.")?
+    b.reads("consent.holds",
+        "What a person said last to mailings and to being measured, which holds for their mail address under either spelling of its domain.",
+        what_holds)?
+    b.reads("company.beneath", "How many companies lie below these at any depth, which a stop on mailings to them covers as well.", beneath)?
+}
+
+priv const ITS_ADDRESS: str = """
+    (SELECT a.id FROM person_email e JOIN address_all a ON lower(a.key) = lower(e.hash)
+      WHERE e.email = t.email AND e.person = t.id)
+    """
+
+priv fn said_no(address: str) -> str {
+    "EXISTS (SELECT 1 FROM consent_all c WHERE c.address = $address AND c.about = 'newsletters' AND c.said = 'no')"
+}
+
+priv fn evidence_stays(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let latest = scope.moment_after(scope.moment(), "1 minute")
+    for line in lines {
+        if line.touched("erased") || line.touched("trashed_at") {
+            let stays = "What somebody has said to mail is evidence, and stays."
+            fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.new(.Forbidden, stays) }
+        }
+        if line.value("happened") > latest { fail scope.Refusal.new(.Invalid, "That has not happened yet.") }
+    }
+}
+
+pub struct Word {
+    pub email: str,
+    pub about: str = "newsletters",
+    pub yes: bool,
+    pub source: str,
+    pub told_by: str = "",
+    pub happened: str = "",
+}
+
+pub fn told(id: scope.Id, word: Word) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let .Some(email) = scope.mail_address(word.email) else {
+        fail scope.Refusal.on("email", "${word.email} is not an e-mail address.")
+    }
+    scope.Records.acting("consent")?
+    if !scope.known<scope.One>(sql"SELECT id FROM consent_all WHERE id = $id")?.is_empty() { return }
+    let address = address_of([email.clone()])?[0]
+    if word.about == "personal" { answered(address)? }
+    let when = if word.happened.is_empty() { scope.moment() } else { word.happened.clone() }
+    let made: Vec<scope.Change> = [said(id, address, Word { happened: when.clone(), ..word.clone() })]
+    if !word.yes {
+        for other in still_agreed(address, email, word.about)? {
+            let its = scope.Records.id_for("$id for ${other.id}")?
+            made.push(said(its, other.id, Word { happened: when.clone(), ..word.clone() }))
+        }
+    }
+    let _ = scope.Records.put(made)?
+}
+
+priv fn still_agreed(address: scope.Id, email: str, about: str) -> Vec<scope.One>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let keys = scope.address_keys(email)
+    if keys.len() < 2 { return [] }
+    scope.known(sql"""
+        SELECT t.id FROM address_all t WHERE t.id <> $address AND lower(t.key) IN ${scope.listed(keys)}
+          AND ${sql.frag(latest(about))} IS 'yes'
+        """)?
+}
+
+priv fn said(id: scope.Id, address: scope.Id, word: Word) -> scope.Change {
+    scope.Change.make("consent", id, [
+        scope.to("address", address), scope.to("about", word.about), scope.to("source", word.source),
+        scope.to("said", if word.yes { "yes" } else { "no" }), scope.to("told_by", word.told_by),
+        scope.to("happened", word.happened),
+    ])
+}
+
+priv fn answered(address: scope.Id) needs { scope.Records } fails { scope.Refusal } {
+    let _ = scope.Records.put([scope.Change.to("address", address, [scope.to("asked_at", std.json.Value.Null)])])?
+}
+
+@derive(std.Json, scope.Row)
+priv struct Known { key: str, id: scope.Id }
+
+pub fn keys_for(emails: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys: Vec<str> = []
+    let either: Vec<str> = []
+    let other: Map<str, str> = Map.new()
+    for email in emails {
+        let both = scope.address_keys(email)
+        keys.push(both[0].clone())
+        if both.len() > 1 {
+            other.insert(both[0].clone(), both[1].clone())
+            either.append_move(move both)
+        }
+    }
+    if either.is_empty() { return keys }
+    let there: Vec<Known> = scope.known_unseen("Only the address that owns the link is used.", sql"""
+        SELECT lower(key) AS key, id FROM address_all WHERE lower(key) IN ${scope.listed(either)}
+        """)?
+    let have: Set<str> = Set.new()
+    for one in there { let _ = have.insert(one.key.clone()) }
+    for key in mut keys {
+        if !have.contains(key) && other.lookup(key) is .Some(old) && have.contains(old) { key = old.clone() }
+    }
+    keys
+}
+
+pub fn address_of(emails: Vec<str>) -> Vec<scope.Id> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    addresses_with_keys(emails)?.1.clone()
+}
+
+pub fn addresses_with_keys(emails: Vec<str>) -> (Vec<str>, Vec<scope.Id>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let keys = keys_for(emails)?
+    let ids: Map<str, scope.Id> = Map.new()
+    let there: Vec<Known> = scope.known(sql"""
+        SELECT o.value AS key, a.id FROM ${scope.listed(keys)} o JOIN address_all a ON lower(a.key) = o.value
+        """)?
+    for one in there { ids.insert(one.key.clone(), one.id) }
+    let made: Vec<scope.Change> = []
+    for key in keys {
+        if ids.contains(key) { continue }
+        let id = scope.Records.id_for("address:$key")?
+        made.push(scope.Change.make("address", id, [scope.to("key", key)]))
+        ids.insert(key.clone(), id)
+    }
+    let _ = scope.Records.put(made)?
+    scope.customers.recognise(emails)?
+    let all = [ids.lookup(key) ?? fail scope.Refusal.broken() for key in keys]
+    (keys, all)
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct RecordConsent {
+    pub person: scope.Id,
+    /// The address as you saw it. Refused if it is another one now.
+    pub email: str,
+    /// `newsletters`, or `measuring` for opens and clicks in mailings, or `personal` for those in mail from a
+    /// colleague.
+    pub about: str = "newsletters",
+    pub yes: bool,
+    /// Where it comes from, such as "Said so at the fair in Malmö".
+    pub source: str,
+    /// When they said it, with the zone: `2026-09-14T10:30:00+02:00`.
+    pub happened: str,
+}
+
+@derive(std.Json)
+priv struct Mailed { email: Option<str> }
+
+priv fn record_consent(ask: RecordConsent) -> scope.Nothing
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let kinds = scope.Records.kinds()?.filter { kind => kind.name == "person" }
+    if kinds.is_empty() { fail scope.Refusal.new(.Forbidden, "Your role may not change people.") }
+    kinds[0].needs("change")?
+    let found: Vec<Mailed> = scope.Records.find(scope.Find {
+        kind: "person", fields: .Some(["email"]), fits: .Some(by_id([ask.person])),
+    })?.each()?
+    if found.is_empty() { fail scope.Refusal.new(.Unknown, "That person is gone, or closed to you.") }
+    if found[0].email.is_none() || scope.mail_address(found[0].email ?? "") != scope.mail_address(ask.email) {
+        let moved = "The person has another address now. Look again before you write anything down."
+        fail scope.Refusal { code: .Moved, ..scope.Refusal.on("email", moved) }
+    }
+    if !(ask.about is "newsletters" | "measuring" | "personal") {
+        fail scope.Refusal.on("about", "They say yes or no to newsletters, measuring or personal.")
+    }
+    let source = ask.source.trim().clone()
+    if source.is_empty() { fail scope.Refusal.on("source", "Say where it comes from.") }
+    if source.char_count() > 2_000 {
+        fail scope.Refusal.on("source", "Say where it comes from in 2,000 characters.")
+    }
+    told(scope.Records.fresh()?, Word {
+        email: ask.email.clone(), about: ask.about.clone(), yes: ask.yes, source, happened: ask.happened.clone(),
+    })?
+    scope.Nothing {}
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AskHolds { pub person: scope.Id }
+
+/// `yes`, `no` or nothing for each, and the records that it was said to. Each of these alone may say something older.
+@derive(std.Json, scope.Ts)
+pub struct Holding {
+    pub newsletters: Option<str> = .None, pub measuring: Option<str> = .None, pub personal: Option<str> = .None,
+    pub addresses: Vec<scope.Id> = [], pub rests: Vec<str>,
+}
+
+@derive(std.Json, scope.Row)
+priv struct Words { newsletters: Option<str>, measuring: Option<str>, personal: Option<str> }
+
+priv const FINDS: str = "The hash of an address that they see only finds its records, and does not come out."
+
+priv fn what_holds(ask: AskHolds) -> Holding needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let found: Vec<Mailed> = scope.Records.find(scope.Find {
+        kind: "person", fields: .Some(["email"]), fits: .Some(by_id([ask.person])),
+    })?.each()?
+    if found.is_empty() { fail scope.Refusal.new(.Unknown, "That person is gone, or closed to you.") }
+    for name in ["consent", "address"] {
+        if !scope.Records.kinds()?.any({ kind => kind.name == name }) {
+            fail scope.Refusal.new(.Forbidden, "Your role may not see what people have said to mail.")
+        }
+    }
+    let rests: Vec<str> = ["person", "address", "consent"]
+    let .Some(email) = scope.mail_address(found[0].email ?? "") else { return Holding { rests } }
+    let keys = scope.listed(scope.address_keys(email))
+    let words: Vec<Words> = scope.known_unseen(FINDS, sql"""
+        SELECT ${last_word(keys, "newsletters")} AS newsletters, ${last_word(keys, "measuring")} AS measuring,
+          ${last_word(keys, "personal")} AS personal
+        """)?
+    let ids: Vec<scope.One> = scope.known_unseen(FINDS, sql"SELECT id FROM address_all WHERE lower(key) IN $keys ORDER BY id")?
+    let said: view Words = words[0]
+    Holding {
+        newsletters: said.newsletters.clone(), measuring: said.measuring.clone(), personal: said.personal.clone(),
+        addresses: [one.id for one in ids], rests,
+    }
+}
+
+priv const BLOCKED_COMPANY: str = """
+    WITH RECURSIVE down(id, stopped) AS (
+        SELECT id, id FROM company WHERE blocked_at IS NOT NULL
+        UNION SELECT c.id, down.stopped FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
+    ) SELECT id, stopped FROM down
+    """
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AskBeneath { pub companies: Vec<scope.Id> }
+
+@derive(std.Json, scope.Ts)
+pub struct Beneath { pub count: u64, pub rests: Vec<str> }
+
+@derive(std.Json, scope.Row)
+priv struct Counted { count: u64 }
+
+priv fn beneath(ask: AskBeneath) -> Beneath needs { scope.Records } fails { scope.Refusal } {
+    let seen: Vec<scope.One> = scope.Records.find(scope.Find {
+        kind: "company", fields: .Some([]), fits: .Some(by_id(ask.companies)), limit: .Some(MOST),
+    })?.each()?
+    let ids = scope.these([one.id for one in seen])
+    let below: Vec<Counted> = scope.known_unseen("Only how many they are comes out.", sql"""
+        WITH RECURSIVE down(id) AS (
+            SELECT id FROM company WHERE id IN $ids
+            UNION SELECT c.id FROM down JOIN company c ON c.parent = down.id WHERE c.blocked_at IS NULL
+        ) SELECT count(*) AS count FROM down WHERE id NOT IN $ids
+        """)?
+    Beneath { count: below[0].count, rests: ["company"] }
+}
+
+priv const BLOCKED_ADDRESS: str = """
+    SELECT e.email, e.hash, p.id AS person, b.stopped
+    FROM person_email e JOIN person p ON p.id = e.person JOIN blocked_company b ON b.id = p.company
+    """
+
+priv fn company_block(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let changes: Vec<scope.Change> = []
+    for line in lines {
+        if line.rule.is_some() || !line.touched("blocked_at") || line.touched("blocked_by") { continue }
+        let stopped = !line.value("blocked_at").is_empty()
+        if !stopped && !line.is_new() { why_again(line)? }
+        let who: Option<scope.Id> = if stopped { scope.Records.by().member } else { .None }
+        changes.push(scope.Change.to("company", line.record, [scope.to("blocked_by", who)]))
+    }
+    let _ = scope.Records.put(changes)?
+}
+
+priv fn why_again(one: scope.Done) fails { scope.Refusal } {
+    if one.rule.is_none() && one.value("blocked_why").trim().is_empty() {
+        let no = if one.kind == "company" {
+            scope.Refusal.on("blocked_why", "Say why they get mailings again: press Stop mailings on the company's page.")
+        } else {
+            scope.Refusal.on("blocked_why", "Say why they get mailings again: press Stop mailings on the person's page.")
+        }
+        fail scope.Refusal { record: .Some(one.record), ..no }
+    }
+}
+
+@derive(std.Json, scope.Row)
+priv struct Address { email: str }
+
+priv fn blocks_follow(people: Vec<scope.Done>) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let (blocked, let_in): (Vec<scope.Id>, Vec<scope.Id>) = ([], [])
+    for one in people {
+        if one.is_new() && one.value("blocked_at").is_empty() { continue }
+        if !one.touched("blocked_at") || !one.value("blocked_at").is_empty() { blocked.push(one.record); continue }
+        why_again(one)?
+        let_in.push(one.record)
+    }
+    let changes: Vec<scope.Change> = []
+    if !blocked.is_empty() {
+        let theirs: Vec<Address> = scope.known(sql"""
+            SELECT DISTINCT e.email FROM person_all p JOIN person_email e ON e.person = p.id
+            WHERE p.id IN ${scope.these(blocked)} AND p.blocked_at IS NOT NULL
+            """)?
+        let ids = if theirs.is_empty() { [] } else { address_of([one.email.clone() for one in theirs])? }
+        let done: Set<str> = Set.new()
+        for id in ids { if done.insert("$id") { changes.push(scope.Change.to("address", id, [scope.to("blocked", true)])) } }
+    }
+    if !let_in.is_empty() {
+        let theirs: Vec<Address> = scope.known(sql"""
+            SELECT DISTINCT e.email FROM person_all p JOIN person_email e ON e.person = p.id
+            WHERE p.id IN ${scope.these(let_in)} AND p.blocked_at IS NULL
+            """)?
+        let emails = [one.email.clone() for one in theirs]
+        scope.customers.recognise(emails)?
+        let keys = [scope.address_keys(email) for email in emails]
+        let free: Vec<scope.One> = scope.known(sql"""
+            SELECT DISTINCT a.id FROM json_each(${std.json.encode(keys)}) k
+              CROSS JOIN json_each(k.value) h CROSS JOIN address_all a ON lower(a.key) = h.value
+            WHERE a.blocked AND NOT EXISTS (SELECT 1 FROM person_email o JOIN person_all q ON q.id = o.person
+                WHERE o.hash IN (SELECT value FROM json_each(k.value)) AND q.blocked_at IS NOT NULL)
+            """)?
+        for one in free { changes.push(scope.Change.to("address", one.id, [scope.to("blocked", false)])) }
+    }
+    let _ = scope.Records.put(changes)?
+}

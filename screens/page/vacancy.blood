@@ -1,0 +1,126 @@
+namespace page
+
+fn Open.applicants(s: Open, k: scope.Kind) -> Option<view Side> {
+    if k.name != "opening" { return .None }
+    for i in 0..s.sides.len() {
+        let side = s.sides[i]
+        if side.kind == "application" && side.name == "applications" && side.field == "opening" { return s.sides.get_view(i) }
+    }
+    .None
+}
+
+fn Open.move_applicant(s: Open, id: scope.Id, was: str, drop: str, mut d: web.Data) {
+    let .Some(job) = d.kind("opening") else { return }
+    let .Some(side) = s.applicants(job) else { return }
+    let .Some(row) = side.rows.by(id) else { return }
+    let .Some(k) = d.kind("application") else { return }
+    let .Some(stage) = named_in(k.fields, "stage") else { return }
+    let .Some(to) = (try std.json.decode<web.Dropped>(drop)).ok() else { return }
+    if !k.may.contains("change") || !stage.sets || was != row.field("stage") || was == std.json.encode(to.zone) { return }
+    if !(stage.choices ?? []).any({ c => c.value == to.zone && c.retired != .Some(true) }) { return }
+    d.change([web.set("application", id, [web.put("stage", to.zone).from(value_of(was))])], t"Saved.")
+}
+
+const STAGE_HEAD: web.Look = web.look("stage-head", [.Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Keep])
+const EMPTY_STAGES: web.Look = web.look("empty-stages", [.Scrolls, .MoreAcross, .Keep, .Pad(.S3, .None)])
+const EMPTY_ROW: web.Look = web.look("empty-row", [.Row(.S5)])
+const EMPTY_STAGE: web.Look = web.look("empty-stage", [.Row(.None), .LowAtLeast(.Button), .Ink(.Faint), .Type(.Small), .Keep, .OnOneLine])
+const APPLICANT_ROW: web.Look = web.look("applicant-row", [.Row(.S2), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)]), .Edge(.Bottom, .Line), .Hover([.Back(.Point)]), .Within([.Back(.Point)])])
+const APPLICANT: web.Look = web.look("applicant", [.Grow, .Row(.S4), .LowAtLeast(.Field), .Touch([.LowAtLeast(.Catch)])])
+const APPLICANT_GRIP: web.Look = web.look("applicant-grip", [.Square(.Button), .Row(.None), .Centered, .Round(.Corner), .Hand, .StillUnderFinger, .NoMarking, .Ink(.Faint), .Hover([.Back(.Press)])])
+const WHEN_DUE: web.Look = web.look("when-due", [.Grid(.S4), .Keep, .Ink(.Soft), .Type(.Small)])
+
+fn ended(stage: str) -> bool { stage is "hired" | "lost" }
+fn closed_here(side: Side) -> u64 {
+    let count: u64 = 0
+    for i in 0..side.rows.len() { if ended(side.rows.row(i).text("stage")) { count += 1 } }
+    count
+}
+
+fn applicants_by_stage(mut v: web.View, w: Way, side: Side) {
+    if side.rows.state() is .Waits { part.waits(mut v); return }
+    if side.rows.state() is .Sorry(why) { part.sorry(mut v, why); return }
+    if side.rows.len() == 0 { part.empty(mut v, t"No applications yet"); return }
+    let closed = w.side == "closed"
+    if closed && closed_here(side) == 0 { part.empty(mut v, t"No closed applications."); return }
+    let k = if v.kind("application") is .Some(it) { it.to_owned() } else { return }
+    let stage = named_in(k.fields, "stage")
+    let moves = k.may.contains("change") && stage is .Some(f) && f.sets
+    let stages: Vec<scope.Choice> = if stage is .Some(f) { f.choices ?? [] } else { [] }
+    let since: Map<str, scope.recruitment.Move> = Map.new()
+    if stage.is_some() && w.id_() is .Some(job) && v.answer<scope.recruitment.ChangesOfStage, scope.recruitment.Moves>("application.moves", scope.recruitment.ChangesOfStage { opening: .Some(job) }) is .Here(all) {
+        for step in all.moves { since.insert("${step.application}", step.clone()) }
+    }
+    let groups: Map<str, Vec<u64>> = Map.new()
+    let keys = [one.value.clone() for one in stages]
+    for i in 0..side.rows.len() {
+        let key = side.rows.row(i).text("stage")
+        if !keys.contains(key) { keys.push(key.clone()) }
+        groups.push_entry(key, i)
+    }
+    let wide = room_in(mut v, w) >= 450
+    let takes: Vec<str> = if moves { [c.value.clone() for c in stages if c.retired != .Some(true)] } else { [] }
+    v.el("div", part.LINES, [.List("applicants")]) { v =>
+        let empty: Vec<(str, str)> = []
+        for key in keys {
+            if closed && !ended(key) { continue }
+            let rows = groups.lookup(key) ?? []
+            let accepts = takes.contains(key)
+            if rows.is_empty() && !accepts { continue }
+            let label = if stage is .Some(f) && !key.is_empty() { part.said(v.tongue, f, std.json.encode(key)) } else { v.tongue.says(t"Without a stage") }
+            if rows.is_empty() { empty.push((key.clone(), label)); continue }
+            empty_stages(mut v, empty)
+            empty = []
+            v.el("section", part.LINES, [.Key("stage $key"), .Called(label.clone()), if accepts { web.zone("applicants", key) } else { .None }]) { v =>
+                v.el("div", STAGE_HEAD, []) { v =>
+                    v.el("h3", web.PLAIN, []) { v => if stage is .Some(f) && !key.is_empty() { part.shows(mut v, f, std.json.encode(key)) } else { v.text(label) } }
+                    v.says("span", part.FAINT, t"${rows.len()}")
+                }
+                for i in rows {
+                    let r = side.rows.row(i)
+                    let name = part.applicant_name(r)
+                    let drag = moves && (try scope.Id.parse(r.id)).ok().is_some()
+                    v.el("article", APPLICANT_ROW, [.Key(r.id.clone()), .Called(name.clone()), .Rides { list: "applicants", key: r.id.clone() },
+                        if drag && (try scope.Id.parse(r.id)).ok() is .Some(id) { web.drags(list: "applicants", key: r.id.clone(), drop: one(.InStage { application: id, was: r.field("stage"), drop: web.TYPED }).and(web.focus("move ${r.id}"))) } else { .None },
+                    ]) { v =>
+                        if drag { v.el("button", APPLICANT_GRIP, [.Attr("type", "button"), .Attr("data-grip", ""), .Name("move ${r.id}"), .Label(t"Move $name")]) { v => part.sign(mut v, .Grip, same: true) } }
+                        v.el("a", APPLICANT, [.To(part.address_of("application", r.id))]) { v => part.applicant(mut v, r) }
+                        applicant_dates(mut v, r, since, wide)
+                        let items = behind_it(v, side, k, r)
+                        if !items.is_empty() { part.menu(mut v, "side ${side.name} ${r.id}", t"More for $name", items) }
+                    }
+                }
+            }
+        }
+        empty_stages(mut v, empty)
+    }
+}
+fn empty_stages(mut v: web.View, all: Vec<(str, str)>) {
+    if all.is_empty() { return }
+    let across = all.fold(0i64, { sum, one => sum + part.letters_wide(one.1) * 13 / 14 + 14 })
+    v.el("div", EMPTY_STAGES, [.Role("group"), .Label(t"Empty stages"), .Attr("tabindex", "0"), .Attr("style", "--across:${across}px")]) { v => v.el("div", EMPTY_ROW, []) { v => for one in all {
+        v.el("section", EMPTY_STAGE, [.Key("stage ${one.0}"), .Called(one.1.clone()), web.zone("applicants", one.0)]) { v => v.texts("h3", web.PLAIN, one.1) }
+    } } }
+}
+
+fn applicant_columns(mut v: web.View) {
+    v.el("div", WHEN_DUE, [.Tracks([.Px(76), .Px(72), .Px(24)])]) { v =>
+        v.says("span", part.ONE_LINE, t"In this stage")
+        v.says("span", part.ONE_LINE, t"Next review")
+    }
+}
+
+fn applicant_dates(mut v: web.View, r: web.Record, since: Map<str, scope.recruitment.Move>, wide: bool) {
+    v.el("div", WHEN_DUE, [.Tracks(if wide { [.Px(76), .Px(72), .Px(24)] } else { [.Px(72), .Px(24)] })]) { v =>
+        if wide { v.el("span", part.ONE_LINE, [.Attr("title", v.tongue.says(t"In this stage"))]) { v =>
+            if since.get_view(r.id) is .Some(step) && step.now == .Some(r.text("stage")) && web.moment(step.at) is .Some(when) {
+                let days = std.time.days_from_civil(v.tongue.today()) - std.time.days_from_civil(v.tongue.clock(when).0)
+                if days == 0 { v.say(t"Today") } else if days > 0 { v.say(t"$days [day|days]") }
+            }
+        } }
+        v.el("span", part.ONE_LINE, [.Attr("title", v.tongue.says(t"Next review"))]) { v =>
+            if web.moment(r.text("review")) is .Some(when) { v.say(t"$when") }
+        }
+        if r.link("owner") is .Some(who) { part.colleague(mut v, who, named: false) }
+    }
+}

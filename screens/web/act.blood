@@ -1,0 +1,129 @@
+namespace web
+
+pub const TYPED: str = "\u{1}"
+pub const SHOWN: str = "\u{2}"
+pub const HASHED: str = "\u{3}"
+
+pub enum Step {
+    AwaitPreview(str),
+    Say(str),
+    Do(str),
+    Tell { slot: u64, what: str },
+    Own { slot: u64, value: str },
+    Swap { slot: u64, value: str, sorry: str },
+    Go(str),
+    Focus(str),
+    Insert { name: str, text: str },
+    Write { kind: str, id: str, field: str, value: str, shown: str, from: str, says: str },
+    Saves { kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>, by_itself: bool },
+    Encloses { slot: u64, picked: str, on: scope.Id },
+    Make { kind: str, id: str, field: str, from: str, to: str, name: str },
+    Wrong { id: str, field: str, shown: str, sentence: str },
+    Tells(str),
+    Open { what: str, text: str }, FromMenu(MenuRow),
+    Leave(str),
+    Copy(str), CopyLink,
+    CopyPlace(str),
+    Undo, TakeBack(str), ChangeAnyway(u64),
+    Sends { slot: u64, empty: str, along: bool, call: str },
+    Speak(str),
+    Chance(Vec<Step>),
+    Code(Vec<Step>),
+    Digest { of: str, then: Vec<Step>, otherwise: Vec<Step> },
+}
+
+@derive(std.Json)
+pub struct MenuRow { pub menu: str, pub slot: Option<u64>, pub at: u64, pub index: u64 }
+
+pub struct Act { pub steps: Vec<Step> = [] }
+
+pub fn say<M: std.Json>(what: M) -> Act { Act { steps: [.Say(std.json.encode(what))] } }
+pub fn does<M: std.Json>(what: M) -> Act { Act { steps: [.Do(std.json.encode(what))] } }
+pub fn go(to: str) -> Act { Act { steps: [.Go(to.clone())] } }
+pub fn leaves(to: str) -> Act { Act { steps: [.Leave(to.clone())] } }
+pub const NOW: str = "now"
+pub fn focus(name: str) -> Act { Act { steps: [.Focus(name.clone())] } }
+pub fn insert(name: str, text: str) -> Act { Act { steps: [.Insert { name: name.clone(), text: text.clone() }] } }
+pub fn opens(what: str, text: str = "") -> Act { Act { steps: [.Open { what: what.clone(), text: text.clone() }] } }
+pub fn shuts() -> Act { opens("") }
+pub fn copies(text: str) -> Act { Act { steps: [.Copy(text.clone())] } }
+pub fn copies_place(to: str) -> Act { Act { steps: [.CopyPlace(to.clone())] } }
+pub fn writes(kind: str, id: str, field: str, from: str, says: str = "") -> Act { Act { steps: [.Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: std.json.encode(TYPED), shown: std.json.encode(TYPED), from: from.clone(), says: says.clone() }] } }
+pub fn saves(kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>, by_itself: bool = false) -> Act { Act { steps: [.Saves { kind: kind.clone(), id: id.clone(), set: set.clone(), from: from.clone(), slot, call: call.clone(), gone: gone.clone(), back: back.clone(), files: files.clone(), by_itself }] } }
+pub fn encloses(slot: u64, on: scope.Id) -> Act { Act { steps: [.Encloses { slot, picked: TYPED, on }] } }
+pub fn stands_wrong(id: str, field: str, shown: str, sentence: str) -> Act { Act { steps: [.Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone() }] } }
+pub fn makes(kind: str, id: str, field: str, from: str, to: str) -> Act { Act { steps: [.Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: TYPED }] } }
+pub fn lets_be(id: str, field: str) -> Act { stands_wrong(id, field, "", "") }
+pub fn tells(said: str) -> Act { Act { steps: [.Tells(said.clone())] } }
+pub fn takes_back(call: str) -> Act { Act { steps: [.TakeBack(call.clone())] } }
+pub fn chance(move act: Act) -> Act { Act { steps: [.Chance(act.steps)] } }
+pub fn code(move act: Act) -> Act { Act { steps: [.Code(act.steps)] } }
+pub fn digest(of: str, move act: Act, otherwise: Act = Act {}) -> Act { Act { steps: [.Digest { of: of.clone(), then: act.steps, otherwise: otherwise.steps.clone() }] } }
+pub fn Act.awaits_preview(a: Act) -> bool { a.steps.any({ step => step is .AwaitPreview(_) }) }
+pub fn nothing() -> Act { Act {} }
+pub fn Act.and(move a: Act, move b: Act) -> Act {
+    a.steps.append_move(move b.steps)
+    a
+}
+pub fn Act.is_nothing(a: Act) -> bool { a.steps.is_empty() }
+
+pub fn Act.with(a: Act, text: str) -> Act {
+    let put = std.json.encode(text)
+    a.with_value(put, put)
+}
+
+pub fn Act.with_value(a: Act, put: str, shown: str) -> Act { a.filled(TYPED, put, shown) }
+
+fn Act.with_digest(a: Act, hash: str) -> Act { a.filled(HASHED, std.json.encode(hash), std.json.encode(hash)) }
+
+fn Act.filled(a: Act, gap: str, put: str, shown: str) -> Act {
+    let hole = std.json.encode(gap)
+    let text = std.json.decode<str>(put) ?? put
+    let steps: Vec<Step> = []
+    for one in a.steps {
+        steps.push(match one {
+            .Say(what) => .Say(what.replace(hole, put).replace(std.json.encode(SHOWN), shown)),
+            .Do(what) => .Do(what.replace(hole, put).replace(std.json.encode(SHOWN), shown)),
+            .Tell { slot, what } => .Tell { slot, what: what.replace(hole, put) },
+            .Own { slot, value } => .Own { slot, value: value.replace(hole, put) },
+            .Write { kind, id, field, value, shown: seen, from, says } => .Write { kind: kind.clone(), id: id.clone(), field: field.clone(), value: value.replace(hole, put), shown: seen.replace(hole, shown), from: from.clone(), says: says.clone() },
+            .Make { kind, id, field, from, to, name } => .Make { kind: kind.clone(), id: id.clone(), field: field.clone(), from: from.clone(), to: to.clone(), name: name.replace(gap, text) },
+            .Open { what, text: first } => .Open { what: what.clone(), text: first.replace(gap, text) },
+            .Go(to) => .Go(to.replace(encoded(gap), encoded(text))),
+            .Encloses { slot, picked, on } => .Encloses { slot, picked: picked.replace(gap, text), on },
+            .Digest { of, then, otherwise } => .Digest { of: of.replace(gap, text), then: Act { steps: then.clone() }.filled(gap, put, shown).steps, otherwise: otherwise.clone() },
+            other => other.clone(),
+        })
+    }
+    Act { steps }
+}
+
+pub fn encoded(text: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len())
+    let bytes: [u8] = text
+    for c in bytes {
+        if std.text.is_ascii_alnum(c) || c is '-' | '.' | '_' | '~' { out.push_byte(c) } else {
+            out.push_byte('%')
+            out.push_hex(c.to_u64(), 2, .Upper)
+        }
+    }
+    out.into_str() ?? ""
+}
+
+pub struct Own<T> {
+    pub now: T, pub slot: u64,
+    pub sorry: str = "",
+}
+pub fn Own.set<T: std.Json>(o: Own<T>, value: T) -> Act { Act { steps: [.Own { slot: o.slot, value: std.json.encode(value) }] } }
+
+pub fn Own.swap<T: std.Json>(o: Own<T>, value: T, sorry: str) -> Act { Act { steps: [.Swap { slot: o.slot, value: std.json.encode(value), sorry: sorry.clone() }] } }
+
+pub fn sends<T: std.Json>(draft: Own<T>, empty: T, move act: Act) -> Act { act.and(Act { steps: [.Sends { call: "", slot: draft.slot, empty: std.json.encode(empty), along: false }] }) }
+pub fn sends_with<T>(draft: Own<T>, call: str, move act: Act) -> Act {
+    act.and(Act { steps: [.Sends { call: call.clone(), slot: draft.slot, empty: std.json.encode(""), along: true }] })
+}
+pub fn sends_along<T: std.Json>(one: Own<T>, empty: T, move act: Act) -> Act { act.and(Act { steps: [.Sends { call: "", slot: one.slot, empty: std.json.encode(empty), along: true }] }) }
+
+pub trait On<M> { fn on(mut s: Self, what: M); }
+pub fn Own.tell<T, M: std.Json>(o: Own<T>, what: M) -> Act { Act { steps: [.Tell { slot: o.slot, what: std.json.encode(what) }] } }
+pub fn Own.hears<T>(o: Own<T>) -> Act { Act { steps: [.Tell { slot: o.slot, what: std.json.encode(TYPED) }] } }

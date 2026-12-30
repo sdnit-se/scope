@@ -1,0 +1,441 @@
+namespace scope.audience
+
+pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    addresses(mut b)?
+    ways(mut b)?
+    for role in ["seller", "recruiter"] {
+        for kind in ["list", "listed"] { b.right(role, kind, "see make change trash erase") }
+    }
+
+    b.kind("list", "Mailing lists", single: "Mailing list", whose: "nobody")
+    b.field("name", "Name", .Text, searched: true)
+    b.field("description", "Description", .Text)
+    b.field("view", "Follows a view of people", .Link, to: "view")
+    b.field("people", "Members", .Links, to: "person", formula: scope.linking_by("listed", "list", "person"),
+        reads: "listed.list listed.person")
+
+    b.kind("listed", "On a mailing list", single: "On a mailing list", label: "id", whose: "person")
+    b.field("list", "List", .Link, to: "list", needed: true)
+    b.field("person", "Person", .Link, to: "person", needed: true)
+    b.unique("listed", "list person", "They are on that list already.")
+    b.index("listed", "person list", "the lists that somebody is on")
+
+    b.rule("a-view-says-who-is-on-it", ["listed", "list"], ["list", "merged_into"], view_says)?
+    b.rule("a-list-keeps-its-view", ["list", "view"], ["view"], view_stays, checks: true)?
+
+    b.more("person")
+    b.field("lists", "Lists", .Links, to: "list", formula: scope.linking_by("listed", "person", "list"),
+        reads: "listed.person listed.list")
+
+    b.reads("audience",
+        "Who is on a mailing list now, who of them a mailing may go to, and why it may not go to the others.",
+        audience)?
+    b.reads("list.follows", "Which mailing lists follow a view of people, also one that is closed to whoever asks.",
+        lists_that_follow)?
+    b.writes("list.add",
+        std.text.join([
+            "Puts people on a mailing list that is picked by hand: those that fit a test, or those of another list.",
+            "Whoever is on it already stays.",
+        ], " "), add_to_list, untried: "It takes a list and who is to be on it.")?
+}
+
+pub struct To { pub email: str, pub person: Option<scope.Id> = .None }
+
+@derive(std.Json, scope.Row)
+priv struct Stands { stopped: bool, bounced: bool, blocked: bool, company: bool, last: Option<str>, ever_no: bool, candidate: bool }
+
+pub fn candidate_at(keys: sql.Query) -> sql.Query {
+    sql"EXISTS (SELECT 1 FROM person_email e JOIN candidate c ON c.id = e.person WHERE e.hash IN $keys)"
+}
+
+priv fn stands(to: Vec<To>) -> Vec<Stands> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let all: Vec<Vec<str>> = []
+    for one in to {
+        let keys = scope.address_keys(one.email)
+        all.push([keys[0].clone(), if one.person is .Some(id) { "$id" } else { "" }, keys.get_cloned(1) ?? ""])
+    }
+    scope.known_unseen("One word comes of it. Reasons are hidden with the fields they come from.", sql"""
+        SELECT a.stopped_at IS NOT NULL OR old.stopped_at IS NOT NULL AS stopped,
+          coalesce(a.stopped_why, 'bounced') = 'bounced' AND coalesce(old.stopped_why, 'bounced') = 'bounced' AS bounced,
+          a.blocked IS 1 OR old.blocked IS 1 OR EXISTS (SELECT 1 FROM person_all p WHERE p.id = r.id AND p.blocked_at IS NOT NULL)
+            OR EXISTS (SELECT 1 FROM person_email e JOIN person_all p ON p.id = e.person
+              WHERE e.hash IN (o.value ->> 0, o.value ->> 2) AND p.blocked_at IS NOT NULL) AS blocked,
+          CASE WHEN EXISTS (SELECT 1 FROM blocked_company) THEN
+            EXISTS (SELECT 1 FROM person p WHERE p.id = r.id AND p.company IN (SELECT id FROM blocked_company))
+            OR EXISTS (SELECT 1 FROM blocked_address WHERE hash IN (o.value ->> 0, o.value ->> 2))
+          ELSE false END AS company,
+          ${last_word(sql"(o.value ->> 0, o.value ->> 2)", "newsletters")} AS last,
+          EXISTS (SELECT 1 FROM consent_all c WHERE c.address IN (a.id, old.id)
+            AND c.about = 'newsletters' AND c.said = 'no') AS ever_no,
+          EXISTS (SELECT 1 FROM candidate c WHERE c.id = r.id)
+            OR ${candidate_at(sql"(o.value ->> 0, o.value ->> 2)")} AS candidate
+        FROM json_each(${std.json.encode(all)}) o LEFT JOIN address_all a ON lower(a.key) = o.value ->> 0
+          LEFT JOIN address_all old ON lower(old.key) = o.value ->> 2
+          LEFT JOIN record r ON r.uid = o.value ->> 1
+        ORDER BY o.key
+        """)?
+}
+
+priv fn why(ground: str, email: str, one: Stands) -> Option<str> fails { scope.Refusal } {
+    if one.stopped { return .Some("stopped") }
+    if one.blocked { return .Some("blocked") }
+    if one.company { return .Some("company") }
+    match ground {
+        "newsletter" => if one.last == .Some("yes") { .None } else { .Some("no_consent") },
+        "business" if one.ever_no => .Some("said_no"),
+        "business" if is_private(email) => .Some("private"),
+        "business" => if one.candidate { .Some("candidate") } else { .None },
+        "test" => .None,
+        _ => fail scope.Refusal.new(.Broken, "No mailing goes on the ground $ground."),
+    }
+}
+
+pub fn why_not(ground: str, to: Vec<To>) -> Vec<Option<str>>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let all = stands(to)?
+    [why(ground, to[i].email, all[i])? for i in 0..to.len()]
+}
+
+pub fn want_none(emails: Vec<str>) -> Vec<str> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let all = stands([To { email: email.clone() } for email in emails])?
+    let out: Vec<str> = []
+    for i in 0..emails.len() {
+        let one: view Stands = all[i]
+        if one.blocked || one.last == .Some("no") || one.stopped && !one.bounced { out.push(emails[i].clone()) }
+    }
+    out
+}
+
+pub fn stop(address: scope.Id, why: str, since: str) needs { scope.Records } fails { scope.Refusal } {
+    let before = scope.known<scope.One>(sql"SELECT id FROM address_all WHERE id = $address AND stopped_at IS NOT NULL")?
+    if !before.is_empty() { return }
+    let stopped = scope.Change.to("address", address, [scope.to("stopped_at", since), scope.to("stopped_why", why)])
+    let _ = scope.Records.put([stopped])?
+}
+
+pub fn is_private(email: str) -> bool {
+    let parts = email.trim().lower().split("@")
+    let domain = parts[parts.len() - 1].clone()
+    let names = domain.split(".")
+    let ends = names.len() == 2 || names.len() == 3 && names[2].len() == 2
+    let ending = std.bytes.of_str(domain[names[0].len()..])
+    let short = ends && names[1].len() is 2 | 3 && ending.all({ c => c == '.' || std.text.is_ascii_lower(c) })
+    OWN.contains(domain) || short && EVERYWHERE.contains(names[0])
+}
+priv const EVERYWHERE: Vec<str> =
+    scope.words_of("gmail googlemail hotmail outlook live msn yahoo ymail aol gmx protonmail yandex fastmail")
+priv const OWN: Vec<str> = scope.words_of(std.text.join([
+    "icloud.com me.com mac.com mail.com web.de t-online.de proton.me pm.me telia.com spray.se bredband.net comhem.se",
+    "tele2.se bahnhof.se home.se passagen.se swipnet.se glocalnet.net chello.se ownit.se",
+    "myyahoo.com hey.com zoho.com zohomail.eu comcast.net tuta.com tuta.io tutanota.com mail.ru duck.com tutanota.de posteo.de mailbox.org comhem.net",
+], " "))
+
+pub const MOST: u64 = 2_000
+
+@derive(Copy, std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AskAudience { pub list: scope.Id }
+
+@derive(std.Json, scope.Ts)
+pub struct Audience { pub name: str, pub people: Vec<Reached>, pub rests: Vec<str> }
+
+/// Somebody on a list. Each reason is one of `no_address`, `bad_address`, `twice`, `stopped`, `blocked`, `company`, `no_consent`,
+/// `said_no`, `private`, `candidate`, `trashed` and `closed`, which is all that is said of somebody whom you may not
+/// see, or not see that about.
+@derive(std.Json, scope.Ts)
+pub struct Reached {
+    @std.Json(omit_empty) pub id: Option<scope.Id> = .None,
+    @std.Json(omit_empty) pub name: Option<str> = .None,
+    @std.Json(omit_empty) pub email: Option<str> = .None,
+    @std.Json(omit_empty) pub company: Option<str> = .None,
+    @std.Json(omit_empty) pub blocked_at_company: Option<str> = .None,
+    @std.Json(omit_empty) pub blocked_for_address: Option<str> = .None,
+    /// Why a newsletter does not go to them. Nothing means that it does.
+    @std.Json(omit_empty) pub newsletter: Option<str> = .None,
+    /// Why a mailing to business contacts does not go to them.
+    @std.Json(omit_empty) pub business: Option<str> = .None,
+    /// Set when theirs is an address for tests, for whoever asks what a mail would do.
+    @std.Json(omit_empty) pub for_tests: Option<bool> = .None,
+}
+
+@derive(std.Json, scope.Row)
+priv struct List { name: Option<str>, view: Option<scope.Id> }
+
+@derive(std.Json)
+priv struct Follows { ask: scope.Find, groups: Option<Groups> = .None }
+
+@derive(std.Json)
+priv struct Groups { by: str, shown: Option<Vec<Option<str>>> = .None }
+
+@derive(std.Json)
+priv struct Link { id: scope.Id, name: Option<str> }
+
+@derive(std.Json)
+pub struct Somebody {
+    pub id: scope.Id,
+    pub name: Option<str> = .None,
+    pub given: Option<str> = .None,
+    pub email: Option<str> = .None,
+    pub title: Option<str> = .None,
+    priv company: Option<Link> = .None,
+    priv blocked_at_company: Option<str> = .None,
+    priv blocked_for_address: Option<str> = .None,
+    priv responsible: Option<Link> = .None,
+}
+
+pub fn Somebody.only(id: scope.Id, email: str) -> Somebody { Somebody { id, email: .Some(email.clone()) } }
+pub fn Somebody.company_name(s: Somebody) -> Option<str> { name_in(s.company) }
+pub fn Somebody.seller(s: Somebody) -> Option<str> { name_in(s.responsible) }
+priv fn name_in(link: Option<Link>) -> Option<str> { if link is .Some(one) { one.name.clone() } else { .None } }
+
+pub struct Listed {
+    pub name: str,
+    pub people: Vec<Somebody>,
+    pub trashed: Vec<Somebody> = [],
+    pub closed: u64,
+}
+
+priv const ON_IT: str = "Of those whom the caller may not see it is only said how many they are."
+
+pub fn on_list(list: scope.Id) -> Listed needs { scope.Records } fails { scope.Refusal } {
+    let name = open_list(list)? ?? ""
+    let stored: Option<List> = scope.known_one(sql"SELECT name, view FROM list WHERE id = $list")?
+    if stored is .Some(one) && one.view is .Some(view) {
+        let (fits, order) = shown_by(view)?
+        let total = scope.Records.total(scope.Total { kind: "person", fits: .Some(fits.clone()) })?
+        let many: Vec<Many> = scope.decoded(total.groups)?
+        if !many.is_empty() && many[0].count > MOST { fail too_many() }
+        return Listed { name, people: people_in(fits, order)?, closed: 0 }
+    }
+    let picked: Vec<scope.One> = scope.known_unseen(ON_IT, sql"""
+        SELECT person AS id FROM listed WHERE list = $list LIMIT ${MOST + 1}
+        """)?
+    if picked.len() > MOST { fail too_many() }
+    let ids = [one.id for one in picked]
+    let people = if ids.is_empty() { [] } else { people_of(ids)? }
+    if people.len() == ids.len() { return Listed { name, people, closed: 0 } }
+    let trashed = people_in(by_id(ids), [], true)?
+    Listed { name, closed: ids.len() - people.len() - trashed.len(), people, trashed }
+}
+
+pub fn still_on(list: scope.Id, ids: Vec<scope.Id>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    let stored: Option<List> = scope.known_one(sql"SELECT name, view FROM list WHERE id = $list")?
+    let .Some(one) = stored else { return [] }
+    let of: Vec<scope.Where> = [by_id(ids)]
+    if one.view is .Some(view) { of.push(shown_by(view)?.0.clone()) } else {
+        let picked: Vec<scope.One> = scope.known_unseen(ON_IT, sql"""
+            SELECT person AS id FROM listed WHERE list = $list AND person IN ${scope.these(ids)}
+            """)?
+        of.push(by_id([one.id for one in picked]))
+    }
+    let fits = scope.Where { all: .Some(of) }
+    let ask = scope.Find { kind: "person", fields: .Some([]), fits: .Some(fits), limit: .Some(MOST) }
+    let there: Vec<scope.One> = scope.Records.find(ask)?.each()?
+    [one.id for one in there]
+}
+
+priv fn open_list(list: scope.Id) -> Option<str> needs { scope.Records } fails { scope.Refusal } {
+    let ask = scope.Find { kind: "list", fields: .Some(["name"]), fits: .Some(by_id([list])) }
+    let found: Vec<List> = scope.Records.find(ask)?.each()?
+    if found.is_empty() { fail closed(list, "That mailing list is gone, or closed to you.") }
+    found[0].name.clone()
+}
+
+priv fn closed(record: scope.Id, sentence: str) -> scope.Refusal {
+    scope.Refusal { record: .Some(record), ..scope.Refusal.new(.Unknown, sentence) }
+}
+
+@derive(Copy, std.Json)
+priv struct Many { count: u64 }
+
+priv fn shown_by(view: scope.Id) -> (scope.Where, Vec<str>) needs { scope.Records } fails { scope.Refusal } {
+    let asks = scope.Find { kind: "view", fields: .Some(["ask", "groups"]), fits: .Some(by_id([view])) }
+    let found: Vec<Follows> = scope.Records.find(asks)?.each()?
+    if found.is_empty() { fail closed(view, "The list follows a view that is gone, or closed to you.") }
+    let ask: view scope.Find = found[0].ask
+    if ask.kind != "person" { fail scope.Refusal.on("view", "The list follows a view that does not show people.") }
+    let tests: Vec<scope.Where> = []
+    if ask.fits is .Some(one) { tests.push(one.clone()) }
+    if found[0].groups is .Some(groups) && within_shown(groups)? is .Some(one) { tests.push(one) }
+    (scope.Where { all: .Some(tests) }, (ask.order ?? []).clone())
+}
+
+priv fn within_shown(groups: Groups) -> Option<scope.Where> needs { scope.Records } fails { scope.Refusal } {
+    let shown = groups.shown ?? []
+    if shown.is_empty() { return .None }
+    let holds: Option<scope.Holds> = .None
+    for kind in scope.Records.kinds()? {
+        if kind.name != "person" { continue }
+        for field in kind.fields { if field.name == groups.by { holds = .Some(field.holds) } }
+    }
+    if !(holds is .Some(.Choice | .Flag) | .None) { return .None }
+    let keys: Vec<str> = []
+    for key in shown { if key is .Some(one) { keys.push(one.clone()) } }
+    let flags = holds is .Some(.Flag)
+    let equals = (if flags { scope.to("is", [key == "true" for key in keys]) } else { scope.to("is", keys) }).1
+    let some = scope.Where { field: .Some(groups.by.clone()), equals: .Some(equals) }
+    if keys.len() == shown.len() { return .Some(some) }
+    .Some(scope.Where { any: .Some([some, scope.Where { field: .Some(groups.by.clone()), empty: .Some(true) }]) })
+}
+
+pub fn people_of(ids: Vec<scope.Id>) -> Vec<Somebody> needs { scope.Records } fails { scope.Refusal } {
+    people_in(by_id(ids), [])?
+}
+
+priv fn too_many() -> scope.Refusal {
+    let most = "There are more than $MOST people on that list, and a mailing goes to $MOST at most."
+    scope.Refusal.on("people", "$most Choose a smaller list, or split this one.")
+}
+
+priv fn people_in(fits: scope.Where, order: Vec<str>, trashed: bool = false) -> Vec<Somebody>
+    needs { scope.Records } fails { scope.Refusal }
+{
+    let kinds = scope.Records.kinds()?.filter { kind => kind.name == "person" }
+    if kinds.is_empty() { fail scope.Refusal.new(.Forbidden, "Your role may not see people.") }
+    let wanted: Vec<str> = ["name", "given", "email", "title", "company", "responsible", "blocked_at_company", "blocked_for_address"]
+    let fields = wanted.filter { name => kinds[0].fields.any({ field => field.name == name }) }
+    scope.Records.find(scope.Find {
+        kind: "person", fields: .Some(fields), fits: .Some(fits.clone()), limit: .Some(MOST), trashed,
+        order: .Some(if order.is_empty() { ["name"] } else { order.clone() }),
+    })?.each()?
+}
+
+priv fn by_id(ids: Vec<scope.Id>) -> scope.Where {
+    scope.Where { field: .Some("id"), equals: .Some(scope.to("id", ids).1) }
+}
+
+pub fn reasons_for(ground: str, people: Vec<Somebody>) -> Vec<Option<str>>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    reasons([ground.clone()], people)?[0].clone()
+}
+
+priv fn reasons(grounds: Vec<str>, people: Vec<Somebody>) -> Vec<Vec<Option<str>>>
+    needs { scope.Records, scope.Vault } fails { scope.Refusal }
+{
+    let all = stands([To { email: (one.email ?? "").clone(), person: .Some(one.id) } for one in people])?
+    let kinds = scope.Records.kinds()?
+    let tells = kinds.any({ kind => kind.name == "application" })
+        && kinds.any({ kind => kind.name == "person" && kind.fields.any({ field => field.name == "candidate" }) })
+    let (seen, out): (Set<str>, Vec<Vec<Option<str>>>) = (Set.new(), [[] for _ in grounds])
+    for i in 0..people.len() {
+        let email = people[i].email ?? ""
+        let unfit: Option<str> = if email.is_empty() { .Some("no_address") }
+            else if !scope.letters.reaches(email) { .Some("bad_address") }
+            else if !seen.insert(scope.mail_spellings(email)[0].clone()) { .Some("twice") } else { .None }
+        for g in 0..grounds.len() {
+            let said = if unfit.is_some() { unfit.clone() } else { why(grounds[g], email, all[i])? }
+            let hidden = said == .Some("candidate") && !tells || said == .Some("company")
+                && people[i].blocked_at_company.is_none() && people[i].blocked_for_address.is_none()
+            out[g].push(if hidden { .Some("closed") } else { said })
+        }
+    }
+    out
+}
+
+pub fn reached(listed: Listed) -> Vec<Reached> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let why = reasons(["newsletter", "business"], listed.people)?
+    let people: Vec<Reached> = []
+    for i in 0..listed.people.len() {
+        let one: view Somebody = listed.people[i]
+        people.push(Reached {
+            id: .Some(one.id), name: one.name.clone(), email: one.email.clone(), company: one.company_name(),
+            blocked_at_company: one.blocked_at_company.clone(), blocked_for_address: one.blocked_for_address.clone(),
+            newsletter: why[0][i].clone(), business: why[1][i].clone(),
+        })
+    }
+    for one in listed.trashed {
+        let gone: Option<str> = .Some("trashed")
+        people.push(Reached { id: .Some(one.id), name: one.name.clone(), newsletter: gone.clone(), business: gone })
+    }
+    for _ in 0..listed.closed { people.push(Reached { newsletter: .Some("closed"), business: .Some("closed") }) }
+    people
+}
+
+priv const RESTS: str = "list listed person view address consent application company"
+
+priv fn audience(ask: AskAudience) -> Audience needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+    let listed = on_list(ask.list)?
+    Audience { name: listed.name.clone(), people: reached(listed)?, rests: scope.words_of(RESTS) }
+}
+
+/// The lists that follow a view, of those that whoever asks may see.
+@derive(std.Json, scope.Ts)
+pub struct Following { pub lists: Vec<scope.Id>, pub rests: Vec<str> }
+
+priv fn lists_that_follow(_ask: scope.Nothing) -> Following needs { scope.Records } fails { scope.Refusal } {
+    let seen: Vec<scope.One> = scope.Records.find(scope.Find { kind: "list", fields: .Some([]), limit: .Some(MOST) })?.each()?
+    let all: Vec<scope.One> = scope.known(sql"""
+        SELECT id FROM list WHERE view IS NOT NULL AND id IN ${scope.these([one.id for one in seen])}
+        """)?
+    Following { lists: [one.id for one in all], rests: ["list"] }
+}
+
+@derive(std.Json, scope.Ts)
+@std.Json(deny_unknown_fields)
+pub struct AddToList {
+    pub list: scope.Id,
+    /// Which people, as `find` takes it.
+    @std.Json(rename: "where", omit_empty) pub fits: Option<scope.Where> = .None,
+    /// Everybody who is on this list, instead.
+    @std.Json(omit_empty) pub from: Option<scope.Id> = .None,
+}
+
+priv fn view_says(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
+    let lists: Vec<scope.Id> = []
+    for line in lines {
+        let said = line.value(if line.kind == "list" { "merged_into" } else { "list" })
+        if (try scope.Id.parse(said)) is .Ok(list) { lists.append_move([line.record, list]) }
+    }
+    picked_by_hand(lists)?
+}
+
+priv fn view_stays(lines: Vec<scope.Done>) needs {} fails { scope.Refusal } {
+    let gone = ["${line.record}" for line in lines if line.kind == "view" && line.touched("erased")]
+    for line in lines {
+        if line.kind != "list" || line.touched("erased") || !gone.contains(line.before("view")) { continue }
+        let no = "A mailing list follows this view, and would go to others without it."
+        let refusal = scope.Refusal.new(.Invalid, "$no Say first whom that list is for.")
+        fail scope.Refusal { record: .Some(line.record), ..refusal }
+    }
+}
+
+priv fn picked_by_hand(lists: Vec<scope.Id>) needs { scope.Records } fails { scope.Refusal } {
+    let follows: Option<scope.One> = scope.known_one(sql"""
+        SELECT id FROM list_all WHERE id IN ${scope.these(lists)} AND view IS NOT NULL LIMIT 1
+        """)?
+    let .Some(one) = follows else { return }
+    let shows = "That list follows a view, so whoever the view shows is on it."
+    let no = "$shows Change the view, or have the list stop following it."
+    fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("list", no) }
+}
+
+priv fn add_to_list(ask: AddToList) -> scope.Touched needs { scope.Records } fails { scope.Refusal } {
+    let _ = open_list(ask.list)?
+    picked_by_hand([ask.list])?
+    let ids = if ask.from is .Some(from) { [one.id for one in on_list(from)?.people] } else { all_who(ask.fits)? }
+    let new: Vec<scope.One> = scope.known(sql"""
+        SELECT o.id FROM ${scope.these(ids)} o
+        WHERE NOT EXISTS (SELECT 1 FROM listed l WHERE l.list = ${ask.list} AND l.person = o.id)
+        """)?
+    let made: Vec<scope.Change> = []
+    for one in new {
+        let on = scope.Records.fresh()?
+        made.push(scope.Change.make("listed", on, [scope.to("list", ask.list), scope.to("person", one.id)]))
+    }
+    scope.Touched { touched: scope.Records.put(made)? }
+}
+
+priv fn all_who(fits: Option<scope.Where>) -> Vec<scope.Id> needs { scope.Records } fails { scope.Refusal } {
+    if fits.is_none() { fail scope.Refusal.new(.Invalid, "Say who with `where`, or name another list with `from`.") }
+    let ask = scope.Find { kind: "person", fields: .Some([]), fits: fits.clone(), limit: .Some(MOST) }
+    let people: Vec<scope.One> = scope.Records.find(ask)?.each()?
+    if people.len() == MOST {
+        let next = scope.Find { after: .Some(people[MOST - 1].id), limit: .Some(1), ..ask }
+        if !scope.Records.find(next)?.each<scope.One>()?.is_empty() {
+            fail scope.Refusal.new(.Invalid, "At most $MOST people are put on a list at once.")
+        }
+    }
+    [one.id for one in people]
+}

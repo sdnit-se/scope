@@ -1,0 +1,70 @@
+namespace part
+
+const DOOR: web.Look = web.look("door", [.Grow, .Scrolls, .Stack(.S6), .Across(.Middle), .Along(.Middle), .Pad(.S6, .S5), .Back(.Ground)])
+const DOOR_SHEET: web.Look = web.look("door-sheet", [.Stack(.S5), .Keep, .Wide(.Waits), .AtMost(.Whole), .Pad(.S7, .S6), .Back(.Sheet), .Round(.Large), .Rim, .Lift])
+pub const DOOR_NAME: web.Look = web.look("door-name", [.Type(.Large), .Weight(.Strong), .OneLine])
+pub const DOOR_MORE: web.Look = web.look("door-more", [.Row(.S4), .Wrap, .Beyond(.S4), .Narrow([.Stack(.None)])])
+const DOOR_FOOT: web.Look = web.look("door-foot", [.Row(.S5), .Keep, .Ink(.Soft), .Type(.Small)])
+pub const DOOR_CODE: web.Look = web.look("code", [.High(.Place), .Wide(.Whole), .Pad(.None, .S5), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Type(.Large), .Focus([.Ring(.ActInk)]), .Is("wrong", [.Ring(.Late)])])
+
+@inline
+pub fn door(mut v: web.View, policy: bool, body: (mut web.View) -> ()) {
+    v.el("main", DOOR, []) { v =>
+        if v.house.logo.is_empty() { v.leaf("img", OUR_LOGO, [.Attr("src", "/logo"), .Attr("alt", "Scope"), .Attr("style", "object-fit:contain")]) } else { our_logo(mut v, OUR_LOGO) }
+        v.el("div", DOOR_SHEET, []) { v => body(mut v) }
+        v.el("footer", DOOR_FOOT, []) { v =>
+            if policy { v.el("a", web.PLAIN, [.To("/privacy"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Privacy policy") } }
+            v.el("a", web.PLAIN, [.To("https://github.com/sdnit-se/scope"), .Attr("target", "_blank"), .Attr("rel", "noreferrer")]) { v => v.say(t"Source code") }
+        }
+    }
+}
+pub fn with_google(mut v: web.View, back: str, why: str, beside: bool = false) {
+    v.says("h1", DOOR_NAME, t"Sign in to Scope")
+    sorry(mut v, why)
+    v.el("a", BUTTON, [.Is("main"), .To(if back.is_empty() { "/auth/google" } else { "/auth/google?back=${web.encoded(back)}" }), if beside { .Attr("target", "_blank") } else { .None }, if beside { .Attr("rel", "noopener") } else { .None }]) { v => v.say(t"Continue with Google") }
+}
+pub fn for_phone(mut v: web.View, link: str, secret: str) {
+    v.says("p", PROSE, t"Scan with an authenticator app, then enter its six-digit code.")
+    square(mut v, t"Authenticator QR code", link)
+    v.says("p", QUIET_LINES, t"Setup key")
+    v.el("p", PROSE, []) { v =>
+        let at: u64 = 0
+        let out: str = ""
+        while at < secret.len() { let to = std.num.min(at + 4, secret.len()); if at > 0 { out.push(" ") }; out.push(secret[at..to]); at = to }
+        v.text(out)
+    }
+    bar(mut v) { v => button(mut v, t"Copy key", web.copies(secret), sign: .Files) }
+}
+
+fn signed_out(mut v: web.View, back: str) {
+    let was_in = v.me.member.is_some()
+    door(mut v, false) { v =>
+        with_google(mut v, back, "", was_in)
+        if was_in { v.says("p", PROSE, t"After signing in, return to this tab for your unsaved work.") }
+    }
+}
+
+fn waiting(mut v: web.View) {
+    door(mut v, false) { v =>
+        v.says("h1", DOOR_NAME, t"Waiting for a role")
+        let .Some(me) = v.looks<scope.Nothing, scope.signin.Profile>("profile", scope.Nothing {}).1 else { waits(mut v); return }
+        let email = me.email.clone()
+        v.says("p", PROSE, t"Signed in as $email")
+        if web.moment(web.or_empty(me.told)) is .Some(when) { v.says("p", PROSE, t"Admins notified $when") }
+        let (given, family) = (v.own("given", web.or_empty(me.given)), v.own("family", web.or_empty(me.family)))
+        let is_same = given.now.trim() == web.or_empty(me.given) && family.now.trim() == web.or_empty(me.family)
+        let saves = if is_same || given.now.trim().is_empty() { web.nothing() } else { web.does(Do.Called { given: given.now.trim(), family: family.now.trim() }) }
+        v.el("form", DOOR_SHEET_PART, [.Role("group"), .Label(t"Your name"), .Keys("Enter", saves.clone())]) { v =>
+            a_name(mut v, t"First name", given, "given-name")
+            a_name(mut v, t"Last name", family, "family-name")
+            if !is_same { bar(mut v) { v => button(mut v, t"Save", saves.clone(), kind: .Main, off: given.now.trim().is_empty()) } }
+        }
+        bar(mut v) { v => button(mut v, t"Sign out", web.does(Do.Entry { said: Entry.Out }), kind: .Bare) }
+    }
+}
+fn a_name(mut v: web.View, words: web.Words, own: web.Own<str>, purpose: str) { v.el("div", NAME_PART, []) { v =>
+    v.el("span", QUIET_LINES, [.Aria("hidden", "true")]) { v => v.say(words) }
+    field(mut v, words, own.now, own.set(web.TYPED), autocomplete: purpose.clone())
+} }
+const DOOR_SHEET_PART: web.Look = web.look("door-sheet-part", [.Stack(.S4)])
+const NAME_PART: web.Look = web.look("name-part", [.Stack(.S2)])

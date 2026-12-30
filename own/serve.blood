@@ -1,0 +1,269 @@
+namespace own
+
+priv const HEALTHZ: u32 = 1
+priv const READYZ: u32 = 2
+priv const LIVE: u32 = 3
+priv const SCOPES: u32 = 4
+
+priv const HANDS: u64 = 32
+priv const LARGEST_INPUT: u64 = 1_441_792
+
+priv fn head_of(req: http.Request) -> str {
+    let span = req.head.headers
+    let all = std.text.from_utf8_lossy(req.rx.view_of()[span.off.to_u64()..span.off.to_u64() + span.len.to_u64()])
+    let lines = std.text.join([line.clone() for line in all.lines() if !is_ours(line.lower())], "\n")
+    let query = std.text.from_utf8_lossy(req.query())
+    "${http.method_name(req.method())} ${std.text.from_utf8_lossy(req.path())}${if query.is_empty() { "" } else { "?" }}$query HTTP/1.1\n$lines"
+}
+
+priv fn is_ours(line: str) -> bool {
+    line.starts_with("x-scope-") && !line.starts_with("x-scope-key:") && !line.starts_with("x-scope-signature:")
+}
+
+priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.Log } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add_with_plan(.Get, "/healthz", HEALTHZ, .Discard)?
+        b.add_with_plan(.Get, "/readyz", READYZ, .Discard)?
+        b.add_with_plan(.Get, "/live", LIVE, .Discard)?
+        let methods = [http.Method.Get, .Post, .Put, .Patch, .Delete]
+        for i in 0u32..5 { b.add_with_plan(methods[i.to_u64()], "/*rest", SCOPES + 1 + i, .Worker {})? }
+        b.add_with_plan(.Get, "/", SCOPES, .Worker {})?
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        if meta.route_id is HEALTHZ | READYZ { return .Reply(http.Response.text(200, "ready")) }
+        if meta.route_id != LIVE { return .Reply(http.Response.empty(meta.match_status)) }
+        let answer = carried_out(host.Errand { what: .Asked { head: head_of(req), body: [] } })
+        if answer.status != 101 { return .Reply(as_response(answer)) }
+        let words = for one in answer.head { if one.0 == "x-scope-hears" { break one.1.clone() } } else { "" }
+        Windows.lets_in(meta.request_id, std.text.from_utf8_lossy(answer.body), words)
+        let head = http.ResponseHead.new(101)
+        for (name, value) in [("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? ""))] { head.headers.append(name, value) ?? () }
+        .Upgrade { head }
+    }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { Pours.next(meta.request_id, mut out) }
+    fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Pours.ends(meta.request_id) }
+    fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
+        Windows.add(meta.request_id, http.DetachedConn.into_raw(move detached).1)
+        .None
+    }
+}
+
+@derive(std.Json)
+priv struct Version { revision: str }
+
+priv layer Hands(front: str): http.WorkerHandler
+    needs { Program, Turn, Later, Windows, Pours, sqlite.Around, std.sys.Clock, std.sys.Fs, host.Crypto, host.Settings, std.Log }
+{
+    fn handle(meta: http.RequestMeta, mut req: http.Request, _body: http.CompletedBody) -> http.Outcome {
+        let looks = req.method() is .Get | .Head
+        let path = std.text.from_utf8_lossy(req.path())
+        if looks && path.starts_with("/assets/") { return .Reply(page(front, req)) }
+        if looks && path == "/version" {
+            return .Reply(http.Response.json(200, Version { revision: host.Settings.setting("SCOPE_REVISION") ?? "" }))
+        }
+        if looks && path == "/next" {
+            let asks = std.text.from_utf8_lossy(req.query())
+            return .Reply(http.Response.empty(302).with_header("location", if asks.is_empty() { "/next/" } else { "/next/?$asks" }))
+        }
+        if path == "/in" && req.method() is .Get { return .Reply(comes_in(std.text.from_utf8_lossy(req.query()))) }
+        let answer = scope_says(req)
+        if looks && path.starts_with("/next/") && line_in(answer, "x-scope-next") is .Some(file) {
+            let .Some(dir) = host.Settings.setting("SCOPE_NEXT") else { return .Reply(http.Response.empty(404)) }
+            let root = std.path.OsPath.from_str(dir)
+            let options = http.FileOptions {}
+            let found = http.Response.empty(404)
+            let br = req.header("range").is_none() && (req.header("accept-encoding") ?? "").split(",").any({ e => e.trim() == "br" })
+            let page = path.split("/")[2].clone()
+            let names: Vec<str> = if file == "index.html" { ["${if page.is_empty() { "index" } else { page }}.first", file.clone()] } else { [file.clone()] }
+            for name in names {
+                if found.status == 404 && br { found = http.serve_file(root, "/$name.br", req, options).with_added_header("content-encoding", "br") }
+                if found.status == 404 { found = http.serve_file(root, "/$name", req, options) }
+            }
+            if found.status == 404 && scope.marked_screen(file) {
+                found = http.serve_file(std.path.OsPath.from_str(earlier()), "/$file", req, options)
+            }
+            if !(found.status is 200 | 206 | 304) { return .Reply(found) }
+            for (name, value) in told(answer) {
+                found = if name == "content-type" { found.with_content_type(value) } else { found.with_header(name, value) }
+            }
+            return .Reply(found)
+        }
+        if pour_of(answer) is .Some(what) {
+            if !lies_there(what) { return .Reply(http.Response.empty(404)) }
+            if req.method() is .Head { return .Reply(http.Response { body: .SizedEmpty(what.to - what.at), ..as_response(answer) }) }
+            Pours.begins(meta.request_id, what)
+            let head = http.ResponseHead.new(answer.status)
+            for one in told(answer) { head.headers.append(one.0, one.1) ?? () }
+            return .Pull { head }
+        }
+        if looks && answer.status == 404 && answer.head.is_empty() { return .Reply(page(front, req)) }
+        if path == "/do" && answer.status == 200 { pack(mut answer, req.header("accept-encoding") ?? "") }
+        .Reply(as_response(answer))
+    }
+}
+
+priv fn pack(mut answer: host.Answer, take: str) {
+    answer.head.push(("vary", "accept-encoding"))
+    if answer.body.len() < 1_024 || !take.split(",").any({ e => e.trim() == "gzip" }) { return }
+    let small = std.compress.gzip.compress_level(answer.body, 1)
+    if small.len() < answer.body.len() {
+        answer.body = move small
+        answer.head.push(("content-encoding", "gzip"))
+    }
+}
+
+priv fn scope_says(req: http.Request) -> host.Answer needs { Program, Turn, Later, Windows, sqlite.Around, std.sys.Fs, host.Settings, std.Log } {
+    let (head, body) = (head_of(req), std.slice.to_vec(req.body_bytes()))
+    let parts = std.text.from_utf8_lossy(req.path()).split("/")
+    if !(req.method() is .Post) || parts.len() != 4 || parts[1] != "file" { return carried_out(host.Errand { what: .Asked { head, body } }) }
+    let has = "$head\nx-scope-has: ${body.len()}"
+    let may = carried_out(host.Errand { what: .Asked { head: has.clone(), body: [] } })
+    let .Some(key) = line_in(may, "x-scope-takes") else { return may }
+    put(folder_of("FILES") ?? ".", key, body) catch { std.sys.IoError { kind, .. } => {
+        std.Log.error("a file cannot be kept", [.Str("why", kind.message())])
+        let _ = carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-cancel: yes", body: [] } })
+        return host.Answer { status: 503, body: std.bytes.of_str(LATE) }
+    } }
+    let begins: Vec<u8> = if key.ends_with("/0") { std.slice.to_vec(body.view_of()[..std.num.min(body.len(), 1_024)]) } else { [] }
+    carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-takes: $key", body: begins } })
+}
+
+priv const LATE: str = r#"{"code":"busy","sentence":"The server could not answer in time. Try again."}"#
+
+priv fn told(answer: host.Answer) -> Vec<(str, str)> { [one.clone() for one in answer.head if !one.0.starts_with("x-scope-")] }
+
+priv fn as_response(answer: host.Answer) -> http.Response {
+    let response = http.Response.bytes(answer.status, answer.body.clone())
+    for one in told(answer) { response = if one.0 == "content-type" { response.with_content_type(one.1) } else { response.with_added_header(one.0, one.1) } }
+    response
+}
+
+priv fn leads_to(path: str, asks: str) -> Option<str> {
+    let parts = path.split("/")
+    if parts[parts.len() - 1].contains(".") || path.starts_with("/next/") { return .None }
+    let there = if path == "/" { "/next/" } else { "/next/old$path" }
+    .Some(if asks.is_empty() { there } else { "$there?$asks" })
+}
+
+priv fn page(front: str, req: http.Request) -> http.Response needs { std.sys.Fs } {
+    let path = std.text.from_utf8_lossy(req.path())
+    if path.contains("/.") || path.contains("\\") { return http.Response.empty(404) }
+    let parts = path.split("/")
+    if front.is_empty() {
+        let .Some(there) = leads_to(path, std.text.from_utf8_lossy(req.query())) else { return http.Response.empty(404) }
+        return http.Response.empty(302).with_header("location", there).with_header("cache-control", "no-store")
+    }
+    if path.contains("%") { return http.Response.empty(404) }
+    let built = path.starts_with("/assets/")
+    let (root, options) = (std.path.OsPath.from_str(front), http.FileOptions { cache_control: .Some(if built { "public, max-age=31536000, immutable" } else { "no-cache" }) })
+    let found = http.serve_file(root, if parts[parts.len() - 1].contains(".") { path } else { "/index.html" }, req, options)
+    if built && req.header("range").is_none() && (req.header("accept-encoding") ?? "").contains("br") {
+        let small = http.serve_file(root, "$path.br", req, options)
+        if small.status is 200 | 304 { found = small.with_content_type(std.mime.from_path(path) ?? "application/octet-stream").with_added_header("content-encoding", "br") }
+    }
+    found.with_added_header("vary", "accept-encoding").with_added_header("content-security-policy", "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'").with_added_header("x-content-type-options", "nosniff")
+}
+
+priv shareable service Windows {
+    fn lets_in(request: u64, first: str, words: str);
+    fn add(request: u64, line: i32);
+    fn say(what: str);
+    fn hang_up();
+    fn look();
+}
+
+pub layer Windows.Open: Windows needs { std.sys.Net } {
+    let all: std.sync.Mutex<Vec<(i32, str)>> = std.sync.Mutex.new([])
+    let firsts: std.sync.Mutex<Vec<(u64, str, str)>> = std.sync.Mutex.new([])
+
+    fn lets_in(request: u64, first: str, words: str) { firsts.with({ mut f => f.push((request, first.clone(), words.clone())) }) }
+    fn add(request: u64, line: i32) {
+        let (first, words) = firsts.with({ mut f => {
+            let mine = for one in f { if one.0 == request { break (one.1.clone(), one.2.clone()) } } else { ("", "") }
+            f.retain({ one => one.0 != request })
+            mine
+        } })
+        if first.is_empty() || sent(line, a_word(first)) { all.with({ mut lines => lines.push((line, words)) }) }
+    }
+    fn say(what: str) { all.with({ mut lines => lines.retain({ line => hears_it(line, what) }) }) }
+    fn hang_up() { let frame = a_word("bye"); for (line, _) in all.with({ mut lines => std.mem.take(mut lines) }) { if sent(line, frame) { std.sys.Net.close_quiet(std.os.from_raw(line)) } } }
+    fn look() { let frame = a_word(""); all.with({ mut lines => lines.retain({ line => still_there(line.0, frame) }) }) }
+}
+
+priv fn hears_it(window: (i32, str), what: str) -> bool needs { std.sys.Net } {
+    let heard = host.heard_by(window.1, what)
+    heard.is_empty() || sent(window.0, a_word(heard))
+}
+
+priv fn a_word(text: str) -> std.bytes.Bytes { http.ws_encode_frame(true, 1, text, .None) }
+
+priv fn sent(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let fd = std.os.from_raw(line)
+    let went = (try std.sys.Net.send_from(fd, frame, 0)) is .Ok(n) && n == frame.len()
+    if went { let _ = std.os.into_raw(move fd) } else { std.sys.Net.close_quiet(move fd) }
+    went
+}
+
+priv fn still_there(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+    let (fd, got) = (std.os.from_raw(line), std.bytes.Bytes.new())
+    let here = match try std.sys.Net.recv_upto(fd, mut got, 4_096) { .Ok(n) => n > 0 && got.view_of()[0] & 15 != 8, .Err(e) => e.kind is .WouldBlock }
+    if !here { std.sys.Net.close_quiet(move fd); return false }
+    let _ = std.os.into_raw(move fd)
+    sent(line, frame)
+}
+
+priv fn looking() needs { Windows, Later, std.sys.Clock } { while Later.stands_after(20_000) { Windows.look() } }
+
+priv fn waking() needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } { while Later.moment() { let _ = carried_out(host.Errand { what: .Woken }) } }
+
+priv fn hands() -> http.WorkerConfig { http.WorkerConfig { workers: HANDS, offload: http.OffloadOptions { max_in_flight: 256 } } }
+
+priv fn listening(addr: u32, port: u16) -> http.ServerConfig {
+    http.ServerConfig { addr, port, max_conns: 256, drain_ms: 45_000, config: http.Config { max_body: LARGEST_INPUT, max_chunked_wire: LARGEST_INPUT, idle_ms: 120_000, read_progress_ms: 5_000, queue_at_cap: true } }
+}
+
+priv shareable extern service Room { fn option(which: i32, value: i32) -> i32 = "mallopt" }
+
+priv const LARGE: i32 = 262_144
+priv const MMAP_THRESHOLD: i32 = -3
+
+priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Crypto, host.Settings, std.Log } fails { Stopped } {
+    let listen = host.Settings.setting("SCOPE_LISTEN") ?? "127.0.0.1:8791"
+    let file = "${host.Settings.setting("SCOPE_DATABASE") ?? "scope.db"}.lock"
+    let alone = std.os.lock_file(file) catch { std.os.Errno { .. } => fail Stopped { why: "$file is held by a server that has this database already, or it cannot be written" } }
+    defer { let _ = try std.os.close(move alone) }
+    let _ = carried_out(host.Errand { what: .Begun })
+    let first = carried_out(host.Errand { what: .Woken })
+    if first.status != 200 { fail Stopped { why: std.text.from_utf8_lossy(first.body) } }
+    let _ = Room.option(MMAP_THRESHOLD, LARGE)
+    try {
+        if host.Settings.setting("SCOPE_NEXT") is .Some(dir) {
+            keep_screens(dir, earlier(), std.sys.Clock.wall().ns / 1_000_000_000) catch {
+                std.sys.IoError { kind, .. } => std.Log.error("cannot keep earlier screens", [.Str("why", kind.message())]),
+            }
+        }
+        let at = listen.split_once(":")?
+        let workers = http.WorkerPool.new(hands())?
+        defer workers.release()
+        let signals = std.sys.Signals.open([.Term, .Int])?
+        defer { let _ = try std.sys.Signals.close(move signals) }
+        provide { http.SseHub.None, Pours.FromFolder, Lines, Hands(host.Settings.setting("SCOPE_FRONT") ?? "") } {
+            let (server, handle) = http.BoundServer.bind(listening(std.sys.Ipv4Addr.parse(at.before)?.bits(), std.num.parse_u16(at.after)?))?
+            defer handle.release()
+            std.Log.info("listening", [.Uint("port", server.port().to_u64())])
+            scope {
+                let working = fork { workers.run() }
+                defer working.join_ok()
+                defer workers.close()
+                let (one, two, three, four) = (fork { waking() }, fork { waking() }, fork { waking() }, fork { looking() })
+                defer { one.join_ok(); two.join_ok(); three.join_ok(); four.join_ok() }
+                defer Later.close()
+                provide { http.WorkerLane.FromPool(workers), http.Ticker.None, http.PipeLane.None } { server.run_on_signals(signals)? }
+            }
+        }
+    } catch {
+        std.sys.IoError { kind, .. } => fail Stopped { why: "the server stopped: ${kind.message()}" },
+        _ => fail Stopped { why: "SCOPE_LISTEN $listen cannot be served" },
+    }
+    std.Log.info("stopped")
+}

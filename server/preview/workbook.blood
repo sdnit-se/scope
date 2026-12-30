@@ -1,0 +1,249 @@
+namespace scope.preview
+
+const BOOK_LIMITS: zip.Options = zip.Options { max_entries: 2_000, max_archive_bytes: 32_000_000, max_entry_bytes: 32_000_000, max_inflated_bytes: 64_000_000 }
+fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
+    if token.attr(buf, name) is .Some(a) { a.value(buf) } else { "" }
+}
+fn column_at(cell: str, next: u64, preview: bool = false) -> Option<u64> {
+    let n: u64 = 0
+    for ch in std.bytes.of_str(cell) {
+        if ch < 'A' || ch > 'Z' { break }
+        n = n * 26 + ch.to_u64() - 64
+        if preview && n > 128 { return .Some(128) }
+        if n > 1024 { return .None }
+    }
+    .Some(if n == 0 { next } else { n - 1 })
+}
+struct Book {
+    words: Words = Words {}, shared_bytes: u64 = 0,
+    preview: bool = false, tokens: u64 = 0, full: bool = false,
+    paths: Map<str, str> = Map.new(), pages: Vec<(str, str)> = [], shared: Vec<str> = [],
+    styles: Vec<u64> = [], dates: Vec<u64> = [14, 15, 16, 17, 22], later: bool = false,
+    numbers: Map<u64, NumberInBook> = Map.new(),
+    sheets: Vec<Sheet> = [], cells: u64 = 0, letters: u64 = 0,
+}
+struct NumberInBook { unit: str = "", before: str = "", pattern: str = "", percent: bool = false }
+fn number_in_book(code: str) -> NumberInBook {
+    let format = code.split(";")[0].clone()
+    if format.len() > 512 { return NumberInBook { unit: "?" } }
+    let how = NumberInBook {}
+    if (try format.split_once("[$$")).ok() is .Some(pair) && (try pair.after.split_once("]")).ok() is .Some(mark) {
+        how.unit = mark.before.split("-")[0].clone()
+        format = "${pair.before}${mark.after}"
+    }
+    let parts = format.split("\"")
+    for i in 1..parts.len() {
+        if i % 2 == 0 { continue }
+        let word = parts[i].trim()
+        if i == 1 && parts[0].is_empty() && (word.starts_with("+") || word == "0") { how.before = parts[i].clone() }
+        else if !word.is_empty() && word != "-" { how.unit = word.clone() }
+    }
+    let bare = std.text.join([parts[i].clone() for i in 0..parts.len() if i % 2 == 0], "")
+    if bare.contains("\\%") { how.unit = "%" } else { how.percent = bare.contains("%") }
+    if bare.contains("€") { how.unit = "€" }
+    if bare.contains("0,") || bare.contains("#, ") {
+        if how.unit.lower() is "tkr" | "mkr" | "mnkr" { how.unit = "kr" }
+        if how.unit.lower() is "t€" | "m€" { how.unit = "€" }
+    }
+    if bare.len() <= 64 && bare.replace(" ", "").replace("-", "").contains("00") && std.bytes.of_str(bare).all({ c => c is '0' | ' ' | '-' }) { how.pattern = bare }
+    how
+}
+fn NumberInBook.said(how: NumberInBook, text: str) -> str {
+    if how.percent && (try std.num.parse_f64(text)).ok() is .Some(n) { return "${std.json.encode(n * 100.0)}%" }
+    if !how.pattern.is_empty() && std.bytes.of_str(text).all({ c => std.text.is_ascii_digit(c) }) {
+        let digits = how.pattern.replace(" ", "").replace("-", "").len()
+        if digits >= text.len() {
+            let all = "${std.text.repeat("0", digits - text.len())}$text"
+            let (at, out) = (0u64, how.before.clone())
+            for c in how.pattern.chars() {
+                if c == '0' { out.push(all[at..at + 1]); at += 1 } else { out.push(std.text.from_scalar(c)) }
+            }
+            return out
+        }
+    }
+    let number = text.clone()
+    if (try text.split_once(".")).ok() is .Some(both) && both.after.len() == 3 && std.bytes.of_str(both.after).all({ c => std.text.is_ascii_digit(c) }) && both.before.replace("-", "").len() <= 3 && both.before != "0" { number.push("0") }
+    if how.unit.is_empty() { "${how.before}$number" } else { "$number ${how.unit}" }
+}
+fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
+    if text.is_empty() || what == "e" { return .Some("") }
+    if what == "s" {
+        let i = std.num.parse_u64(text) ?? return .None
+        if i >= b.shared.len() { return .None }
+        return .Some(b.shared[i].clone())
+    }
+    if what == "b" { return .Some(if text == "1" { "true" } else { "false" }) }
+    if (what is "" | "n") && style < b.styles.len() && b.dates.contains(b.styles[style]) {
+        let days = std.num.parse_f64(text) ?? return .None
+        if !(days >= 0.0 && days < 2_957_004.0) { return .None }
+        let epoch: i64 = if b.later { 24_107 } else if days < 60.0 { 25_568 } else { 25_569 }
+        let day = std.time.format_date(std.time.civil_from_days(days.to_i64() - epoch))
+        let seconds = ((days - days.to_i64().to_f64()) * 86400.0 + 0.5).to_i64()
+        if seconds > 0 {
+            let time = std.time.format_rfc3339(std.time.Timestamp { ns: seconds * 1_000_000_000 })
+            return .Some("${day}T${time[11..19]}")
+        }
+        return .Some(day)
+    }
+    if what is "" | "n" {
+        let id = if style < b.styles.len() { b.styles[style] } else { 0 }
+        let how = b.numbers.lookup(id) ?? NumberInBook { percent: id == 9 || id == 10 }
+        return .Some(how.said(text))
+    }
+    .Some(text.clone())
+}
+fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "") -> bool {
+    let bytes = (try archive.bytes(path, if book.words.brief { SMALL_BOOK } else if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return false
+    let scan = xml.Scanner.new()
+    scan.push(bytes)
+    scan.finish()
+    let sheet = Sheet { name: name.clone() }
+    if book.words.brief && !name.is_empty() {
+        if !book.words.text.is_empty() { book.words.add("\n") }
+        book.words.add(name)
+    }
+    let (row, column, style) = (SheetRow { nr: 0 }, 0u64, 0u64)
+    let (what, text, reading, formats, inside, shared) = ("", "", false, false, false, false)
+    loop {
+        if book.words.brief && (book.words.full || book.shared.len() > 4096 || book.styles.len() > 4096 ||
+            book.paths.len() > 512 || book.numbers.len() > 512 || book.cells > 32_000) {
+            book.full = true
+            break
+        }
+        book.tokens += 1
+        if book.preview && (book.tokens > 600_000 || book.pages.len() > 64 || text.len() > 64_000 || book.dates.len() > 512) {
+            book.full = true
+            sheet.more_rows = true
+            break
+        }
+        let step = (try scan.next()).ok() ?? return false
+        if step is .Eof { break }
+        let .Token { token: t } = step else { return false }
+        let buf = scan.buffer()
+        if t.kind is .Text | .Cdata {
+            if reading { text.push(xml.decode(t.content(buf))) }
+            continue
+        }
+        if !(t.kind is .StartTag | .EmptyTag | .EndTag) { continue }
+        let tag = std.text.from_utf8_lossy(t.local(buf))
+        if !(t.kind is .EndTag) { match tag {
+            "Relationship" => {
+                let to = attribute(t, buf, "Target")
+                book.paths.insert(attribute(t, buf, "Id"), if to.starts_with("/") { to[1..].clone() } else { "xl/$to" })
+            },
+            "pane" if book.preview && (attribute(t, buf, "state") is "frozen" | "frozenSplit") => sheet.frozen = (std.num.parse_f64(attribute(t, buf, "ySplit")) ?? 0.0) >= 1.0,
+            "workbookPr" => book.later = attribute(t, buf, "date1904") is "1" | "true",
+            "sheet" => book.pages.push((attribute(t, buf, "name"), attribute(t, buf, "id"))),
+            "cellXfs" => formats = true,
+            "xf" if formats => book.styles.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? 0),
+            "numFmt" => {
+                let id = std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false
+                let format = attribute(t, buf, "formatCode")
+                if book.words.brief && format.len() > 512 { return false }
+                let low = format.lower()
+                if low.contains("d") && (low.contains("y") || low.contains("mmm")) { book.dates.push(id) }
+                else { book.numbers.insert(id, number_in_book(format)) }
+            },
+            "si" => { text = ""; shared = true },
+            "row" => {
+                if row.nr == std.u64.MAX { return false }
+                row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) }
+            },
+            "c" => {
+                inside = true
+                text = ""
+                what = attribute(t, buf, "t")
+                style = std.num.parse_u64(attribute(t, buf, "s")) ?? 0
+                column = column_at(attribute(t, buf, "r"), row.cells.len(), book.preview) ?? return false
+            },
+            "v" | "t" => reading = inside || shared,
+            _ => (),
+        } }
+        if !(t.kind is .StartTag) { match tag {
+            "cellXfs" => formats = false,
+            "si" => {
+                if book.words.brief {
+                    if !shared || text.len() > XML_LIMIT - book.shared_bytes { return false }
+                    book.shared_bytes += text.len()
+                }
+                book.shared.push(std.mem.take(mut text))
+                shared = false
+            },
+            "v" | "t" => reading = false,
+            "c" => {
+                inside = false
+                if book.preview && column >= 128 {
+                    if book.words.brief { book.full = true; break }
+                    sheet.more_columns = true
+                    continue
+                }
+                if column < row.cells.len() || column >= 1024 { return false }
+                let raw = book.value(what, style, text) ?? return false
+                let value = unguard(move raw)
+                book.cells += column + 1 - row.cells.len()
+                book.letters += value.len()
+                if book.words.brief {
+                    while row.cells.len() < column && !book.words.full {
+                        book.words.cell(row.cells.len(), "")
+                        row.cells.push("")
+                    }
+                    book.words.cell(column, value)
+                    row.cells.push("")
+                    continue
+                }
+                if book.preview && (book.cells > 150_000 || book.letters > 5_000_000) { book.full = true; sheet.more_rows = true; break }
+                if book.cells > 500_000 || book.letters > 32_000_000 { return false }
+                while row.cells.len() < column { row.cells.push("") }
+                if book.preview && (what is "" | "n") && !(style < book.styles.len() && book.dates.contains(book.styles[style])) { row.numbers.push(column) }
+                row.cells.push(value)
+            },
+            "row" => {
+                if book.preview && sheet.rows.len() >= 10_012 { sheet.more_rows = true; break }
+                if book.words.brief {
+                    if !row.cells.is_empty() { book.words.add("]") }
+                } else if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
+                if sheet.rows.len() > 10_012 { break }
+                row.cells = []
+                row.numbers = []
+            },
+            _ => (),
+        } }
+    }
+    if !name.is_empty() && !sheet.rows.is_empty() { book.sheets.push(sheet) }
+    true
+}
+pub fn workbook(bytes: [u8], preview: bool = false) -> Option<Vec<Sheet>> {
+    let large = false
+    read_workbook(bytes, preview, mut large)
+}
+pub fn read_workbook(bytes: [u8], preview: bool, mut large: bool) -> Option<Vec<Sheet>> {
+    let book = sheets_or_words(bytes, preview, false, mut large) ?? return .None
+    if book.sheets.is_empty() { .None } else { .Some(book.sheets) }
+}
+
+pub fn workbook_text(bytes: [u8], mut more: bool) -> Option<str> {
+    let book = sheets_or_words(bytes, true, true, mut more) ?? return .None
+    if book.words.text.is_empty() { .None } else { .Some(book.words.text) }
+}
+
+fn sheets_or_words(bytes: [u8], preview: bool, brief: bool, mut large: bool) -> Option<Book> {
+    let limits = if brief { SMALL_BOOK } else if preview { PREVIEW_LIMITS } else { BOOK_LIMITS }
+    let archive = office_archive(bytes, limits, mut large) ?? return .None
+    let book = Book { preview, words: Words { brief } }
+    for path in ["xl/_rels/workbook.xml.rels", "xl/workbook.xml", "xl/sharedStrings.xml", "xl/styles.xml"] {
+        if archive.find(path).is_some() && !book.read_part(archive, path) { return .None }
+        if book.full { large = true; return .None }
+    }
+    let read: Vec<str> = []
+    for pair in book.pages.clone() {
+        let path = book.paths.lookup(pair.1) ?? return .None
+        if !path.starts_with("xl/worksheets/") { continue }
+        if preview {
+            if read.contains(path) { return .None }
+            read.push(path.clone())
+        }
+        if !book.read_part(archive, path, pair.0) { return .None }
+        if book.full { large = true; break }
+    }
+    .Some(book)
+}

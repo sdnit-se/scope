@@ -1,0 +1,230 @@
+namespace scope
+
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct Step { @std.Json(rename: "do") pub name: str, @std.Json(rename: "with", raw, omit_empty) pub input: str }
+
+/// One thing to have done, in one or more steps. All of it happens or none of it.
+@derive(std.Json, Ts)
+@std.Json(deny_unknown_fields)
+pub struct Call {
+    pub steps: Vec<Step>,
+    /// A UUID you choose. Send the same one if you never got an answer: the thing is done once, and you get the first answer.
+    @std.Json(omit_empty) pub id: Option<Id> = .None,
+    /// What this call is a part of, such as an import in many calls: a UUID you choose, the same in all of them. `undo` can take
+    /// back all the parts by it.
+    @std.Json(omit_empty) pub part_of: Option<Id> = .None,
+    /// What it comes through when it is not your own hands, such as `import`. History says so, and rules treat it so.
+    @std.Json(omit_empty) pub through: Option<str> = .None,
+    /// Show what would change, and change nothing.
+    pub preview: bool = false,
+    /// The `seen` of a preview with the same `id`. Refused as `moved` if anything else would happen now.
+    @std.Json(omit_empty) pub expect: Option<str> = .None,
+    /// Until when it counts, by Scope's clock, which a preview tells in `at`. After that it is refused as `late`, and nothing with its id is ever begun, whatever
+    /// comes later. What was done in time is answered as it was. So whoever lost an answer sends the same again and knows: it is done, or it never will be. With
+    /// a moment that is over it is only that question, and takes back what has not come yet.
+    @std.Json(omit_empty) pub until: Option<str> = .None,
+    /// Long texts whole. An agent otherwise reads the beginning of each, with how long all of it is.
+    pub whole: bool = false,
+}
+
+priv fn by_this_id(call: Call, id: str) -> Call { Call { id: if call.id.is_some() { call.id } else { (try Id.parse(id)).ok() }, ..call.clone() } }
+
+@derive(std.Json, Ts)
+pub struct Answer {
+    /// The call, which `undo` can take back.
+    pub id: Id,
+    /// One for each step.
+    @std.Json(raw) pub answers: str,
+    /// What changed, with what followed by rule. The first thousand lines.
+    pub changes: Vec<Told>,
+    /// What was left to be done afterwards. One that fails for good comes to your inbox.
+    pub later: Vec<Later>,
+    /// Stands for exactly these changes.
+    @std.Json(omit_empty) pub seen: Option<str>,
+    /// When this was shown and not done, by Scope's clock. The `until` of the call that does it is reckoned from here.
+    @std.Json(omit_empty) pub at: Option<str> = .None,
+    /// What of it has not happened yet, and how it is stopped until then.
+    @std.Json(omit_empty) pub waits: Option<str> = .None,
+}
+
+@derive(std.Json, Ts)
+pub struct Later { pub id: Id, @std.Json(raw) pub steps: str, pub due: str }
+
+priv fn undone_by(e: Refusal) needs { Db } { if !(e.code is .Late) { Db.ends(.Goes) } }
+
+priv fn closed<T>(move result: Result<T, Refusal>, keep: bool, w: Work, asked: str) -> T
+    needs { Db } fails { Refusal }
+{
+    if result is .Err(e) { undone_by(e) }
+    if !keep { Db.ends(.Goes) }
+    match move result {
+        .Ok(value) => value,
+        .Err(e) => fail fit_for(w, asked, e),
+    }
+}
+
+priv fn fit_for(w: Work, asked: str, e: Refusal) -> Refusal needs { Db } {
+    let .Some(id) = e.record else { return e.clone() }
+    let theirs = is_scope(w.by) || asked.contains("$id") || (is_new_here(w, id) ?? false)
+    if theirs || (is_open(w.by, id) ?? false) { return e.clone() }
+    if e.code is .Unknown | .Taken { return Refusal { record: .None, ..e.clone() } }
+    Refusal.new(e.code, "Something that is closed to you stands in the way. Somebody who may see it has to do this.")
+}
+
+priv fn is_new_here(w: Work, id: Id) -> bool needs { Db } fails { Refusal } {
+    Db.ask(sql"""
+        SELECT 1 FROM record r JOIN act a ON a.id = r.made LEFT JOIN act c ON c.id = a.call
+        WHERE r.uid = ${"$id"} AND ${"${w.call}"} NOT IN (a.uid, coalesce(c.uid, ''))
+        """)?.is_empty()
+}
+
+priv fn is_open(by: Actor, id: Id) -> bool needs { Db } fails { Refusal } {
+    let of = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
+    let kinds = if of.is_empty() { [] } else { shapes(by, of)? }
+    if kinds.is_empty() { return false }
+    kinds[0].guarded == "true" || !Db.ask(sql"SELECT 1 FROM ${kinds[0].rows()} WHERE r.uid = ${"$id"} AND ${kinds[0].guard()}")?.is_empty()
+}
+
+priv fn allowed(book: Book, name: str, by: Actor, inside: bool) -> Does needs { Db } fails { Refusal } {
+    let .Some(does) = book.operation(name) else { fail Refusal.new(.Unknown, "There is nothing called $name to do.") }
+    if !inside && does.open is .Inside { fail Refusal.new(.Forbidden, "Only Scope itself does $name.") }
+    if !inside && does.in_person && !by.in_person() { fail Refusal.new(.Forbidden, "Only a colleague does $name, signed in as themselves.") }
+    if !inside && does.open is .Oneself && (by.member.is_none() || by.narrow.is_some()) { fail Refusal.new(.Forbidden, "Only a colleague does $name, or an agent that they have let in to do what they may.") }
+    if !inside && does.open is .Granted && !may(by, name)? { fail Refusal.new(.Forbidden, "Your role has not been given $name.") }
+    does.to_owned()
+}
+
+priv fn in_steps(book: Book, call: Call, asker: Work, writes: bool, inside: bool) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    let (asked, w) = (std.json.encode(call.steps), Work { whole: call.part_of, unput: Db.knows(), ..asker.clone() })
+    if writes {
+        w.by = still(asker.by, inside)?
+        if w.by.via.is_none() && call.through is .Some(name) { w.by.via = .Some(shortly(name)) }
+        if !inside && !call.preview && earlier(w, asked)? is .Some(before) { return answer(w, before.answers, before.seen, lines(w.by, Stretch { acts: .Some(acts_in(w.call)?) })?.0)? }
+        if call.part_of is .Some(whole) { own(w, whole)? }
+    }
+    if is_late(call)? {
+        if writes && !inside && !call.preview { let _ = call_noted(w)?; kept(w, "late ${mark(w, asked)}", "{}")? }
+        fail late()
+    }
+    let (answers, seen, wrote, beside, before): (Vec<str>, u64, Vec<Done>, str, u64) = ([], 0, [], "", Db.writes())
+    provide { Working.Live(w.clone()), Records.Live, Outside.WhenOut } {
+        for step in call.steps {
+            let does = allowed(book, step.name, w.by, inside)?
+            if does.how is .Sends {
+                left(w, step.name, step.input, "step ${answers.len()} of ${w.call}", .None)?
+                answers.push("null")
+                continue
+            }
+            let run = Book.open(.Run, does.area, step.name, step.input)
+            its_turn(does)
+            areas(mut run)?
+            answers.push(run.answer.clone())
+            if writes { seen = followed(book, seen, step.name == "undo")? }
+        }
+        if Working.again() is .Some(unput) { Db.ends(.Again(unput)); return "" }
+        if writes && !call.preview { let _ = call_act(w)? }
+        wrote = Working.lines(0)
+        beside = Working.stood_for().replace(Db.now(), "")
+    }
+    let told = "[${std.text.join(answers, ",")}]"
+    if !writes && Db.writes() != before { fail Refusal.new(.Broken, "This was only to look, and a look writes nothing.") }
+    if !writes { return std.json.encode(Answer { id: w.call, answers: told, changes: [], later: [], seen: .None }) }
+    let lines = std.text.join(["${one.kind} ${one.record} ${std.json.encode(one.was)} ${std.json.encode(one.now).replace(Db.now(), "")}" for one in wrote], " ")
+    let seen = std.enc.hex_str(Vault.sign("seen $lines$beside"))
+    if !call.preview && call.expect is .Some(expected) && !Vault.same(expected, seen) {
+        let next = "The expect that you sent is not the seen of a look at this very call, as things stand now. One from another call, other steps or another id never fits. Send this call with preview true and an id that you choose, read what it would do now, and then send the same again with that id and the seen of the look as expect."
+        fail Refusal { next: .Some(next), ..Refusal.new(.Moved, "Something changed since you looked. Look again before you go on.") }
+    }
+    if !call.preview { remember(w, asked, Kept { answers: told.clone(), seen: .Some(seen.clone()) })? }
+    answer(w, told, .Some(seen), just_written(w, w.by, wrote)?, call.preview)?
+}
+
+priv fn its_turn(does: Does) needs { Working } {
+    Working.turn(.None, !(does.open is .Everybody))
+    if does.open is .Inside || !does.knows.is_empty() { Working.knowing() }
+}
+
+priv fn followed(book: Book, after: u64 = 0, undone: bool = false) -> u64 needs { Db, Working, Records, Outside, Vault } fails { Refusal } {
+    let seen = after
+    for _ in 0u64..8 {
+        let lines = Working.lines(seen)
+        if lines.is_empty() { return seen }
+        seen += lines.len()
+        Db.touches(news_of(lines)?, lines.any({ line => changes_what_is_heard(line) }))
+        shape_follows(lines)?
+        let any = false
+        for first in [true, false] {
+            for rule in book.rules {
+                if rule.checks != first || undone && !rule.checks { continue }
+                let news = lines.filter { line => heeds(rule, line) }
+                if news.is_empty() { continue }
+                any = true
+                Working.turn(.Some(rule.name.clone()), true)
+                let run = Book.open(.Follow, rule.area, rule.name)
+                run.news = news
+                areas(mut run)?
+            }
+        }
+        if lines.any({ line => line.kind == "setting" && line.touched("value") && line.record == id_of("setting:zone") }) { nights_moved(book)? }
+        Working.turn(.None, false)
+        if !any { return seen }
+    }
+    fail Refusal.new(.Broken, "The rules answer each other without end.")
+}
+
+priv fn answer(w: Work, answers: str, seen: Option<str>, changes: Vec<Told>, shown: bool = false) -> str needs { Db } fails { Refusal } {
+    let left: Vec<ALeft> = rows(sql"SELECT j.uid, j.does, j.input, j.due, a.at, coalesce((SELECT r.kind FROM record r WHERE r.id = j.record), '') AS kind FROM job j JOIN act a ON a.id = j.act WHERE a.uid = ${"${w.call}"} AND j.due IS NOT NULL")?
+    let later: Vec<Later> = []
+    for one in left {
+        let steps: Vec<Step> = [Step { name: one.does.clone(), input: one.input.clone() }]
+        later.push(Later { id: uuid(one.uid)?, steps: std.json.encode(steps), due: one.due.clone() })
+    }
+    let held = ["job.stop with job ${one.uid}" for one in left if !shown && one.kind is "letter" | "note" && one.due > Db.now() && one.due == moment_after(one.at, "+2 minutes")]
+    let waits: Option<str> = if held.is_empty() { .None } else {
+        .Some("What this sends waits two minutes from when it was written, and nothing has left. Until then job.stop throws it away before it leaves: ${std.text.join(held, ", ")}.")
+    }
+    std.json.encode(Answer { id: w.call, answers: answers.clone(), changes: changes.clone(), later, seen: seen.clone(), at: if shown { .Some(Db.now()) } else { .None }, waits })
+}
+
+@derive(std.Json, Row)
+priv struct ALeft { uid: str, does: str, input: str, due: str, at: str, kind: str }
+
+@derive(std.Json)
+priv struct Kept { @std.Json(raw) answers: str, @std.Json(omit_empty) seen: Option<str> = .None }
+
+@derive(std.Json, Row)
+priv struct Earlier { asked: Option<str>, said: Option<str>, mine: bool }
+
+priv fn earlier(w: Work, asked: str) -> Option<Kept> needs { Db, Vault } fails { Refusal } {
+    let found: Option<Earlier> = first(sql"""
+        SELECT n.asked, n.said, a.by IS ${it(w.by.member)} AND a.via IS ${w.by.via} AS mine FROM act a LEFT JOIN answer n ON n.act = a.id WHERE a.uid = ${"${w.call}"}
+        """)?
+    let .Some(before) = found else { return .None }
+    let said = (before.said ?? "").clone()
+    if before.mine && before.asked == .Some("late ${mark(w, asked)}") { fail late() }
+    if !before.mine || before.asked != .Some(mark(w, asked)) { fail Refusal.new(.Taken, "That id was used for something else.") }
+    if said.len() < 3 { fail Refusal.new(.Done, "This has been done already, and its answer is gone.") }
+    .Some(decoded(said)?)
+}
+
+priv fn is_late(call: Call) -> bool needs { Db } fails { Refusal } {
+    let .Some(until) = call.until else { return false }
+    let last = moment_of(until) catch { _ => fail Refusal.on("until", "`until` takes a moment such as 2026-12-31T15:00:00Z.") }
+    last < Db.now()
+}
+
+priv fn late() -> Refusal { Refusal.new(.Late, "It came too late, so it was not done.") }
+
+priv fn own(w: Work, whole: Id) needs { Db } fails { Refusal } {
+    let other = Db.ask(sql"SELECT 1 FROM act WHERE (uid = ${"$whole"} OR whole = ${"$whole"}) AND NOT (by IS ${it(w.by.member)} AND via IS ${w.by.via}) LIMIT 1")?
+    if !other.is_empty() { fail Refusal.new(.Taken, "What this would be a part of is somebody else's.") }
+}
+
+priv fn mark(w: Work, asked: str) -> str needs { Vault } { std.enc.hex_str(Vault.hash("${w.call} $asked")) }
+
+priv fn remember(w: Work, asked: str, answers: Kept) needs { Db, Vault } fails { Refusal } { kept(w, mark(w, asked), std.json.encode(answers))? }
+
+priv fn kept(w: Work, asked: str, said: str) needs { Db } fails { Refusal } {
+    let _ = Db.ask(sql"INSERT INTO answer (act, asked, said) SELECT id, $asked, $said FROM act WHERE uid = ${"${w.call}"} ON CONFLICT (act) DO UPDATE SET asked = excluded.asked, said = excluded.said")?
+}

@@ -1,0 +1,140 @@
+namespace scope
+
+priv service Db {
+    fn ask(query: sql.Query) -> str fails { Refusal };
+    fn reads(query: sql.Query) -> Vec<str> fails { Refusal };
+    fn begins(knows: Vec<Unput>);
+    fn knows() -> Vec<Unput>;
+    fn ends(how: Ending);
+    fn ended() -> Ending;
+    fn now() -> str;
+    fn writes() -> u64;
+    fn size() -> u64;
+    fn touches(words: Vec<str>, asks_again: bool);
+    fn look(at: ShapeKnown -> ());
+    fn keep(more: (mut ShapeKnown) -> ());
+}
+
+@derive(Eq)
+priv enum Ending { Stays, Goes, Again(Vec<Unput>) }
+
+pub struct Memory {
+    priv last: i64 = 0, priv shape: ShapeKnown = ShapeKnown {}, priv writes: u64 = 0, priv knows: Vec<Unput> = [], priv ending: Ending = .Stays,
+    priv touched: Vec<str> = [], priv shuts: bool = false,
+}
+
+pub fn Memory.empty() -> Memory { Memory {} }
+
+pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, std.sys.Clock, std.Log } {
+    fn ask(query: sql.Query) -> str fails { Refusal } { asked(memory, query)? }
+    fn reads(query: sql.Query) -> Vec<str> fails { Refusal } { read_by(memory, query)? }
+    fn begins(knows: Vec<Unput>) { call_begun(memory, std.sys.Clock.wall().ns / 1_000, knows) }
+    fn knows() -> Vec<Unput> { memory.with({ k => k.knows.clone() }) }
+    fn ends(how: Ending) { memory.with({ mut k => if !(k.ending is .Again(_)) { k.ending = how.clone() } }) }
+    fn ended() -> Ending { memory.with({ k => k.ending.clone() }) }
+    fn now() -> str { moment_text(memory.with({ k => k.last })) }
+    fn writes() -> u64 { memory.with({ k => k.writes }) }
+    fn size() -> u64 { host.Database.size() }
+    fn touches(kinds: Vec<str>, shuts: bool) { memory.with({ mut k => touch(mut k, kinds, shuts) }) }
+    fn look(at: ShapeKnown -> ()) { memory.with({ k => at(k.shape) }) }
+    fn keep(more: (mut ShapeKnown) -> ()) { memory.with({ mut k => more(mut k.shape) }) }
+}
+
+priv fn in_words(memory: std.sync.Mutex<Memory>, query: sql.Query) -> (str, Vec<sql.Val>) needs { host.Database, std.Log } fails { Refusal } {
+    let (text, values) = query.build(.Sqlite) catch { e => fail logged("a question cannot be written", std.text.show(e)) }
+    let (now, says): (str, Vec<(str, str)>) = (moment_text(memory.with({ k => k.last })), [])
+    if text.contains(":now") { says.push((":now", now.clone())) }
+    if text.contains(":today") { says.push((":today", day_in(host.Database.text(ZONE_HERE, []) catch { e => fail not_done(e, ZONE_HERE) } ?? "", now))) }
+    let numbers = if values.len() + says.len() > MOST_VALUES { said_once(mut values) } else { [] }
+    if !says.is_empty() || !numbers.is_empty() { text = with_said(text, mut values, says, numbers) }
+    (text, values)
+}
+
+priv fn read_by(memory: std.sync.Mutex<Memory>, query: sql.Query) -> Vec<str> needs { host.Database, std.Log } fails { Refusal } {
+    let (text, _) = in_words(memory, query)?
+    host.Database.reads(text) catch { e => fail not_done(e, text) }
+}
+
+priv fn asked(memory: std.sync.Mutex<Memory>, query: sql.Query) -> str needs { host.Database, std.Log } fails { Refusal } {
+    let (text, values) = in_words(memory, query)?
+    if values.len() > MOST_VALUES || text.len() > LONGEST_ASKED { fail Refusal.new(.Invalid, "That is too much for one question. Ask for less at a time.") }
+    if !text.trim().starts_with("SELECT") { memory.with({ mut k => k.writes += 1 }) }
+    host.Database.text(text, values) catch { e => fail not_done(e, text) } ?? ""
+}
+
+priv fn call_begun(memory: std.sync.Mutex<Memory>, now: i64, knows: Vec<Unput>) {
+    memory.with({ mut k => {
+        k.last = std.num.max(now, k.last + 1)
+        k.knows = knows.clone()
+        k.ending = .Stays
+        k.touched = []
+        k.shuts = false
+        k.shape.begins()
+    } })
+}
+
+priv fn touch(mut k: Memory, kinds: Vec<str>, shuts: bool) {
+    for kind in kinds { if !k.touched.contains(kind) { k.touched.push(kind.clone()) } }
+    k.shuts = k.shuts || shuts
+}
+
+priv const MOST_VALUES: u64 = 100
+priv const LONGEST_ASKED: u64 = 100_000
+
+priv const ZONE_HERE: str = "SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'"
+
+priv fn said_once(mut values: Vec<sql.Val>) -> Vec<u64> {
+    let (once, seen, numbers): (Vec<sql.Val>, Vec<str>, Vec<u64>) = ([], [], [])
+    for one in values {
+        let it = std.text.show(one)
+        let at = seen.find_index({ other => other == it }) ?? { once.push(one.clone()); seen.push(it.clone()); seen.len() - 1 }
+        numbers.push(at + 1)
+    }
+    values = once
+    numbers
+}
+
+priv fn with_said(text: str, mut values: Vec<sql.Val>, says: Vec<(str, str)>, numbers: Vec<u64>) -> str {
+    let bytes: [u8] = text
+    let first = values.len() + 1
+    for one in says { values.push(sql.text(one.1)) }
+    let (out, from, at, nr): (str, u64, u64, u64) = ("", 0, 0, 0)
+    while at < bytes.len() {
+        let c = bytes[at]
+        if c == '\'' || c == '"' {
+            at += 1
+            while at < bytes.len() && bytes[at] != c { at += 1 }
+        } else if c == '?' {
+            nr += 1
+            out.push("${text[from..at]}?${if numbers.is_empty() { nr } else { numbers[nr - 1] }}")
+            from = at + 1
+        } else if c == ':' {
+            for i in 0..says.len() {
+                if !text[at..].starts_with(says[i].0) { continue }
+                out.push("${text[from..at]}?${first + i}")
+                from = at + says[i].0.len()
+            }
+        }
+        at += 1
+    }
+    out.push(text[from..])
+    out
+}
+
+priv fn logged(what: str, why: str) -> Refusal needs { std.Log } {
+    std.Log.error(what, [.Str("why", why)])
+    Refusal.broken()
+}
+
+priv fn not_done(e: host.Refused, text: str) -> Refusal needs { std.Log } {
+    let said = e.said.split(": ")
+    let last = said[said.len() - 1].replace("index '", "").replace("'", "")
+    match e.why {
+        .Alike => if last == "record.uid" { Refusal.new(.Taken, "There is a record with that id already.") } else { Refusal.new(.Taken, last) },
+        .Rule | .Told => Refusal.new(.Invalid, last),
+        .Link => Refusal.new(.Invalid, "That does not fit with what is there: something that it leads to is gone."),
+        .Empty => Refusal.on(last, "$last cannot be empty."),
+        .TooMuch => Refusal.new(.Invalid, "That is too much at once. Ask for fewer rows or fields."),
+        .Wrong => logged("the database refused", "${e.said}: ${shortly(text, 2_000)}"),
+    }
+}

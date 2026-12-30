@@ -1,0 +1,89 @@
+namespace part
+
+test "a note that begins with a list keeps all of it, one that begins with a link keeps that, and one that begins with words is called by them" {
+    let list = read_text("A plan", prose.Kept { body: "1. A plan\n2. A price" })
+    assert list.title == "" && list.lines.len() == 2
+    for (title, body) in [("See https://boats.example/x", "See https://boats.example/x"), ("See the offer", "See [the offer](https://boats.example/x)"), ("Ask Kim Lund", "Ask [[record:person:0a0b0c0d-0000-4000-8000-000000000001:Kim Lund]]\n\nToday")] {
+        let one = read_text(title, prose.Kept { body: body.clone() })
+        assert one.title == "" && one.lines[0].runs.len() == 2
+    }
+    let words = read_text("A plan", prose.Kept { body: "A plan\n\nA price" })
+    assert words.title == "A plan" && words.lines.len() == 1
+}
+
+test "an address in a note leads there, whether or not somebody has made a link of it" {
+    let kept = prose.kept([prose.Line { id: 1, runs: [prose.Run { text: "Hej" }] }, prose.Line { id: 2, runs: [prose.Run { text: "Se https://boats.example/x (eller kim@boats.example)." }] }], prose.Kept {})
+    assert !kept.blocks.is_empty()
+    let runs = read_text("", kept).lines[1].runs
+    std.test.assert_eq_str("links", std.text.join(["${r.text}${if r.is("link") { "!" } else { "" }}" for r in runs], "|"), "Se |https://boats.example/x!| (eller |kim@boats.example!|).")
+}
+
+test "a mark that includes a space keeps the whole marked row" {
+    let title = "Viktigt: ring Kim"
+    let lines: Vec<prose.Line> = [prose.Line { runs: [prose.Run { text: "Viktigt: ", marks: ["bold"] }, prose.Run { text: "ring Kim" }] }]
+    let saved = prose.kept(lines, prose.Kept {})
+    for k in [saved.clone(), prose.Kept { body: saved.body.clone() }, prose.Kept { body: "<strong>Viktigt: </strong>ring Kim" }] {
+        let t = read_text(title, k)
+        assert t.title.is_empty() && t.lines.len() == 1 && said_in(t.lines[0]) == title && t.lines[0].runs[0].is("bold")
+    }
+}
+
+test "a typed mail address stays bare while editing and is a link for the reader" {
+    let lines: Vec<prose.Line> = [prose.Line { runs: [prose.Run { text: "Skriv till kim@kund.se." }] }]
+    let saved = prose.kept(lines, prose.Kept {})
+    assert saved.body == "Skriv till kim@kund.se." && !saved.blocks.is_empty()
+    assert prose.document(prose.read(saved).lines) == prose.document(lines)
+    let runs = read_text("", saved).lines[0].runs
+    assert runs.len() == 3 && runs[1].text == "kim@kund.se" && runs[1].is("link")
+    let linked = prose.lines_of("kim@kund.se")
+    let after = prose.kept(linked, prose.Kept {})
+    assert after.body == "kim@kund.se" && prose.read(after).lines[0].runs == linked[0].runs
+}
+
+test "two edits of a logged mail leave the head for the reader of letters" {
+    let head = "**From:** Kim Lind (kim\\@kund.se)\\\n**To:** Sara Ek (sara\\@kund.se)\\\n**Cc:** Bo Alm\\\n**Sent:** Monday\\\n**Attachments (not stored):** offer.pdf\\\n**Logged from:** Gmail (sara\\@kund.se)"
+    let saved = prose.Kept { body: "$head\n\n---\n\nHej Sara" }
+    for edit in ["!", " Vi ses."] {
+        let lines = prose.read(saved).lines
+        lines[0].runs[1].text = lines[0].runs[1].text.replace("Lind", "Lind$edit")
+        prose.adds(mut lines[2].runs, prose.Run { text: edit.clone() })
+        saved = prose.kept(lines, saved)
+        assert saved.body.starts_with("**From:** Kim") && saved.body.contains("\n**Logged from:** Gmail")
+        let mail = read_letter("Offert", saved)
+        assert mail.lines.len() == 1 && said_in(mail.lines[0]).ends_with(edit)
+        assert mail.from.starts_with("Kim Lind") && mail.to == "Sara Ek" && mail.copy == "Bo Alm"
+        assert mail.box == "Gmail (sara@kund.se)" && mail.files == "offer.pdf"
+        std.test.assert_eq_str(saved.body, prose.document(prose.read(saved).lines), prose.document(lines))
+    }
+}
+
+test "a note that begins with a picture or a file is not called by its name once more" {
+    let file = read_text("Plan.pdf", prose.Kept { blocks: "{\"type\":\"doc\",\"content\":[{\"type\":\"file\",\"attrs\":{\"url\":\"/file/1\",\"name\":\"Plan.pdf\"}},{\"type\":\"paragraph\",\"content\":[{\"type\":\"text\",\"text\":\"Look\"}]}],\"attrs\":{\"schemaVersion\":1}}" })
+    assert file.title == "" && file.lines.len() == 2 && file.lines[0].is == "file"
+}
+
+test "a mail that Scope has logged begins with what somebody wrote, and its head is said once" {
+    let head = "**From:** Kim Lind (kim\\@example.test)\\\n**To:** Sara Ek (sara\\@example.test)\\\n**Cc:** Bo Alm (bo\\@example.test)\\\n**Sent:** 2026-12-27 09:14\\\n**Attachments (not stored):** plan.pdf (2 MB)\\\n**Logged from:** Gmail (sara\\@example.test)"
+    let read = read_letter("Two more sites", prose.Kept { body: "$head\n\n---\n\nHello Sara,\n\nSent: is a word here too.", blocks: "" })
+    assert said_in(read.lines[0]) == "Hello Sara," && read.lines.len() == 2 && said_in(read.lines[1]).starts_with("Sent:")
+    assert read.from.contains("Kim Lind") && read.to.contains("Sara Ek") && read.copy.contains("Bo Alm") && read.files == "plan.pdf (2 MB)" && read.box == "Gmail (sara@example.test)"
+    let new = read_letter("Two more sites", prose.Kept { body: "**From:** Kim Lind\\\n**To:** Sara Ek\\\n**Logged from:** Gmail (sara\\@example.test)\n\n---\n\nHello Sara,", blocks: "" })
+    assert new.lines.len() == 1 && said_in(new.lines[0]) == "Hello Sara,"
+    let old = read_letter("Two more sites", prose.Kept { body: "**From:** Kim Lind\\\n**To:** Sara Ek\\\n**Sent:** Monday\n\n---\n\nHello Sara,", blocks: "" })
+    assert said_in(old.lines[0]).contains("Monday")
+}
+
+test "each named colour draws the same ink and ground by its saved name" {
+    let names = Set.new<str>()
+    for i in 0..CHOICE_HUES.len() {
+        let (ink, label) = CHOICE_HUES[i]
+        let ground = CHOICE_HUES[(i + 1) % CHOICE_HUES.len()].0.clone()
+        assert names.insert(ink.clone()) && hue_of(.Some(ink.clone())) == ink && label.key.lower() == ink
+        if ink == "red" { assert ground == "orange" }
+        let mark = "{\"type\":\"textStyle\",\"attrs\":{\"textColor\":\"$ink\",\"backgroundColor\":\"$ground\"}}"
+        let one = dressed(prose.Run { text: "Aa", marks: [mark] }, false)
+        assert one.looks.len() == 2
+        assert one.looks.any({ look => look.name == "hue-$ink" && look.css.contains("var(--hue-$ink)") })
+        assert one.looks.any({ look => look.name == "wash-$ground" && look.css.contains("var(--wash-$ground)") })
+    }
+}

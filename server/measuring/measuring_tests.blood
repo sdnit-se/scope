@@ -1,0 +1,432 @@
+namespace scope
+
+priv fn page_in(source: str) -> str {
+    let after = source.replace("\r", "").split("text/html; charset=utf-8")
+    if after.len() < 2 { return "" }
+    let lines = after[1].split("\n\n")[1].split("\n--")[0].replace("\n", "")
+    std.text.from_utf8_lossy(std.enc.base64_decode_vec(lines, .Standard) ?? [])
+}
+
+priv fn leads_to(page: str, part: str) -> str {
+    for one in page.split("\"") { if one.starts_with("https://") && one.contains(part) { return one.clone() } }
+    ""
+}
+
+priv const BROWSER: str = "Mozilla/5.0 (X11; Linux x86_64) Firefox/150.0"
+
+priv fn followed_link(url: str, agent: str = BROWSER, method: str = "GET", cookie: str = "") -> str
+    needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal }
+{
+    let parts = url.replace("https://crm.example.test/marketing/e/", "").replace("s/", "").split("/")
+    let does = if parts[0] == "o" { "measuring.open" } else { "measuring.click" }
+    let head = "Host: crm.example.test\r\nUser-Agent: $agent\r\nCookie: $cookie\r\n"
+    let reply = at_door(
+        .Visit { does, method: method.clone(), names: parts.slice(1, parts.len()), query: "", head, body: [] }
+    )?
+    for one in reply.head { if one.0 == "location" { return "${reply.status} ${one.1}" } }
+    "${reply.status} ${reply.kind}"
+}
+
+priv fn at_the_question(way: str, method: str = "GET", body: str = "") -> str
+    needs { Db, Vault, Outside, std.Log, std.sys.Clock } fails { Refusal }
+{
+    let token = way.split("/preferences/")[1].split("/")[0].clone()
+    let does = if method == "POST" { "way_out.press" } else { "way_out.show" }
+    let head = "Host: crm.example.test\r\n"
+    let reply = at_door(.Visit {
+        does, method: method.clone(), names: [token], query: "personal", head, body: std.bytes.of_str(body),
+    })?
+    "${reply.status} ${std.text.from_utf8_lossy(reply.body)}"
+}
+
+priv fn an_hour_ago() needs { Db } fails { Refusal } {
+    let then = moment_after(Db.now(), "-1 hours")
+    let _ = Db.ask(sql"UPDATE note_mail SET mailed_at = $then")?
+    let _ = Db.ask(sql"UPDATE letter_all SET sent_at = $then WHERE sent_at IS NOT NULL")?
+}
+
+priv fn mail_to_kim(desk: Desk, draft: scope.mail.Draft) -> (Id, str)
+    needs { Db, Vault, Outside, Posted, std.Log } fails { Refusal }
+{
+    let review = reviewed_mail(desk.sven, draft)?
+    let note = uuid(at(tried(desk.sven, "mail.write", written_mail(review, [desk.kim], true))?, "id"))?
+    let _ = all_done()?
+    an_hour_ago()?
+    (note, handed_over())
+}
+
+priv fn a_mail(about: Id) -> scope.mail.Draft {
+    scope.mail.Draft { text: "Hej Kim!\n\nSe (https://boats.test/offer?a=1&b=2), eller ring.", ..a_draft(about) }
+}
+
+priv fn kim_says(desk: Desk, yes: bool, happened: str, about: str = "personal") -> str needs { Db, Vault, Outside } {
+    refusal(desk.sven, "consent.record", scope.audience.RecordConsent {
+        person: desk.kim, email: "kim@boats.test", about: about.clone(), yes, source: "Said so",
+        happened: happened.clone(),
+    })
+}
+
+test "a customer who is asked says yes, and then it is told what they click on until they say no" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let desk = at_a_desk()?
+            let review = reviewed_mail(desk.sven, a_mail(desk.kim))?
+            assert at(review, "counted") == "ask" && at(review, "mail.measuring") == ""
+                && !at(review, "page").contains("Får vi se")
+            let (_, asks) = mail_to_kim(desk, scope.mail.Draft { asks: true, ..a_mail(desk.kim) })?
+            let way = leads_to(page_in(asks), "/tracking?personal")
+            assert page_in(asks).contains("Får vi se") && !page_in(asks).contains("(https://")
+            assert page_in(asks).contains("Is that all right with you?") && !page_in(asks).contains("You have allowed")
+            assert way.starts_with("https://crm.example.test/marketing/newsletter/preferences/")
+            assert count(sql"SELECT 1 FROM measured")? == "0"
+            assert !at(reviewed_mail(desk.sven, a_mail(desk.kim))?, "asked_at").is_empty()
+            assert at_the_question(way)?.contains("Får vi se när du öppnar våra mejl?")
+                && count(sql"SELECT 1 FROM consent")? == "0"
+            assert at_the_question(way, "POST", "action=yes")?.contains("Tack!")
+            assert Db.ask(sql"""
+                SELECT about || ' ' || said || ' ' || (source LIKE '%90 dagar%') FROM consent
+                """)? == "personal yes 1"
+            let kept: str = Db.ask(sql"SELECT source FROM consent")?
+            for words in [
+                "The person at ", "when it suits you", "tells them the time", "which one it was",
+                "writes to you personally", "no more than 90 days", "With No thanks", "just the same either way",
+                "change your mind after a yes",
+            ] { assert kept.contains(words) }
+            assert !kept.contains("{brand}")
+            let agreed = reviewed_mail(desk.sven, a_mail(desk.kim))?
+            assert at(agreed, "counted") == "yes" && at(agreed, "mail.measuring") == "counts"
+                && at(agreed, "asked_at") == ""
+            assert at(agreed, "below").contains("You have allowed this email to tell its sender")
+            assert at(agreed, "below").contains("Du har sagt ja") && !at(agreed, "page").contains("/marketing/")
+            assert at(agreed, "page").contains("href=\"https://boats.test/offer?a=1&amp;b=2\"")
+
+            let (note, source) = mail_to_kim(desk, a_mail(desk.kim))?
+            let page = page_in(source)
+            let (link, dot) = (leads_to(page, "/marketing/e/s/c/"), leads_to(page, "/marketing/e/s/o/"))
+            assert !link.is_empty() && !dot.is_empty() && page.contains(">https://boats.test/offer?a=1&amp;b=2</a>)")
+            let tag = page.split("<img ").filter({ one => one.contains("/marketing/e/s/o/") })[0].split(">")[0].clone()
+            assert tag.contains(" alt=\"\"") && tag.contains(" width=\"1\"") && tag.contains(" height=\"1\"")
+                && !tag.contains("none") && !tag.contains("hidden")
+            let there = "302 https://boats.test/offer?a=1&b=2"
+            assert followed_link(link, "Barracuda Link Scanner")? == there
+                && followed_link(link, "Mozilla/5.0")? == there
+            assert followed_link(link, BROWSER, "HEAD")? == there && followed_link("${link}x")?.starts_with("404")
+            let (ours, theirs) = (
+                std.enc.base64_str("https://boats.test/offer?a=1&b=2", .UrlNoPad),
+                std.enc.base64_str("https://bad.test/", .UrlNoPad)
+            )
+            assert followed_link(link.replace(ours, theirs))?.starts_with("404")
+            for one in [link.clone(), dot.clone()] { let _ = followed_link(one, BROWSER, "GET", "$SESSION=a")? }
+            assert Db.ask(sql"SELECT opened_at IS NULL AND clicks IS NULL FROM measured")? == "1"
+            assert followed_link(dot)? == "200 image/gif"
+                && Db.ask(sql"SELECT opened_at IS NOT NULL AND clicks IS NULL FROM measured")? == "1"
+            assert at(
+                tried(desk.sven, "timeline", scope.activity.Timeline { record: desk.kim })?, "entries.*.opened"
+            ).len() > 10
+            for _ in 0u64..2 { assert followed_link(link)? == there }
+            assert Db.ask(sql"SELECT json_array_length(clicks) FROM measured")? == "1"
+
+            for record in [desk.kim, desk.company, note] {
+                let told = tried(desk.sven, "timeline", scope.activity.Timeline { record })?
+                let all: Vec<std.json.Value> = decoded(at(told, "entries"))?
+                let clicked = all.filter({ one => at(one, "did") == "clicked" })
+                assert clicked.len() == 1 && at(clicked[0], "who") == "Kim Lund" && at(clicked[0], "id") == "$note"
+                assert at(clicked[0], "fields.0.now") == "https://boats.test/offer?a=1&b=2"
+                    && at(clicked[0], "name") == "Båten"
+            }
+
+            assert at_the_question(way)?.contains("Sluta mäta")
+                && at_the_question(way, "POST", "action=stop")?.contains("Klart")
+            assert count(sql"SELECT 1 FROM measured_all")? == "0"
+            assert followed_link(link)? == there && at(reviewed_mail(desk.sven, a_mail(desk.kim))?, "counted") == "no"
+        }
+    }
+}
+
+test "nobody is asked or counted who applies for a job, has said no or gets it with others, and one setting ends it" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (desk, olga) = (at_a_desk()?, olga()?)
+            assert kim_says(desk, true, "2026-03-01T10:00:00Z", "else").starts_with("invalid")
+            assert kim_says(desk, true, "2026-03-01T10:00:00Z") == "done"
+            let kim = desk.kim
+            let copied = scope.mail.Draft { cc: ["ola@boats.test"], ..a_mail(kim) }
+            assert at(reviewed_mail(desk.sven, copied)?, "counted") != "yes"
+                && at(reviewed_mail(desk.sven, a_mail(kim))?, "counted") == "yes"
+            for (off, on) in [
+                (
+                    Change.to("person", kim, [to("not_measured", true)]),
+                    Change.to("person", kim, [to("not_measured", false)])
+                ),
+                (
+                    Change.to("person", kim, [to("candidate", "warm_up")]),
+                    Change.to("person", kim, [to("candidate", "")])
+                ),
+                (setting_to("measuring", false), setting_to("measuring", true)),
+            ] {
+                let _ = tried(olga, "change", these_changes([off.clone()]))?
+                assert at(reviewed_mail(desk.sven, a_mail(kim))?, "counted") != "yes"
+                let _ = tried(olga, "change", these_changes([on.clone()]))?
+                assert at(reviewed_mail(desk.sven, a_mail(kim))?, "counted") == "yes"
+            }
+            assert kim_says(desk, false, "2026-03-02T10:00:00Z") == "done"
+            assert kim_says(desk, true, "2026-03-02T10:00:00Z", "measuring") == "done"
+            assert at(reviewed_mail(desk.sven, a_mail(kim))?, "counted") == "no"
+            assert kim_says(desk, true, "2026-03-03T10:00:00Z") == "done"
+            let review = reviewed_mail(desk.sven, a_mail(kim))?
+            let _ = tried(desk.sven, "mail.write", written_mail(review, [kim]))?
+            assert kim_says(desk, false, Db.now()) == "done"
+            let _ = all_done()?
+            assert at(review, "mail.measuring") == "counts" && handed_over().contains("To: kim@boats.test")
+            assert !page_in(handed_over()).contains("/marketing/") && count(sql"SELECT 1 FROM measured")? == "0"
+        }
+    }
+}
+
+priv fn a_measured_mailing(olga: Actor, emails: Vec<str>) -> (Id, Vec<Id>)
+    needs { Db, Vault, Outside, Posted, std.Log } fails { Refusal }
+{
+    sending("on")?
+    let (list, people) = listed_people(olga, emails)?
+    agrees(olga, people, emails)?
+    for i in 0..2 {
+        let _ = tried(olga, "consent.record", scope.audience.RecordConsent {
+            person: people[i], email: emails[i].clone(), about: "measuring", yes: true, source: "Ticked",
+            happened: "2026-03-01T10:00:00Z",
+        })?
+    }
+    let runs = std.text.join([run_of("$n", "\"https://acme.example/$n?a=1&b=2\"") for n in 1..=4], ",")
+    let mail = mail_to(olga, list, "newsletter", "{\"id\":\"t\",\"type\":\"heading\",\"level\":1,\"text\":[$runs]}")?
+    let mailing = uuid(pressed(olga, mail))?
+    let _ = all_done()?
+    an_hour_ago()?
+    (mailing, people)
+}
+
+test "a mailing says how many opened and clicked, and still does when nobody knows who they were" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (olga, emails) = (olga()?, worded_list("anna@acme.example bo@acme.example cia@acme.example"))
+            let (mailing, people) = a_measured_mailing(olga, emails)?
+            let pages = [page_in(mail_for(email)?) for email in emails]
+            assert pages[0].contains("/marketing/e/c/") && pages[0].contains("Du har sagt ja")
+            assert pages[0].contains("/marketing/newsletter/preferences/")
+            assert !pages[2].contains("/marketing/e/") && !pages[2].contains("Du har sagt ja")
+            let figures = "measured opened clicked links"
+            assert fields_of(olga, "mailing", mailing, figures)? == "2 0 0 null"
+            let links = [part.clone() for part in pages[1].split("\"") if part.contains("/marketing/e/c/")]
+            assert links.len() == 4
+            for link in links { assert followed_link(link)?.starts_with("302 https://acme.example/") }
+            assert fields_of(olga, "mailing", mailing, figures)? == "2 0 0 null"
+            let then = moment_after(Db.now(), "-1 hours")
+            let _ = Db.ask(sql"UPDATE measured_all SET scanned_at = $then WHERE scanned_at IS NOT NULL")?
+            for _ in 0u64..2 { assert followed_link(links[1])? == "302 https://acme.example/2?a=1&b=2" }
+            assert followed_link(leads_to(pages[0], "/marketing/e/o/"))? == "200 image/gif"
+            let came_to = "2 2 1 [{\"link\":\"https://acme.example/2?a=1&b=2\",\"people\":1}]"
+            assert fields_of(olga, "mailing", mailing, figures)? == came_to
+            assert at(
+                tried(olga, "timeline", scope.activity.Timeline { record: people[1] })?, "entries.*.did"
+            ).contains("clicked")
+            forgotten_now()?
+            assert count(sql"SELECT 1 FROM measured")? == "2"
+            let old = moment_after(Db.now(), "-91 days")
+            let _ = Db.ask(sql"""
+                UPDATE act SET at = $old WHERE id IN (SELECT r.made FROM record r WHERE r.kind = 'measured')
+                """)?
+            forgotten_now()?
+            assert count(sql"SELECT 1 FROM measured_all")? == "0"
+                && fields_of(olga, "mailing", mailing, figures)? == came_to
+        }
+    }
+}
+
+test "whoever has agreed to be measured reads that in a mailing to business contacts too" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let olga = olga()?
+            let emails = worded_list("anna@acme.example bo@acme.example cia@acme.example")
+            let _ = a_measured_mailing(olga, emails)?
+            let list = the_only("list")?
+            assert pressed(olga, mail_to(olga, list, "business")?).len() == 36
+            let _ = all_done()?
+            let all = mail_out()?
+            let last = [page_in(at(all[i], "raw")) for i in 3u64..6]
+            assert last[0].contains("s kontakter") && last[0].contains("/marketing/e/o/")
+                && last[0].contains("Du har sagt ja")
+            assert last[2].contains("s kontakter") && !last[2].contains("Du har sagt ja")
+        }
+    }
+}
+
+priv fn forgotten_now() needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let _ = Db.ask(sql"UPDATE job SET due = :now WHERE does = 'measuring.forget'")?
+    let _ = all_done()?
+}
+
+test "the links of the program before this one lead on by its key, and only to the web" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (id, key) = ("0a0b0c0d-0000-4000-8000-000000000001", "the word before")
+            let _ = as_scope([Change.to("setting", id_of("setting:measuring.key"), [to("secret", key)])])?
+            let good = "https://acme.example/å"
+            for text in ["$id\n$good", "$id\nsales-link:$good"] {
+                assert followed_link(old_mark(id.upper(), good, key, text))? == "302 https://acme.example/%C3%A5"
+            }
+            for bad in ["javascript:alert(1)", "https://acme.example/\r\nset-cookie: a=b"] {
+                assert followed_link(old_mark(id, bad, key, "$id\n$bad"))?.starts_with("404")
+            }
+        }
+    }
+}
+
+priv fn old_mark(id: str, url: str, key: str, text: str) -> str needs { Vault } {
+    let mark = std.enc.base64_str(Vault.hmac(.Sha256, std.bytes.of_str(key), text), .UrlNoPad)[..32].clone()
+    "https://crm.example.test/marketing/e/c/$id/${std.enc.base64_str(url, .UrlNoPad)}/$mark"
+}
+
+test "a refusal under the old spelling is respected in personal mail and clears measurement of previous copies" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, desk) = (olga()?, at_a_desk()?)
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let old = new_id()
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            let _ = as_scope([Change.make("consent", new_id(), [
+                to("address", old), to("about", "personal"), to("said", "no"), to("source", "Asked"),
+                to("happened", "2026-03-01T10:00:00Z"),
+            ])])?
+            let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+            let id = people[0]
+            assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "1"
+            let _ = Db.ask(sql"DELETE FROM person_email WHERE email = $wire")?
+            let _ = Db.ask(sql"UPDATE person_email SET hash = ${address_key(local)} WHERE person = $id")?
+            assert at(reviewed_mail(desk.sven, a_draft(id, local.clone()))?, "counted") == "no"
+            wrote(by, [Change.to("person", id, [to("not_measured", true)])])?
+            assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "0"
+            let _ = Db.ask(sql"DELETE FROM person_email WHERE email = $wire")?
+            let _ = Db.ask(sql"UPDATE person_email SET hash = ${address_key(local)} WHERE person = $id")?
+            let before = mail_out()?.len()
+            let list = the_only("list")?
+            assert pressed(by, mail_to(by, list, "business")?).len() == 36
+            let _ = all_done()?
+            let sent = mail_out()?
+            let copies = sent.slice(before, sent.len()).filter { copy => at(copy, "to.0") == wire }
+            assert copies.len() == 1 && !page_in(at(copies[0], "raw")).contains("/marketing/e/o/")
+            assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "0"
+        }
+    }
+}
+
+test "a no that a colleague writes down withdraws what was agreed to under either spelling, and clears what was measured there" {
+    for about in ["measuring", "personal"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let (by, desk) = (olga()?, at_a_desk()?)
+                let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+                let (old, now) = (new_id(), new_id())
+                let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+                let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+                assert count(sql"SELECT 1 FROM measured WHERE address = $old")? == "1"
+                let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+                assert told_by_sven(desk.sven, people[0], local, about, true, "2026-04-01T10:00:00Z") == "done"
+                assert told_by_sven(desk.sven, people[0], local, about, false, "2026-04-02T10:00:00Z") == "done"
+                let left = count(sql"SELECT 1 FROM measured WHERE address = $old")?
+                let no = count(sql"SELECT 1 FROM consent WHERE address = $old AND about = $about AND said = 'no'")?
+                if about == "measuring" { assert left == "0" && no == "1" } else { assert left == "1" && no == "0" }
+                assert count(sql"SELECT 1 FROM measured")? == (if about == "measuring" { "1" } else { "2" })
+                if about == "personal" { assert at(reviewed_mail(desk.sven, a_draft(people[0], local.clone()))?, "counted") == "no" }
+                assert told_by_sven(desk.sven, people[0], local, about, true, "2026-04-03T10:00:00Z") == "done"
+                if about == "personal" {
+                    assert at(reviewed_mail(desk.sven, a_draft(people[0], local.clone()))?, "counted") == "yes"
+                } else {
+                    assert pressed(by, mail_to(by, the_only("list")?, "newsletter")?).len() == 36
+                    let _ = all_done()?
+                    assert count(sql"SELECT 1 FROM measured WHERE address = $now")? == "1"
+                }
+            }
+        }
+    }
+}
+priv fn told_by_sven(by: Actor, person: Id, email: str, about: str, yes: bool, happened: str) -> str
+    needs { Db, Vault, Outside, std.Log }
+{
+    refusal(by, "consent.record", scope.audience.RecordConsent {
+        person, email: email.clone(), about: about.clone(), yes, source: "On the phone", happened: happened.clone(),
+    })
+}
+
+test "what a mailbox said last is what holds, under whichever spelling it was said and in whatever kind of mail" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+            let (by, desk) = (olga()?, at_a_desk()?)
+            let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+            let (old, now) = (new_id(), new_id())
+            let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+            old_link("former")?
+            let (_, people) = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+            let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+            let list = the_only("list")?
+            let page = page_in(mail_for(wire)?)
+            let clicked = sql"SELECT 1 FROM measured_all WHERE address = $old AND clicks IS NOT NULL"
+            let copy = uuid(Db.ask(sql"SELECT r.uid FROM measured_all m JOIN record r ON r.id = m.mailed WHERE m.address = $old")?)?
+            for about in ["newsletters", "measuring", "personal"] { as_it_stood(now, about, "no", "2026-04-01T10:00:00Z")? }
+            assert count(sql"SELECT 1 FROM measured_all WHERE address = $old")? == "0"
+            let _ = as_scope([Change.make("measured", new_id(), [to("mailed", copy), to("address", old)])])?
+            assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "0"
+            assert !at_way_out("GET", "former")?.contains("Sluta mäta")
+            assert !at_way_out("GET", "former", "", "", "personal")?.contains("Sluta mäta")
+            as_it_stood(old, "measuring", "yes", "2026-04-01T12:00:00Z")?
+            assert followed_link(leads_to(page, "/marketing/e/c/"))?.starts_with("302") && count(clicked)? == "1"
+            for (where_, other, day) in [(old, now, "02"), (now, old, "04")] {
+                for (said, at_) in [("yes", "2026-04-${day}T10:00:00Z"), ("no", "2026-04-${day}T11:00:00Z"), ("yes", "2026-04-${day}T12:00:00Z")] {
+                    for about in ["newsletters", "measuring", "personal"] { as_it_stood(if said == "no" { other } else { where_ }, about, said, at_)? }
+                    let is_yes = said == "yes"
+                    assert at(reviewed_mail(desk.sven, a_draft(people[0], local))?, "counted") == said
+                    assert left_out(by, list, "newsletter")?.contains("one:gets it") == is_yes
+                    assert at_way_out("GET", "former")?.contains("Sluta mäta") == is_yes
+                    let before = count(sql"SELECT 1 FROM measured_all")?
+                    if is_yes {
+                        assert pressed(by, mail_to(by, list, "newsletter")?).len() == 36
+                        let _ = all_done()?
+                        assert count(sql"SELECT 1 FROM measured_all")? != before
+                    }
+                }
+                assert count(clicked)? == "0"
+            }
+            as_it_stood(now, "personal", "no", "2026-04-05T10:00:00Z")?
+            assert at_way_out("POST", "former", "action=yes", "application/x-www-form-urlencoded", "personal")?.starts_with("200")
+            assert at(reviewed_mail(desk.sven, a_draft(people[0], local))?, "counted") == "yes"
+        }
+    }
+}
+priv fn as_it_stood(address: Id, about: str, said: str, happened: str) needs { Db, Vault, Outside, std.Log } fails { Refusal } {
+    let _ = as_scope([Change.make("consent", new_id(), [
+        to("address", address), to("about", about), to("said", said), to("source", "Asked"), to("happened", happened),
+    ])])?
+}
+
+test "whoever takes a yes back in the letter that they just got has it forgotten, on whichever record the yes and the letter stand" {
+    for pressed_ in ["stop", "unsubscribe"] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
+                let by = olga()?
+                let (wire, local) = ("one@xn--lvsj-koa6i.example", "one@älvsjö.example")
+                let old = new_id()
+                let _ = as_scope([Change.make("address", old, [to("key", std.enc.hex_str(Vault.hash(wire)))])])?
+                let _ = a_measured_mailing(by, [local.clone(), "other@acme.example", "third@acme.example"])?
+                let now = new_id()
+                let _ = as_scope([Change.make("address", now, [to("key", address_key(local))])])?
+                if pressed_ == "unsubscribe" { as_it_stood(now, "measuring", "no", "2026-02-01T10:00:00Z")? }
+                assert pressed(by, mail_to(by, the_only("list")?, "newsletter")?).len() == 36
+                let _ = all_done()?
+                assert count(sql"SELECT 1 FROM measured WHERE address = $now")? == "1"
+                let theirs = mail_out()?.filter { copy => at(copy, "to.0") == wire }
+                assert theirs.len() == 2
+                let way = leads_to(page_in(at(theirs[1], "raw")), "/marketing/newsletter/preferences/").split("/preferences/")[1].clone()
+                assert at_way_out("POST", way, "action=$pressed_")?.starts_with("200")
+                assert count(sql"SELECT 1 FROM measured WHERE address IN ($now, $old)")? == "0"
+                assert count(sql"SELECT 1 FROM measured")? != "0"
+            }
+        }
+    }
+}
