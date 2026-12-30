@@ -70,7 +70,9 @@ priv fn senders(member: scope.Id, mails: Vec<Envelope>) -> Vec<str> needs { scop
 
 priv fn rank(may: May, address: str) -> u64 needs { scope.Records } fails { scope.Refusal } {
     if address.is_empty() { return 0 }
-    let ours: Option<scope.One> = scope.known_one(sql"SELECT id FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(address))} LIMIT 1")?
+    let ours: Option<scope.One> = scope.known_one(
+        sql"SELECT id FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(address))} LIMIT 1",
+    )?
     if ours.is_some() { return 1 }
     if !may.person { return 0 }
     let open = "d.sort IS NOT 'recruitment' AND d.stage NOT IN ('won', 'lost')"
@@ -420,7 +422,15 @@ priv struct Reading {
 }
 
 @derive(std.Json)
-priv struct Found { outcome: str, place: str = "", until: str = "", more: bool = false, heads: Heads = Heads {}, customer: CheckedMail = CheckedMail {}, private_ids: Vec<str> = [] }
+priv struct Found {
+    outcome: str,
+    place: str = "",
+    until: str = "",
+    more: bool = false,
+    heads: Heads = Heads {},
+    customer: CheckedMail = CheckedMail {},
+    private_ids: Vec<str> = [],
+}
 
 @derive(std.Json)
 priv struct Sifting { reading: Reading, found: Found, judging: Option<Judging> = .None, matched: Vec<Matched> = [] }
@@ -482,7 +492,9 @@ priv struct Position { @std.Json(rename: "historyId", omit_empty) place: str = "
 
 priv fn read(one: Reading) -> Found needs { scope.Outside, scope.Vault } {
     if one.collecting is .Some(plan) {
-        return together(one, plan) catch { e => Found { outcome: if scope.gmail.is_shut(e) { "shut" } else if e.code is .Unknown { "forgotten" } else { "failed" } } }
+        return together(one, plan) catch {
+            e => Found { outcome: if scope.gmail.is_shut(e) { "shut" } else if e.code is .Unknown { "forgotten" } else { "failed" } },
+        }
     }
     let (.Some(box), .Some(way)) = (one.box.clone(), one.way.clone()) else { return Found { outcome: "failed" } }
     try {
@@ -539,7 +551,10 @@ priv fn watched(gmail: scope.gmail.Gmail, topic: str, until: str, all: bool = fa
     scope.moment_of(scope.mail.came_at(scope.text_of(said.expiration)) ?? "") ?? ""
 }
 
-priv fn sift(one: Reading, found: Found) -> scope.Then<Sifting, scope.Nothing> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn sift(one: Reading, found: Found) -> scope.Then<Sifting, scope.Nothing> needs {
+    scope.Records,
+    scope.Vault,
+} fails { scope.Refusal } {
     let .Some(plan) = one.collecting else { return sort_only(one, found)? }
     let matched = if found.outcome == "read" && plan.reader.current()? { matches_for(plan.reader.member, found.customer)? } else { [] }
     let short = Found { customer: CheckedMail { own: found.customer.own.clone() }, ..found.clone() }

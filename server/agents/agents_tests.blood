@@ -104,7 +104,9 @@ test "the code for an agent is good for a minute" {
                 assert comes_with(form)?.status == comes
             }
             assert AGENT_CODE_SECONDS <= 600
-            assert comes_with("grant_type=refresh_token&refresh_token=x")?.content.contains("until somebody ends it, or nobody has used it for $AGENT_UNUSED_DAYS days.")
+            assert comes_with("grant_type=refresh_token&refresh_token=x")?.content.contains(
+                "until somebody ends it, or nobody has used it for $AGENT_UNUSED_DAYS days.",
+            )
         }
     }
 }
@@ -153,13 +155,19 @@ test "a code of an agent is good for as long as whoever said yes is still in" {
             provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
                 with_google()?
                 let sven = hired("Sven", ["seller"])?
-                let (session, other) = (session_from(through_google("sven@example.test", "g-1")?), session_from(through_google("sven@example.test", "g-1")?))
+                let (session, other) = (session_from(through_google("sven@example.test", "g-1")?), session_from(
+                    through_google("sven@example.test", "g-1")?,
+                ))
                 let (by, id) = (who_comes(session)?, sven.member ?? new_id())
                 let form = let_in_by(by, false)?
                 match what {
                     "signed out" => { let _ = browsed("POST", "/auth/out", "", session)? },
                     "ended elsewhere" | "another session ends" => {
-                        let its = uuid(Db.ask(sql"SELECT r.uid FROM pass p JOIN record r ON r.id = p.id WHERE p.hash = ${if what == "ended elsewhere" { by.pass } else { who_comes(other)?.pass }}")?)?
+                        let its = uuid(
+                            Db.ask(
+                                sql"SELECT r.uid FROM pass p JOIN record r ON r.id = p.id WHERE p.hash = ${if what == "ended elsewhere" { by.pass } else { who_comes(other)?.pass }}",
+                            )?,
+                        )?
                         let _ = tried(by, "ways.end", scope.signin.EndWays { ways: [its] })?
                     },
                     "recovery" => { let _ = Db.ask(sql"UPDATE pass_all SET ends_at = ${Db.now()}, why = 'second'")? },
@@ -169,7 +177,10 @@ test "a code of an agent is good for as long as whoever said yes is still in" {
                 }
                 let given = comes_with(form)?
                 let good = what is "still in" | "another session ends"
-                std.test.assert_msg(given.status == (if good { 200 } else { 400 }) && given.content.contains("invalid_grant") == !good, "$what: ${given.status}")
+                std.test.assert_msg(
+                    given.status == (if good { 200 } else { 400 }) && given.content.contains("invalid_grant") == !good,
+                    "$what: ${given.status}",
+                )
                 assert count(sql"SELECT 1 FROM pass WHERE name = 'Claude'")? == (if good { "1" } else { "0" })
             }
         }
@@ -225,15 +236,43 @@ test "an agent says where it wants its answer, and it is nowhere that a browser 
                 "javascript://%0aalert(1)",
                 "data://x", "//x", "",
                 "https://x/#y", "https://claude.ai@evil.test/x",
-                "https:///evil.test/cb", "https:///claude.ai@evil.test/cb", "https://EVIL.test/x", "HTTPS://evil.test/x", "https://evil.test:/x",
-                "http://localhost:/x", "http://localhost:x/y", "https://evil.test:1234567/x", "https://2130706433/x", "https://0x7f.1/x", "https://evil.test./x",
+                "https:///evil.test/cb",
+                "https:///claude.ai@evil.test/cb",
+                "https://EVIL.test/x",
+                "HTTPS://evil.test/x",
+                "https://evil.test:/x",
+                "http://localhost:/x",
+                "http://localhost:x/y",
+                "https://evil.test:1234567/x",
+                "https://2130706433/x",
+                "https://0x7f.1/x",
+                "https://evil.test./x",
                 "https://%65vil.test/x", "myapp:///cb", "https://.evil.test/x", "https://?x", "https://",
                 "https://[::1]@0/cb", "https://[::1]@99999/cb", "https://[::1]x123/cb", "http://[::1]@0/cb", "http://[::1]1/cb",
             ] { std.test.assert_msg(registers("{\"redirect_uris\":[\"$bad\"]}")?.status == 400, bad) }
-            let app = at(decoded(registers("{\"redirect_uris\":[\"notthebank://bank.example/back\",\"http://localhost/callback\"]}")?.content)?, "client_id")
-            assert at(tried(sven, "agent.asks", scope.agents.AgentAsks { client_id: app.clone(), redirect_uri: "notthebank://bank.example/back" })?, "host") == "notthebank://bank.example"
-                && at(tried(sven, "agent.asks", scope.agents.AgentAsks { client_id: app.clone(), redirect_uri: "http://localhost:4100/callback" })?, "host") == "localhost:4100"
-            assert refusal(sven, "agent.asks", scope.agents.AgentAsks { client_id: app.clone(), redirect_uri: "http://localhost:/callback" }).starts_with("invalid")
+            let app = at(
+                decoded(registers("{\"redirect_uris\":[\"notthebank://bank.example/back\",\"http://localhost/callback\"]}")?.content)?,
+                "client_id",
+            )
+            assert at(
+                tried(sven, "agent.asks", scope.agents.AgentAsks {
+                    client_id: app.clone(),
+                    redirect_uri: "notthebank://bank.example/back",
+                })?,
+                "host",
+            ) == "notthebank://bank.example"
+                && at(
+                    tried(sven, "agent.asks", scope.agents.AgentAsks {
+                        client_id: app.clone(),
+                        redirect_uri: "http://localhost:4100/callback",
+                    })?,
+                    "host",
+                ) == "localhost:4100"
+            assert refusal(sven, "agent.asks", scope.agents.AgentAsks {
+                client_id: app.clone(),
+                redirect_uri: "http://localhost:/callback",
+            })
+                .starts_with("invalid")
             let client = at(
                 decoded(registers("{\"client_name\":\"Robot\",\"redirect_uris\":[\"https://a.test/b\"]}")?.content)?,
                 "client_id"
@@ -250,12 +289,18 @@ test "an agent says where it wants its answer, and it is nowhere that a browser 
                 sven, "agent.asks", scope.agents.AgentAsks { client_id: "${client}x", ..ask.clone() }
             ).starts_with("unknown")
             for here in ["https://scope.example.test/mcp", "https://SCOPE.example.test/", "https://scope.example.test"] {
-                std.test.assert_msg(asked_here(sven, scope.agents.AgentAsks { resource: .Some(here.clone()), ..ask.clone() }) == "done", here)
+                std.test.assert_msg(
+                    asked_here(sven, scope.agents.AgentAsks { resource: .Some(here.clone()), ..ask.clone() }) == "done",
+                    here,
+                )
             }
-            assert asked_here(sven, scope.agents.AgentAsks { resource: .Some("https://other.test/mcp"), ..ask.clone() }).starts_with("invalid: The agent asks to be let in somewhere else")
+            assert asked_here(sven, scope.agents.AgentAsks { resource: .Some("https://other.test/mcp"), ..ask.clone() })
+                .starts_with("invalid: The agent asks to be let in somewhere else")
             let elsewhere = comes_with("grant_type=authorization_code&code=x&resource=https%3A%2F%2Fother.test%2Fmcp")?
             assert elsewhere.status == 400 && elsewhere.content.contains("invalid_target")
-                && comes_with("grant_type=authorization_code&code=x&resource=https%3A%2F%2Fscope.example.test%2Fmcp")?.content.contains("invalid_grant")
+                && comes_with(
+                    "grant_type=authorization_code&code=x&resource=https%3A%2F%2Fscope.example.test%2Fmcp",
+                )?.content.contains("invalid_grant")
             assert browsed("GET", "/mcp", "", "")?.status == 405
             let (door, way) = (
                 browsed("GET", "/.well-known/oauth-protected-resource", "", "")?,
@@ -279,12 +324,16 @@ test "an agent may ask for whatever scope it knows, and is told the one that its
                     std.test.assert_msg(at(said, "scope") == told && token_of(at(said, "access_token"))?.narrow == narrow, asks)
                 }
             }
-            assert registers("{\"client_name\":\"Old\",\"scope\":\"api profile\",\"redirect_uris\":[\"http://localhost/x\"]}")?.status == 201
+            assert registers(
+                "{\"client_name\":\"Old\",\"scope\":\"api profile\",\"redirect_uris\":[\"http://localhost/x\"]}",
+            )?.status == 201
             for of in ["oauth-protected-resource", "oauth-authorization-server"] {
                 assert at(decoded(browsed("GET", "/.well-known/$of", "", "")?.content)?, "scopes_supported") == "[\"acts\",\"looks\"]"
             }
             let no = run(book, .Agent { head: "", input: [], id: "" })
-            assert no.status == 401 && no.head.any { one => one.0 == "www-authenticate" && one.1.ends_with("/.well-known/oauth-protected-resource\", scope=\"acts looks\"") }
+            assert no.status == 401 && no.head.any { one =>
+                one.0 == "www-authenticate" && one.1.ends_with("/.well-known/oauth-protected-resource\", scope=\"acts looks\"")
+            }
         }
     }
 }
@@ -293,15 +342,24 @@ test "an agent that calls itself by an address is asked there who it is, and com
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
-            let (id, at_home, back) = ("https://agent.example.test/oauth/client.json", "agent.example.test/oauth/client.json", "http://127.0.0.1:7777/callback")
+            let (id, at_home, back) = (
+                "https://agent.example.test/oauth/client.json",
+                "agent.example.test/oauth/client.json",
+                "http://127.0.0.1:7777/callback",
+            )
             let ask = scope.agents.AgentAsks { client_id: id.clone(), redirect_uri: back.clone() }
             let who = "\"client_id\":\"$id\",\"client_name\":\"Robot\""
-            Posted.answers(at_home, 200, "{$who,\"redirect_uris\":[\"http://127.0.0.1/callback\"],\"token_endpoint_auth_method\":\"private_key_jwt\",\"jwks_uri\":\"https://agent.example.test/jwks.json\"}")
+            Posted.answers(
+                at_home, 200,
+                "{$who,\"redirect_uris\":[\"http://127.0.0.1/callback\"],\"token_endpoint_auth_method\":\"private_key_jwt\",\"jwks_uri\":\"https://agent.example.test/jwks.json\"}",
+            )
             let said = tried(sven, "agent.asks", ask)?
             assert at(said, "name") == "Robot" && at(said, "host") == "127.0.0.1:7777"
             let proof = "p".repeat(43)
             let to_there = at(tried(sven, "agent.let", scope.agents.AgentLet {
-                client_id: at(said, "client_id"), redirect_uri: back.clone(), code_challenge: std.enc.base64_str(Vault.hash(proof), .UrlNoPad),
+                client_id: at(said, "client_id"),
+                redirect_uri: back.clone(),
+                code_challenge: std.enc.base64_str(Vault.hash(proof), .UrlNoPad),
                 code_challenge_method: "S256",
             })?, "to")
             let form = "grant_type=authorization_code&code=${query_of(to_there, "code")}&code_verifier=$proof&client_id="
@@ -327,7 +385,11 @@ test "an agent that calls itself by an address is asked there who it is, and com
             Posted.next(.Refused)
             assert refusal(sven, "agent.asks", ask).ends_with("an address that cannot be reached.")
             let before = Posted.posted().len()
-            for none in ["https://agent.example.test", "https://agent.example.test/", "https://agent.example.test/a/../b", "http://agent.example.test/client.json"] {
+            for none in [
+                "https://agent.example.test", "https://agent.example.test/",
+                "https://agent.example.test/a/../b",
+                "http://agent.example.test/client.json",
+            ] {
                 assert refusal(sven, "agent.asks", scope.agents.AgentAsks { client_id: none.clone(), ..ask.clone() }).starts_with("unknown")
             }
             assert Posted.posted().len() == before
@@ -343,27 +405,49 @@ test "an agent does what is its person's own, but for what makes a way in, and o
             let (ada, sven) = (hired("Ada", ["admin"])?, hired("Sven", ["seller"])?)
             let (claude, hers) = (Actor { via: .Some("Claude"), ..sven.clone() }, Actor { via: .Some("Claude"), ..ada.clone() })
             let looker = Actor { narrow: .Some("looks"), ..hers.clone() }
-            let key = scope.agents.KeyMake { id: new_id(), name: "Kleer", role: "seller", hash: hashed("scope_a key that nobody can guess") }
+            let key = scope.agents.KeyMake {
+                id: new_id(),
+                name: "Kleer",
+                role: "seller",
+                hash: hashed("scope_a key that nobody can guess"),
+            }
             let _ = tried(ada, "key.make", key)?
-            let (no_ways, tells, ends) = (scope.signin.EndWays { ways: [] }, scope.production.Tells { page: "agent" }, scope.agents.KeyEnd { key: key.id })
+            let (no_ways, tells, ends) = (scope.signin.EndWays { ways: [] }, scope.production.Tells { page: "agent" }, scope.agents.KeyEnd {
+                key: key.id,
+            })
             let named: scope.signin.ProfileChange = decoded(r#"{"title":"Seller"}"#)?
             assert at(tried(claude, "profile", Nothing {})?, "given") == "Sven" && refusal(claude, "profile.change", named) == "done"
                 && at(tried(claude, "profile", Nothing {})?, "title") == "Seller" && refusal(claude, "ways.end", no_ways) == "done"
                 && refusal(claude, "wrong.tell", tells) == "done" && count(sql"SELECT 1 FROM wrong")? == "1"
-            assert refusal(claude, "key.end", ends).starts_with("forbidden: Your role") && refusal(looker, "key.end", ends).starts_with("forbidden")
-            for (name, asked) in [("profile", "{}"), ("ways", "{}"), ("profile.change", std.json.encode(named)), ("ways.end", std.json.encode(no_ways)), ("wrong.tell", std.json.encode(tells))] {
+            assert refusal(claude, "key.end", ends).starts_with("forbidden: Your role")
+                && refusal(looker, "key.end", ends).starts_with("forbidden")
+            for (name, asked) in [
+                ("profile", "{}"),
+                ("ways", "{}"),
+                ("profile.change", std.json.encode(named)),
+                ("ways.end", std.json.encode(no_ways)),
+                ("wrong.tell", std.json.encode(tells)),
+            ] {
                 let said = try calls(looker, Call { steps: [Step { name: name.clone(), input: asked.clone() }] })
                 std.test.assert_msg(said is .Err(e) && e.code is .Forbidden, name)
             }
             assert count(sql"SELECT 1 FROM wrong")? == "1"
             assert refusal(hers, "key.end", ends) == "done" && (try token_of("scope_a key that nobody can guess")).is_err()
-            for name in ["agent.let", "key.make", "key.role", "email.ask", "domain.ask", "second.begin", "second.prove", "second.drop", "second.recover"] {
+            for name in [
+                "agent.let", "key.make", "key.role", "email.ask", "domain.ask", "second.begin", "second.prove", "second.drop",
+                "second.recover",
+            ] {
                 std.test.assert_msg(refusal(hers, name, Nothing {}).contains("signed in as themselves"), name)
             }
             let program = Actor { member: .None, via: .Some("Kleer"), roles: ["admin"], ..ada.clone() }
-            for name in ["profile", "ways", "wrong.tell"] { std.test.assert_msg(refusal(program, name, Nothing {}).starts_with("forbidden"), name) }
+            for name in ["profile", "ways", "wrong.tell"] {
+                std.test.assert_msg(refusal(program, name, Nothing {}).starts_with("forbidden"), name)
+            }
             let list = index(whole_book()?, hers)?
-            assert list.contains("profile.change: ") && list.contains("key.end: ") && !list.contains("key.make") && !list.contains("second.")
+            assert list.contains("profile.change: ")
+                && list.contains("key.end: ")
+                && !list.contains("key.make")
+                && !list.contains("second.")
             assert !index(whole_book()?, program)?.contains("profile") && !index(whole_book()?, looker)?.contains("profile")
         }
     }

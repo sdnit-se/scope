@@ -8,7 +8,20 @@ priv layer Roots: std.sys.TlsRoots needs { host.Settings, std.sys.Fs, std.sys.Tl
 }
 
 pub layer Web.Direct: host.Web
-    needs { tls.Tls, std.sys.TlsRoots, std.sys.Random, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Fs, std.sys.Process, host.Settings, std.sys.Clock, std.Log }
+    needs {
+        tls.Tls,
+        std.sys.TlsRoots,
+        std.sys.Random,
+        http.HostLookup,
+        std.sys.Net,
+        std.sys.Dns,
+        std.sys.Poll,
+        std.sys.Fs,
+        std.sys.Process,
+        host.Settings,
+        std.sys.Clock,
+        std.Log,
+    }
 {
     fn ask(request: host.Request) -> host.Response fails { host.Lost } {
         if !request.url.starts_with("http://") && !request.url.starts_with("https://") { return near(request) }
@@ -21,26 +34,63 @@ pub layer Web.Direct: host.Web
     fn rest(milliseconds: u64) { std.sys.Clock.sleep(std.time.millis(milliseconds.to_i64())) }
 }
 
-priv fn asked(request: host.Request) -> host.Response needs { http.Tls, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, host.Settings, std.sys.Clock, std.Log } fails { host.Lost } {
-    let asks = http.ClientRequest.new(http.derive.method_named(request.method) ?? .Get, request.url).with_timeout(http.ClientTimeout { connect_ms: std.num.min(10_000, request.seconds * 500), headers_ms: 0, total_ms: request.seconds * 1_000, idle_ms: 0 })
+priv fn asked(request: host.Request) -> host.Response needs {
+    http.Tls,
+    http.HostLookup,
+    std.sys.Net,
+    std.sys.Dns,
+    std.sys.Poll,
+    host.Settings,
+    std.sys.Clock,
+    std.Log,
+} fails { host.Lost } {
+    let asks = http.ClientRequest.new(http.derive.method_named(request.method) ?? .Get, request.url)
+        .with_timeout(http.ClientTimeout {
+            connect_ms: std.num.min(10_000, request.seconds * 500),
+            headers_ms: 0,
+            total_ms: request.seconds * 1_000,
+            idle_ms: 0,
+        })
     for one in request.head { asks.headers.append(one.0, one.1) catch { _ => fail .Before } }
     if !request.body.is_empty() || request.method is "POST" | "PUT" | "PATCH" { asks.body = http.ClientBody.Bytes(request.body.clone()) }
     let stand = host.Settings.setting("SCOPE_OUTSIDE").is_some()
     let near = request.url.starts_with("http://127.0.0.1:") || request.url.starts_with("http://localhost:")
-    let config = http.StreamConfig { allow_http: stand || near, allow_private_ips: stand || !request.stranger, max_body_bytes: .Some(request.most) }
+    let config = http.StreamConfig {
+        allow_http: stand || near,
+        allow_private_ips: stand || !request.stranger,
+        max_body_bytes: .Some(request.most),
+    }
     let stream = http.HttpStream.open(asks, config) catch { e => { if too_large(e) is .Some(got) { return got }; fail lost(e) } }
     defer http.HttpStream.close(move stream)
     let body = stream.read_all_bytes() catch { e => { if too_large(e) is .Some(got) { return got }; fail lost(e) } }
-    host.Response { status: stream.status(), head: [(one.name.clone(), std.text.from_utf8_lossy(one.value)) for one in stream.headers().entries()], body }
+    host.Response {
+        status: stream.status(),
+        head: [(one.name.clone(), std.text.from_utf8_lossy(one.value)) for one in stream.headers().entries()],
+        body,
+    }
 }
 
 priv fn too_large(e: http.ClientError) -> Option<host.Response> {
-    if e is http.ClientError.Response { kind: .BodyTooLarge { .. }, .. } { .Some(host.Response { status: 413, head: [], body: [], whole: false }) } else { .None }
+    if e is http.ClientError.Response { kind: .BodyTooLarge { .. }, .. } {
+        .Some(host.Response { status: 413, head: [], body: [], whole: false })
+    } else {
+        .None
+    }
 }
 
 priv fn lost(e: http.ClientError) -> host.Lost needs { std.Log } {
     let (why, before) = match e {
-        http.ClientError.Request { kind, .. } => (std.text.show(kind), kind is .InvalidUrl { .. } | .InvalidHeader { .. } | .Insecure | .PrivateAddress { .. } | .Connect { .. } | .Dns { .. } | .Timeout { phase: .Connect } || kind is .Tls { kind: seal, .. } && !(seal is .Protocol)),
+        http.ClientError.Request { kind, .. } => (
+            std.text.show(kind),
+            kind is .InvalidUrl { .. }
+                | .InvalidHeader { .. }
+                | .Insecure
+                | .PrivateAddress { .. }
+                | .Connect { .. }
+                | .Dns { .. }
+                | .Timeout { phase: .Connect }
+                || kind is .Tls { kind: seal, .. } && !(seal is .Protocol),
+        ),
         http.ClientError.Response { kind, .. } => (std.text.show(kind), false),
     }
     std.Log.warn("a server outside gave no whole answer", [.Str("why", why), .Bool("unsure", !before)])

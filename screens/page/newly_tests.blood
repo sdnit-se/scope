@@ -1,16 +1,43 @@
 namespace page
 
-fn needs(name: str, words: str, holds: str, more: str = "") -> str { field(name, words, holds, more).replace("\"needed\":false", "\"needed\":true") }
-fn made_of(name: str, words: str, fields: Vec<str>, label: str = "name") -> str { "{\"name\":\"$name\",\"words\":\"${words}s\",\"single\":\"$words\",\"label\":\"$label\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}" }
+fn needs(name: str, words: str, holds: str, more: str = "") -> str {
+    field(name, words, holds, more).replace("\"needed\":false", "\"needed\":true")
+}
+fn made_of(name: str, words: str, fields: Vec<str>, label: str = "name") -> str {
+    "{\"name\":\"$name\",\"words\":\"${words}s\",\"single\":\"$words\",\"label\":\"$label\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}"
+}
 fn a_maker(address: str, kept: Map<str, str> = Map.new()) -> web.Trial {
     let kinds: Vec<str> = [
-        made_of("mailbox", "Shared mailbox", [field("name", "Name", "text"), needs("address", "Address that customers write to", "email"), needs("forwards_to", "Address that it forwards to", "email"), needs("member", "Whose", "link", ",\"links\":\"member\""), needs("state", "State", "choice", ",\"choices\":[{\"is\":\"on\",\"words\":\"On\",\"usual\":true}]")]),
-        made_of("listed", "On a mailing list", [needs("list", "List", "link", ",\"links\":\"list\""), needs("person", "Person", "link", ",\"links\":\"person\"")], "id"),
-        made_of("design", "Design", [needs("name", "Name", "text"), needs("content", "What it is made of", "data")]), made_of("mailing", "Mailing", [needs("name", "Name", "text", ",\"sets\":false")]), made_of("label", "Label in Gmail", [needs("key", "Permanent name", "text"), needs("name", "Name", "text")]),
-        made_of("pause", "Planned pause", [needs("starts_at", "Begins", "time"), needs("ends_at", "Ends", "time")], "starts_at"), made_of("list", "Mailing list", [field("name", "Name", "text")]), made_of("person", "Person", [field("name", "Name", "text", ",\"sets\":false")]),
+        made_of("mailbox", "Shared mailbox", [
+            field("name", "Name", "text"),
+            needs("address", "Address that customers write to", "email"),
+            needs("forwards_to", "Address that it forwards to", "email"),
+            needs("member", "Whose", "link", ",\"links\":\"member\""),
+            needs("state", "State", "choice", ",\"choices\":[{\"is\":\"on\",\"words\":\"On\",\"usual\":true}]"),
+        ]),
+        made_of("listed", "On a mailing list", [
+            needs("list", "List", "link", ",\"links\":\"list\""),
+            needs("person", "Person", "link", ",\"links\":\"person\""),
+        ], "id"),
+        made_of("design", "Design", [needs("name", "Name", "text"), needs("content", "What it is made of", "data")]),
+        made_of("mailing", "Mailing", [needs("name", "Name", "text", ",\"sets\":false")]),
+        made_of("label", "Label in Gmail", [needs("key", "Permanent name", "text"), needs("name", "Name", "text")]),
+        made_of("pause", "Planned pause", [needs("starts_at", "Begins", "time"), needs("ends_at", "Ends", "time")], "starts_at"),
+        made_of("list", "Mailing list", [field("name", "Name", "text")]),
+        made_of("person", "Person", [field("name", "Name", "text", ",\"sets\":false")]),
     ]
     let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
-    web.trial(site, address, [("mailbox", "[]"), ("pause", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"), ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"), ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")], begins: web.Begins { kept: kept.clone() })
+    web.trial(
+        site, address,
+        [
+            ("mailbox", "[]"), ("pause", "[]"), ("listed", "[]"), ("design", "[]"), ("mailing", "[]"), ("label", "[]"),
+            ("list", "[{\"id\":\"$A\",\"name\":\"Autumn\"}]"),
+            ("person", "[{\"id\":\"$B\",\"name\":\"Kim Lind\"}]"),
+        ],
+        kinds: "[${std.text.join(kinds, ",")}]",
+        says: [("total", "{\"groups\":[{\"count\":0}],\"rests\":[]}")],
+        begins: web.Begins { kept: kept.clone() },
+    )
 }
 
 test "a new one is asked for all that it needs, and is made once there is all of it" {
@@ -26,7 +53,12 @@ test "a new one is asked for all that it needs, and is made once there is all of
     p.types("Address that it forwards to", "in@example.test")
     assert p.has_attr("aria-disabled", "true")
     let made = [one.clone() for one in p.sent if one.contains("\"make\":true")]
-    assert made.len() == 1 && made[0].contains("\"set\":{\"name\":\"Support\",\"address\":\"support@example.test\",\"forwards_to\":\"in@example.test\",\"member\":\"00000000-0000-4000-8000-0000000000ff\"}") && p.address() == "/mailbox"
+    assert made.len() == 1
+        && made[0]
+            .contains(
+                "\"set\":{\"name\":\"Support\",\"address\":\"support@example.test\",\"forwards_to\":\"in@example.test\",\"member\":\"00000000-0000-4000-8000-0000000000ff\"}",
+            )
+        && p.address() == "/mailbox"
     p.settles()
     assert p.address().starts_with("/mailbox/") && p.shows("Support added.")
 }
@@ -42,7 +74,9 @@ test "what the server does not take stays in the form, with why at the field tha
     p.refuses("The address lacks its end, such as .se", "invalid", "address")
     p.press("Save")
     p.settles()
-    assert p.address() == "/mailbox" && p.holds("Address that customers write to") == "support@example" && p.reads().split("The address lacks its end, such as .se").len() == 2
+    assert p.address() == "/mailbox"
+        && p.holds("Address that customers write to") == "support@example"
+        && p.reads().split("The address lacks its end, such as .se").len() == 2
     p.types("Address that customers write to", "support@example.test")
     p.press("Save")
     assert p.last().contains("\"set\":{\"name\":\"Support\",\"forwards_to\":\"in@example.test\",\"address\":\"support@example.test\"")
@@ -100,7 +134,9 @@ test "a form that was shut has what was written in it, here and when the page is
     q.press("New shared mailbox")
     assert q.holds("Address that customers write to") == "support@"
     q.press("Begin again")
-    assert q.holds("New shared mailbox") == "" && !q.reads().contains("Begin again") && !q.kept.values().any({ one => one.contains("upport") })
+    assert q.holds("New shared mailbox") == ""
+        && !q.reads().contains("Begin again")
+        && !q.kept.values().any({ one => one.contains("upport") })
     q.shuts()
     q.press("New shared mailbox")
     assert !q.reads().contains("Begin again")
@@ -114,7 +150,9 @@ test "whoever cancels a form begins with the first question the next time" {
     p.types("Address that customers write to", "support@")
     p.press("Cancel")
     p.press("New shared mailbox")
-    assert p.holds("New shared mailbox") == "" && !p.reads().contains("Begin again") && !p.kept.values().any({ one => one.contains("upport") })
+    assert p.holds("New shared mailbox") == ""
+        && !p.reads().contains("Begin again")
+        && !p.kept.values().any({ one => one.contains("upport") })
 }
 
 test "whoever shuts a day has given none, and may begin again" {

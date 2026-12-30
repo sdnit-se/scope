@@ -9,17 +9,24 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
     let (all_mine, all_others) = (all_said(mine), all_said(others))
     let moved: Vec<str> = []
     for at in 0..base.len() {
-        let (one, two): (Vec<str>, Vec<str>) = (if in_mine[at] is .Some(i) { words_in(mine[i].runs) } else { [] }, if in_theirs[at] is .Some(k) { words_in(others[k].runs) } else { [] })
+        let (one, two): (Vec<str>, Vec<str>) = (
+            if in_mine[at] is .Some(i) { words_in(mine[i].runs) } else { [] },
+            if in_theirs[at] is .Some(k) { words_in(others[k].runs) } else { [] },
+        )
         for word in words_in(base[at].runs) { if !one.contains(word) && !two.contains(word) { moved.push(word.clone()) } }
     }
     let both: Vec<Option<u64>> = [Option<u64>.None for _ in mine]
     let (parts, i0, k0): (Vec<(u64, u64, u64, u64)>, u64, u64) = ([], 0, 0)
-    if mine.len() * others.len() > MOST { for at in 0..base.len() { if in_mine[at] is .Some(i) && in_theirs[at] is .Some(k) && i >= i0 && k >= k0 {
-        both[i] = .Some(k)
-        parts.push((i0, i, k0, k))
-        i0 = i + 1
-        k0 = k + 1
-    } } }
+    if mine.len() * others.len() > MOST {
+        for at in 0..base.len() {
+            if in_mine[at] is .Some(i) && in_theirs[at] is .Some(k) && i >= i0 && k >= k0 {
+                both[i] = .Some(k)
+                parts.push((i0, i, k0, k))
+                i0 = i + 1
+                k0 = k + 1
+            }
+        }
+    }
     parts.push((i0, mine.len(), k0, others.len()))
     for (i1, i2, k1, k2) in parts {
         if i1 == i2 || k1 == k2 { continue }
@@ -28,28 +35,58 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
             let (i, k) = (i1 + r, k1 + c)
             let (a, b) = (was_mine[i], was_theirs[k])
             let weighs: u64 = if has_letters(mine[i].is) && mine[i].runs.is_empty() { 1 } else { 100 }
-            if a is .Some(x) && b is .Some(y) { if x == y { weighs * 100 } else { 0 } } else if is_one_line(moved, mine[i], others[k]) { weighs } else { 0 }
+            if a is .Some(x) && b is .Some(y) {
+                if x == y { weighs * 100 } else { 0 }
+            } else if is_one_line(moved, mine[i], others[k]) {
+                weighs
+            } else {
+                0
+            }
         })
         for r in 0..some.len() { if some[r] is .Some(c) { both[i1 + r] = .Some(k1 + c) } }
     }
-    let ids = named_after(mine, others, [if both[i].is_some() { both[i] } else if was_mine[i] is .Some(at) { in_theirs[at] } else { .None } for i in 0..mine.len()])
+    let ids = named_after(mine, others, [
+        if both[i].is_some() { both[i] } else if was_mine[i] is .Some(at) { in_theirs[at] } else { .None }
+        for i in 0..mine.len()
+    ])
     for l in mut others { for a in mut l.within { if ids.lookup(a.id) is .Some(id) { a.id = id } } }
     let (out, x, y): (Vec<Line>, u64, u64) = ([], 0, 0)
     for n in 0..=mine.len() {
         let to: Option<u64> = if n == mine.len() { .Some(others.len()) } else { both[n] }
         let .Some(end) = to else { continue }
         let (new_theirs, new_mine): (Vec<Line>, Vec<Line>) = ([], [])
-        for k in y..end { if was_theirs[k] is .Some(at) {
-            if in_mine[at] is .Some(i) { new_theirs.push(line_of_both(base[at], mine[i], others[k])) } else if left_of(base[at], others[k], all_mine) is .Some(l) { new_theirs.push(l) }
-        } else { new_theirs.push(others[k].clone()) } }
-        for i in x..n { if was_mine[i] is .Some(at) { if in_theirs[at].is_none() { if left_of(base[at], mine[i], all_others) is .Some(l) { new_mine.push(l) } } } else { new_mine.push(mine[i].clone()) } }
-        let is_mine_first = !out.is_empty() && !new_mine.is_empty() && !new_theirs.is_empty() && shares(out[out.len() - 1], new_mine[0]) > shares(out[out.len() - 1], new_theirs[0])
+        for k in y..end {
+            if was_theirs[k] is .Some(at) {
+                if in_mine[at] is .Some(i) {
+                    new_theirs.push(line_of_both(base[at], mine[i], others[k]))
+                } else if left_of(base[at], others[k], all_mine) is .Some(l) {
+                    new_theirs.push(l)
+                }
+            } else { new_theirs.push(others[k].clone()) }
+        }
+        for i in x..n {
+            if was_mine[i] is .Some(at) {
+                if in_theirs[at].is_none() { if left_of(base[at], mine[i], all_others) is .Some(l) { new_mine.push(l) } }
+            } else {
+                new_mine.push(mine[i].clone())
+            }
+        }
+        let is_mine_first = !out.is_empty()
+            && !new_mine.is_empty()
+            && !new_theirs.is_empty()
+            && shares(out[out.len() - 1], new_mine[0]) > shares(out[out.len() - 1], new_theirs[0])
         out.append_cloned(if is_mine_first { new_mine } else { new_theirs })
         out.append_cloned(if is_mine_first { new_theirs } else { new_mine })
         x = n + 1
         y = end + 1
         if n == mine.len() { break }
-        out.push(if (if was_mine[n].is_some() { was_mine[n] } else { was_theirs[end] }) is .Some(at) { line_of_both(base[at], mine[n], others[end]) } else { Line { runs: words_of_both([], mine[n].runs, others[end].runs), ..mine[n].clone() } })
+        out.push(
+            if (if was_mine[n].is_some() { was_mine[n] } else { was_theirs[end] }) is .Some(at) {
+                line_of_both(base[at], mine[n], others[end])
+            } else {
+                Line { runs: words_of_both([], mine[n].runs, others[end].runs), ..mine[n].clone() }
+            },
+        )
         if held_number(others[end].set, "sent") == 0 { let last = out.len() - 1; let _ = sent_with(mut out[last]) }
     }
     let next = std.num.max(last_id(out), most) + 1
@@ -59,22 +96,36 @@ pub fn merged(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> 
     w.mends_lines()
     w.lines
 }
-pub fn merged_alike(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> { if document(mine) <= document(theirs) { merged(base, mine, theirs) } else { as_mine(merged(base, theirs, mine), mine) } }
+pub fn merged_alike(base: Vec<Line>, mine: Vec<Line>, theirs: Vec<Line>) -> Vec<Line> {
+    if document(mine) <= document(theirs) { merged(base, mine, theirs) } else { as_mine(merged(base, theirs, mine), mine) }
+}
 pub fn as_mine(lines: Vec<Line>, mine: Vec<Line>) -> Vec<Line> {
     let (now, next, there) = (lines.clone(), last_id(mine), lines_paired(mine, lines))
     let (known, ids) = (was_paired(there, now.len()), named_after(mine, now, there))
     for k in 0..now.len() {
         if known[k] is .Some(i) { now[k].id = mine[i].id } else { next += 1; now[k].id = next }
-        for a in mut now[k].within { if ids.lookup(a.id) is .Some(id) { a.id = id } else { next += 1; ids.insert(a.id, next); a.id = next } }
+        for a in mut now[k].within {
+            if ids.lookup(a.id) is .Some(id) {
+                a.id = id
+            } else {
+                next += 1
+                ids.insert(a.id, next)
+                a.id = next
+            }
+        }
     }
     now
 }
 fn named_after(mine: Vec<Line>, now: Vec<Line>, there: Vec<Option<u64>>) -> Map<u64, u64> {
     let (ids, taken): (Map<u64, u64>, Set<u64>) = (Map.new(), Set.new())
-    for i in 0..there.len() { if there[i] is .Some(k) { for d in 0..std.num.min(mine[i].within.len(), now[k].within.len()) {
-        let (a, b) = (now[k].within[d].id, mine[i].within[d].id)
-        if !ids.contains(a) && !taken.contains(b) { ids.insert(a, b); let _ = taken.insert(b) }
-    } } }
+    for i in 0..there.len() {
+        if there[i] is .Some(k) {
+            for d in 0..std.num.min(mine[i].within.len(), now[k].within.len()) {
+                let (a, b) = (now[k].within[d].id, mine[i].within[d].id)
+                if !ids.contains(a) && !taken.contains(b) { ids.insert(a, b); let _ = taken.insert(b) }
+            }
+        }
+    }
     ids
 }
 fn all_said(lines: Vec<Line>) -> str { std.text.join([text_of(l.runs) for l in lines], "\n") }
@@ -85,7 +136,12 @@ fn lines_paired(old: Vec<Line>, now: Vec<Line>) -> Vec<Option<u64>> {
     let (rows, others) = (a.len() - front - back, b.len() - front - back)
     if rows * others > MOST { return was_paired(alike(a, b), a.len()) }
     let some: Vec<Option<u64>> = [Option<u64>.None for _ in 0..rows]
-    pairs(mut some, rows, others, { i, k => if a[front + i] == b[front + k] && !old[front + i].runs.is_empty() { 120 } else { nearness(old[front + i], now[front + k]) } })
+    pairs(
+        mut some, rows, others,
+        { i, k =>
+            if a[front + i] == b[front + k] && !old[front + i].runs.is_empty() { 120 } else { nearness(old[front + i], now[front + k]) }
+        },
+    )
     for i in 0..rows { if some[i] is .Some(k) { out[front + i] = .Some(front + k) } }
     out
 }
@@ -95,15 +151,26 @@ fn pairs(mut out: Vec<Option<u64>>, rows: u64, others: u64, near: (u64, u64) -> 
     if rows == 0 || others == 0 || rows * others > MOST { return }
     let wide = others + 1
     let (how, best): (Vec<u64>, Vec<u64>) = ([0u64 for _ in 0..rows * wide], [0u64 for _ in 0..(rows + 1) * wide])
-    for i in 0..rows { let r = rows - 1 - i; for j in 0..others {
-        let c = others - 1 - j
-        how[r * wide + c] = near(r, c)
-        let with = if how[r * wide + c] > 0 { how[r * wide + c] + best[(r + 1) * wide + c + 1] } else { 0 }
-        best[r * wide + c] = std.num.max(with, std.num.max(best[(r + 1) * wide + c], best[r * wide + c + 1]))
-    } }
+    for i in 0..rows {
+        let r = rows - 1 - i
+        for j in 0..others {
+            let c = others - 1 - j
+            how[r * wide + c] = near(r, c)
+            let with = if how[r * wide + c] > 0 { how[r * wide + c] + best[(r + 1) * wide + c + 1] } else { 0 }
+            best[r * wide + c] = std.num.max(with, std.num.max(best[(r + 1) * wide + c], best[r * wide + c + 1]))
+        }
+    }
     let (r, c): (u64, u64) = (0, 0)
     while r < rows && c < others {
-        if how[r * wide + c] > 0 && best[r * wide + c] == how[r * wide + c] + best[(r + 1) * wide + c + 1] { out[r] = .Some(c); r += 1; c += 1 } else if best[r * wide + c] == best[(r + 1) * wide + c] { r += 1 } else { c += 1 }
+        if how[r * wide + c] > 0 && best[r * wide + c] == how[r * wide + c] + best[(r + 1) * wide + c + 1] {
+            out[r] = .Some(c)
+            r += 1
+            c += 1
+        } else if best[r * wide + c] == best[(r + 1) * wide + c] {
+            r += 1
+        } else {
+            c += 1
+        }
     }
 }
 fn nearness(a: Line, b: Line) -> u64 {
@@ -120,14 +187,28 @@ fn nearness(a: Line, b: Line) -> u64 {
     let much = std.num.min(100, std.num.max(kept, words))
     if much >= 50 { much } else { 0 }
 }
-fn is_same_thing(a: Line, b: Line) -> bool { let of = if a.is == "image" { "src" } else { "url" }; a.is == b.is && (a.set == b.set || a.is is "image" | "file" && held_text(a.set, of) == held_text(b.set, of)) }
+fn is_same_thing(a: Line, b: Line) -> bool {
+    let of = if a.is == "image" { "src" } else { "url" }
+    a.is == b.is && (a.set == b.set || a.is is "image" | "file" && held_text(a.set, of) == held_text(b.set, of))
+}
 fn line_of_both(b: Line, m: Line, t: Line) -> Line {
     let out = m.clone()
     if m.is == b.is && m.set == b.set { out.is = t.is.clone(); out.set = t.set.clone() }
-    if is_as(m.within, b.within) { if !is_as(t.within, b.within) { out.within = t.within.clone() } } else if m.within.len() == t.within.len() && m.within.len() == b.within.len() {
-        for d in 0..m.within.len() { if m.within[d].is == b.within[d].is && m.within[d].set == b.within[d].set { out.within[d].is = t.within[d].is.clone(); out.within[d].set = t.within[d].set.clone() } }
+    if is_as(m.within, b.within) {
+        if !is_as(t.within, b.within) { out.within = t.within.clone() }
+    } else if m.within.len() == t.within.len() && m.within.len() == b.within.len() {
+        for d in 0..m.within.len() {
+            if m.within[d].is == b.within[d].is && m.within[d].set == b.within[d].set {
+                out.within[d].is = t.within[d].is.clone()
+                out.within[d].set = t.within[d].set.clone()
+            }
+        }
     }
-    if has_letters(m.is) && has_letters(t.is) { out.runs = words_of_both(b.runs, m.runs, t.runs) } else if m.runs == b.runs { out.runs = t.runs.clone() }
+    if has_letters(m.is) && has_letters(t.is) {
+        out.runs = words_of_both(b.runs, m.runs, t.runs)
+    } else if m.runs == b.runs {
+        out.runs = t.runs.clone()
+    }
     out
 }
 fn is_as(a: Vec<Around>, b: Vec<Around>) -> bool {
@@ -170,7 +251,11 @@ fn word_pieces(runs: Vec<Run>) -> Vec<Piece> {
             let to = from + std.text.decode_char(r.text, from).len
             if r.text.byte(from) == ' ' { lead.push(" "); by = r.marks.clone(); from = to; continue }
             if is_letter(r.text.byte(from)) { while to < r.text.len() && is_letter(r.text.byte(to)) { to += 1 } }
-            out.push(Piece { lead: std.mem.take(mut lead), lead_marks: by.clone(), run: Run { text: r.text[from..to].clone(), marks: r.marks.clone() } })
+            out.push(Piece {
+                lead: std.mem.take(mut lead),
+                lead_marks: by.clone(),
+                run: Run { text: r.text[from..to].clone(), marks: r.marks.clone() },
+            })
             from = to
         }
     }
@@ -188,12 +273,29 @@ fn words_paired(old: Vec<Piece>, now: Vec<Piece>) -> Vec<Option<u64>> {
     if rows == 0 || wide == 1 { return out }
     if rows * wide > 250_000 { return was_paired(alike(a, b), a.len()) }
     let best: Vec<u32> = [0u32 for _ in 0..(rows + 1) * wide]
-    for i in 0..rows { let r = rows - 1 - i; for j in 0..wide - 1 {
-        let c = wide - 2 - j
-        best[r * wide + c] = if a[front + r] == b[front + c] { best[(r + 1) * wide + c + 1] + 1 } else { std.num.max(best[(r + 1) * wide + c], best[r * wide + c + 1]) }
-    } }
+    for i in 0..rows {
+        let r = rows - 1 - i
+        for j in 0..wide - 1 {
+            let c = wide - 2 - j
+            best[r * wide + c] = if a[front + r] == b[front + c] {
+                best[(r + 1) * wide + c + 1] + 1
+            } else {
+                std.num.max(best[(r + 1) * wide + c], best[r * wide + c + 1])
+            }
+        }
+    }
     let (r, c): (u64, u64) = (0, 0)
-    while r < rows && c + 1 < wide { if a[front + r] == b[front + c] { out[front + r] = .Some(front + c); r += 1; c += 1 } else if best[(r + 1) * wide + c] >= best[r * wide + c + 1] { r += 1 } else { c += 1 } }
+    while r < rows && c + 1 < wide {
+        if a[front + r] == b[front + c] {
+            out[front + r] = .Some(front + c)
+            r += 1
+            c += 1
+        } else if best[(r + 1) * wide + c] >= best[r * wide + c + 1] {
+            r += 1
+        } else {
+            c += 1
+        }
+    }
     out
 }
 fn was_paired(there: Vec<Option<u64>>, many: u64) -> Vec<Option<u64>> {
@@ -211,7 +313,11 @@ fn words_of_both(base: Vec<Run>, mine: Vec<Run>, theirs: Vec<Run>) -> Vec<Run> {
     for n in 0..=m.len() {
         let to: Option<u64> = if n == m.len() { .Some(t.len()) } else { both[n] }
         let .Some(end) = to else { continue }
-        for k in y..end { if was_theirs[k] is .Some(at) && in_mine[at].is_none() { continue }; out.push(t[k].clone()); stood.push((.None, .Some(k))) }
+        for k in y..end {
+            if was_theirs[k] is .Some(at) && in_mine[at].is_none() { continue }
+            out.push(t[k].clone())
+            stood.push((.None, .Some(k)))
+        }
         for i in x..n { if was_mine[i].is_none() { out.push(m[i].clone()); stood.push((.Some(i), .None)) } }
         x = n + 1
         y = end + 1
@@ -219,7 +325,10 @@ fn words_of_both(base: Vec<Run>, mine: Vec<Run>, theirs: Vec<Run>) -> Vec<Run> {
         let one = m[n].clone()
         if was_mine[n] is .Some(at) {
             if one.run.marks == b[at].run.marks { one.run.marks = t[end].run.marks.clone() }
-            if one.lead == b[at].lead && one.lead_marks == b[at].lead_marks { one.lead = t[end].lead.clone(); one.lead_marks = t[end].lead_marks.clone() }
+            if one.lead == b[at].lead && one.lead_marks == b[at].lead_marks {
+                one.lead = t[end].lead.clone()
+                one.lead_marks = t[end].lead_marks.clone()
+            }
         }
         out.push(one)
         stood.push((.Some(n), .Some(end)))
@@ -229,13 +338,27 @@ fn words_of_both(base: Vec<Run>, mine: Vec<Run>, theirs: Vec<Run>) -> Vec<Run> {
         let p = out[i]
         if p.run.text.is_empty() && i + 1 < out.len() { continue }
         let is_first = all.is_empty() && !(!m.is_empty() && m[0].lead == p.lead || !t.is_empty() && t[0].lead == p.lead)
-        let lead: str = if is_first { "" } else if p.lead.is_empty() && i > 0 && is_word(out[i - 1]) && is_word(p) && !touched(m, stood[i - 1].0, stood[i].0) && !touched(t, stood[i - 1].1, stood[i].1) { " " } else { p.lead.clone() }
+        let lead: str = if is_first {
+            ""
+        } else if p.lead.is_empty()
+            && i > 0
+            && is_word(out[i - 1])
+            && is_word(p)
+            && !touched(m, stood[i - 1].0, stood[i].0)
+            && !touched(t, stood[i - 1].1, stood[i].1)
+        {
+            " "
+        } else {
+            p.lead.clone()
+        }
         if !lead.is_empty() { all = joined(all, [Run { text: lead, marks: p.lead_marks.clone() }]) }
         if !p.run.text.is_empty() { all = joined(all, [p.run.clone()]) }
     }
     all
 }
-fn touched(all: Vec<Piece>, one: Option<u64>, next: Option<u64>) -> bool { if one is .Some(a) && next is .Some(b) { a + 1 == b && all[b].lead.is_empty() } else { false } }
+fn touched(all: Vec<Piece>, one: Option<u64>, next: Option<u64>) -> bool {
+    if one is .Some(a) && next is .Some(b) { a + 1 == b && all[b].lead.is_empty() } else { false }
+}
 fn Writing.parts_what_is_apart(mut w: Writing) {
     let (ended, now): (Vec<u64>, Vec<Around>) = ([], [])
     for i in 0..w.lines.len() {
@@ -244,7 +367,13 @@ fn Writing.parts_what_is_apart(mut w: Writing) {
             if d < now.len() && now[d].id == a.id { continue }
             for one in now.slice(std.num.min(d, now.len()), now.len()) { if !ended.contains(one.id) { ended.push(one.id) } }
             now.truncate(d)
-            if ended.contains(a.id) { let id = w.fresh(); for k in i..w.lines.len() { for j in 0..w.lines[k].within.len() { if w.lines[k].within[j].id == a.id { w.lines[k].within[j].id = id } } }; a.id = id }
+            if ended.contains(a.id) {
+                let id = w.fresh()
+                for k in i..w.lines.len() {
+                    for j in 0..w.lines[k].within.len() { if w.lines[k].within[j].id == a.id { w.lines[k].within[j].id = id } }
+                }
+                a.id = id
+            }
             now.push(a)
         }
         for one in now.slice(w.lines[i].within.len(), now.len()) { ended.push(one.id) }
@@ -257,7 +386,9 @@ fn turned(was: str, now: str) -> Turned {
     let (front, back): (u64, u64) = (0, 0)
     while front < was.len() && front < now.len() && was.byte(front) == now.byte(front) { front += 1 }
     while !was.is_char_boundary(front) || !now.is_char_boundary(front) { front -= 1 }
-    while back < was.len() - front && back < now.len() - front && was.byte(was.len() - 1 - back) == now.byte(now.len() - 1 - back) { back += 1 }
+    while back < was.len() - front && back < now.len() - front && was.byte(was.len() - 1 - back) == now.byte(now.len() - 1 - back) {
+        back += 1
+    }
     while !was.is_char_boundary(was.len() - back) || !now.is_char_boundary(now.len() - back) { back -= 1 }
     Turned { from: units(was[..front].clone()), to: units(was[..was.len() - back].clone()), now_to: units(now[..now.len() - back].clone()) }
 }
@@ -274,8 +405,16 @@ fn carried(was: Vec<Line>, now: Vec<Line>, p: Place) -> Place {
     let .Some(i) = was.find_index({ l => l.id == p.line }) else { return p }
     if now.find_index({ l => l.id == p.line }) is .Some(k) {
         let one = turned(text_of(was[i].runs), text_of(now[k].runs))
-        return if p.at <= one.from { p } else if p.at >= one.to { Place { line: p.line, at: p.at - one.to + one.now_to } } else { Place { line: p.line, at: one.now_to } }
+        return if p.at <= one.from {
+            p
+        } else if p.at >= one.to {
+            Place { line: p.line, at: p.at - one.to + one.now_to }
+        } else {
+            Place { line: p.line, at: one.now_to }
+        }
     }
-    for back in 1..=i { if now.find_index({ l => l.id == was[i - back].id }) is .Some(k) { return Place { line: now[k].id, at: size(now[k].runs) } } }
+    for back in 1..=i {
+        if now.find_index({ l => l.id == was[i - back].id }) is .Some(k) { return Place { line: now[k].id, at: size(now[k].runs) } }
+    }
     Place { line: now[0].id, at: 0 }
 }

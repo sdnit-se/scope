@@ -104,24 +104,34 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let once = Call { id: .Some(new_id()), steps: [step("reply.write", ask)] }
             let first = calls(claude, once)?
             let job = ThisJob { job: uuid(at(first, "later.0.id"))? }
-            std.test.assert_msg(at(first, "waits").contains("waits two minutes") && at(first, "waits").contains("job.stop with job ${job.job}"), at(first, "waits"))
+            std.test.assert_msg(
+                at(first, "waits").contains("waits two minutes") && at(first, "waits").contains("job.stop with job ${job.job}"),
+                at(first, "waits"),
+            )
             let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-30 seconds")} WHERE uid = ${"${once.id ?? new_id()}"}")?
             let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "+90 seconds")} WHERE does = 'reply.send'")?
             assert at(calls(claude, once)?, "waits") == at(first, "waits")
             assert worked_off()? == 0 && latest_letter() == "" && thread_state(thread)? == "sending"
             let (letter, hers) = (uuid(only("letter")?)?, token_of(agent_in(olga()?)?)?)
             let again = scope.letters.SettleLetter { letter, arrived: false }
-            for hurried in [refusal(olga()?, "job.again", job), refusal(olga()?, "letter.settle", again), refusal(hers, "letter.settle", again)] {
+            for hurried in [
+                refusal(olga()?, "job.again", job),
+                refusal(olga()?, "letter.settle", again),
+                refusal(hers, "letter.settle", again),
+            ] {
                 std.test.assert_msg(hurried == "invalid: It waits for its time, and nothing has gone wrong with it.", hurried)
             }
             assert Db.ask(sql"SELECT uid FROM job WHERE does = 'reply.send'")? == "${job.job}"
             assert refusal(olga()?, "job.stop", job).starts_with("unknown")
                 && (try calls(claude, Call { preview: true, steps: [step("job.stop", job)] })).is_ok()
             let stop = uuid(at(called(sven, "job.stop", job)?, "id"))?
-            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0" && refusal(sven, "job.stop", job).starts_with("unknown")
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0"
+                && refusal(sven, "job.stop", job).starts_with("unknown")
             std.test.assert_msg(thread_state(thread)? == "needs_reply", thread_state(thread)?)
             assert refusal(olga()?, "undo", Undo { call: stop }).starts_with("moved: Something that waited to be done was given up")
-            assert Db.ask(sql"SELECT held || ' ' || (SELECT count(*) FROM letter_content) FROM letter_all")? == "It was thrown away before it left. 0"
+            assert Db.ask(
+                sql"SELECT held || ' ' || (SELECT count(*) FROM letter_content) FROM letter_all",
+            )? == "It was thrown away before it left. 0"
             let _ = as_scope([Change { kind: "letter", id: .Some(letter), trash: .Some(false) }])?
             assert refusal(olga()?, "letter.settle", again) == "invalid: That letter has an end already."
             Turned.it_is(moment_after(Db.now(), "+121 seconds"))
@@ -129,8 +139,13 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let boats = these_changes([Change.make("company", new_id(), [to("name", "Boats"), to("domain", "https://www.boats.test/")])])
             let second = calls(claude, Call { steps: [step("change", boats), step("reply.write", ask)] })?
             let waiting = Db.ask(sql"SELECT uid FROM job WHERE does = 'reply.send'")?
-            std.test.assert_msg(at(second, "later.*.id").contains("|") && at(second, "waits").contains("job.stop with job $waiting"), std.json.encode(second))
-            let wait = Db.ask(sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'reply.send'")?
+            std.test.assert_msg(
+                at(second, "later.*.id").contains("|") && at(second, "waits").contains("job.stop with job $waiting"),
+                std.json.encode(second),
+            )
+            let wait = Db.ask(
+                sql"SELECT CAST((julianday(due) - julianday(:now)) * 86400 + 0.5 AS INTEGER) FROM job WHERE does = 'reply.send'",
+            )?
             std.test.assert_msg(wait == "120", wait)
             let then = Db.ask(sql"SELECT due FROM job WHERE does = 'reply.send'")?
             let _ = Db.ask(sql"UPDATE job SET due = ${moment_after(Db.now(), "+1 day")} WHERE does = 'reply.send'")?
@@ -145,12 +160,18 @@ test "what an agent sends waits two minutes, in which it or its person stops it,
             let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a2@kund.test", "", "And the sail?", -1))?
             let more = reply_to(uuid(only("thread")?)?, "sven@boats.test", "On Monday.")
             let own = calls(sven, Call { through: .Some("import"), steps: [step("reply.write", more)] })?
-            assert refusal(hers, "letter.settle", scope.letters.SettleLetter { letter: uuid(only("letter")?)?, arrived: false }).starts_with("invalid: It waits for its time")
+            assert refusal(hers, "letter.settle", scope.letters.SettleLetter { letter: uuid(only("letter")?)?, arrived: false })
+                .starts_with("invalid: It waits for its time")
             assert at(own, "waits") == "" && worked_off()? == 1
             let _ = arrives(plain_mail("Kim Lund <kim@kund.test>", "a3@kund.test", "", "And the mast?", -1))?
             let last = uuid(only("thread")?)?
-            let (_, sent) = (calls(claude, Call { steps: [step("reply.write", reply_to(last, "sven@boats.test", "On Tuesday."))] })?, Posted.posted().len())
-            let its = uuid(Db.ask(sql"SELECT r.uid FROM pass p JOIN record r ON r.id = p.id WHERE p.name = 'Claude' AND p.ends_at IS NULL")?)?
+            let (_, sent) = (
+                calls(claude, Call { steps: [step("reply.write", reply_to(last, "sven@boats.test", "On Tuesday."))] })?,
+                Posted.posted().len(),
+            )
+            let its = uuid(
+                Db.ask(sql"SELECT r.uid FROM pass p JOIN record r ON r.id = p.id WHERE p.name = 'Claude' AND p.ends_at IS NULL")?,
+            )?
             let _ = tried(sven, "ways.end", scope.signin.EndWays { ways: [its] })?
             assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'reply.send'")? == "0"
             std.test.assert_msg(thread_state(last)? == "needs_reply", thread_state(last)?)

@@ -4,23 +4,57 @@ test "Resend tells that a message came, signed, and hands it out for an hour" {
     provide { Trying } {
         let w = example()?
         w.setup.resend.tells = "http://127.0.0.1:1/hook"
-        let id = at(tell(mut w, "POST", "resend/arrive", std.json.encode(object([("raw", text(std.text.from_utf8_lossy(as_mail(LETTER)))), ("to", texts(["in@example.resend.app"]))]))), "email_id")
+        let id = at(
+            tell(mut w, "POST", "resend/arrive", std.json.encode(object([
+                ("raw", text(std.text.from_utf8_lossy(as_mail(LETTER)))),
+                ("to", texts(["in@example.resend.app"])),
+            ]))),
+            "email_id",
+        )
         let .Some(call) = w.has_to_tell(TODAY) else { fail Wrong { why: "nothing to tell" } }
         let told: std.json.Value = std.json.decode(call.body)?
-        assert call.to == "http://127.0.0.1:1/hook" && at(told, "type") == "email.received" && at(told, "data.email_id") == id && at(told, "data.received_for.0") == "in@example.resend.app" && at(told, "data.subject") == "Möte på fredag kl. 10" && at(told, "data.attachments.0.filename") == "råd.pdf"
-        let mark = std.enc.base64_str(std.crypto.hmac_sha256("secret", "${header(call.lines, "svix-id")}.${TODAY / 1_000}.${call.body}"), .Standard)
+        assert call.to == "http://127.0.0.1:1/hook"
+            && at(told, "type") == "email.received"
+            && at(told, "data.email_id") == id
+            && at(told, "data.received_for.0") == "in@example.resend.app"
+            && at(told, "data.subject") == "Möte på fredag kl. 10"
+            && at(told, "data.attachments.0.filename") == "råd.pdf"
+        let mark = std.enc.base64_str(
+            std.crypto.hmac_sha256("secret", "${header(call.lines, "svix-id")}.${TODAY / 1_000}.${call.body}"),
+            .Standard,
+        )
         assert header(call.lines, "svix-signature") == "v1,$mark" && header(call.lines, "svix-timestamp") == "${TODAY / 1_000}"
 
         let key = [Line.new("Authorization", "Bearer re_example"), Line.new("Host", "localhost:9")]
         let mail = body_of(asks(mut w, "GET", "/api.resend.com/emails/receiving/$id", [one.clone() for one in key]))
-        assert at(mail, "from") == "Åsa Ek <asa@kund.example.test>" && at(mail, "to.0") == "kim@example.test" && at(mail, "text").contains("ses på fredag") && at(mail, "html").contains("<p>Hej</p>") && at(mail, "headers.message-id") == "<one@kund.example.test>"
-        let named = at(tell(mut w, "POST", "resend/arrive", std.json.encode(object([("raw", text("From: a@example.test\r\nTo: =?utf-8?q?Lund=2C_=C3=85sa?= <asa@kund.example.test>\r\nCc: c@example.test\r\nReply-To: r@example.test\r\n\r\nx")), ("to", texts([]))]))), "email_id")
+        assert at(mail, "from") == "Åsa Ek <asa@kund.example.test>"
+            && at(mail, "to.0") == "kim@example.test"
+            && at(mail, "text").contains("ses på fredag")
+            && at(mail, "html").contains("<p>Hej</p>")
+            && at(mail, "headers.message-id") == "<one@kund.example.test>"
+        let named = at(
+            tell(mut w, "POST", "resend/arrive", std.json.encode(object([
+                ("raw", text(
+                    "From: a@example.test\r\nTo: =?utf-8?q?Lund=2C_=C3=85sa?= <asa@kund.example.test>\r\nCc: c@example.test\r\nReply-To: r@example.test\r\n\r\nx",
+                )),
+                ("to", texts([])),
+            ]))),
+            "email_id",
+        )
         let other = body_of(asks(mut w, "GET", "/api.resend.com/emails/receiving/$named", [one.clone() for one in key]))
-        assert at(other, "to") == "[\"asa@kund.example.test\"]" && at(other, "cc.0") == "c@example.test" && at(other, "reply_to.0") == "r@example.test"
+        assert at(other, "to") == "[\"asa@kund.example.test\"]"
+            && at(other, "cc.0") == "c@example.test"
+            && at(other, "reply_to.0") == "r@example.test"
         let link = at(mail, "raw.download_url").strip_prefix("http://localhost:9")?
-        assert std.slice.eq(asks(mut w, "GET", link).answer.body, as_mail(LETTER)) && asks(mut w, "GET", link, [], "", TODAY + HOUR + 1).answer.status == 403 && asks(mut w, "GET", link.replace("signature=", "signature=0")).answer.status == 403
+        assert std.slice.eq(asks(mut w, "GET", link).answer.body, as_mail(LETTER))
+            && asks(mut w, "GET", link, [], "", TODAY + HOUR + 1).answer.status == 403
+            && asks(mut w, "GET", link.replace("signature=", "signature=0")).answer.status == 403
         assert asks(mut w, "GET", "/api.resend.com/emails/receiving/none", [one.clone() for one in key]).answer.status == 404
-        assert at(body_of(asks(mut w, "GET", "/api.resend.com/emails/receiving/$id")), "name") == "missing_api_key" && at(body_of(asks(mut w, "GET", "/api.resend.com/emails/receiving/$id", [Line.new("Authorization", "Bearer x")])), "name") == "invalid_api_key"
+        assert at(body_of(asks(mut w, "GET", "/api.resend.com/emails/receiving/$id")), "name") == "missing_api_key"
+            && at(
+                body_of(asks(mut w, "GET", "/api.resend.com/emails/receiving/$id", [Line.new("Authorization", "Bearer x")])),
+                "name",
+            ) == "invalid_api_key"
     }
 }
 

@@ -3,8 +3,17 @@ namespace scope
 priv const TRIES: u64 = 8
 priv const AWAY_TRIES: u64 = 80
 
-priv fn left(w: Work, does: str, input: str, why: str, when: Option<str>, about: Option<Id> = .None) needs { Db, Vault, Working } fails { Refusal } {
-    if !w.leaves.contains(" $does ") { fail Refusal.new(.Broken, "$does cannot be left to be done: there is no such operation, or it changes and sends nothing.") }
+priv fn left(
+    w: Work,
+    does: str,
+    input: str,
+    why: str,
+    when: Option<str>,
+    about: Option<Id> = .None,
+) needs { Db, Vault, Working } fails { Refusal } {
+    if !w.leaves.contains(" $does ") {
+        fail Refusal.new(.Broken, "$does cannot be left to be done: there is no such operation, or it changes and sends nothing.")
+    }
     let uid = "${id_of(why)}"
     if !Db.ask(sql"SELECT 1 FROM job WHERE uid = $uid UNION ALL SELECT 1 FROM act WHERE uid = $uid")?.is_empty() { return }
     let act = call_act(w)?
@@ -21,7 +30,9 @@ priv fn timers(book: Book) needs { Db, Vault } fails { Refusal } {
         if does.every.is_empty() { continue }
         names.push(does.name.clone())
         let due = next_round(does.name, does.every, zone)?
-        let _ = Db.ask(sql"INSERT INTO job (uid, does, input, every, due) VALUES (${"${id_of("${does.name} at $due")}"}, ${does.name}, '', ${does.name}, $due) ON CONFLICT (every) DO UPDATE SET due = min(due, excluded.due)")?
+        let _ = Db.ask(
+            sql"INSERT INTO job (uid, does, input, every, due) VALUES (${"${id_of("${does.name} at $due")}"}, ${does.name}, '', ${does.name}, $due) ON CONFLICT (every) DO UPDATE SET due = min(due, excluded.due)",
+        )?
     }
     let _ = Db.ask(sql"DELETE FROM job WHERE every IS NOT NULL AND every NOT IN ${listed(names)}")?
 }
@@ -46,7 +57,10 @@ priv fn nights_moved(book: Book) needs { Db } fails { Refusal } {
     }
 }
 
-priv fn zone_here() -> str needs { Db } fails { Refusal } { let zone = Db.ask(sql"SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'")?; if zone.is_empty() { "UTC" } else { zone } }
+priv fn zone_here() -> str needs { Db } fails { Refusal } {
+    let zone = Db.ask(sql"SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'")?
+    if zone.is_empty() { "UTC" } else { zone }
+}
 
 priv const UNDER_WAY: str = "It has not come to an end."
 
@@ -74,7 +88,9 @@ priv fn due_taken(book: Book) -> Option<Due> needs { Db } fails { Refusal } {
     .Some(job)
 }
 
-priv fn is_shut_in(book: Book, does: str) -> bool { book.reach is .Nowhere && book.operation(does) is .Some(it) && it.how is .Asks | .Sends }
+priv fn is_shut_in(book: Book, does: str) -> bool {
+    book.reach is .Nowhere && book.operation(does) is .Some(it) && it.how is .Asks | .Sends
+}
 
 priv fn job_begun(book: Book, job: Due) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
     if is_shut_in(book, job.does) { fail nowhere() }
@@ -88,7 +104,9 @@ priv fn whoever_left(job: Due) -> Actor needs { Db } fails { Refusal } {
     if job.by is .Some(member) { return Actor { narrow: job.role.clone(), ..colleague(member, via)? } }
     if job.every.is_some() || job.role is .Some(role) && role == "scope" { return Actor { zone: zone_here()?, ..Actor.scope() } }
     let .Some(role) = job.role else { return Actor.nobody(via) }
-    let now = Db.ask(sql"SELECT role FROM pass WHERE member IS NULL AND name = $via AND (ends_at IS NULL OR ends_at > :now) ORDER BY role = $role DESC, id DESC LIMIT 1")?
+    let now = Db.ask(
+        sql"SELECT role FROM pass WHERE member IS NULL AND name = $via AND (ends_at IS NULL OR ends_at > :now) ORDER BY role = $role DESC, id DESC LIMIT 1",
+    )?
     if now.is_empty() { fail Refusal.new(.Forbidden, "The key $via, which left this to be done, has ended.") }
     Actor { roles: [now], ..Actor.nobody(via) }
 }
@@ -105,7 +123,13 @@ priv fn job_over(book: Book, job: Due, trouble: Option<Refusal>) needs { Db, Vau
     if done { return job_gone(book, job, next)? }
     let e = trouble ?? Refusal.broken()
     let away = e.code is .Busy | .Unset
-    let again = if is_shut_in(book, job.does) { "" } else if job.tries < TRIES || away && job.tries < AWAY_TRIES { moment_after(Db.now(), "${pause_after(job.tries)} seconds") } else { "" }
+    let again = if is_shut_in(book, job.does) {
+        ""
+    } else if job.tries < TRIES || away && job.tries < AWAY_TRIES {
+        moment_after(Db.now(), "${pause_after(job.tries)} seconds")
+    } else {
+        ""
+    }
     if !next.is_empty() && (again.is_empty() || next < again) { again = next }
     let due: Option<str> = if again.is_empty() { .None } else { .Some(again) }
     let _ = Db.ask(sql"UPDATE job SET due = $due, away = $away, trouble = ${e.sentence} WHERE uid = ${job.uid}")?
@@ -162,11 +186,25 @@ priv fn next_due() -> Option<i64> needs { Db } fails { Refusal } {
     if due.is_empty() { .None } else { .Some(micros_of(due) / 1_000 + 1) }
 }
 
-pub const JOB_STATE: str = "CASE WHEN trouble = '$UNDER_WAY' THEN 'under way' WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
+pub const JOB_STATE: str =
+    "CASE WHEN trouble = '$UNDER_WAY' THEN 'under way' WHEN began IS NOT NULL THEN 'unsure' WHEN due IS NULL THEN 'stopped' ELSE 'waiting' END"
 
 priv fn jobs_listed_now() -> Vec<Job> needs { Db } fails { Refusal } {
-    let found: Vec<AJob> = rows(sql"SELECT j.uid, j.does, ${sql.frag(JOB_STATE)} AS state, j.trouble AS why, j.tries, j.due, coalesce(a.at, j.due, '') AS at FROM job j LEFT JOIN act a ON a.id = j.act ORDER BY state = 'waiting', state = 'stopped', at DESC LIMIT 500")?
-    [Job { id: uuid(one.uid)?, does: one.does.clone(), state: one.state.clone(), why: one.why.clone(), tries: one.tries, due: one.due.clone(), at: one.at.clone() } for one in found]
+    let found: Vec<AJob> = rows(
+        sql"SELECT j.uid, j.does, ${sql.frag(JOB_STATE)} AS state, j.trouble AS why, j.tries, j.due, coalesce(a.at, j.due, '') AS at FROM job j LEFT JOIN act a ON a.id = j.act ORDER BY state = 'waiting', state = 'stopped', at DESC LIMIT 500",
+    )?
+    [
+        Job {
+            id: uuid(one.uid)?,
+            does: one.does.clone(),
+            state: one.state.clone(),
+            why: one.why.clone(),
+            tries: one.tries,
+            due: one.due.clone(),
+            at: one.at.clone(),
+        }
+        for one in found
+    ]
 }
 
 @derive(std.Json, Row)
@@ -179,9 +217,14 @@ priv fn job_turned(id: Id, again: bool) needs { Db } fails { Refusal } {
     let state = Db.ask(sql"SELECT ${sql.frag(JOB_STATE)} FROM job WHERE uid = ${"$id"}")?
     if state.is_empty() { fail Refusal.new(.Unknown, "There is no such job, or it is done.") }
     if state == "under way" { fail Refusal.new(.Busy, "It is under way right now. Look again in a moment.") }
-    if again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND tries = 0 AND began IS NULL AND due > :now")?.is_empty() { fail Refusal.new(.Invalid, "It waits for its time, and nothing has gone wrong with it.") }
+    if again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND tries = 0 AND began IS NULL AND due > :now")?.is_empty() {
+        fail Refusal.new(.Invalid, "It waits for its time, and nothing has gone wrong with it.")
+    }
     if again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND does = 'mail.send' AND began IS NOT NULL")?.is_empty() {
-        fail Refusal.new(.Invalid, "Only whoever sent this mail can say what became of it: they look among Sent in their Gmail, and say so where they write mail in Scope.")
+        fail Refusal.new(
+            .Invalid,
+            "Only whoever sent this mail can say what became of it: they look among Sent in their Gmail, and say so where they write mail in Scope.",
+        )
     }
     let whose = Db.ask(sql"SELECT r.uid FROM job j JOIN act a ON a.id = j.act JOIN record r ON r.id = a.by WHERE j.uid = ${"$id"}")?
     Db.touches(["job:$whose", "job:any"], false)

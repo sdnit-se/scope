@@ -22,7 +22,13 @@ priv struct Putting { ask: Put, ticket: Ticket }
 priv fn take(ask: Put) -> Putting needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     may_upload(ask.id, ask.part)?
     if ask.text.is_some() == ask.bytes.is_some() { fail scope.Refusal.on("text", "Send either text or bytes, once for this part.") }
-    let ticket = Ticket { id: ask.id, part: .Some(ask.part), pass: "", until: scope.moment_after(scope.Records.now(), "+10 minutes"), nonce: std.enc.hex_str(scope.Vault.random(16)) }
+    let ticket = Ticket {
+        id: ask.id,
+        part: .Some(ask.part),
+        pass: "",
+        until: scope.moment_after(scope.Records.now(), "+10 minutes"),
+        nonce: std.enc.hex_str(scope.Vault.random(16)),
+    }
     let _ = unpack(ask)?
     transfer(ticket, false)?
     Putting { ask: ask.clone(), ticket }
@@ -30,7 +36,9 @@ priv fn take(ask: Put) -> Putting needs { scope.Records, scope.Vault } fails { s
 
 priv fn unpack(ask: Put) -> Vec<u8> fails { scope.Refusal } {
     let bytes = if ask.text is .Some(text) { std.bytes.of_str(text) } else {
-        std.enc.base64_decode_vec(ask.bytes ?? "", .Standard) catch { _ => fail scope.Refusal.on("bytes", "Send bytes as base64 or use file.upload.") }
+        std.enc.base64_decode_vec(ask.bytes ?? "", .Standard) catch {
+            _ => fail scope.Refusal.on("bytes", "Send bytes as base64 or use file.upload."),
+        }
     }
     if bytes.is_empty() || bytes.len() > scope.PART_OF_FILE {
         fail scope.Refusal.on("text", "Send 1 to 1,048,576 bytes or use file.upload in parts.")

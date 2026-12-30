@@ -1,7 +1,11 @@
 namespace scope.gmail
 
 pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
-    b.setting("google.client", "The Google client that people sign in with and that sorts their mail: its id, and its secret as the secret value", .Text)
+    b.setting(
+        "google.client",
+        "The Google client that people sign in with and that sorts their mail: its id, and its secret as the secret value",
+        .Text,
+    )
     b.setting("gmail.client", "The Google client that reads and sends mail for people: its id, and its secret as the secret value", .Text)
 
     b.kind(
@@ -210,7 +214,8 @@ priv fn Gmail.refused(g: Gmail, status: u16, body: str) -> scope.Refusal {
     let why = std.text.join([one.reason.lower().replace("_", "") for one in all if !one.reason.is_empty()], " ")
     match status {
         401 => busy("Google gave no key to Gmail. Try again in a moment."),
-        403 if why.contains("accessnotconfigured") || why.contains("servicedisabled") => scope.Refusal.new(.Unset, "Gmail is turned off in the company's Google project."),
+        403 if why.contains("accessnotconfigured")
+            || why.contains("servicedisabled") => scope.Refusal.new(.Unset, "Gmail is turned off in the company's Google project."),
         403 if !why.is_empty() && !why.contains("limitexceeded") && !why.contains("quotaexceeded") => ran_out(g.account),
         404 => scope.Refusal.new(.Unknown, "That is not in Gmail any more."),
         400 | 409 | 413 => scope.Refusal.new(.Invalid, "Gmail does not take that."),
@@ -251,7 +256,9 @@ priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fail
     let member = scope.Records.by().member
     let email = signs_in_as(member)?
     if email.is_empty() { fail scope.Refusal.new(.Forbidden, "Only a colleague connects a Gmail of their own.") }
-    let wanted = scope.once_each(if ask.purpose == "mail" { ["read", "send"] } else { [one.clone() for one in ask.purpose.split_whitespace()] })
+    let wanted = scope.once_each(
+        if ask.purpose == "mail" { ["read", "send"] } else { [one.clone() for one in ask.purpose.split_whitespace()] },
+    )
     if wanted.is_empty() || !wanted.all({ one => one is "read" | "send" | "sort" }) {
         fail scope.Refusal.on("purpose", "Gmail is connected to read, to send or to sort.")
     }
@@ -277,7 +284,13 @@ priv fn connect(ask: Connect) -> There needs { scope.Records, scope.Vault } fail
         ("code_challenge_method", "S256"),
         ("code_challenge", std.enc.base64_str(scope.Vault.hash(proof(state)), .UrlNoPad)),
     ])
-    There { url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked", asks, apart, account, rests: ["connection", "setting", "member", "clock:$old"] }
+    There {
+        url: "${scope.outside("accounts.google.com/o/oauth2/v2/auth")?}?$asked",
+        asks,
+        apart,
+        account,
+        rests: ["connection", "setting", "member", "clock:$old"],
+    }
 }
 
 priv fn in_one_trip(wanted: Vec<str>, together: bool) -> (str, Vec<str>, Vec<str>) needs { scope.Records } fails { scope.Refusal } {
@@ -410,12 +423,25 @@ priv fn connected(one: Brought, came: Came) -> scope.Page needs { scope.Records 
     }
     let without = [it.clone() for it in one.purposes if !came.purposes.contains(it)]
     let writes = one.purposes == ["read", "send"] && !one.back.contains("/settings/")
-    led_back(one, if without.is_empty() { "connected" } else if writes { "${came.purposes[0]}_only" } else { "without_${std.text.join(without, "_")}" })
+    led_back(
+        one,
+        if without.is_empty() {
+            "connected"
+        } else if writes {
+            "${came.purposes[0]}_only"
+        } else {
+            "without_${std.text.join(without, "_")}"
+        },
+    )
 }
 
 priv fn led_back(one: Brought, outcome: str) -> scope.Page needs { scope.Records } {
     let page = if !one.back.is_empty() { "${one.back}${if one.back.contains("?") { "&" } else { "?" }}" }
-        else if one.purposes == ["sort"] { "/settings/mail-sorting?" } else { "/settings/app-preferences?purpose=${if one.purposes.len() == 1 { one.purposes[0].clone() } else { "mail" }}&" }
+    else if one.purposes == ["sort"] {
+        "/settings/mail-sorting?"
+    } else {
+        "/settings/app-preferences?purpose=${if one.purposes.len() == 1 { one.purposes[0].clone() } else { "mail" }}&"
+    }
     let leads = "${scope.Records.address()}${page}gmail=$outcome"
     let head: Vec<scope.Header> = [
         scope.Header { name: "location", value: leads }, scope.Header { name: "cache-control", value: "no-store" },
@@ -478,7 +504,11 @@ priv fn disconnect(ask: Disconnect) -> Finishing needs { scope.Records } fails {
     let .Some(i) = own.find_index({ one => one.id == ask.connection }) else {
         fail scope.Refusal.new(.Unknown, "You have no such connection.")
     }
-    let (ending, out) = ([one.clone() for one in own if one.id == ask.connection || ask.whole && one.account == own[i].account], Finishing {})
+    let (ending, out) = ([
+        one.clone()
+        for one in own
+        if one.id == ask.connection || ask.whole && one.account == own[i].account
+    ], Finishing {})
     scope.Records.acting("gmail-disconnected")?
     for one in ending {
         if one.purpose == "sort" && scope.sorting.disconnecting(one.id)? {
@@ -498,7 +528,9 @@ priv fn over(connections: Vec<scope.Done>) needs { scope.Records } fails { scope
     let these = sql"id IN ${scope.these([one.record for one in connections])}"
     without_key(these)?
     let bare: Vec<Purpose> = scope.known(sql"SELECT purpose FROM connection WHERE $these AND over_at IS NULL AND key IS NULL")?
-    if bare.get_view(0) is .Some(one) { fail disconnected(one.purpose, match one.purpose { "send" => "sending", "sort" => "sorting", _ => "reading" }) }
+    if bare.get_view(0) is .Some(one) {
+        fail disconnected(one.purpose, match one.purpose { "send" => "sending", "sort" => "sorting", _ => "reading" })
+    }
 }
 
 @derive(std.Json, scope.Row)

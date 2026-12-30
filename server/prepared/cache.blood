@@ -47,14 +47,21 @@ priv fn store(one: Plan, answer: Proposal) needs { scope.Records, scope.Vault } 
     let until = scope.moment_after(scope.moment(), if answer.state == "ready" { "7 days" } else { "1 hour" })
     let sources = one.evidence.links.clone()
     for source in one.evidence.sources { sources.push(source.id) }
-    let versions: Vec<Version> = [Version { revision: one.revision.clone(), sources, until, answer: scope.Vault.seal(std.json.encode(answer), one.revision) }]
+    let versions: Vec<Version> = [Version {
+        revision: one.revision.clone(),
+        sources,
+        until,
+        answer: scope.Vault.seal(std.json.encode(answer), one.revision),
+    }]
     for v in row.versions { if v.revision != one.revision && versions.len() < 8 { versions.push(v.clone()) } }
     replace(Saved { id: row.id, versions })?
 }
 
 priv fn target_of(ask: Ask) -> Target needs { scope.Records } fails { scope.Refusal } {
     let record = if ask.kind == "day" {
-        let .Some(me) = scope.Records.by().member else { fail scope.Refusal.on("kind", "Sign in as a colleague to read your morning overview.") }
+        let .Some(me) = scope.Records.by().member else {
+            fail scope.Refusal.on("kind", "Sign in as a colleague to read your morning overview.")
+        }
         if ask.record.is_some() && ask.record != .Some(me) { fail scope.Refusal.on("record", "Only a colleague sees their own overview.") }
         me
     } else { ask.record ?? fail scope.Refusal.on("record", "Give the record to prepare a proposal for.") }
@@ -76,7 +83,11 @@ priv fn prepare(ask: Ask) -> State needs { scope.Records, scope.Vault } fails { 
     let found = read(ask)?
     if found.state != "missing" { return State { state: found.state.clone() } }
     let target = target_of(ask)?
-    scope.later("prepared.make", target, "prepare ${target.record} ${std.enc.hex_str(scope.Vault.random(16))}", .None, .Some(target.record))?
+    scope.later(
+        "prepared.make", target,
+        "prepare ${target.record} ${std.enc.hex_str(scope.Vault.random(16))}",
+        .None, .Some(target.record),
+    )?
     State { state: "queued" }
 }
 
@@ -116,7 +127,10 @@ priv fn wrong(ask: Wrong) -> State needs { scope.Records, scope.Vault } fails { 
 }
 
 priv fn expire(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
-    let rows: Vec<Saved> = scope.known_unseen("Drops expired copies without opening them.", sql"SELECT id, versions, '[]' AS revisions FROM proposals WHERE expires <= :now")?
+    let rows: Vec<Saved> = scope.known_unseen(
+        "Drops expired copies without opening them.",
+        sql"SELECT id, versions, '[]' AS revisions FROM proposals WHERE expires <= :now",
+    )?
     for row in rows { replace(row)? }
     scope.Nothing {}
 }

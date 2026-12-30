@@ -5,7 +5,10 @@ pub struct Touch { kind: str, id: str, make: bool = false, trash: Option<bool> =
 pub enum Wrote { Nothing, Touched(Vec<Touch>), TookBack(u64), GaveBack(u64), Erased(str) }
 
 pub struct Truth {
-    kinds: Map<str, str> = Map.new(), says: Map<str, Vec<(u64, str)>> = Map.new(), away: Map<str, Vec<(u64, bool)>> = Map.new(), erased: Set<str> = Set.new(),
+    kinds: Map<str, str> = Map.new(),
+    says: Map<str, Vec<(u64, str)>> = Map.new(),
+    away: Map<str, Vec<(u64, bool)>> = Map.new(),
+    erased: Set<str> = Set.new(),
     done: Set<u64> = Set.new(), by: Map<u64, u64> = Map.new(),
     back: Set<u64> = Set.new(), turned: Map<u64, u64> = Map.new(),
     mails: Set<str> = Set.new(), replies: Set<str> = Set.new(),
@@ -37,7 +40,9 @@ pub fn Truth.there(t: Truth, id: str) -> bool {
     match t.counts(t.away.lookup(id) ?? []) { .Some((_, away)) => !away, .None => false }
 }
 
-pub fn Truth.all_of(t: Truth, kind: str) -> Vec<str> { [id.clone() for id in t.kinds.keys_view() if (t.kinds.lookup(id) ?? "") == kind && t.there(id)] }
+pub fn Truth.all_of(t: Truth, kind: str) -> Vec<str> {
+    [id.clone() for id in t.kinds.keys_view() if (t.kinds.lookup(id) ?? "") == kind && t.there(id)]
+}
 
 pub fn Truth.alone(t: Truth, nr: u64) -> bool {
     for id in t.away.keys_view() { if t.erased.contains(id) && t.wrote_to(id, nr) { return false } }
@@ -67,14 +72,19 @@ pub fn Truth.held_against(t: Truth) -> Option<str> needs { host.Database } fails
             continue
         }
         let there = t.there(id)
-        if there && here != .Some("0") { return .Some("lost: the $kind $id ${if here.is_none() { "is not there" } else { "lies in the trash" }}") }
+        if there && here != .Some("0") {
+            return .Some("lost: the $kind $id ${if here.is_none() { "is not there" } else { "lies in the trash" }}")
+        }
         if !there && here == .Some("0") { return .Some("there again: the $kind $id was thrown away or taken back") }
         if !there { continue }
         for key in t.says.keys_view() {
             if !key.starts_with("$id ") { continue }
             let (field, all) = (key[id.len() + 1..].clone(), t.says.lookup(key) ?? [])
             let wants = match t.counts(all) { .Some((_, value)) => value.clone(), .None => "" }
-            let has = host.Database.text("SELECT x.\"$field\" FROM \"${lies_in(kind, field)}\" x JOIN record r ON r.id = x.id WHERE r.uid = ?", [sql.text(id)])? ?? ""
+            let has = host.Database.text(
+                "SELECT x.\"$field\" FROM \"${lies_in(kind, field)}\" x JOIN record r ON r.id = x.id WHERE r.uid = ?",
+                [sql.text(id)],
+            )? ?? ""
             if has != wants { return .Some("not as it was saved: $field of the $kind $id is \"$has\" and was written as \"$wants\"") }
         }
     }
@@ -87,7 +97,10 @@ pub fn Truth.mail_missing(t: Truth) -> Option<str> needs { host.Database } fails
         if there != "1" { return .Some("a mail that was promised is there $there times: $one") }
     }
     for one in t.replies.items_view() {
-        let there = host.Database.text("SELECT count(l.id) FROM record r JOIN reply_all p ON p.id = r.id JOIN letter_all l ON l.id = p.letter WHERE r.uid = ?", [sql.text(one)])? ?? ""
+        let there = host.Database.text(
+            "SELECT count(l.id) FROM record r JOIN reply_all p ON p.id = r.id JOIN letter_all l ON l.id = p.letter WHERE r.uid = ?",
+            [sql.text(one)],
+        )? ?? ""
         if there != "1" { return .Some("a reply that was written has $there letters: $one") }
     }
     .None
@@ -99,7 +112,10 @@ priv fn unsound() -> Option<str> needs { host.Database } fails { host.Refused } 
     for (says, asks) in [
         ("a link that leads nowhere", "SELECT group_concat(\"table\" || ' ' || rowid || ' -> ' || parent) FROM pragma_foreign_key_check"),
         ("SQLite finds", "SELECT quick_check FROM pragma_quick_check WHERE quick_check <> 'ok'"),
-        ("a record without an act", "SELECT group_concat(uid) FROM record WHERE made NOT IN (SELECT id FROM act) OR changed NOT IN (SELECT id FROM act)"),
+        (
+            "a record without an act",
+            "SELECT group_concat(uid) FROM record WHERE made NOT IN (SELECT id FROM act) OR changed NOT IN (SELECT id FROM act)",
+        ),
         ("changed before it was made", "SELECT group_concat(uid) FROM record WHERE changed < made"),
         ("called wrongly", """
             SELECT group_concat(r.kind || ' ' || r.uid || ' ' || coalesce(r.name, '-')) FROM record r
@@ -114,17 +130,35 @@ priv fn unsound() -> Option<str> needs { host.Database } fails { host.Refused } 
             WHERE r.kind IN ('company', 'person', 'deal') AND l.at IS NOT x.at
             """),
         ("a job that nobody left", "SELECT group_concat(does) FROM job WHERE act IS NULL AND every IS NULL"),
-        ("a job that never comes again", "SELECT group_concat(does) FROM job WHERE every IS NOT NULL AND (due IS NULL OR began IS NOT NULL)"),
+        (
+            "a job that never comes again",
+            "SELECT group_concat(does) FROM job WHERE every IS NOT NULL AND (due IS NULL OR began IS NOT NULL)",
+        ),
         ("a job twice", "SELECT group_concat(uid) FROM (SELECT uid FROM job GROUP BY uid HAVING count(*) > 1)"),
-        ("a job that is done and waits", "SELECT group_concat(j.does || ' ' || j.uid) FROM job j JOIN act a ON a.uid = j.uid WHERE j.every IS NULL AND a.stays IS NULL"),
+        (
+            "a job that is done and waits",
+            "SELECT group_concat(j.does || ' ' || j.uid) FROM job j JOIN act a ON a.uid = j.uid WHERE j.every IS NULL AND a.stays IS NULL",
+        ),
     ] {
         if host.Database.text(asks, [])? is .Some(found) { return .Some("$says: $found") }
     }
-    for kind in (host.Database.text("SELECT group_concat(substr(name, 1, length(name) - 4), ' ') FROM sqlite_master WHERE type = 'table' AND name LIKE '%\\_all' ESCAPE '\\'", [])? ?? "").split(" ") {
-        let odd = host.Database.text("SELECT group_concat(r.uid) FROM \"${kind}_all\" k JOIN record r ON r.id = k.id WHERE k.trashed IS NOT r.trashed OR r.kind <> '$kind'", [])?
-        if odd is .Some(found) { return .Some("a $kind is thrown away in one place alone: $found") }
-        let alone = host.Database.text("SELECT group_concat(uid) FROM record WHERE kind = '$kind' AND id NOT IN (SELECT id FROM \"${kind}_all\")", [])?
-        if alone is .Some(found) { return .Some("a $kind without anything in it: $found") }
-    }
+    for kind in (
+        host.Database.text(
+            "SELECT group_concat(substr(name, 1, length(name) - 4), ' ') FROM sqlite_master WHERE type = 'table' AND name LIKE '%\\_all' ESCAPE '\\'",
+            [],
+        )? ?? ""
+    )
+        .split(" ") {
+            let odd = host.Database.text(
+                "SELECT group_concat(r.uid) FROM \"${kind}_all\" k JOIN record r ON r.id = k.id WHERE k.trashed IS NOT r.trashed OR r.kind <> '$kind'",
+                [],
+            )?
+            if odd is .Some(found) { return .Some("a $kind is thrown away in one place alone: $found") }
+            let alone = host.Database.text(
+                "SELECT group_concat(uid) FROM record WHERE kind = '$kind' AND id NOT IN (SELECT id FROM \"${kind}_all\")",
+                [],
+            )?
+            if alone is .Some(found) { return .Some("a $kind without anything in it: $found") }
+        }
     .None
 }

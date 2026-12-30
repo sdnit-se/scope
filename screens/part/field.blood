@@ -1,7 +1,11 @@
 namespace part
 
 const FIELD: web.Look = web.look("field", [
-    .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Back(.Near), .Edge(.All, .EdgeSeen), .Shrink, .Wide(.Whole), .Is("finds", [.Edge(.All, .Edge)]), .Hover([.Back(.Point)]), .Within([.Back(.Near), .Ring(.ActInk), .Hover([.Back(.Near)])]), .Is("wrong", [.Ring(.Late)]), .Is("low", [.High(.Button)]),
+    .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Corner), .Back(.Near), .Edge(.All, .EdgeSeen), .Shrink, .Wide(.Whole),
+    .Is("finds", [.Edge(.All, .Edge)]),
+    .Hover([.Back(.Point)]),
+    .Within([.Back(.Near), .Ring(.ActInk), .Hover([.Back(.Near)])]),
+    .Is("wrong", [.Ring(.Late)]), .Is("low", [.High(.Button)]),
 ])
 pub const INNER: web.Look = web.look("inner", [.Grow, .High(.Whole), .Ring(.None)])
 pub struct Field {
@@ -14,7 +18,12 @@ pub struct Field {
 pub fn field(mut v: web.View, label: web.Words, value: str, typed: web.Act, more: Field = Field {}) {
     v.el("label", FIELD, [.IsIf("wrong", more.wrong), .IsIf("finds", more.sign == .Find)]) { v =>
         sign(mut v, more.sign)
-        v.leaf("input", INNER, [.Label(label.clone()), .Hint(label.clone()), .Value(value.clone()), .Type(typed.clone()), .Attr("autocomplete", more.autocomplete.clone()), .Attr("spellcheck", "false"), .Name(more.name.clone()), if more.first { .First } else { .None }])
+        v.leaf("input", INNER, [
+            .Label(label.clone()), .Hint(label.clone()), .Value(value.clone()), .Type(typed.clone()),
+            .Attr("autocomplete", more.autocomplete.clone()),
+            .Attr("spellcheck", "false"), .Name(more.name.clone()),
+            if more.first { .First } else { .None },
+        ])
         if more.says is .Some(words) { v.el("span", HINT, [.Aria("live", "polite")]) { v => v.say(words) } }
         if !value.is_empty() { button(mut v, t"Clear", typed.with(""), kind: .Bare, sign: .Close, alone: true, passed: true) }
     }
@@ -26,18 +35,32 @@ pub fn begun(mut v: web.View, name: str, first: str = "", now: str = "") -> Begu
     let was_there = v.own<Option<bool>>("was there $name", .None)
     if was_there.now.is_none() {
         let now = v.begins_with(now)
-        if !now.is_empty() { own.now = .Some(now.clone()); v.becomes(own, own.now) } else if own.now == .Some("") { own.now = .None; v.becomes(own, own.now) }
+        if !now.is_empty() {
+            own.now = .Some(now.clone())
+            v.becomes(own, own.now)
+        } else if own.now == .Some("") {
+            own.now = .None
+            v.becomes(own, own.now)
+        }
         was_there.now = .Some(now.is_empty() && own.now.is_some())
         v.becomes(was_there, was_there.now)
     }
     let there = own.now.is_some()
-    Begun { text: (own.now ?? first).clone(), sorry: own.sorry.clone(), was_there: was_there.now == .Some(true) && there, secret: name.is_empty(), own: own.clone() }
+    Begun {
+        text: (own.now ?? first).clone(),
+        sorry: own.sorry.clone(),
+        was_there: was_there.now == .Some(true) && there,
+        secret: name.is_empty(),
+        own: own.clone(),
+    }
 }
 pub fn Begun.written(b: Begun) -> str { web.or_empty(b.own.now.clone()) }
 pub fn Begun.types(b: Begun) -> web.Act { b.own.set(.Some(web.TYPED)) }
 pub fn Begun.puts(b: Begun, text: str) -> web.Act { b.own.set(.Some(text.clone())) }
 pub fn Begun.clears(b: Begun) -> web.Act { b.own.set(.None) }
-pub fn Begun.goes(b: Begun, act: web.Act) -> web.Act { if b.secret { act.clone() } else { web.sends_along(b.own, Option<str>.None, act.clone()) } }
+pub fn Begun.goes(b: Begun, act: web.Act) -> web.Act {
+    if b.secret { act.clone() } else { web.sends_along(b.own, Option<str>.None, act.clone()) }
+}
 pub fn begins_again(mut v: web.View, was_there: bool, act: web.Act) { if was_there { button(mut v, t"Begin again", act, kind: .Bare) } }
 
 const SORRY: web.Look = web.look("sorry", [.Row(.S3), .Ink(.Late), .Type(.Small)])
@@ -49,9 +72,15 @@ pub fn sorry(mut v: web.View, english: str) {
     }
 }
 
-pub const WRITER: web.Look = web.look("writer", [.Keep, .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Is("review", [.Stack(.S4)]), .Focus([.Ring(.ActInk)])])
+pub const WRITER: web.Look = web.look("writer", [
+    .Keep, .Pad(.S5, .S5), .Round(.Large), .Edge(.All, .EdgeSeen), .Back(.Near), .Is("review", [.Stack(.S4)]), .Focus([.Ring(.ActInk)]),
+])
 pub fn text(mut v: web.View, label: web.Words, draft: web.Own<str>, sends: web.Act, more: Field = Field {}) {
-    v.leaf("textarea", WRITER, [.Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)), .Keys("Mod+Enter", sends.clone()), .Name(more.name.clone()), if more.first { .First } else { .None }])
+    v.leaf("textarea", WRITER, [
+        .Label(label.clone()), .Hint(label.clone()), .Attr("rows", "2"), .Value(draft.now.clone()), .Type(draft.set(web.TYPED)),
+        .Keys("Mod+Enter", sends.clone()), .Name(more.name.clone()),
+        if more.first { .First } else { .None },
+    ])
     sorry(mut v, draft.sorry)
 }
 

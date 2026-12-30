@@ -2,15 +2,20 @@ namespace page
 
 fn alike_trial(address: str = "/doubles/company") -> web.Trial {
     let site = a_site([web.page<Doubles, DoublesAt, DoublesSaid>("doubles"), web.page<Customers, ListAt, ListSaid>("customers")])
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")},${field("street", "Street", "text")},${field("street2", "Street, second line", "text")},${field("postcode", "Postcode", "text")},${field("city", "City", "text")},${field("region", "Region", "text")},${field("country", "Country", "text")}]},{\"name\":\"unlike\",\"words\":\"Pairs\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"trash\"],\"fields\":[]}]"
-    let pairs = "{\"pairs\":[{\"one\":\"$A\",\"other\":\"$B\",\"names\":[\"Öberg Data\",\"Stenvik Energi\"],\"why\":[\"name\"]}],\"rests\":[\"company\",\"unlike\"]}"
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")},${field("street", "Street", "text")},${field("street2", "Street, second line", "text")},${field("postcode", "Postcode", "text")},${field("city", "City", "text")},${field("region", "Region", "text")},${field("country", "Country", "text")}]},{\"name\":\"unlike\",\"words\":\"Pairs\",\"label\":\"id\",\"may\":[\"see\",\"make\",\"trash\"],\"fields\":[]}]"
+    let pairs =
+        "{\"pairs\":[{\"one\":\"$A\",\"other\":\"$B\",\"names\":[\"Öberg Data\",\"Stenvik Energi\"],\"why\":[\"name\"]}],\"rests\":[\"company\",\"unlike\"]}"
     web.trial(site, address, [("company", companies())], kinds: kinds, says: [("alike", pairs)])
 }
 
 fn compared(mut p: web.Trial, call: str, gives_city: str, stays: str = A) {
     let both = "[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"city\":\"Lund\"},{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"city\":\"Umeå\"}]"
     let city = if gives_city == A { "Lund" } else { "Umeå" }
-    p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"answers\":[{\"rows\":$both},{},{\"rows\":[{\"id\":\"$stays\",\"name\":\"Öberg Data\",\"city\":\"$city\"}]}],\"seen\":\"checked\"}")
+    p.happens(
+        web.Happened { what: "came", text: call.clone(), status: 200 },
+        "{\"answers\":[{\"rows\":$both},{},{\"rows\":[{\"id\":\"$stays\",\"name\":\"Öberg Data\",\"city\":\"$city\"}]}],\"seen\":\"checked\"}",
+    )
 }
 
 test "even on a phone the oldest address stays when the newer record was picked first" {
@@ -39,7 +44,10 @@ test "one field of another record needs a new preview and one undoable call" {
     assert p.shows("Lund") && p.shows("Umeå") && p.shows("Use all")
     p.press("Address, B, Umeå")
     let changed = p.app.d.flights[0].clone()
-    assert changed.preview && changed.id != preview && changed.steps.contains("\"into\":\"$A\"") && changed.steps.contains("\"field\":\"street\",\"record\":\"$B\"")
+    assert changed.preview
+        && changed.id != preview
+        && changed.steps.contains("\"into\":\"$A\"")
+        && changed.steps.contains("\"field\":\"street\",\"record\":\"$B\"")
     compared(mut p, changed.id, B)
     assert p.shows("Umeå")
     p.press("Merge")
@@ -85,7 +93,10 @@ test "the sixth address can be read and chosen on a phone and in the comparison 
         p.goes("/doubles/company?ids=${std.text.join(ids, ",")}")
         let first = p.app.d.flights[0].clone()
         assert first.preview && first.steps.contains("\"limit\":6")
-        p.happens(web.Happened { what: "came", text: first.id, status: 200 }, "{\"answers\":[{\"rows\":[${std.text.join(rows, ",")}]},{},{\"rows\":[${rows[0]}]}],\"seen\":\"checked\"}")
+        p.happens(
+            web.Happened { what: "came", text: first.id, status: 200 },
+            "{\"answers\":[{\"rows\":[${std.text.join(rows, ",")}]},{},{\"rows\":[${rows[0]}]}],\"seen\":\"checked\"}",
+        )
         if width == 390 {
             assert p.node_called("h2", "Address") != 0 && p.node_called("button", "F Town 6") != 0
         } else {
@@ -125,7 +136,9 @@ test "a refusal on a stale preview keeps the chosen values but needs a fresh com
     p.happens(web.Happened { what: "came", text: next.clone(), status: 409 }, r#"{"code":"moved","sentence":"Look again."}"#)
     assert p.shows("Look again.") && p.shows("Try again") && p.app.d.latest().is_none()
     p.press("Try again")
-    assert p.app.d.flights.any({ check => check.preview && check.id != next && check.steps.contains("\"field\":\"street\",\"record\":\"$B\"") })
+    assert p.app.d.flights.any(
+        { check => check.preview && check.id != next && check.steps.contains("\"field\":\"street\",\"record\":\"$B\"") },
+    )
 }
 
 test "a record can give all its values without changing which address stays" {
@@ -142,8 +155,12 @@ test "a city does not take a street from the other address until the whole addre
     let p = alike_trial()
     p.press("Compare")
     let first = p.app.d.flights[0].id.clone()
-    let both = "[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"city\":\"Lund\"},{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"street\":\"Kajen 4\",\"postcode\":\"111 22\",\"city\":\"Visby\"}]"
-    p.happens(web.Happened { what: "came", text: first, status: 200 }, "{\"answers\":[{\"rows\":$both},{},{\"rows\":[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"city\":\"Lund\"}]}],\"seen\":\"checked\"}")
+    let both =
+        "[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"city\":\"Lund\"},{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"street\":\"Kajen 4\",\"postcode\":\"111 22\",\"city\":\"Visby\"}]"
+    p.happens(
+        web.Happened { what: "came", text: first, status: 200 },
+        "{\"answers\":[{\"rows\":$both},{},{\"rows\":[{\"id\":\"$A\",\"name\":\"Öberg Data\",\"city\":\"Lund\"}]}],\"seen\":\"checked\"}",
+    )
     assert !p.app.d.flights.any({ call => call.preview })
     assert p.shows("Lund") && p.shows("Kajen 4, 111 22 Visby")
     p.press("Address, B, Kajen 4, 111 22 Visby")
@@ -151,14 +168,20 @@ test "a city does not take a street from the other address until the whole addre
     assert changed.contains("\"take\":[{\"field\":\"street\",\"record\":\"$B\"}]")
 }
 
-fn with_logo(id: str, name: str, file: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"logo\":{\"id\":\"$file\",\"name\":\"logo-1.png\"},\"logo_of\":\"$name.test\"}" }
+fn with_logo(id: str, name: str, file: str) -> str {
+    "{\"id\":\"$id\",\"name\":\"$name\",\"logo\":{\"id\":\"$file\",\"name\":\"logo-1.png\"},\"logo_of\":\"$name.test\"}"
+}
 test "two logos are chosen between by how they look, and nobody is asked which address they came from" {
     let site = a_site([web.page<Doubles, DoublesAt, DoublesSaid>("doubles")])
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")},${field("logo", "Logo", "link", ",\"links\":\"file\"")},${field("logo_of", "Asked from", "text")}]}]"
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")},${field("logo", "Logo", "link", ",\"links\":\"file\"")},${field("logo_of", "Asked from", "text")}]}]"
     let p = web.trial(site, "/doubles/company", [("company", companies())], kinds: kinds)
     p.goes("/doubles/company?ids=$A,$B")
     let (a, b) = (with_logo(A, "Harbour", C), with_logo(B, "Boats", ME))
-    p.happens(web.Happened { what: "came", text: p.app.d.flights[0].id.clone(), status: 200 }, "{\"answers\":[{\"rows\":[$a,$b]},{},{\"rows\":[$a]}],\"seen\":\"checked\"}")
+    p.happens(
+        web.Happened { what: "came", text: p.app.d.flights[0].id.clone(), status: 200 },
+        "{\"answers\":[{\"rows\":[$a,$b]},{},{\"rows\":[$a]}],\"seen\":\"checked\"}",
+    )
     assert p.has_attr("src", "/file/$C") && p.has_attr("src", "/file/$ME")
     assert !p.shows("logo-1.png") && !p.shows("Asked from") && !p.shows("Harbour.test")
 }

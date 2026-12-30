@@ -73,10 +73,12 @@ test "a choice is taken off records, views and pages in one call, which can be s
                 ),
                 view_of("Telecom", "table", telecom),
                 view_of("Their people", "table", r#"{"kind":"person","where":{"all":[
-                    {"field":"company.sort","is":["telecom","public"]},{"field":"known_as","has":"broker"}]}}"#),
+                    {"field":"company.sort","is":["telecom","public"]},{"field":"known_as","has":"broker"}]}}"#
+                ),
                 view_of("Others", "board", r#"{"kind":"company","where":{"any":[
                     {"field":"sort","not":"telecom"},{"field":"name","is":"x"}]}}"#,
-                    [to("groups", json_of(r#"{"by":"sort","shown":["telecom",null,"private"]}"#))]),
+                    [to("groups", json_of(r#"{"by":"sort","shown":["telecom",null,"private"]}"#))]
+                ),
                 Change.make("dashboard", new_id(), [to("name", "Overview"), to("layout", json_of(layout))]),
             ])?
             wrote(sven, [view_of("Mine", "table", telecom, [to("owner", "me")])])?
@@ -95,7 +97,8 @@ test "a choice is taken off records, views and pages in one call, which can be s
             assert all_in(sql"name || coalesce(sort, '-')", "company", "name")? == "A- Bpublic"
             assert Db.ask(sql"SELECT layout FROM dashboard")? == page.replace("[\"telecom\"]", "[]")
             let now = tried(olga, "find", asking("view", r#"{"fields":["ask","groups"],"order":["name"],
-                "where":{"field":"name","is":["Telecom","Others","Their people"]}}"#))?
+                "where":{"field":"name","is":["Telecom","Others","Their people"]}}"#
+            ))?
             assert at(
                 now, "rows.0.ask.where.any.0.all"
             ) == "[]" && at(now, "rows.0.groups.shown") == "[null,\"private\"]"
@@ -259,11 +262,11 @@ test "a field of any type is taken away and taken back with exactly what stood i
             let fields = [new_id() for _ in types]
             for i in 0..types.len() {
                 let more: Vec<(str, std.json.Value)> = if types[i].0 == "link" { [to("links", "company")] }
-                    else if types[i].0.starts_with("choice") {
-                        [to("choices", json_of(r#"[{"is":"red"},{"is":"blue"}]"#))]
-                    } else {
-                        []
-                    }
+                else if types[i].0.starts_with("choice") {
+                    [to("choices", json_of(r#"[{"is":"red"},{"is":"blue"}]"#))]
+                } else {
+                    []
+                }
                 wrote(olga, [own_field(fields[i], "deal", "c_${types[i].0}", types[i].0, more)])?
             }
             let first: Vec<(str, std.json.Value)> = [

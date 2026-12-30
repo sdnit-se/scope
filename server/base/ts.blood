@@ -18,14 +18,34 @@ pub fn Known.add(mut k: Known, name: str, open: str, parts: Vec<str>, close: str
     true
 }
 
-impl Ts for str { fn ts() -> str { "string" }  fn declare(mut _known: Known) {}  fn example(field: str, _full: bool) -> str { if field == "kind" { "\"<kind>\"" } else { "\"mark\"" } } }
+impl Ts for str {
+    fn ts() -> str { "string" }
+    fn declare(mut _known: Known) {}
+    fn example(field: str, _full: bool) -> str { if field == "kind" { "\"<kind>\"" } else { "\"mark\"" } }
+}
 impl Ts for bool { fn ts() -> str { "boolean" }  fn declare(mut _known: Known) {}  fn example(_field: str, _full: bool) -> str { "false" } }
 impl Ts for f64 { fn ts() -> str { "number" }  fn declare(mut _known: Known) {}  fn example(_field: str, _full: bool) -> str { "1" } }
-impl Ts for std.json.Number { fn ts() -> str { "number" }  fn declare(mut _known: Known) {}  fn example(_field: str, _full: bool) -> str { "1" } }
+impl Ts for std.json.Number {
+    fn ts() -> str { "number" }
+    fn declare(mut _known: Known) {}
+    fn example(_field: str, _full: bool) -> str { "1" }
+}
 impl Ts for u64 { fn ts() -> str { "number" }  fn declare(mut _known: Known) {}  fn example(_field: str, _full: bool) -> str { "1" } }
-impl Ts for std.json.Value { fn ts() -> str { "unknown" }  fn declare(mut _known: Known) {}  fn example(_field: str, _full: bool) -> str { "null" } }
-impl<T: Ts> Ts for Option<T> { fn ts() -> str { "${Ts.ts<T>()} | null" }  fn declare(mut known: Known) { Ts.declare<T>(mut known) }  fn example(field: str, full: bool) -> str { if full { Ts.example<T>(field, full) } else { "null" } } }
-impl<T: Ts> Ts for Vec<T> { fn ts() -> str { "Array<${Ts.ts<T>()}>" }  fn declare(mut known: Known) { Ts.declare<T>(mut known) }  fn example(field: str, full: bool) -> str { "[${Ts.example<T>(field, full)}]" } }
+impl Ts for std.json.Value {
+    fn ts() -> str { "unknown" }
+    fn declare(mut _known: Known) {}
+    fn example(_field: str, _full: bool) -> str { "null" }
+}
+impl<T: Ts> Ts for Option<T> {
+    fn ts() -> str { "${Ts.ts<T>()} | null" }
+    fn declare(mut known: Known) { Ts.declare<T>(mut known) }
+    fn example(field: str, full: bool) -> str { if full { Ts.example<T>(field, full) } else { "null" } }
+}
+impl<T: Ts> Ts for Vec<T> {
+    fn ts() -> str { "Array<${Ts.ts<T>()}>" }
+    fn declare(mut known: Known) { Ts.declare<T>(mut known) }
+    fn example(field: str, full: bool) -> str { "[${Ts.example<T>(field, full)}]" }
+}
 
 priv fn note(doc: str, indent: str) -> str { if doc.is_empty() { "" } else { "$indent/** ${doc.replace("\n", " ")} */\n" } }
 
@@ -56,7 +76,9 @@ pub fn derive_ts(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
         .Struct { fields, .. } => {
             for f in fields {
                 let raw = std.meta.attr_bool(f.attrs, "raw")?
-                let spared = !(f.default is .Required) || std.meta.attr_bool(f.attrs, "default")? || std.meta.attr_bool(f.attrs, "omit_empty")?
+                let spared = !(f.default is .Required)
+                    || std.meta.attr_bool(f.attrs, "default")?
+                    || std.meta.attr_bool(f.attrs, "omit_empty")?
                 let optional = spared || std.meta.instance_item(s, f.ty, "std.Option").is_some()
                 let name = std.meta.attr_str(f.attrs, "rename", f.name)?
                 parts.push(std.meta.str_lit(mut b, "${note(f.doc, "  ")}  $name${if optional { "?" } else { "" }}: "))
@@ -66,7 +88,9 @@ pub fn derive_ts(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
                 let field = std.meta.str_lit(mut b, name)
                 if !optional {
                     shown.push(std.meta.str_lit(mut b, "${if shown.is_empty() { "" } else { "," }}\"$name\":"))
-                    shown.push(if raw { std.meta.str_lit(mut b, "null") } else { quote { $(s.trait_def).example::<$(f.ty)>($field, $full) } })
+                    shown.push(
+                        if raw { std.meta.str_lit(mut b, "null") } else { quote { $(s.trait_def).example::<$(f.ty)>($field, $full) } },
+                    )
                 }
                 if leads_back(s, f.ty) { continue }
                 whole.push(std.meta.str_lit(mut b, "${if whole.is_empty() { "" } else { "," }}\"$name\":"))
@@ -98,6 +122,12 @@ pub fn derive_ts(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Ref
     std.meta.emit(b, [
         std.meta.ImplFn { name: "ts", overflow: .Default, body: name },
         std.meta.ImplFn { name: "declare", overflow: .Default, body: quote { if $added { $rest } } },
-        std.meta.ImplFn { name: "example", overflow: .Default, body: quote { if $full { std.text.join([$left, ..$whole, $right], $nothing) } else { std.text.join([$left, ..$shown, $right], $nothing) } } },
+        std.meta.ImplFn {
+            name: "example",
+            overflow: .Default,
+            body: quote {
+                if $full { std.text.join([$left, ..$whole, $right], $nothing) } else { std.text.join([$left, ..$shown, $right], $nothing) }
+            },
+        },
     ])
 }

@@ -17,7 +17,9 @@ impl Page<At, Said_> for Shops {
     fn on(mut s: Self, mut at: At, what: Said_, mut d: Data) {
         match what {
             .Words(words) => { at.words = words.clone(); s.notes += 1 },
-            .Rename { id, name } => { if s.shops.by(id) is .Some(was) { d.change([set("company", id, [put("name", name).from(was.name)])], t"Renamed.") } },
+            .Rename { id, name } => {
+                if s.shops.by(id) is .Some(was) { d.change([set("company", id, [put("name", name).from(was.name)])], t"Renamed.") }
+            },
             .Add => { let id = d.fresh(); d.change([make("company", id, [put("name", "New")])], t"Added.") },
             .Drop(id) => d.change([trash("company", id)], t"Thrown away."),
             .Restore(id) => { let name = "Alpha"; d.change([restore("company", id)], t"$name is back.") },
@@ -28,11 +30,13 @@ impl Page<At, Said_> for Shops {
     fn view(s: Self, at: At, mut v: View) {
         v.leaf("input", PLAIN, [.Label(t"Filter"), .Value(at.words.clone()), .Type(say(Said_.Words(TYPED)))])
         if s.shops.state() is .Waits { v.el("p", PLAIN, []) { v => v.say(t"Waits") } }
-        for one in s.shops.rows { v.el("li", PLAIN, [.Key("${one.id}")]) { v =>
-            v.el("a", PLAIN, [.To(to("shops", At { open: "${one.id}", ..at.clone() }))]) { v => v.text(one.name) }
-            v.leaf("input", PLAIN, [.Called("Name of ${one.name}"), .Leave(say(Said_.Rename { id: one.id, name: TYPED }))])
-            v.leaf("button", PLAIN, [.Called("Throw away ${one.name}"), .Press(say(Said_.Drop(one.id)))])
-        } }
+        for one in s.shops.rows {
+            v.el("li", PLAIN, [.Key("${one.id}")]) { v =>
+                v.el("a", PLAIN, [.To(to("shops", At { open: "${one.id}", ..at.clone() }))]) { v => v.text(one.name) }
+                v.leaf("input", PLAIN, [.Called("Name of ${one.name}"), .Leave(say(Said_.Rename { id: one.id, name: TYPED }))])
+                v.leaf("button", PLAIN, [.Called("Throw away ${one.name}"), .Press(say(Said_.Drop(one.id)))])
+            }
+        }
         v.el("div", PLAIN, [.Files(say(Said_.Files(TYPED)))]) { v => for one in v.files.clone() { v.text("On its way: ${one.name}") } }
         v.el("button", PLAIN, [.Press(say(Said_.Add))]) { v => v.say(t"Add") }
         v.el("p", PLAIN, []) { v => v.text("${at.open} ${s.more.rows.len()} ${s.notes}") }
@@ -52,7 +56,9 @@ fn two_shops() -> str { "[{\"id\":\"$A\",\"name\":\"Alpha\",\"city\":\"Umeå\"},
 test "nobody may send from here before the server has said so" {
     let p = trial(shops(), "/shops", [("company", two_shops())])
     assert p.app.d.may_send() && p.app.v.may_send()
-    let closed = trial(shops(), "/shops", [("company", two_shops())], says: [("screens.sends", "{\"sends\":false,\"rests\":[\"setting\"]}")])
+    let closed = trial(shops(), "/shops", [("company", two_shops())], says: [
+        ("screens.sends", "{\"sends\":false,\"rests\":[\"setting\"]}")
+    ])
     assert !closed.app.d.may_send() && !closed.app.v.may_send()
     closed.answers.insert("screens.sends", "{\"sends\":true,\"rests\":[\"setting\"]}")
     closed.becomes("setting", "[]")
@@ -160,15 +166,27 @@ struct Words_ { words: str }
 struct Hits_ { hits: Vec<str> }
 
 impl Page<AnyAt, str> for AnyList {
-    fn asks(mut s: Self, at: AnyAt, mut d: Data) { d.find(mut s.all, scope.Find { kind: at.kind.clone(), fields: .Some(["name", "city"]) }) }
+    fn asks(mut s: Self, at: AnyAt, mut d: Data) {
+        d.find(mut s.all, scope.Find { kind: at.kind.clone(), fields: .Some(["name", "city"]) })
+    }
     fn on(mut _s: Self, mut _at: AnyAt, _what: str, mut _d: Data) {}
     fn view(s: Self, at: AnyAt, mut v: View) {
-        for one in s.all.rows { v.el("li", PLAIN, [.Key(one.id.clone())]) { v =>
-            let (now, key) = (one.field("city"), "${one.id} city")
-            v.text("${one.field("name")} in $now")
-            if v.open == key { v.leaf("input", PLAIN, [.Called("City of ${one.id}"), .Value(v.open_text.clone()), .Leave(writes(at.kind, one.id, "city", now).and(shuts()))]) } else { v.leaf("button", PLAIN, [.Called("Change ${one.id}"), .Press(opens(key, "first"))]) }
-            if v.why(one.id, "city") is .Some(w) { v.text("not ${w.shown}: ${w.sentence}") }
-        } }
+        for one in s.all.rows {
+            v.el("li", PLAIN, [.Key(one.id.clone())]) { v =>
+                let (now, key) = (one.field("city"), "${one.id} city")
+                v.text("${one.field("name")} in $now")
+                if v.open == key {
+                    v.leaf("input", PLAIN, [
+                        .Called("City of ${one.id}"),
+                        .Value(v.open_text.clone()),
+                        .Leave(writes(at.kind, one.id, "city", now).and(shuts())),
+                    ])
+                } else {
+                    v.leaf("button", PLAIN, [.Called("Change ${one.id}"), .Press(opens(key, "first"))])
+                }
+                if v.why(one.id, "city") is .Some(w) { v.text("not ${w.shown}: ${w.sentence}") }
+            }
+        }
         v.el("div", PLAIN, []) { v =>
             let (waits, found) = v.looks<Words_, Hits_>("search", Words_ { words: at.sort.clone() })
             v.text("${if waits { "looks" } else { "found" }} ${if found is .Some(h) { std.text.join(h.hits, " ") } else { "" }}")
@@ -179,13 +197,21 @@ impl Page<AnyAt, str> for AnyList {
 }
 fn anything() -> Trial {
     let site = Site { pages: [page<Shops, At, Said_>("shops"), page<AnyList, AnyAt, str>("*")], around }
-    trial(site, "/company", [("company", two_shops())], kinds: "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]}]", says: [("search", "{\"hits\":[\"one\",\"two\"]}")])
+    trial(
+        site, "/company", [("company", two_shops())],
+        kinds: "[{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[]}]",
+        says: [("search", "{\"hits\":[\"one\",\"two\"]}")],
+    )
 }
 
 test "one page is there for every kind, and what a part asks for itself comes to it" {
     let p = anything()
     assert p.shows("\"Alpha\" in \"Umeå\"") && p.shows("null") && p.shows("found one two") && p.shows("knows Companies")
-    assert p.sent.len() == 1 && p.sent[0].contains("\"do\":\"kinds\"") && p.sent[0].contains("\"do\":\"me\"") && p.sent[0].contains("\"do\":\"find\"") && p.sent[0].contains("search")
+    assert p.sent.len() == 1
+        && p.sent[0].contains("\"do\":\"kinds\"")
+        && p.sent[0].contains("\"do\":\"me\"")
+        && p.sent[0].contains("\"do\":\"find\"")
+        && p.sent[0].contains("search")
     p.press("Another order")
     assert p.address() == "/company?sort=city" && p.shows("looks one two")
     p.settles()
@@ -319,11 +345,15 @@ test "what is taken back is what was done last, also while that waits" {
 test "a file is told of, sent and put on its record, in that order, and one that is not taken says why" {
     let p = trial(shops(), "/shops", [("company", two_shops())])
     p.drops_files("[{\"key\":\"k\",\"name\":\"Offer.pdf\",\"size\":2100000}]")
-    assert p.shows("On its way: Offer.pdf") && p.sent[1].contains("\"kind\":\"file\"") && p.sent[1].contains("\"set\":{\"name\":\"Offer.pdf\"}") && p.pours.is_empty()
+    assert p.shows("On its way: Offer.pdf")
+        && p.sent[1].contains("\"kind\":\"file\"")
+        && p.sent[1].contains("\"set\":{\"name\":\"Offer.pdf\"}")
+        && p.pours.is_empty()
     p.settles()
     assert p.pours.len() == 1 && !p.sent.any({ one => one.contains("file.done") })
     p.poured()
-    assert p.last().contains("{\"do\":\"file.done\",\"with\":{\"id\":") && p.last().contains("\"on\":\"$A\",\"size\":2100000,\"picture\":false")
+    assert p.last().contains("{\"do\":\"file.done\",\"with\":{\"id\":")
+        && p.last().contains("\"on\":\"$A\",\"size\":2100000,\"picture\":false")
     p.settles()
     assert !p.shows("On its way") && p.shows("Offer.pdf added.")
     p.drops_files("[{\"key\":\"k\",\"name\":\"Large.mov\",\"size\":5}]")
@@ -473,7 +503,9 @@ impl Page<PadAt, str> for Pad {
         v.el("p", PLAIN, []) { v => v.text(s.says) }
     }
 }
-fn pad(begins: Begins = Begins {}) -> Trial { trial(Site { pages: [page<Pad, PadAt, str>("pad")], around }, "/pad/a", [], begins: begins.clone()) }
+fn pad(begins: Begins = Begins {}) -> Trial {
+    trial(Site { pages: [page<Pad, PadAt, str>("pad")], around }, "/pad/a", [], begins: begins.clone())
+}
 fn saves_of(p: Trial) -> u64 { p.sent.filter({ one => one.contains("pad.save") }).len() }
 
 test "what a page saves by itself goes once for letters that follow each other, and the page hears what became of it" {
@@ -518,7 +550,10 @@ test "what is saved stands there also where the answer from before it is read ag
 test "an address from before leads to where it stands now, and Back does not lead into it again" {
     let p = trial(Site { aliases: [("settings/shops", "shops")], ..shops() }, "/settings/shops?words=x", [("company", two_shops())])
     assert p.address() == "/shops?words=x" && p.shows("Alpha") && p.pushed == 0
-    let q = trial(Site { led: .Some({ at => if at == "/objects/shops" { .Some("/shops?words=x") } else { .None } }), ..shops() }, "/objects/shops", [("company", two_shops())])
+    let q = trial(
+        Site { led: .Some({ at => if at == "/objects/shops" { .Some("/shops?words=x") } else { .None } }), ..shops() },
+        "/objects/shops", [("company", two_shops())],
+    )
     assert q.address() == "/shops?words=x" && q.shows("Alpha") && q.pushed == 0
 }
 
@@ -534,28 +569,36 @@ impl Page<PadAt, str> for Drafts {
         v.leaf("input", PLAIN, [.Label(t"Form"), .Value((form.now ?? "").clone()), .Type(form.set(.Some(TYPED)))])
     }
 }
-fn drafts(kept: Map<str, str>) -> Trial { trial(Site { pages: [page<Drafts, PadAt, str>("drafts")], around }, "/drafts", [], begins: Begins { kept: kept.clone() }, waits: true) }
+fn drafts(kept: Map<str, str>) -> Trial {
+    trial(Site { pages: [page<Drafts, PadAt, str>("drafts")], around }, "/drafts", [], begins: Begins { kept: kept.clone() }, waits: true)
+}
 
 test "each thing that this browser keeps is a draft that is warned of, goes along with one, or stays when somebody signs out" {
     let me = "00000000-0000-4000-8000-0000000000ff"
-    for (name, sort) in KEPT { for key in ["$name x $me", "unsaved $name x $me"] {
-        let all: Map<str, str> = Map.new()
-        all.insert(key.clone(), "{\"text\":\"Half written\",\"to\":null}")
-        all.insert("$name x another", "\"A colleague's\"")
-        all.insert("drafts claimed", "true")
-        let p = drafts(all)
-        p.settles()
-        assert p.app.v.has_begun() == (sort is .Draft)
-        let goes = p.app.v.goes_with(me)
-        assert goes.contains(key) == (sort is .Draft | .Along) && !goes.contains("$name x another")
-    } }
+    for (name, sort) in KEPT {
+        for key in ["$name x $me", "unsaved $name x $me"] {
+            let all: Map<str, str> = Map.new()
+            all.insert(key.clone(), "{\"text\":\"Half written\",\"to\":null}")
+            all.insert("$name x another", "\"A colleague's\"")
+            all.insert("drafts claimed", "true")
+            let p = drafts(all)
+            p.settles()
+            assert p.app.v.has_begun() == (sort is .Draft)
+            let goes = p.app.v.goes_with(me)
+            assert goes.contains(key) == (sort is .Draft | .Along) && !goes.contains("$name x another")
+        }
+    }
     let empty: Map<str, str> = Map.new()
     empty.insert("reply x $me", "{\"text\":\"\",\"from\":null,\"files\":[],\"all\":false}")
     empty.insert("mail x $me", "{\"text\":\"\",\"to\":\"kim@example.test\",\"began_for\":\"Kim\",\"plain\":true,\"follows\":true}")
     let p = drafts(empty)
     p.settles()
     assert !p.app.v.has_begun()
-    for by_hand in ["\"to\":\"bo@example.test\",\"follows\":false", "\"to\":null,\"follows\":true,\"copies\":[\"bo@example.test\"]", "\"files\":[],\"picked\":[{\"id\":\"a\",\"name\":\"offer.pdf\",\"size\":3}]"] {
+    for by_hand in [
+        "\"to\":\"bo@example.test\",\"follows\":false",
+        "\"to\":null,\"follows\":true,\"copies\":[\"bo@example.test\"]",
+        "\"files\":[],\"picked\":[{\"id\":\"a\",\"name\":\"offer.pdf\",\"size\":3}]",
+    ] {
         let one: Map<str, str> = Map.new()
         one.insert("mail x $me", "{\"text\":\"\",\"subject\":\"\",$by_hand}")
         let q = drafts(one)

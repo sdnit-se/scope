@@ -13,7 +13,8 @@ test "introductions check shared addresses and companies again and leave no half
             let ask = customers.Introduction { given: "Ada", family: "Alm", email: "TEAM@frost.example", company: .Some(firm) }
             assert refusal(seller, "person.introduce", ask).contains("already has")
             for address in ["new@frost.example", "new@else.example"] {
-                assert refusal(seller, "person.introduce", customers.Introduction { email: address.clone(), new_company: "FROST AB" }).contains("already")
+                assert refusal(seller, "person.introduce", customers.Introduction { email: address.clone(), new_company: "FROST AB" })
+                    .contains("already")
             }
             let make = customers.Introduction { email: "new@else.example", new_company: "Snow", title: "Buyer" }
             assert refusal(seller, "person.introduce", customers.Introduction { submission: .Some(new_id()), ..make.clone() }) != "done"
@@ -21,7 +22,10 @@ test "introductions check shared addresses and companies again and leave no half
             assert refusal(seller, "person.introduce", make).contains("already has")
             let added = tried(seller, "find", customers.with_address(make.email))?
             assert !at(added, "rows.0.id").is_empty()
-            let all = tried(seller, "find", asking("person", r#"{"fields":["company","title"],"where":{"field":"email","is":"new@else.example"}}"#))?
+            let all = tried(seller, "find", asking(
+                "person",
+                r#"{"fields":["company","title"],"where":{"field":"email","is":"new@else.example"}}"#,
+            ))?
             assert at(all, "rows.0.company.name") == "Snow" && at(all, "rows.0.title") == "Buyer"
         }
     }
@@ -38,11 +42,18 @@ test "a private domain does not claim a visitor and an explicit choice still che
             for email in ["eva@telia.com", "anna@gmail.com", "kim@bredband.net"] {
                 assert customers.work_domain(email).is_empty()
             }
-            let _ = tried(seller, "person.introduce", customers.Introduction { given: "Eva", email: "eva@telia.com", new_company: "Lind AB" })?
+            let _ = tried(seller, "person.introduce", customers.Introduction {
+                given: "Eva",
+                email: "eva@telia.com",
+                new_company: "Lind AB",
+            })?
             let ask = customers.Introduction { given: "Kim", email: "kim@frost.example", new_company: "LIND AB", choose_company: true }
             assert refusal(seller, "person.introduce", ask).contains("already")
             let _ = tried(seller, "person.introduce", customers.Introduction { new_company: "Snow", ..ask.clone() })?
-            let all = tried(seller, "find", asking("person", r#"{"fields":["company"],"where":{"field":"email","is":"kim@frost.example"}}"#))?
+            let all = tried(seller, "find", asking(
+                "person",
+                r#"{"fields":["company"],"where":{"field":"email","is":"kim@frost.example"}}"#,
+            ))?
             assert at(all, "rows.0.company.name") == "Snow"
         }
     }

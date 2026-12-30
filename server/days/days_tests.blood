@@ -13,11 +13,33 @@ priv fn script(day: u64) -> Vec<Happens> {
     let (many, wrong) = (8 + d.below(50), d.below(45))
     let at: i64 = 0
     for _ in 0..many {
-        at += if d.often(70) { d.below(4_000).to_i64() } else if d.often(80) { d.below(180_000).to_i64() } else { d.below(NIGHT.to_u64() / 4).to_i64() }
-        let what: What = if d.often(wrong) {
-            match d.below(14) { 0 | 1 | 2 => .Trouble, 3 | 4 | 5 => .Dies, 6 | 7 => .Breaks, 8 | 9 => .LineDies, 10 => .Clock, 11 => .Version, 12 => .Copies, _ => .PutBack }
+        at += if d.often(70) {
+            d.below(4_000).to_i64()
+        } else if d.often(80) {
+            d.below(180_000).to_i64()
         } else {
-            match d.below(20) { 0 | 1 | 2 => .Undoes, 3 | 4 | 5 => .Mail, 6 | 7 | 8 => .Replies, 9 => .Invites, 10 => .Erases, _ => .Writes }
+            d.below(NIGHT.to_u64() / 4).to_i64()
+        }
+        let what: What = if d.often(wrong) {
+            match d.below(14) {
+                0 | 1 | 2 => .Trouble,
+                3 | 4 | 5 => .Dies,
+                6 | 7 => .Breaks,
+                8 | 9 => .LineDies,
+                10 => .Clock,
+                11 => .Version,
+                12 => .Copies,
+                _ => .PutBack,
+            }
+        } else {
+            match d.below(20) {
+                0 | 1 | 2 => .Undoes,
+                3 | 4 | 5 => .Mail,
+                6 | 7 | 8 => .Replies,
+                9 => .Invites,
+                10 => .Erases,
+                _ => .Writes,
+            }
         }
         out.push(Happens { at, what, luck: d.next() })
     }
@@ -77,7 +99,10 @@ priv fn Day.goes_on(mut d: Day, who: Option<u64>, how: HowFar, again: i64) needs
     let wrong: Vec<str> = []
     Lent.around({ mut a => { a.now += 3; d.now = a.now; wrong = std.mem.take(mut a.log) } })
     if !wrong.is_empty() { fail NotSo { why: "the log says that something is wrong: ${wrong[0]}" } }
-    let drops = who is .Some(i) && (d.asks[i].deed is .TookBack(_) | .GaveBack(_) | .Erased(_) || d.asks[i].body.contains("letter.settle") || d.asks[i].by.is_none())
+    let drops = who is .Some(i)
+        && (
+            d.asks[i].deed is .TookBack(_) | .GaveBack(_) | .Erased(_) || d.asks[i].body.contains("letter.settle") || d.asks[i].by.is_none()
+        )
     d.jobs_stand(drops)?
     match how {
         .Ended(answer) => { d.stays(who, answer)?; d.is_over(again); d.hears(who, answer.status, std.text.from_utf8_lossy(answer.body))? },
@@ -100,7 +125,9 @@ priv fn Day.goes_on(mut d: Day, who: Option<u64>, how: HowFar, again: i64) needs
 
 priv fn Day.stays(mut d: Day, who: Option<u64>, answer: host.Answer) fails { NotSo } {
     let .Some(i) = who else { return }
-    if d.asks[i].line == "POST /do" && answer.status >= 400 && !(answer.end is .Goes) { fail NotSo { why: "what was refused stays: ${std.text.from_utf8_lossy(answer.body)}" } }
+    if d.asks[i].line == "POST /do" && answer.status >= 400 && !(answer.end is .Goes) {
+        fail NotSo { why: "what was refused stays: ${std.text.from_utf8_lossy(answer.body)}" }
+    }
     if answer.status != 200 || !(answer.end is .Stays) { return }
     d.truth.takes(i, d.asks[i].by ?? NOBODY, d.asks[i].deed)
     if d.asks[i].body.contains("\"do\":\"reply.write\"") {
@@ -114,7 +141,9 @@ priv fn Day.stays(mut d: Day, who: Option<u64>, answer: host.Answer) fails { Not
 }
 
 priv fn Day.jobs_stand(mut d: Day, dropped: bool) needs { host.Database } fails { NotSo } {
-    let text = host.Database.text("SELECT group_concat(uid || ' ' || does, char(10)) FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) }
+    let text = host.Database.text("SELECT group_concat(uid || ' ' || does, char(10)) FROM job WHERE every IS NULL", []) catch {
+        e => fail broken_by(e),
+    }
     let now: Set<str> = Set.new()
     for line in (text ?? "").lines() { let _ = now.insert(line.clone()) }
     for one in d.jobs.items_view() {
@@ -140,10 +169,21 @@ priv fn Day.hears(mut d: Day, who: Option<u64>, status: u16, said: str) needs { 
         d.asks[i].next = d.now + 700 * d.asks[i].tries.to_i64()
         return
     }
-    d.says("  ${d.asks[i].line} no. $i: $status ${if status == 200 && d.asks[i].line == "POST /do" { "" } else { said[..said.floor_char_boundary(std.num.min(said.len(), 200))] }}")
+    d.says(
+        "  ${d.asks[i].line} no. $i: $status ${if status == 200 && d.asks[i].line == "POST /do" { "" } else { said[..said.floor_char_boundary(std.num.min(said.len(), 200))] }}",
+    )
     d.asks[i].told = .Some((status, said.clone()))
-    let (what, was_back): (Option<u64>, bool) = match d.asks[i].deed { .TookBack(other) => (.Some(other), false), .GaveBack(other) => (.Some(other), true), _ => (.None, false) }
-    if what is .Some(other) && status is 409 && d.truth.done.contains(other) && d.truth.back.contains(other) == was_back && d.truth.alone(other) {
+    let (what, was_back): (Option<u64>, bool) = match d.asks[i].deed {
+        .TookBack(other) => (.Some(other), false),
+        .GaveBack(other) => (.Some(other), true),
+        _ => (.None, false),
+    }
+    if what is .Some(other)
+        && status is 409
+        && d.truth.done.contains(other)
+        && d.truth.back.contains(other) == was_back
+        && d.truth.alone(other)
+    {
         fail NotSo { why: "nobody has written there since, and it is not taken back: $said" }
     }
 }
@@ -168,7 +208,16 @@ priv fn call_text(id: str, steps: Vec<(str, str)>) -> str {
 priv fn Day.has_done(mut d: Day, by: u64, does: str, with: str, deed: Wrote) -> u64 needs { Lent, std.sys.Random } {
     let id = d.fresh_id()
     d.says("no. ${d.asks.len()}: ${d.people[by].name} $does ${with[..with.floor_char_boundary(std.num.min(with.len(), 260))]}")
-    d.asks.push(Asks { by: .Some(by), way_in: d.people[by].way_in.clone(), line: "POST /do", heads: "content-type: application/json", body: call_text(id, [(does.clone(), with.clone())]), id, deed: deed.clone(), next: d.now })
+    d.asks.push(Asks {
+        by: .Some(by),
+        way_in: d.people[by].way_in.clone(),
+        line: "POST /do",
+        heads: "content-type: application/json",
+        body: call_text(id, [(does.clone(), with.clone())]),
+        id,
+        deed: deed.clone(),
+        next: d.now,
+    })
     d.asks.len() - 1
 }
 
@@ -185,7 +234,13 @@ priv fn Day.one_thing(mut d: Day, until: i64) -> bool needs { Carrying } fails {
     Lent.around({ mut a => { alarm = if a.alarm == 0 { 0 } else { std.num.max(1, a.alarm - a.ahead) }; resend = a.world.tells_next() } })
     let which: u64 = 0
     for i in 0..d.flows.len() { if d.flows[i].at < at { at = d.flows[i].at; what = 0; which = i } }
-    for i in 0..d.asks.len() { if d.asks[i].told.is_none() && !d.asks[i].under_way && d.asks[i].next < at { at = d.asks[i].next; what = 1; which = i } }
+    for i in 0..d.asks.len() {
+        if d.asks[i].told.is_none() && !d.asks[i].under_way && d.asks[i].next < at {
+            at = d.asks[i].next
+            what = 1
+            which = i
+        }
+    }
     for i in 0..d.reports.len() { if d.reports[i].0 < at { at = d.reports[i].0; what = 2; which = i } }
     if resend is .Some(moment) && moment < at { at = moment; what = 3 }
     if alarm != 0 && alarm < at { at = alarm; what = 4 }
@@ -205,14 +260,31 @@ priv fn Day.one_thing(mut d: Day, until: i64) -> bool needs { Carrying } fails {
         },
         2 => {
             let (_, body) = d.reports.remove(which) catch { _ => fail NotSo { why: "what was to come next is not there" } }
-            d.asks.push(Asks { by: .None, line: "POST /webhooks/messaging/amazon/$AMAZONS_WORD", heads: "", body, id: "", deed: .Nothing, next: d.now })
+            d.asks.push(Asks {
+                by: .None,
+                line: "POST /webhooks/messaging/amazon/$AMAZONS_WORD",
+                heads: "",
+                body,
+                id: "",
+                deed: .Nothing,
+                next: d.now,
+            })
         },
         3 => {
             let call: Option<stand.Call> = .None
             Lent.around({ mut a => call = a.world.has_to_tell(a.now) })
             let .Some(one) = call else { return true }
             let heads = std.text.join(["${line.name}: ${line.value}" for line in one.lines], "\n")
-            d.asks.push(Asks { by: .None, line: "POST /webhooks/messaging/resend", heads, body: one.body.clone(), id: "", deed: .Nothing, next: d.now, call: .Some(one.clone()) })
+            d.asks.push(Asks {
+                by: .None,
+                line: "POST /webhooks/messaging/resend",
+                heads,
+                body: one.body.clone(),
+                id: "",
+                deed: .Nothing,
+                next: d.now,
+                call: .Some(one.clone()),
+            })
         },
         _ => {
             let again: i64 = 0
@@ -232,30 +304,54 @@ priv fn Day.passes(mut d: Day, at: i64) needs { Lent } { Lent.around({ mut a => 
 
 priv fn Day.letters_come(mut d: Day) needs { Lent } {
     let new: Vec<stand.Letter> = []
-    Lent.around({ mut a => { new = [one.clone() for one in a.world.letters.view_of()[d.letters_seen..]]; d.letters_seen = a.world.letters.len() } })
+    Lent.around(
+        { mut a =>
+            {
+                new = [one.clone() for one in a.world.letters.view_of()[d.letters_seen..]]
+                d.letters_seen = a.world.letters.len()
+            }
+        },
+    )
     for one in new {
         let (id, luck) = (letter_id(one), Fate { state: std.hash.fnv1a(one.raw) })
         d.says("  Amazon takes $id to ${std.text.join(one.to, ", ")}")
         if luck.often(12) { continue }
-        let event = "{\"eventType\":\"Delivery\",\"mail\":{\"messageId\":\"${one.id}\",\"timestamp\":\"${one.at}\",\"tags\":{\"letter\":[\"$id\"]}},\"delivery\":{\"timestamp\":\"${one.at}\",\"recipients\":${std.json.encode(one.to)}}}"
+        let event =
+            "{\"eventType\":\"Delivery\",\"mail\":{\"messageId\":\"${one.id}\",\"timestamp\":\"${one.at}\",\"tags\":{\"letter\":[\"$id\"]}},\"delivery\":{\"timestamp\":\"${one.at}\",\"recipients\":${std.json.encode(one.to)}}}"
         let body = "{\"Type\":\"Notification\",\"MessageId\":\"m-$id\",\"Message\":${std.json.encode(event)}}"
         let often: u64 = if luck.often(20) { 2 } else { 1 }
-        for _ in 0..often { d.reports.push((d.now + if luck.often(60) { luck.below(3_000).to_i64() } else { luck.below(5 * HOUR.to_u64()).to_i64() }, body.clone())) }
+        for _ in 0..often {
+            d.reports.push(
+                (d.now + if luck.often(60) { luck.below(3_000).to_i64() } else { luck.below(5 * HOUR.to_u64()).to_i64() }, body.clone()),
+            )
+        }
     }
 }
 
 priv fn letter_id(letter: stand.Letter) -> str { ((letter.raw.split("Message-ID: <").get(1) ?? "").split("@")[0]).clone() }
 
-priv const WORDS: [str; 10] = ["Nordkraft", "Åkeri \"Öst\"", "Fjord & By", "O'Hara 100%", "Bergström", "a_b\\c", "Café Ö", "Malmö Bygg", "Ek", "Sjö;DROP"]
+priv const WORDS: [str; 10] = [
+    "Nordkraft", "Åkeri \"Öst\"", "Fjord & By", "O'Hara 100%", "Bergström", "a_b\\c", "Café Ö", "Malmö Bygg", "Ek",
+    "Sjö;DROP",
+]
 
 priv fn word(mut f: Fate) -> str { "${WORDS[f.below(10)]} ${f.below(1_000)}" }
 
 priv fn plain_of(kind: str) -> Vec<str> {
-    match kind { "company" => ["name", "city"], "person" => ["given", "title"], "deal" => ["name"], "task" => ["title"], _ => ["heading", "body"] }
+    match kind {
+        "company" => ["name", "city"],
+        "person" => ["given", "title"],
+        "deal" => ["name"],
+        "task" => ["title"],
+        _ => ["heading", "body"],
+    }
 }
 
 priv fn change_text(all: Vec<Touch>) -> str {
-    let each = ["{\"kind\":\"${one.kind}\",\"id\":\"${one.id}\"${if one.make { ",\"make\":true" } else { "" }}${if one.trash is .Some(away) { ",\"trash\":$away" } else { "" }}${if one.sets.is_empty() { "" } else { ",\"set\":{${std.text.join(["\"${two.0}\":${std.json.encode(two.1)}" for two in one.sets], ",")}}" }}}" for one in all]
+    let each = [
+        "{\"kind\":\"${one.kind}\",\"id\":\"${one.id}\"${if one.make { ",\"make\":true" } else { "" }}${if one.trash is .Some(away) { ",\"trash\":$away" } else { "" }}${if one.sets.is_empty() { "" } else { ",\"set\":{${std.text.join(["\"${two.0}\":${std.json.encode(two.1)}" for two in one.sets], ",")}}" }}}"
+        for one in all
+    ]
     "{\"changes\":[${std.text.join(each, ",")}]}"
 }
 
@@ -268,7 +364,12 @@ priv fn Day.comes(mut d: Day, one: Happens) needs { Carrying } fails { NotSo } {
                 let kind = ["company", "person", "deal", "task", "note"][f.below(5)]
                 let there = d.truth.all_of(kind)
                 if there.is_empty() || f.often(45) {
-                    all.push(Touch { kind: kind.clone(), id: id_like("${one.luck} ${all.len()}"), make: true, sets: [(name.clone(), word(mut f)) for name in plain_of(kind)] })
+                    all.push(Touch {
+                        kind: kind.clone(),
+                        id: id_like("${one.luck} ${all.len()}"),
+                        make: true,
+                        sets: [(name.clone(), word(mut f)) for name in plain_of(kind)],
+                    })
                 } else {
                     let id = there[f.below(there.len())].clone()
                     if all.any({ other => other.id == id }) { continue }
@@ -284,27 +385,53 @@ priv fn Day.comes(mut d: Day, one: Happens) needs { Carrying } fails { NotSo } {
             let _ = d.has_done(by, "change", change_text(sent), .Touched(all.clone()))
         },
         .Undoes => {
-            let mine = [i for i in 0..d.asks.len() if d.asks[i].deed is .Touched(_) && d.truth.done.contains(i) && d.asks[i].told is .Some(told) && told.0 == 200]
+            let mine = [
+                i
+                for i in 0..d.asks.len()
+                if d.asks[i].deed is .Touched(_) && d.truth.done.contains(i) && d.asks[i].told is .Some(told) && told.0 == 200
+            ]
             if mine.is_empty() { return }
             let i = mine[mine.len() - 1 - f.below(std.num.min(5, mine.len()))]
             if !d.truth.alone(i) { return }
             let last = d.asks[d.truth.turned.lookup(i) ?? i].id.clone()
-            let _ = d.has_done(d.asks[i].by ?? 0, "undo", "{\"call\":\"$last\"}", if d.truth.back.contains(i) { .GaveBack(i) } else { .TookBack(i) })
+            let _ = d.has_done(
+                d.asks[i].by ?? 0, "undo",
+                "{\"call\":\"$last\"}",
+                if d.truth.back.contains(i) { .GaveBack(i) } else { .TookBack(i) },
+            )
         },
         .Mail => {
             let (n, at) = (f.below(6), letter_date(moment_text(d.now * 1_000)))
-            let raw = "From: Kund $n <kund$n@kund.example.test>\r\nTo: info@example.test\r\nSubject: Fråga $n\r\nDate: $at\r\nMessage-ID: <q-${one.luck}@kund.example.test>\r\n\r\nHej, ${word(mut f)}?\r\n"
-            Lent.around({ mut a => { let _ = a.world.comes_in(std.bytes.of_str(raw), ["scope-0123456789abcdefghijklmnop@in.example.test"], a.now) } })
+            let raw =
+                "From: Kund $n <kund$n@kund.example.test>\r\nTo: info@example.test\r\nSubject: Fråga $n\r\nDate: $at\r\nMessage-ID: <q-${one.luck}@kund.example.test>\r\n\r\nHej, ${word(mut f)}?\r\n"
+            Lent.around(
+                { mut a =>
+                    { let _ = a.world.comes_in(std.bytes.of_str(raw), ["scope-0123456789abcdefghijklmnop@in.example.test"], a.now) }
+                },
+            )
             d.says("a mail comes from kund$n")
         },
         .Replies => {
-            let all = host.Database.text("SELECT group_concat(r.uid, ' ') FROM thread t JOIN record r ON r.id = t.id WHERE t.id IN (SELECT thread FROM message)", []) catch { e => fail broken_by(e) }
+            let all = host.Database.text(
+                "SELECT group_concat(r.uid, ' ') FROM thread t JOIN record r ON r.id = t.id WHERE t.id IN (SELECT thread FROM message)",
+                [],
+            ) catch {
+                e => fail broken_by(e),
+            }
             let .Some(some) = all else { return }
             let threads = some.split(" ")
-            let _ = d.has_done(f.below(2), "reply.write", "{\"thread\":\"${threads[f.below(threads.len())]}\",\"from\":\"info@example.test\",\"text\":${std.json.encode(word(mut f))}}", .Nothing)
+            let _ = d.has_done(
+                f.below(2), "reply.write",
+                "{\"thread\":\"${threads[f.below(threads.len())]}\",\"from\":\"info@example.test\",\"text\":${std.json.encode(word(mut f))}}",
+                .Nothing,
+            )
         },
         .Invites => {
-            let _ = d.has_done(2, "change", "{\"changes\":[{\"kind\":\"invitation\",\"id\":\"${id_like("i ${one.luck}")}\",\"make\":true,\"set\":{\"email\":\"new${f.below(1_000_000)}@example.test\",\"role\":\"seller\"}}]}", .Nothing)
+            let _ = d.has_done(
+                2, "change",
+                "{\"changes\":[{\"kind\":\"invitation\",\"id\":\"${id_like("i ${one.luck}")}\",\"make\":true,\"set\":{\"email\":\"new${f.below(1_000_000)}@example.test\",\"role\":\"seller\"}}]}",
+                .Nothing,
+            )
         },
         .Erases => {
             let kind = ["task", "note", "person"][f.below(3)]
@@ -318,12 +445,30 @@ priv fn Day.comes(mut d: Day, one: Happens) needs { Carrying } fails { NotSo } {
             let how = [stand.How.Refuse, .Drop, .Lose, .Cut, .Garble, .Slow][f.below(6)]
             let (skip, times) = (f.below(3), 1 + f.below(4))
             d.says("whoever is at \"$to\" does $how, $times times after $skip")
-            Lent.around({ mut a => a.world.behaves(stand.Way { to: to.clone(), how, skip, times, ms: if how is .Slow { 45_000 } else { 0 } }) })
+            Lent.around(
+                { mut a => a.world.behaves(stand.Way { to: to.clone(), how, skip, times, ms: if how is .Slow { 45_000 } else { 0 } }) },
+            )
         },
-        .Dies => { let n = f.below(4); d.says("after $n errands that stay everything is to end"); if n == 0 { d.everything_ends() } else { Lent.around({ mut a => a.ends_after = .Some(n - 1) }) } },
-        .Breaks => { let n = f.below(4); d.says("after $n errands the program is to break off"); Lent.around({ mut a => a.breaks_after = .Some(n) }) },
-        .LineDies => { let n = f.below(3); d.says("the next one outside is to break off after $n questions"); Lent.around({ mut a => a.line = .Some(n) }) },
-        .Clock => { let back = [2_000i64, 40_000, 3_600_000, -5_000][f.below(4)]; d.says("the clock is put back by $back ms"); Lent.around({ mut a => a.ahead -= back }) },
+        .Dies => {
+            let n = f.below(4)
+            d.says("after $n errands that stay everything is to end")
+            if n == 0 { d.everything_ends() } else { Lent.around({ mut a => a.ends_after = .Some(n - 1) }) }
+        },
+        .Breaks => {
+            let n = f.below(4)
+            d.says("after $n errands the program is to break off")
+            Lent.around({ mut a => a.breaks_after = .Some(n) })
+        },
+        .LineDies => {
+            let n = f.below(3)
+            d.says("the next one outside is to break off after $n questions")
+            Lent.around({ mut a => a.line = .Some(n) })
+        },
+        .Clock => {
+            let back = [2_000i64, 40_000, 3_600_000, -5_000][f.below(4)]
+            d.says("the clock is put back by $back ms")
+            Lent.around({ mut a => a.ahead -= back })
+        },
         .Version => {
             d.says("another version comes")
             d.everything_ends()
@@ -370,11 +515,15 @@ priv fn Day.signs_in(mut d: Day) needs { Carrying } fails { NotSo } {
     }
 }
 
-priv fn to_come() -> str needs { std.sys.Clock } { "(${JOB_STATE.replace(":now", "'${moment_text(std.sys.Clock.wall().ns / 1_000)}'")}) IN ('under way', 'waiting')" }
+priv fn to_come() -> str needs { std.sys.Clock } {
+    "(${JOB_STATE.replace(":now", "'${moment_text(std.sys.Clock.wall().ns / 1_000)}'")}) IN ('under way', 'waiting')"
+}
 
 priv fn Day.busy(d: Day) -> bool needs { host.Database, std.sys.Clock } fails { NotSo } {
     if !d.flows.is_empty() || !d.reports.is_empty() || d.asks.any({ one => one.told.is_none() }) { return true }
-    let left = host.Database.text("SELECT group_concat(does) FROM job WHERE every IS NULL AND ${to_come()}", []) catch { e => fail broken_by(e) }
+    let left = host.Database.text("SELECT group_concat(does) FROM job WHERE every IS NULL AND ${to_come()}", []) catch {
+        e => fail broken_by(e),
+    }
     left.is_some()
 }
 
@@ -382,7 +531,8 @@ priv fn Day.calms_down(mut d: Day) needs { Carrying } fails { NotSo } {
     Lent.around({ mut a => {
         a.ends_after = .None; a.breaks_after = .None; a.line = .None; a.ahead = std.num.max(a.ahead, 0)
         let _ = a.world.told(stand.Asked.new("DELETE", "/ways", [], []), a.now)
-    } })
+    }
+    })
     let (until, steps) = (d.now + 5 * 24 * HOUR, 0u64)
     loop {
         let resend: Option<i64> = .None
@@ -390,7 +540,12 @@ priv fn Day.calms_down(mut d: Day) needs { Carrying } fails { NotSo } {
         if resend.is_none() && !d.busy()? { return }
         steps += 1
         if steps > 3_000 || !d.one_thing(until)? {
-            let left = host.Database.text("SELECT group_concat(does || ' due ' || due || ' tried ' || tries || ' ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL AND ${to_come()}", []) catch { e => fail broken_by(e) }
+            let left = host.Database.text(
+                "SELECT group_concat(does || ' due ' || due || ' tried ' || tries || ' ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL AND ${to_come()}",
+                [],
+            ) catch {
+                e => fail broken_by(e),
+            }
             fail NotSo { why: "it never comes to rest: ${left ?? "somebody waits for an answer"}" }
         }
     }
@@ -423,7 +578,12 @@ priv fn Day.somebody_looks(mut d: Day) -> bool needs { Carrying } fails { NotSo 
         d.says("somebody looks at the letter ${one.uid}, which is ${one.state}: ${if arrived { "it arrived" } else { "it did not" }}")
         let _ = d.has_done(2, "letter.settle", "{\"letter\":\"${one.uid}\",\"arrived\":$arrived}", .Nothing)
     }
-    let text = host.Database.text("SELECT group_concat(uid, ' ') FROM job WHERE every IS NULL AND due IS NULL AND does NOT IN (SELECT goes_by FROM letter_all)", []) catch { e => fail broken_by(e) }
+    let text = host.Database.text(
+        "SELECT group_concat(uid, ' ') FROM job WHERE every IS NULL AND due IS NULL AND does NOT IN (SELECT goes_by FROM letter_all)",
+        [],
+    ) catch {
+        e => fail broken_by(e),
+    }
     if text is .Some(all) {
         any = true
         for one in all.split(" ") { let _ = d.has_done(2, "job.again", "{\"job\":\"$one\"}", .Nothing) }
@@ -435,11 +595,22 @@ priv fn Day.holds(mut d: Day) needs { Carrying } fails { NotSo } {
     let (letters, taken) = (letters_now()?, taken_there())
     for id in taken.keys_view() { if (taken.lookup(id) ?? 0) > 1 { fail NotSo { why: "a letter went twice: $id" } } }
     for one in letters {
-        if one.state is "nothing" | "waiting" { fail NotSo { why: "a letter is lost without a word: ${one.uid} to ${one.recipient} is ${one.state}" } }
-        if one.state != "sent" && taken.contains(one.uid) { fail NotSo { why: "a letter has gone, and nobody can say so: ${one.uid} to ${one.recipient} is ${one.state}" } }
-        if one.state == "sent" && !taken.contains(one.uid) { fail NotSo { why: "a letter is said to have gone and has not: ${one.uid} to ${one.recipient}" } }
+        if one.state is "nothing" | "waiting" {
+            fail NotSo { why: "a letter is lost without a word: ${one.uid} to ${one.recipient} is ${one.state}" }
+        }
+        if one.state != "sent" && taken.contains(one.uid) {
+            fail NotSo { why: "a letter has gone, and nobody can say so: ${one.uid} to ${one.recipient} is ${one.state}" }
+        }
+        if one.state == "sent" && !taken.contains(one.uid) {
+            fail NotSo { why: "a letter is said to have gone and has not: ${one.uid} to ${one.recipient}" }
+        }
     }
-    let left = host.Database.text("SELECT group_concat(does || ': ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) }
+    let left = host.Database.text(
+        "SELECT group_concat(does || ': ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL",
+        [],
+    ) catch {
+        e => fail broken_by(e),
+    }
     if left is .Some(some) { fail NotSo { why: "something is never done though nothing is in its way: $some" } }
     let missing = d.truth.mail_missing() catch { e => fail broken_by(e) }
     if missing is .Some(why) { fail NotSo { why: why.clone() } }
@@ -459,11 +630,17 @@ priv fn lived(mut d: Day, all: Vec<Happens>) needs { Carrying } fails { NotSo } 
         d.comes(one)?
     }
     d.says("it is evening, and nothing goes wrong any more")
-    d.says("jobs: ${host.Database.text("SELECT group_concat(does || ' due ' || coalesce(due, '-') || ' ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) } ?? "none"}")
+    d.says(
+        "jobs: ${host.Database.text("SELECT group_concat(does || ' due ' || coalesce(due, '-') || ' ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) } ?? "none"}",
+    )
     d.calms_down()?
     for _ in 0u64..4 { if !d.somebody_looks()? { break }; d.calms_down()? }
-    d.says("jobs: ${host.Database.text("SELECT group_concat(does || ' due ' || coalesce(due, '-') || ' ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) } ?? "none"}")
-    d.says("messages: ${host.Database.text("SELECT group_concat(message_id || ' ' || coalesce(thread, 'in no conversation')) FROM message_all", []) catch { e => fail broken_by(e) } ?? "none"}")
+    d.says(
+        "jobs: ${host.Database.text("SELECT group_concat(does || ' due ' || coalesce(due, '-') || ' ' || coalesce(trouble, ''), '; ') FROM job WHERE every IS NULL", []) catch { e => fail broken_by(e) } ?? "none"}",
+    )
+    d.says(
+        "messages: ${host.Database.text("SELECT group_concat(message_id || ' ' || coalesce(thread, 'in no conversation')) FROM message_all", []) catch { e => fail broken_by(e) } ?? "none"}",
+    )
     d.holds()?
 }
 
@@ -471,16 +648,29 @@ priv struct Company { file: str, setup: stand.Setup, at: i64, people: Vec<Person
 
 priv fn Day.came_to(d: Day, mut out: Map<str, u64>) needs { Lent } {
     for one in d.asks {
-        let name = if one.by.is_none() { one.line.split("/")[3].clone() } else { (one.body.split("\"do\":\"").get(1) ?? "").split("\"")[0].clone() }
+        let name = if one.by.is_none() {
+            one.line.split("/")[3].clone()
+        } else {
+            (one.body.split("\"do\":\"").get(1) ?? "").split("\"")[0].clone()
+        }
         let (status, said) = one.told.clone() ?? (0, "")
-        let key = if status == 200 { "$name 200" } else { "$name $status ${(said.split("\"sentence\":\"").get(1) ?? said).split("\"")[0][..]}" }
+        let key = if status == 200 {
+            "$name 200"
+        } else {
+            "$name $status ${(said.split("\"sentence\":\"").get(1) ?? said).split("\"")[0][..]}"
+        }
         out.insert(key.clone(), (out.lookup(key) ?? 0) + 1)
     }
     let taken = taken_there()
     out.insert("letters", (out.lookup("letters") ?? 0) + taken.len())
 }
 
-priv fn day_of(company: Company, all: Vec<Happens>, day: u64, mut sums: Map<str, u64>) -> (Option<str>, Vec<str>) needs { std.Log, std.sys.Fs, host.Crypto, sqlite.Kept } {
+priv fn day_of(
+    company: Company,
+    all: Vec<Happens>,
+    day: u64,
+    mut sums: Map<str, u64>,
+) -> (Option<str>, Vec<str>) needs { std.Log, std.sys.Fs, host.Crypto, sqlite.Kept } {
     let when = Fate { state: day }
     let at = company.at + when.below(360 * 24).to_i64() * HOUR
     let world = stand.World.new(company.setup, at) catch { e => return (.Some("the world cannot be made: ${e.why}"), []) }
@@ -497,13 +687,29 @@ priv fn day_of(company: Company, all: Vec<Happens>, day: u64, mut sums: Map<str,
     } catch { e => (.Some("the company cannot be opened: ${e.said}"), []) }
 }
 
-priv fn made_company() -> Company needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept } fails { Refusal, host.Refused, std.sys.IoError, std.Malformed, std.json.Bad, stand.Wrong } {
+priv fn made_company() -> Company needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept } fails {
+    Refusal,
+    host.Refused,
+    std.sys.IoError,
+    std.Malformed,
+    std.json.Bad,
+    stand.Wrong,
+} {
     let there: stand.Setup = std.json.decode(std.sys.Fs.read_text("stand/world.json")?)?
     let sets = [stand.SendingSet { queue: "", ..one.clone() } for one in there.amazon.sets]
-    let setup = stand.Setup { seed: "days", amazon: stand.AmazonSetup { sets, ..there.amazon.clone() }, resend: stand.ResendSetup { tells: "$HOME/webhooks/messaging/resend", ..there.resend.clone() }, ..there.clone() }
+    let setup = stand.Setup {
+        seed: "days",
+        amazon: stand.AmazonSetup { sets, ..there.amazon.clone() },
+        resend: stand.ResendSetup { tells: "$HOME/webhooks/messaging/resend", ..there.resend.clone() },
+        ..there.clone()
+    }
     let moment = std.time.parse_rfc3339("2027-01-01T07:00:00Z")?.ns / 1_000_000
     let file = "${std.sys.Process.self_path() ?? "/tmp/scope"}.${std.perf.now_ns()}.company"
-    let people: Vec<Person> = [Person { name: "Sven", email: "sven@example.test", role: "seller" }, Person { name: "Tove", email: "tove@example.test", role: "seller" }, Person { name: "Olga", email: "olga@example.test", role: "owner" }]
+    let people: Vec<Person> = [
+        Person { name: "Sven", email: "sven@example.test", role: "seller" },
+        Person { name: "Tove", email: "tove@example.test", role: "seller" },
+        Person { name: "Olga", email: "olga@example.test", role: "owner" },
+    ]
     let given = Around { now: moment, dice: Fate { state: 1 }, world: stand.World.new(setup, moment)? }
     let born_with: Option<Standing> = .None
     provide { sqlite.Database.File("", ""), Lent.Made(move given) } {
@@ -513,22 +719,35 @@ priv fn made_company() -> Company needs { std.sys.Host, std.Log, host.Crypto, sq
         born_with = std.hot.try_box_into_inner<Standing>(number)
         born(born_with ?? fail Refusal.broken())
         let key = by_hand(["key", "owner", "owner"])?
-        let named: std.json.Value = std.json.decode(company_does(key, "find", "{\"kind\":\"setting\",\"fields\":[\"name\"],\"limit\":1000}")?)?
+        let named: std.json.Value = std.json.decode(
+            company_does(key, "find", "{\"kind\":\"setting\",\"fields\":[\"name\"],\"limit\":1000}")?,
+        )?
         let (names, ids) = (at(named, "answers.0.rows.*.name").split("|"), at(named, "answers.0.rows.*.id").split("|"))
         let fills: Vec<str> = []
         for (name, set) in [
-            ("mail", "{\"value\":\"$AMAZONS_DOOR\",\"secret\":\"$AMAZONS_SECRET\"}"), ("mail.from", "{\"value\":\"crm@example.test\"}"), ("mail.senders", "{\"value\":[\"Info <info@example.test>\",\"example.test\"]}"),
-            ("mail.set", "{\"value\":\"letters\"}"), ("mail.pause", "{\"value\":0.1}"), ("reports.word", "{\"secret\":\"$AMAZONS_WORD\"}"), ("resend", "{\"value\":\"stand\",\"secret\":\"re_example\"}"),
+            ("mail", "{\"value\":\"$AMAZONS_DOOR\",\"secret\":\"$AMAZONS_SECRET\"}"),
+            ("mail.from", "{\"value\":\"crm@example.test\"}"),
+            ("mail.senders", "{\"value\":[\"Info <info@example.test>\",\"example.test\"]}"),
+            ("mail.set", "{\"value\":\"letters\"}"),
+            ("mail.pause", "{\"value\":0.1}"),
+            ("reports.word", "{\"secret\":\"$AMAZONS_WORD\"}"),
+            ("resend", "{\"value\":\"stand\",\"secret\":\"re_example\"}"),
             ("delivery.key", "{\"value\":\"stand\",\"secret\":\"$RESEND_WORD\"}"), ("country", "{\"value\":\"SE\"}"),
         ] {
             let n = names.find_index({ one => one == name }) ?? fail Refusal.new(.Unknown, "There is no setting $name.")
             fills.push("{\"kind\":\"setting\",\"id\":\"${ids[n]}\",\"set\":$set}")
         }
-        fills.push("{\"kind\":\"mailbox\",\"id\":\"${id_like("mailbox")}\",\"make\":true,\"set\":{\"name\":\"Info\",\"address\":\"info@example.test\",\"forwards_to\":\"scope-0123456789abcdefghijklmnop@in.example.test\"}}")
+        fills.push(
+            "{\"kind\":\"mailbox\",\"id\":\"${id_like("mailbox")}\",\"make\":true,\"set\":{\"name\":\"Info\",\"address\":\"info@example.test\",\"forwards_to\":\"scope-0123456789abcdefghijklmnop@in.example.test\"}}",
+        )
         for one in people {
             let id = id_like(one.name)
-            fills.push("{\"kind\":\"member\",\"id\":\"$id\",\"make\":true,\"set\":{\"given\":\"${one.name}\",\"email\":\"${one.email}\",\"zone\":\"Europe/Stockholm\"}}")
-            fills.push("{\"kind\":\"holds\",\"id\":\"${id_like("holds ${one.name}")}\",\"make\":true,\"set\":{\"member\":\"$id\",\"role\":\"${one.role}\"}}")
+            fills.push(
+                "{\"kind\":\"member\",\"id\":\"$id\",\"make\":true,\"set\":{\"given\":\"${one.name}\",\"email\":\"${one.email}\",\"zone\":\"Europe/Stockholm\"}}",
+            )
+            fills.push(
+                "{\"kind\":\"holds\",\"id\":\"${id_like("holds ${one.name}")}\",\"make\":true,\"set\":{\"member\":\"$id\",\"role\":\"${one.role}\"}}",
+            )
         }
         let _ = company_does(key, "change", "{\"changes\":[${std.text.join(fills, ",")}]}")?
         people = [Person { way_in: "cookie: __Host-$SESSION=${by_hand(["in", one.email.clone()])?}", ..one.clone() } for one in people]
@@ -548,14 +767,24 @@ priv fn company_does(key: str, does: str, with: str) -> str needs { Carrying } f
 
 priv fn sort_of(why: str) -> str { why.split(":")[0].clone() }
 
-priv fn smallest(company: Company, all: Vec<Happens>, day: u64, why: str) -> Vec<Happens> needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept } {
+priv fn smallest(
+    company: Company,
+    all: Vec<Happens>,
+    day: u64,
+    why: str,
+) -> Vec<Happens> needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept } {
     let nothing: Map<str, u64> = Map.new()
     let (now, piece, sort) = (all.clone(), std.num.max(all.len() / 2, 1), sort_of(why))
     loop {
         let (from, any) = (0u64, false)
         while from < now.len() {
             let less = [now[i] for i in 0..now.len() if i < from || i >= from + piece]
-            if day_of(company, less, day, mut nothing).0 is .Some(other) && sort_of(other) == sort { now = less; any = true } else { from += piece }
+            if day_of(company, less, day, mut nothing).0 is .Some(other) && sort_of(other) == sort {
+                now = less
+                any = true
+            } else {
+                from += piece
+            }
         }
         if piece == 1 && !any { return now }
         if !any || piece > now.len() { piece = std.num.max(piece / 2, 1) }
@@ -568,10 +797,18 @@ priv struct LivedDay { day: u64, why: Option<str>, story: Vec<str>, sums: Map<st
 
 test "whatever goes wrong in a day, by its evening everything that was promised has been kept" {
     provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NativeCrypto, sqlite.Kept } {
-        let company = made_company() catch { Refusal { sentence, .. } => { std.sys.Stdio.eprintln(sentence); fail Refusal.broken() }, _ => ? }
+        let company = made_company() catch {
+            Refusal { sentence, .. } => {
+                std.sys.Stdio.eprintln(sentence)
+                fail Refusal.broken()
+            },
+            _ => ?,
+        }
         let (only, t0) = (std.sys.Env.var("DAY").is_some(), std.perf.now_ns())
         let (first, last): (u64, u64) = if only { (how_many("DAY", 0), how_many("DAY", 0) + 1) } else { (1, how_many("DAYS", 100) + 1) }
-        let (bad, sums, nothing, next, shown): (u64, Map<str, u64>, Map<str, u64>, u64, Set<str>) = (0, Map.new(), Map.new(), first, Set.new())
+        let (bad, sums, nothing, next, shown): (
+            u64, Map<str, u64>, Map<str, u64>, u64, Set<str>,
+        ) = (0, Map.new(), Map.new(), first, Set.new())
         while next < last && bad < 20 {
             let days = [day for day in next..std.num.min(next + 400, last)]
             next += days.len()
@@ -579,7 +816,8 @@ test "whatever goes wrong in a day, by its evening everything that was promised 
                 let sums: Map<str, u64> = Map.new()
                 let (why, story) = day_of(company, script(day), day, mut sums)
                 LivedDay { day, why, story: if only { story } else { [] }, sums }
-            } })
+            }
+            })
             for one in came {
                 one.sums.for_each({ key, n => sums.insert(key.clone(), (sums.lookup(key) ?? 0) + n) })
                 if one.why is .Some(reason) {
@@ -588,14 +826,18 @@ test "whatever goes wrong in a day, by its evening everything that was promised 
                     let all = script(one.day)
                     let less = smallest(company, all, one.day, reason)
                     let (again, told) = day_of(company, less, one.day, mut nothing)
-                    std.sys.Stdio.eprintln("DAY ${one.day}, ${all.len()} things happened and ${less.len()} are enough: ${again ?? reason}\n${std.text.join(told, "\n")}")
+                    std.sys.Stdio.eprintln(
+                        "DAY ${one.day}, ${all.len()} things happened and ${less.len()} are enough: ${again ?? reason}\n${std.text.join(told, "\n")}",
+                    )
                 } else if only { std.sys.Stdio.eprintln(std.text.join(one.story, "\n")) }
             }
         }
         let _ = try std.sys.Fs.remove(company.file)
         let names = sums.keys()
         names.sort()
-        std.sys.Stdio.eprintln("${next - first} days in ${(std.perf.now_ns() - t0) / 1_000_000} ms, $bad of them bad\n${std.text.join(["${sums.lookup(name) ?? 0} $name" for name in names], "\n")}")
+        std.sys.Stdio.eprintln(
+            "${next - first} days in ${(std.perf.now_ns() - t0) / 1_000_000} ms, $bad of them bad\n${std.text.join(["${sums.lookup(name) ?? 0} $name" for name in names], "\n")}",
+        )
         assert bad == 0
     }
 }

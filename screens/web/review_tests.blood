@@ -15,7 +15,9 @@ test "a preview survives a restart and only the call that was shown can go" {
     let before = std.json.decode<scope.Call>(look)?
     assert before.preview && before.expect.is_none() && before.steps[0].input == "\"One\"" && before.id == .Some(scope.Id.parse(id)?)
     assert !d.confirm(mut r, id, "example", "One", t"Saved.")
-    d.came("preview:$id", 200, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[{\"text\":\"One\"}],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"shown\"}"))
+    d.came("preview:$id", 200, std.bytes.of_str(
+        "{\"id\":\"$id\",\"answers\":[{\"text\":\"One\"}],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"shown\"}",
+    ))
     d.collect(mut r)
     assert r.ready() && r.answer == "{\"text\":\"One\"}" && d.ends.is_empty() && d.past.is_empty() && first_call(mut d).is_empty()
     let again = std.json.decode<Review>(std.json.encode(r))?
@@ -26,7 +28,10 @@ test "a preview survives a restart and only the call that was shown can go" {
     assert !d.confirm(mut again, id, "example", "One", t"Saved.")
     let sent = first_call(mut d)
     let after = std.json.decode<scope.Call>(sent)?
-    assert !after.preview && after.id == before.id && after.expect == .Some("shown") && std.json.encode(after.steps) == std.json.encode(before.steps)
+    assert !after.preview
+        && after.id == before.id
+        && after.expect == .Some("shown")
+        && std.json.encode(after.steps) == std.json.encode(before.steps)
     d.came(id, 0, [])
     let back = std.json.decode<Data>(std.json.encode(d))?
     back.now += 1_000
@@ -44,7 +49,9 @@ test "a refusal, a missing stamp or the answer to another question cannot become
         r = d.preview("example", "Second")
         let id = r.id.clone()
         let _ = first_call(mut d)
-        d.came("preview:$older", 200, std.bytes.of_str("{\"id\":\"$older\",\"answers\":[1],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"earlier\"}"))
+        d.came("preview:$older", 200, std.bytes.of_str(
+            "{\"id\":\"$older\",\"answers\":[1],\"at\":\"2026-12-27T09:00:00Z\",\"seen\":\"earlier\"}",
+        ))
         d.collect(mut r)
         assert !r.ready() && r.sorry.is_empty()
         d.came("preview:$id", status, std.bytes.of_str("{\"id\":\"$id\",\"answers\":[2],\"sentence\":\"No.\"}"))

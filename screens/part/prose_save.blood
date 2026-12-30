@@ -15,7 +15,16 @@ pub struct Saving {
     pub unseen: bool = false,
 }
 @derive(std.Json)
-struct Unsaved { turn: u64, from: Kept, lines: Vec<Line>, marked: Marked = Marked {}, sent: Option<Kept> = .None, call: str = "", files: Vec<web.Pair> = [], when: i64 = 0 }
+struct Unsaved {
+    turn: u64,
+    from: Kept,
+    lines: Vec<Line>,
+    marked: Marked = Marked {},
+    sent: Option<Kept> = .None,
+    call: str = "",
+    files: Vec<web.Pair> = [],
+    when: i64 = 0,
+}
 
 impl web.On<Did> for Saving {
     fn on(mut s: Self, what: Did) {
@@ -66,7 +75,9 @@ fn Saving.arrives(mut s: Saving) {
     s.has_saved = true
 }
 
-pub fn left(from: Kept, lines: Vec<Line>, now: i64) -> str { std.json.encode(Unsaved { turn: 0, from: from.clone(), lines: lines.clone(), when: now }) }
+pub fn left(from: Kept, lines: Vec<Line>, now: i64) -> str {
+    std.json.encode(Unsaved { turn: 0, from: from.clone(), lines: lines.clone(), when: now })
+}
 pub fn is_nobodys(kept: str) -> bool { if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.turn == 0 } else { false } }
 
 pub fn saving(there: Kept, kept: str) -> Saving {
@@ -78,10 +89,21 @@ pub fn Saving.is_unsaved(s: Saving) -> bool { s.shows || s.is_ours() }
 pub fn Saving.is_ours(s: Saving) -> bool { s.has && (s.w.edits != s.saved || s.sent.is_some()) }
 fn Saving.is_more(s: Saving) -> bool { kept(s.w.lines, s.from) != s.from }
 
-fn silent(lines: Vec<Line>) -> i64 { if lines.any({ l => l.is is "image" | "file" && held_number(l.set, "sent") > 0 }) { 120_000 } else { 5_000 } }
-pub fn is_left_at(kept: str) -> i64 { if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.when + silent(it.lines) + 1 } else { std.i64.MAX } }
-pub fn Saving.takes_over(mut s: Saving, now: i64, left_here: bool) { if s.shows && (now >= s.wakes_at() || s.turn == 0 && left_here) { s.takes_it(); s.wants = true } }
-pub fn Saving.wakes_at(s: Saving) -> i64 { if s.shows { s.heard + silent(s.w.lines) + 1 } else if s.has && s.awaits > 0 { s.when + 30_000 } else { std.i64.MAX } }
+fn silent(lines: Vec<Line>) -> i64 {
+    if lines.any({ l => l.is is "image" | "file" && held_number(l.set, "sent") > 0 }) { 120_000 } else { 5_000 }
+}
+pub fn is_left_at(kept: str) -> i64 {
+    if (try std.json.decode<Unsaved>(kept)).ok() is .Some(it) { it.when + silent(it.lines) + 1 } else { std.i64.MAX }
+}
+pub fn Saving.takes_over(mut s: Saving, now: i64, left_here: bool) {
+    if s.shows && (now >= s.wakes_at() || s.turn == 0 && left_here) {
+        s.takes_it()
+        s.wants = true
+    }
+}
+pub fn Saving.wakes_at(s: Saving) -> i64 {
+    if s.shows { s.heard + silent(s.w.lines) + 1 } else if s.has && s.awaits > 0 { s.when + 30_000 } else { std.i64.MAX }
+}
 
 const NOW: u64 = 0xffff_ffff_ffff_ffff
 pub fn Saving.knows(mut s: Saving, turn: u64) { if s.since == NOW { s.since = turn } }
@@ -92,7 +114,13 @@ pub fn Saving.sees(mut s: Saving, kept_: str, now: i64) {
     s.heard = now
     s.seal = seal_of(kept_)
     let .Some(it) = (try std.json.decode<Unsaved>(kept_)).ok() else {
-        if s.shows { for l in mut s.w.lines { let _ = sent_with(mut l) }; s.sent = .Some(kept(s.w.lines, s.from)); s.arrives(); s.saved = s.w.edits; s.shows = false }
+        if s.shows {
+            for l in mut s.w.lines { let _ = sent_with(mut l) }
+            s.sent = .Some(kept(s.w.lines, s.from))
+            s.arrives()
+            s.saved = s.w.edits
+            s.shows = false
+        }
         return
     }
     if s.has && it.turn < s.turn { return }
@@ -132,7 +160,13 @@ pub fn Saving.hears(mut s: Saving, there: Kept, asked: u64) {
     let now = if s.is_more() { merged(read(s.from).lines, mine, theirs) } else { as_mine(theirs, mine) }
     s.from = there.clone()
     if now != mine { s.w.takes(now) }
-    if document(without_ends(now)) == document(theirs) { s.saved = s.w.edits; s.wants = false } else { s.saved = std.u64.MAX; s.wants = true }
+    if document(without_ends(now)) == document(theirs) {
+        s.saved = s.w.edits
+        s.wants = false
+    } else {
+        s.saved = std.u64.MAX
+        s.wants = true
+    }
 }
 pub struct Goes { pub now: Kept, pub from: Kept, pub call: str, pub files: Vec<web.Pair> = [] }
 pub fn Saving.goes(mut s: Saving, call: str, coming: Vec<str>) -> Option<Goes> {
@@ -141,7 +175,10 @@ pub fn Saving.goes(mut s: Saving, call: str, coming: Vec<str>) -> Option<Goes> {
     let still = [l.id for l in s.w.lines if is_lacking(l, coming)].len()
     if still < s.awaits { s.awaits = still; s.wants = true }
     if !s.has || !s.wants || s.waits { return .None }
-    if s.again && s.sent is .Some(now) { s.again = false; return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone(), files: s.files.clone() }) }
+    if s.again && s.sent is .Some(now) {
+        s.again = false
+        return .Some(Goes { now: now.clone(), from: s.from.clone(), call: s.call.clone(), files: s.files.clone() })
+    }
     if s.sent.is_some() { return .None }
     s.wants = false
     if s.w.edits == s.saved { return .None }
@@ -159,8 +196,21 @@ pub fn Saving.goes(mut s: Saving, call: str, coming: Vec<str>) -> Option<Goes> {
     if !s.w.lines.any({ l => is_lacking(l, s.held) }) { s.sorry = "" }
     .Some(Goes { now, from: s.from.clone(), call: call.clone(), files })
 }
-pub fn is_lacking(l: Line, files: Vec<str>) -> bool { l.is is "image" | "file" && held_number(l.set, "sent") > 0 && files.any({ id => l.set.contains("/file/$id") }) }
-fn Saving.unsaved(s: Saving) -> str { std.json.encode(Unsaved { turn: s.turn, from: s.from.clone(), lines: s.w.lines.clone(), marked: s.w.marked, sent: s.sent.clone(), call: s.call.clone(), files: s.files.clone(), when: s.when }) }
+pub fn is_lacking(l: Line, files: Vec<str>) -> bool {
+    l.is is "image" | "file" && held_number(l.set, "sent") > 0 && files.any({ id => l.set.contains("/file/$id") })
+}
+fn Saving.unsaved(s: Saving) -> str {
+    std.json.encode(Unsaved {
+        turn: s.turn,
+        from: s.from.clone(),
+        lines: s.w.lines.clone(),
+        marked: s.w.marked,
+        sent: s.sent.clone(),
+        call: s.call.clone(),
+        files: s.files.clone(),
+        when: s.when,
+    })
+}
 pub fn Saving.keeps(mut s: Saving, now: i64) -> Option<str> {
     if !s.has { return .None }
     let all = !s.is_ours()

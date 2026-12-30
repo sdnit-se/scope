@@ -16,7 +16,9 @@ pub fn Shape.ordered(mut s: Shape) {
 
 pub fn Shape.of(s: Shape, kind: AKindHere) -> [AFieldHere] from { s } { s.fields.view_of()[kind.at..kind.at + kind.many] }
 
-pub fn Shape.kind(s: Shape, name: str) -> Option<view AKindHere> { s.kinds.get_view(s.kinds.find_index({ one => one.name == name }) ?? s.kinds.len()) }
+pub fn Shape.kind(s: Shape, name: str) -> Option<view AKindHere> {
+    s.kinds.get_view(s.kinds.find_index({ one => one.name == name }) ?? s.kinds.len())
+}
 
 @derive(std.Json, Row)
 pub struct AKindHere {
@@ -30,8 +32,25 @@ pub fn AKindHere.on(k: AKindHere) -> Vec<str> { worded_list(k.seen_with ?? "") }
 
 @derive(std.Json, Row)
 pub struct AFieldHere {
-    kind: str, name: str, words: str, icon: Option<str>, description: Option<str>, @std.Json(rename: "type") holds: Holds, links: Option<str>, choices: Option<Vec<Choice>>, goes_by: Option<std.json.Value>, shown: Option<std.json.Value>,
-    formula: Option<str>, reads: Option<Vec<str>>, one: bool, closed: bool, needed: bool, fixed: bool, program: bool, searched: bool, trashed: bool = false,
+    kind: str,
+    name: str,
+    words: str,
+    icon: Option<str>,
+    description: Option<str>,
+    @std.Json(rename: "type") holds: Holds,
+    links: Option<str>,
+    choices: Option<Vec<Choice>>,
+    goes_by: Option<std.json.Value>,
+    shown: Option<std.json.Value>,
+    formula: Option<str>,
+    reads: Option<Vec<str>>,
+    one: bool,
+    closed: bool,
+    needed: bool,
+    fixed: bool,
+    program: bool,
+    searched: bool,
+    trashed: bool = false,
     beside: str = "", given: str = "",
 }
 
@@ -45,7 +64,10 @@ priv struct ARightHere { role: str, kind: str, may: Vec<str>, opens: Vec<str>, t
 
 priv const IN_EVERY_KIND: [(str, str, Holds); 8] = [
     ("id", "Id", .Id), ("made_at", "Added", .Time), ("made_by", "Added by", .Link), ("made_via", "Added via", .Text),
-    ("changed_at", "Last edited", .Time), ("changed_by", "Last edited by", .Link), ("changed_via", "Last edited via", .Text), ("trashed_at", "In the trash since", .Time),
+    ("changed_at", "Last edited", .Time),
+    ("changed_by", "Last edited by", .Link),
+    ("changed_via", "Last edited via", .Text),
+    ("trashed_at", "In the trash since", .Time),
 ]
 
 priv fn common_at(name: str) -> str {
@@ -159,11 +181,13 @@ pub struct Field {
     @std.Json(omit_empty) pub reads: Option<Vec<str>>,
     /// For a phone number: the country in which it needs no code, as two letters.
     @std.Json(omit_empty) pub country: Option<str> = .None,
-    /// For a link, what gives the name of the record `o` that it leads to, in SQL, and the test for whether the caller may see that one. For a name that
+    /// For a link, what gives the name of the record `o` that it leads to, in SQL, and the test for whether the caller may see that one.
+    /// For a name that
     /// something may stand in for: what the caller is told.
     @std.Json(omit_empty) pub called: str = "",
     @std.Json(omit_empty) pub open: str = "",
-    /// For a link, what gives the picture of the record `o` that it leads to, in SQL. Empty where nothing that it can lead to has one that the caller may see.
+    /// For a link, what gives the picture of the record `o` that it leads to, in SQL. Empty where nothing that it can lead to has one that
+    /// the caller may see.
     @std.Json(omit_empty) pub face: str = "",
     /// And how the text of that one begins, where it is a note that is only called a note.
     @std.Json(omit_empty) pub begun: str = "",
@@ -178,7 +202,20 @@ pub struct Field {
 }
 
 pub fn Field.plain(name: str, words: str, holds: Holds) -> Field {
-    Field { name: name.clone(), words: words.clone(), holds, links: .None, choices: .None, formula: .None, reads: .None, one: false, needed: false, fixed: false, common: false, sets: true }
+    Field {
+        name: name.clone(),
+        words: words.clone(),
+        holds,
+        links: .None,
+        choices: .None,
+        formula: .None,
+        reads: .None,
+        one: false,
+        needed: false,
+        fixed: false,
+        common: false,
+        sets: true,
+    }
 }
 
 @derive(std.Json, Ts)
@@ -208,7 +245,9 @@ pub struct Sight {
 }
 
 pub fn Sight.covers(mine: Sight, other: Sight) -> bool {
-    mine.kind == other.kind && other.may.all({ one => mine.may.contains(one) }) && other.sees.items_view().all({ one => mine.sees.contains(one) })
+    mine.kind == other.kind
+        && other.may.all({ one => mine.may.contains(one) })
+        && other.sees.items_view().all({ one => mine.sees.contains(one) })
 }
 
 @derive(std.Json)
@@ -233,7 +272,11 @@ priv fn shape(by: Actor, name: str) -> Kind from {} needs { Db } fails { Refusal
 priv fn line_for(s: Shape, role: str, what: str) -> Option<ARightHere> {
     if s.roles.any({ one => one.name == role && one.trashed }) { return .None }
     let all: Option<ARightHere> = .None
-    for one in s.rights { if one.role == role && !one.trashed { if one.kind == what { return .Some(one.clone()) } else if one.kind == "*" { all = .Some(one.clone()) } } }
+    for one in s.rights {
+        if one.role == role && !one.trashed {
+            if one.kind == what { return .Some(one.clone()) } else if one.kind == "*" { all = .Some(one.clone()) }
+        }
+    }
     all
 }
 
@@ -242,14 +285,20 @@ priv fn may(by: Actor, what: str) -> bool needs { Db } fails { Refusal } {
     on_shape({ s => by.roles.any({ role => does(s, role, what) }) && (by.narrow.is_none() || does(s, by.narrow ?? "", what)) })?
 }
 
-priv fn does(s: Shape, role: str, what: str) -> bool { if line_for(s, role, what) is .Some(line) { line.may.contains("do") } else { false } }
+priv fn does(s: Shape, role: str, what: str) -> bool {
+    if line_for(s, role, what) is .Some(line) { line.may.contains("do") } else { false }
+}
 
 priv fn opened_by(s: Shape, role: str, kind: AKindHere) -> Option<(Vec<str>, Set<str>)> {
     if kind.trashed { return .None }
     let line = line_for(s, role, kind.name)?
     let open: Set<str> = Set.new()
     if line.may.contains("see") {
-        for field in s.of(kind) { if !field.trashed && (!field.closed || line.opens.contains("*") || line.opens.contains(field.name)) { let _ = open.insert(field.name.clone()) } }
+        for field in s.of(kind) {
+            if !field.trashed && (!field.closed || line.opens.contains("*") || line.opens.contains(field.name)) {
+                let _ = open.insert(field.name.clone())
+            }
+        }
         for one in IN_EVERY_KIND { let _ = open.insert(one.0.clone()) }
     }
     .Some((line.may.clone(), open))
@@ -264,7 +313,12 @@ priv fn sights(s: Shape, by: Actor) -> Vec<Sight> {
             for field in s.of(kind) { let _ = sees.insert(field.name.clone()) }
             for one in IN_EVERY_KIND { let _ = sees.insert(one.0.clone()) }
         } else {
-            for role in by.roles { if opened_by(s, role, kind) is .Some(two) { may.append_cloned(two.0); for name in two.1.items_view() { let _ = sees.insert(name.clone()) } } }
+            for role in by.roles {
+                if opened_by(s, role, kind) is .Some(two) {
+                    may.append_cloned(two.0)
+                    for name in two.1.items_view() { let _ = sees.insert(name.clone()) }
+                }
+            }
             if by.narrow is .Some(less) {
                 let two = opened_by(s, less, kind) ?? ([], Set.new())
                 may.retain({ one => two.0.contains(one) })
@@ -282,10 +336,21 @@ priv fn sights(s: Shape, by: Actor) -> Vec<Sight> {
         for field in s.of(kind) {
             if !one.sees.contains(field.name) { continue }
             if field.formula.is_some() {
-                if field.sources().any({ read => !read.ends_with(".*") && !paths.contains(if read.contains(".") { read.clone() } else { "${one.kind}.$read" }) }) { let _ = one.sees.remove(field.name) }
+                if field.sources()
+                    .any(
+                        { read =>
+                            !read.ends_with(".*") && !paths.contains(if read.contains(".") { read.clone() } else { "${one.kind}.$read" })
+                        },
+                    ) {
+                        let _ = one.sees.remove(field.name)
+                    }
             } else if !field.program || is_scope(by) { let _ = one.sets.insert(field.name.clone()) }
         }
-        one.closed = [field.name.clone() for field in s.fields if field.kind == one.kind && !field.trashed && !one.sees.contains(field.name)]
+        one.closed = [
+            field.name.clone()
+            for field in s.fields
+            if field.kind == one.kind && !field.trashed && !one.sees.contains(field.name)
+        ]
     }
     all
 }
@@ -298,7 +363,9 @@ priv fn guarded(s: Shape, c: Caller, kind: AKindHere) -> str {
         let there = std.text.join(["t.\"$end\" IS NOT NULL" for end in kind.on()], " AND ")
         let hand = if me == "0" { "NULL" } else { me.clone() }
         tests.push("($there OR (SELECT a.by FROM record r JOIN act a ON a.id = r.made WHERE r.id = t.id) IS $hand)")
-        for end in kind.on() { tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, c, "o")}))") }
+        for end in kind.on() {
+            tests.push("(t.\"$end\" IS NULL OR EXISTS (SELECT 1 FROM record o WHERE o.id = t.\"$end\" AND ${open_record(s, c, "o")}))")
+        }
     }
     if tests.is_empty() { "true" } else { paired(tests, " AND ") }
 }
@@ -309,15 +376,25 @@ priv fn open_record(s: Shape, c: Caller, r: str) -> str {
     let hung = [one.clone() for one in here if one.on().len() == 1]
     let open = open_by_itself(here, r, c.me)
     if hung.is_empty() { return open }
-    let (names, ways) = (quoted_names(hung), ["WHEN '${one.name}' THEN (SELECT \"${one.on()[0]}\" FROM \"${one.name}_all\" WHERE id = q.id)" for one in hung])
-    let up = "SELECT $r.id UNION SELECT CASE q.kind ${std.text.join(ways, " ")} END FROM up JOIN record q ON q.id = up.id WHERE q.kind IN ($names)"
+    let (names, ways) = (quoted_names(hung), [
+        "WHEN '${one.name}' THEN (SELECT \"${one.on()[0]}\" FROM \"${one.name}_all\" WHERE id = q.id)"
+        for one in hung
+    ])
+    let up =
+        "SELECT $r.id UNION SELECT CASE q.kind ${std.text.join(ways, " ")} END FROM up JOIN record q ON q.id = up.id WHERE q.kind IN ($names)"
     let shut = "SELECT 1 FROM up LEFT JOIN record q ON q.id = up.id WHERE ${open_by_itself(here, "q", c.me)} IS NOT TRUE"
     "CASE WHEN $r.kind IN ($names) THEN NOT EXISTS (WITH RECURSIVE up (id) AS ($up) $shut) ELSE $open END"
 }
 
 priv fn open_by_itself(kinds: Vec<AKindHere>, r: str, me: str) -> str {
     let ways: Vec<str> = []
-    for kind in kinds { if kind.mine is .Some(mine) { ways.push("WHEN '${kind.name}' THEN NOT EXISTS (SELECT 1 FROM \"${kind.name}_all\" w WHERE w.id = $r.id AND w.\"$mine\" <> $me)") } }
+    for kind in kinds {
+        if kind.mine is .Some(mine) {
+            ways.push(
+                "WHEN '${kind.name}' THEN NOT EXISTS (SELECT 1 FROM \"${kind.name}_all\" w WHERE w.id = $r.id AND w.\"$mine\" <> $me)",
+            )
+        }
+    }
     let plain = "$r.kind IN (${quoted_names([one.clone() for one in kinds if one.mine.is_none()])})"
     if ways.is_empty() { plain } else { "(CASE $r.kind ${std.text.join(ways, " ")} ELSE $plain END)" }
 }
@@ -326,7 +403,11 @@ priv fn quoted_names(kinds: Vec<AKindHere>) -> str { std.text.join(["'${one.name
 
 priv fn paired(tests: Vec<str>, by: str) -> str {
     let half = tests.len() / 2
-    if half < 2 { std.text.join(tests, by) } else { "(${paired(tests.slice(0, half), by)})$by(${paired(tests.slice(half, tests.len()), by)})" }
+    if half < 2 {
+        std.text.join(tests, by)
+    } else {
+        "(${paired(tests.slice(0, half), by)})$by(${paired(tests.slice(half, tests.len()), by)})"
+    }
 }
 
 pub struct ShapeKnown {
@@ -369,10 +450,19 @@ priv fn ShapeKnown.told_to(mut k: ShapeKnown, who: str, name: str) -> Vec<Kind> 
     if k.callers.get_view(who) is .Some(c) {
         for sight in c.sights {
             if !name.is_empty() && sight.kind != name { continue }
-            if c.kinds.lookup(sight.kind) is .Some(kind) { out.push(kind) } else if k.now().kind(sight.kind) is .Some(kind) { fresh.push(kind_told(k.now(), k.country, c, kind, sight)); out.push(fresh[fresh.len() - 1].clone()) }
+            if c.kinds.lookup(sight.kind) is .Some(kind) {
+                out.push(kind)
+            } else if k.now().kind(sight.kind) is .Some(kind) {
+                fresh.push(kind_told(k.now(), k.country, c, kind, sight))
+                out.push(fresh[fresh.len() - 1].clone())
+            }
         }
     }
-    let _ = k.callers.update_or_insert_str(who, { => Caller { is_scope: false, me: "0", sights: [] } }, { mut c => for one in fresh { c.kinds.insert(one.name.clone(), one.clone()) } })
+    let _ = k.callers.update_or_insert_str(
+        who,
+        { => Caller { is_scope: false, me: "0", sights: [] } },
+        { mut c => for one in fresh { c.kinds.insert(one.name.clone(), one.clone()) } },
+    )
     out
 }
 
@@ -397,8 +487,13 @@ priv fn shape_there() -> Shape needs { Db } fails { Refusal } {
 }
 
 pub fn Shape.lines(s: Shape) -> Vec<(str, str)> {
-    let all = [("kind ${one.name}", std.json.encode(AKindHere { called: [], found_when: "", at: 0, many: 0, ..one.clone() })) for one in s.kinds]
-    for one in s.fields { all.push(("field ${one.kind}.${one.name}", std.json.encode(AFieldHere { beside: "", given: "", ..one.clone() }))) }
+    let all = [
+        ("kind ${one.name}", std.json.encode(AKindHere { called: [], found_when: "", at: 0, many: 0, ..one.clone() }))
+        for one in s.kinds
+    ]
+    for one in s.fields {
+        all.push(("field ${one.kind}.${one.name}", std.json.encode(AFieldHere { beside: "", given: "", ..one.clone() })))
+    }
     for one in s.roles { all.push(("role ${one.name}", std.json.encode(one))) }
     for one in s.rights { all.push(("right ${one.role}.${one.kind}", std.json.encode(one))) }
     all
@@ -438,10 +533,19 @@ priv fn Shape.with(s: Shape, here: Otherwise) -> Shape {
         out.kinds[at] = AKindHere { called: out.kinds[at].called.clone(), found_when: out.kinds[at].found_when.clone(), ..one.clone() }
     }
     for one in own.fields {
-        let .Some(at) = out.fields.find_index({ f => f.kind == one.kind && f.name == one.name }) else { out.fields.push(one.clone()); continue }
+        let .Some(at) = out.fields.find_index({ f => f.kind == one.kind && f.name == one.name }) else {
+            out.fields.push(one.clone())
+            continue
+        }
         out.fields[at] = AFieldHere { beside: out.fields[at].beside.clone(), given: out.fields[at].given.clone(), ..one.clone() }
     }
-    for one in own.roles { if out.roles.find_index({ r => r.name == one.name }) is .Some(at) { out.roles[at] = one.clone() } else { out.roles.push(one.clone()) } }
+    for one in own.roles {
+        if out.roles.find_index({ r => r.name == one.name }) is .Some(at) {
+            out.roles[at] = one.clone()
+        } else {
+            out.roles.push(one.clone())
+        }
+    }
     for one in own.rights {
         let at = out.rights.find_index({ r => r.role == one.role && r.kind == one.kind })
         if at is .Some(nr) { out.rights[nr] = one.clone() } else { out.rights.push(one.clone()) }
@@ -464,7 +568,8 @@ priv fn shape_is(text: str) needs { Db } fails { Refusal } {
         k.country = here.country.clone()
         k.asked = true
         k.callers = Map.new()
-    } })
+    }
+    })
 }
 
 priv fn on_shape<R: std.Storable>(look: Shape -> R from {}) -> R needs { Db } fails { Refusal } {
@@ -493,7 +598,8 @@ priv fn introduced(by: Actor) -> str needs { Db } fails { Refusal } {
         let sights = sights(k.now(), by)
         if k.callers.len() >= MOST_CALLERS { k.callers = Map.new() }
         k.callers.insert(who.clone(), Caller { is_scope: is_scope(by), me: if me.is_empty() { "0" } else { me.clone() }, sights })
-    } })
+    }
+    })
     who
 }
 
@@ -504,19 +610,78 @@ priv fn kind_told(s: Shape, country: str, c: Caller, kind: AKindHere, sight: Sig
         let (called, open) = named_in_sql(s, c, kind, field)
         let phone = field.holds is .Phone | .Phones || shown_word(field.shown, "as") == "phone"
         fields.push(Field {
-            name: field.name.clone(), words: in_english(field.words), icon: field.icon.clone(), description: field.description.clone(), holds: field.holds, links: field.links.clone(), choices: choices_in_english(field.choices), shown: field.shown.clone(),
-            formula: if field.beside.is_empty() { field.formula.clone() } else { .Some("SELECT x.\"${field.name}\" FROM \"${field.beside}\" x WHERE x.id = t.id") },
-            reads: if field.formula.is_some() { .Some(field.sources()) } else { .None }, country: if phone && !country.is_empty() { .Some(country.clone()) } else { .None },
-            face: pictured_in_sql(s, c, field), begun: begun_there(s, c, field), called, open, one: field.one, needed: field.needed && !field.trashed, fixed: field.fixed, common: false, sets: sight.sets.contains(field.name),
+            name: field.name.clone(),
+            words: in_english(field.words),
+            icon: field.icon.clone(),
+            description: field.description.clone(),
+            holds: field.holds,
+            links: field.links.clone(),
+            choices: choices_in_english(field.choices),
+            shown: field.shown.clone(),
+            formula: if field.beside.is_empty() {
+                field.formula.clone()
+            } else {
+                .Some("SELECT x.\"${field.name}\" FROM \"${field.beside}\" x WHERE x.id = t.id")
+            },
+            reads: if field.formula.is_some() { .Some(field.sources()) } else { .None },
+            country: if phone && !country.is_empty() { .Some(country.clone()) } else { .None },
+            face: pictured_in_sql(s, c, field),
+            begun: begun_there(s, c, field),
+            called,
+            open,
+            one: field.one,
+            needed: field.needed && !field.trashed,
+            fixed: field.fixed,
+            common: false,
+            sets: sight.sets.contains(field.name),
         })
     }
     for (name, words, holds) in IN_EVERY_KIND {
         let link = holds is .Link
-        let plain = AFieldHere { kind: kind.name.clone(), name: name.clone(), words: words.clone(), icon: .None, description: .None, holds, links: if link { .Some("member") } else { .None }, choices: .None, shown: .None, goes_by: .None, formula: .None, reads: .None, one: false, closed: false, needed: false, fixed: true, program: true, searched: false }
+        let plain = AFieldHere {
+            kind: kind.name.clone(),
+            name: name.clone(),
+            words: words.clone(),
+            icon: .None,
+            description: .None,
+            holds,
+            links: if link { .Some("member") } else { .None },
+            choices: .None,
+            shown: .None,
+            goes_by: .None,
+            formula: .None,
+            reads: .None,
+            one: false,
+            closed: false,
+            needed: false,
+            fixed: true,
+            program: true,
+            searched: false,
+        }
         let (called, open) = if link { named_in_sql(s, c, kind, plain) } else { ("", "") }
-        fields.push(Field { formula: .Some(common_at(name)), links: plain.links.clone(), called, open, common: true, sets: false, ..Field.plain(name, words, holds) })
+        fields.push(Field {
+            formula: .Some(common_at(name)),
+            links: plain.links.clone(),
+            called,
+            open,
+            common: true,
+            sets: false,
+            ..Field.plain(name, words, holds)
+        })
     }
-    Kind { name: kind.name.clone(), words: in_english(kind.words), single: if kind.single is .Some(one) { .Some(in_english(one)) } else { .None }, icon: kind.icon.clone(), description: kind.description.clone(), opens: kind.opens.clone(), label: kind.label.clone(), may: sight.may.clone(), begun: begun_in_sql(s, kind, sight.sees, "r"), guarded: guarded(s, c, kind), fields }
+    Kind {
+        name: kind.name.clone(),
+        words: in_english(kind.words),
+        single: if kind.single is .Some(one) { .Some(in_english(one)) } else { .None },
+        icon: kind.icon.clone(),
+        description: kind.description.clone(),
+        opens: kind.opens.clone(),
+        label: kind.label.clone(),
+        may: sight.may.clone(),
+        begun: begun_in_sql(s, kind, sight.sees, "r"),
+        guarded: guarded(s, c, kind),
+        fields,
+    }
 }
 
 priv fn choices_in_english(all: Option<Vec<Choice>>) -> Option<Vec<Choice>> {
@@ -524,16 +689,32 @@ priv fn choices_in_english(all: Option<Vec<Choice>>) -> Option<Vec<Choice>> {
     .Some([Choice { words: if one.words is .Some(it) { .Some(in_english(it)) } else { .None }, ..one.clone() } for one in some])
 }
 
-priv fn shown_word(shown: Option<std.json.Value>, key: str) -> str { if shown is .Some(all) && all.get_view(key) is .Some(.Str { value }) { value.clone() } else { "" } }
+priv fn shown_word(shown: Option<std.json.Value>, key: str) -> str {
+    if shown is .Some(all) && all.get_view(key) is .Some(.Str { value }) { value.clone() } else { "" }
+}
 
 priv fn called_in_sql(s: Shape, kind: AKindHere, sees: Set<str>) -> str {
     if !sees.contains(kind.label) { return "''" }
     let fields = s.of(kind)
-    let .Some(at) = fields.find_index({ one => one.name == kind.label }) else { return if kind.label == "id" { "o.uid" } else { "(SELECT ${common_at(kind.label)} FROM \"${kind.name}_all\" t JOIN record r ON r.id = t.id WHERE t.id = o.id)" } }
+    let .Some(at) = fields.find_index({ one => one.name == kind.label }) else {
+        return if kind.label == "id" {
+            "o.uid"
+        } else {
+            "(SELECT ${common_at(kind.label)} FROM \"${kind.name}_all\" t JOIN record r ON r.id = t.id WHERE t.id = o.id)"
+        }
+    }
     let label = (fields[at].formula ?? "t.\"${kind.label}\"").clone()
-    let own = if kind.mine.is_none() && kind.on().is_empty() { "o.name" } else { "(SELECT $label FROM \"${kind.name}_all\" t WHERE t.id = o.id)" }
+    let own = if kind.mine.is_none() && kind.on().is_empty() {
+        "o.name"
+    } else {
+        "(SELECT $label FROM \"${kind.name}_all\" t WHERE t.id = o.id)"
+    }
     let other = shown_word(fields[at].shown, "or")
-    if other.is_empty() || !sees.contains(other) { own } else { "coalesce($own, (SELECT t.\"$other\" FROM \"${kind.name}_all\" t WHERE t.id = o.id))" }
+    if other.is_empty() || !sees.contains(other) {
+        own
+    } else {
+        "coalesce($own, (SELECT t.\"$other\" FROM \"${kind.name}_all\" t WHERE t.id = o.id))"
+    }
 }
 
 priv fn guard_of(s: Shape, c: Caller, kind: AKindHere) -> str {
@@ -550,7 +731,10 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
     if field.links is .Some(to_kind) {
         let (Some(at), Some(there)) = (c.sights.find_index({ one => one.kind == to_kind }), s.kind(to_kind)) else { return ("", "") }
         let guard = if !c.is_scope && there.on().len() == 1 { open_record(s, c, "o") } else { guard_of(s, c, there) }
-        return (called_in_sql(s, there, c.sights[at].sees), "NOT o.trashed AND +o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}")
+        return (
+            called_in_sql(s, there, c.sights[at].sees),
+            "NOT o.trashed AND +o.kind = '$to_kind'${if guard.is_empty() { "" } else { " AND $guard" }}",
+        )
     }
     let named: Vec<str> = []
     for sight in c.sights {
@@ -567,13 +751,17 @@ priv fn named_in_sql(s: Shape, c: Caller, kind: AKindHere, field: AFieldHere, on
 priv const SAY_NOTHING: str = "'', 'anteckning', 'anteckningar', 'notering', 'note', 'notes'"
 
 priv fn begun_in_sql(s: Shape, kind: AKindHere, sees: Set<str>, r: str) -> str {
-    for name in s.of(kind) { if name.name == kind.label && sees.contains(name.name) {
-        let from = shown_word(name.shown, "begins")
-        for text in s.of(kind) { if text.name == from && sees.contains(from) {
-            let table = if text.beside.is_empty() { "${kind.name}_all" } else { text.beside.clone() }
-            return "CASE WHEN lower(trim(replace(coalesce($r.name, ''), ':', ''))) IN ($SAY_NOTHING) THEN (SELECT substr(x.\"$from\", 1, 300) FROM \"$table\" x WHERE x.id = $r.id) END"
-        } }
-    } }
+    for name in s.of(kind) {
+        if name.name == kind.label && sees.contains(name.name) {
+            let from = shown_word(name.shown, "begins")
+            for text in s.of(kind) {
+                if text.name == from && sees.contains(from) {
+                    let table = if text.beside.is_empty() { "${kind.name}_all" } else { text.beside.clone() }
+                    return "CASE WHEN lower(trim(replace(coalesce($r.name, ''), ':', ''))) IN ($SAY_NOTHING) THEN (SELECT substr(x.\"$from\", 1, 300) FROM \"$table\" x WHERE x.id = $r.id) END"
+                }
+            }
+        }
+    }
     ""
 }
 priv fn begun_there(s: Shape, c: Caller, field: AFieldHere) -> str {
@@ -594,10 +782,14 @@ priv fn pictured_in_sql(s: Shape, c: Caller, field: AFieldHere) -> str {
     for sight in c.sights {
         if sight.kind == "member" || field.links is .Some(to) && to != sight.kind { continue }
         let .Some(there) = s.kind(sight.kind) else { continue }
-        for one in s.of(there) { if one.holds is .Link && one.links == .Some("file") && one.formula.is_none() && sight.sees.contains(one.name) {
-            ways.push("WHEN '${sight.kind}' THEN (SELECT p.uid FROM \"${sight.kind}_all\" t JOIN record p ON p.id = t.\"${one.name}\" WHERE t.id = o.id AND NOT p.trashed)")
-            break
-        } }
+        for one in s.of(there) {
+            if one.holds is .Link && one.links == .Some("file") && one.formula.is_none() && sight.sees.contains(one.name) {
+                ways.push(
+                    "WHEN '${sight.kind}' THEN (SELECT p.uid FROM \"${sight.kind}_all\" t JOIN record p ON p.id = t.\"${one.name}\" WHERE t.id = o.id AND NOT p.trashed)",
+                )
+                break
+            }
+        }
     }
     if ways.is_empty() { "" } else { "CASE o.kind ${std.text.join(ways, " ")} END" }
 }
@@ -625,7 +817,13 @@ pub fn Field.stands_in(f: Field) -> Option<str> {
     .Some(after.split("\"")[0].clone())
 }
 
-pub fn Field.currency(f: Field) -> sql.Query { if f.formula is .Some(text) { sql"(${sql.frag(text.replace("\"${f.name}\"", "\"${f.name}_in\""))})" } else { sql"t.${sql.ident("${f.name}_in")}" } }
+pub fn Field.currency(f: Field) -> sql.Query {
+    if f.formula is .Some(text) {
+        sql"(${sql.frag(text.replace("\"${f.name}\"", "\"${f.name}_in\""))})"
+    } else {
+        sql"t.${sql.ident("${f.name}_in")}"
+    }
+}
 
 pub fn Field.told(f: Field, faces: bool = false) -> sql.Query {
     let face = if faces && !f.face.is_empty() { sql", 'face', ${sql.frag(f.face)}" } else { sql"" }
@@ -633,8 +831,10 @@ pub fn Field.told(f: Field, faces: bool = false) -> sql.Query {
     match f.holds {
         .Secret => sql"iif(${f.at()} IS NULL, 'false', 'true')",
         .Link | .Any | .Links if f.open.is_empty() => sql"'null'",
-        .Link => sql"coalesce((SELECT json_object('id', o.uid, 'name', ${sql.frag(f.called)}$face) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
-        .Any => sql"coalesce((SELECT json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)}$face) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        .Link =>
+            sql"coalesce((SELECT json_object('id', o.uid, 'name', ${sql.frag(f.called)}$face) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
+        .Any =>
+            sql"coalesce((SELECT json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)}$face) FROM record o WHERE o.id = ${f.at()} AND ${sql.frag(f.open)}), 'null')",
         .Links => sql"""
             (SELECT json_object('count', count(*), 'first', json(coalesce(json_group_array(json(one)) FILTER (WHERE nr <= 10), '[]'))) FROM (
               SELECT ${if f.links.is_some() { sql"json_object('id', o.uid, 'name', ${sql.frag(f.called)})" } else { sql"json_object('id', o.uid, 'kind', o.kind, 'name', ${sql.frag(f.called)})" }} AS one, row_number() OVER (ORDER BY l.key) AS nr
@@ -671,9 +871,13 @@ priv fn Field.sum_as_json(f: Field) -> sql.Query {
         """
 }
 
-pub fn linking(kind: str, link: str) -> str { "SELECT json_group_array(id) FROM (SELECT o.id FROM \"$kind\" o WHERE o.\"$link\" = t.id ORDER BY o.id)" }
+pub fn linking(kind: str, link: str) -> str {
+    "SELECT json_group_array(id) FROM (SELECT o.id FROM \"$kind\" o WHERE o.\"$link\" = t.id ORDER BY o.id)"
+}
 
-pub fn linking_by(kind: str, link: str, other: str) -> str { "SELECT json_group_array(id) FROM (SELECT o.\"$other\" AS id FROM \"$kind\" o WHERE o.\"$link\" = t.id ORDER BY o.id)" }
+pub fn linking_by(kind: str, link: str, other: str) -> str {
+    "SELECT json_group_array(id) FROM (SELECT o.\"$other\" AS id FROM \"$kind\" o WHERE o.\"$link\" = t.id ORDER BY o.id)"
+}
 
 pub fn Field.name_of(f: Field) -> sql.Query {
     if f.open.is_empty() { return sql"NULL" }

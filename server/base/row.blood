@@ -10,14 +10,22 @@ priv const PAIRS: u64 = 16
 priv fn read_as(s: std.meta.Schema, ty: std.meta.Ty, at: str) -> str {
     for around in ["std.Option"] { if std.meta.instance_item(s, ty, around) is .Some(inner) { return read_as(s, inner, at) } }
     if std.meta.instance_item(s, ty, "std.Vec") is .Some(inner) {
-        return if type_name(s, inner) == "scope.Id" { "(SELECT json_group_array(r.uid) FROM json_each($at) j JOIN record r ON r.id = j.value)" } else { "json($at)" }
+        return if type_name(s, inner) == "scope.Id" {
+            "(SELECT json_group_array(r.uid) FROM json_each($at) j JOIN record r ON r.id = j.value)"
+        } else {
+            "json($at)"
+        }
     }
     match s.types[ty.id] {
         .Bool => "json(CASE $at WHEN 0 THEN 'false' WHEN 1 THEN 'true' END)",
         .Named { def, .. } => match type_name(s, ty) {
             "scope.Id" => "(SELECT uid FROM record WHERE id = $at)",
             "std.json.Number" => at.clone(),
-            _ => if std.meta.def_info(s, def).shape is .Struct { .. } || type_name(s, ty) == "std.json.Value" { "json($at)" } else { at.clone() },
+            _ => if std.meta.def_info(s, def).shape is .Struct { .. } || type_name(s, ty) == "std.json.Value" {
+                "json($at)"
+            } else {
+                at.clone()
+            },
         },
         _ => at.clone(),
     }
@@ -53,7 +61,9 @@ pub fn derive_row(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Re
     std.meta.emit(b, [std.meta.ImplFn { name: "read", overflow: .Default, body: text }])
 }
 
-priv fn rows<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Db } fails { Refusal } { decoded(Db.ask(sql"SELECT json_group_array(${sql.frag(Row.read<T>())}) FROM ($query) x")?)? }
+priv fn rows<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Db } fails { Refusal } {
+    decoded(Db.ask(sql"SELECT json_group_array(${sql.frag(Row.read<T>())}) FROM ($query) x")?)?
+}
 
 priv fn first<T: Row + std.Json>(query: sql.Query) -> Option<T> needs { Db } fails { Refusal } {
     let found: Vec<T> = rows(query)?
@@ -72,14 +82,21 @@ pub fn it(id: Option<Id>) -> sql.Query { if id is .Some(one) { sql"$one" } else 
 
 pub fn holds(list: sql.Query, value: str) -> sql.Query { sql"instr($list, ${std.json.encode(value)}) > 0" }
 
-pub fn holds_any(list: sql.Query, values: Vec<str>) -> sql.Query { if values.is_empty() { sql"false" } else { sql"(${sql.join_queries([holds(list, value) for value in values], " OR ")})" } }
+pub fn holds_any(list: sql.Query, values: Vec<str>) -> sql.Query {
+    if values.is_empty() { sql"false" } else { sql"(${sql.join_queries([holds(list, value) for value in values], " OR ")})" }
+}
 
 pub fn sorted_as(text: sql.Query) -> sql.Query {
     let out = sql"lower(trim($text))"
     for (letter, stands) in SWEDISH { out = sql"replace($out, ${sql.frag("'$letter'")}, ${sql.frag("'$stands'")})" }
     out
 }
-priv const SWEDISH: [(str, str); 14] = [("Å", "{"), ("å", "{"), ("Ä", "|"), ("ä", "|"), ("Æ", "|"), ("æ", "|"), ("Ö", "}"), ("ö", "}"), ("Ø", "}"), ("ø", "}"), ("É", "e"), ("é", "e"), ("Ü", "y"), ("ü", "y")]
+priv const SWEDISH: [(str, str); 14] = [
+    ("Å", "{"),
+    ("å", "{"),
+    ("Ä", "|"), ("ä", "|"), ("Æ", "|"), ("æ", "|"), ("Ö", "}"), ("ö", "}"), ("Ø", "}"), ("ø", "}"), ("É", "e"), ("é", "e"), ("Ü", "y"),
+    ("ü", "y"),
+]
 
 pub fn sort_key(text: str) -> str {
     let out = text.trim().lower()

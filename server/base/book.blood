@@ -20,7 +20,16 @@ pub enum Open {
 priv enum Walk { List, Names, Run, Take, Send, Look, SendAgain, Keep, Follow }
 
 priv struct Does {
-    pub name: str, pub words: str, pub how: How, pub open: Open, pub in_person: bool, pub every: str, pub harmless: bool, pub keeps: bool, pub trials: bool, pub types: str,
+    pub name: str,
+    pub words: str,
+    pub how: How,
+    pub open: Open,
+    pub in_person: bool,
+    pub every: str,
+    pub harmless: bool,
+    pub keeps: bool,
+    pub trials: bool,
+    pub types: str,
     pub example: str, pub full: str,
     pub untried: str, pub knows: str,
     pub area: str,
@@ -40,9 +49,19 @@ priv struct Door { pub method: str, pub path: str, pub does: str }
 
 priv struct GoesBy { pub field: str, pub value: str, pub why: str }
 
-priv struct Follows { pub name: str, pub kinds: Vec<str>, pub fields: Vec<str>, pub area: str = "", pub checks: bool = false, pub keeps: bool = false }
+priv struct Follows {
+    pub name: str,
+    pub kinds: Vec<str>,
+    pub fields: Vec<str>,
+    pub area: str = "",
+    pub checks: bool = false,
+    pub keeps: bool = false,
+}
 
-priv fn heeds(f: Follows, line: Done) -> bool { f.kinds.contains(line.kind) && (f.fields.is_empty() || f.checks && line.touched("erased") || f.fields.any({ field => line.touched(field) })) }
+priv fn heeds(f: Follows, line: Done) -> bool {
+    f.kinds.contains(line.kind)
+        && (f.fields.is_empty() || f.checks && line.touched("erased") || f.fields.any({ field => line.touched(field) }))
+}
 
 pub struct Book {
     priv page: Walk,
@@ -76,10 +95,38 @@ pub struct Book {
 }
 
 pub fn Book.open(page: Walk, of: str = "", want: str = "", input: str = "", taken: str = "", news: Vec<Done> = []) -> Book {
-    Book { page, want: want.clone(), of: of.clone(), input: input.clone(), taken: taken.clone(), news: news.clone(), kind: "", adds: false, added: [], speaks: "", address: "", reach: .World, word: "", mark: "", answer: "", goes: false, does: [], shape: Shape {}, brings: [], onces: [], drawn: [], doors: [], rules: [], goes_by: [], known: Known.new() }
+    Book {
+        page,
+        want: want.clone(),
+        of: of.clone(),
+        input: input.clone(),
+        taken: taken.clone(),
+        news: news.clone(),
+        kind: "",
+        adds: false,
+        added: [],
+        speaks: "",
+        address: "",
+        reach: .World,
+        word: "",
+        mark: "",
+        answer: "",
+        goes: false,
+        does: [],
+        shape: Shape {},
+        brings: [],
+        onces: [],
+        drawn: [],
+        doors: [],
+        rules: [],
+        goes_by: [],
+        known: Known.new(),
+    }
 }
 
-priv fn working_book(address: str = "", reach: Reach = .World) -> Book needs { Db, Vault, Outside } fails { Refusal } { read_through(.Names, address, reach)? }
+priv fn working_book(address: str = "", reach: Reach = .World) -> Book needs { Db, Vault, Outside } fails { Refusal } {
+    read_through(.Names, address, reach)?
+}
 
 priv fn read_through(page: Walk, address: str, reach: Reach) -> Book needs { Db, Vault, Outside } fails { Refusal } {
     let book = Book.open(page)
@@ -110,7 +157,11 @@ priv fn Book.own_first(mut b: Book) {
 }
 
 priv fn Book.tell_choices(mut b: Book) {
-    let figures: Vec<(str, str, Vec<str>)> = [("${f.formula ?? ""}", f.words.clone(), [if read.contains(".") { read.clone() } else { "${f.kind}.$read" } for read in f.sources()]) for f in b.shape.fields if f.formula.is_some()]
+    let figures: Vec<(str, str, Vec<str>)> = [
+        ("${f.formula ?? ""}", f.words.clone(), [if read.contains(".") { read.clone() } else { "${f.kind}.$read" } for read in f.sources()])
+        for f in b.shape.fields
+        if f.formula.is_some()
+    ]
     let goes_by = [GoesBy { field: one.field.clone(), value: one.value.clone(), why: one.why.clone() } for one in b.goes_by]
     for one in mut b.shape.fields {
         let choices = (one.choices ?? []).clone()
@@ -118,7 +169,11 @@ priv fn Book.tell_choices(mut b: Book) {
         for choice in choices {
             let said = goes_by.find_index({ g => g.field == path && g.value == choice.value })
             let figure = figures.find_index({ f => f.2.contains(path) && f.0.contains("'${choice.value}'") })
-            if said is .Some(at) { why.push(choice.value, .Str { value: goes_by[at].why.clone() }) } else if figure is .Some(at) { why.push(choice.value, .Str { value: "${figures[at].1} is worked out from it." }) }
+            if said is .Some(at) {
+                why.push(choice.value, .Str { value: goes_by[at].why.clone() })
+            } else if figure is .Some(at) {
+                why.push(choice.value, .Str { value: "${figures[at].1} is worked out from it." })
+            }
         }
         if why.keys.len() > 0 { one.goes_by = .Some(why.finish()) }
     }
@@ -131,15 +186,39 @@ priv fn fault_in(book: Book) -> Option<str> {
         if !there.insert("field ${f.kind}.${f.name}") { return .Some("the field ${f.kind}.${f.name} is in it twice") }
         if f.formula.is_some() { let _ = figures.insert("${f.kind}.${f.name}") }
     }
-    for one in book.onces { if one.name.is_empty() || !there.insert("once ${one.name}") { return .Some("a step needs a name of its own: ${one.name}") } }
+    for one in book.onces {
+        if one.name.is_empty() || !there.insert("once ${one.name}") { return .Some("a step needs a name of its own: ${one.name}") }
+    }
     for one in book.brings { if !there.insert("${one.kind} ${one.path}") { return .Some("the ${one.kind} ${one.path} is in it twice") } }
-    for one in book.shape.rights { if one.kind != "*" && !there.contains("kind ${one.kind}") && book.operation(one.kind).is_none() { return .Some("${one.role}.${one.kind} is a right to nothing") } }
-    for kind in book.shape.kinds {
-        if !kind.found_when.is_empty() && !book.shape.fields.any({ f => f.kind == kind.name && f.name == kind.found_when && f.holds is .Flag && f.formula.is_some() && f.sources().all({ read => !read.contains(".") }) }) {
-            return .Some("${kind.name} is found by ${kind.found_when}, which is no flag worked out from its own fields")
+    for one in book.shape.rights {
+        if one.kind != "*" && !there.contains("kind ${one.kind}") && book.operation(one.kind).is_none() {
+            return .Some("${one.role}.${one.kind} is a right to nothing")
         }
-        for (what, fields) in [("label", worded_list(kind.label)), ("mine", worded_list(kind.mine ?? "")), ("on", kind.on()), ("whose", if (kind.whose ?? "") is "nobody" | "about" { [] } else { worded_list(kind.whose ?? "") })] {
-            for field in fields { if !is_field(there, "${kind.name}.$field") { return .Some("the kind ${kind.name} has $field as its $what, which is no field") } }
+    }
+    for kind in book.shape.kinds {
+        if !kind.found_when.is_empty()
+            && !book.shape.fields.any(
+                { f =>
+                    f.kind == kind.name
+                        && f.name == kind.found_when
+                        && f.holds is .Flag
+                        && f.formula.is_some()
+                        && f.sources().all({ read => !read.contains(".") })
+                },
+            ) {
+                return .Some("${kind.name} is found by ${kind.found_when}, which is no flag worked out from its own fields")
+            }
+        for (what, fields) in [
+            ("label", worded_list(kind.label)),
+            ("mine", worded_list(kind.mine ?? "")),
+            ("on", kind.on()),
+            ("whose", if (kind.whose ?? "") is "nobody" | "about" { [] } else { worded_list(kind.whose ?? "") }),
+        ] {
+            for field in fields {
+                if !is_field(there, "${kind.name}.$field") {
+                    return .Some("the kind ${kind.name} has $field as its $what, which is no field")
+                }
+            }
         }
     }
     for f in book.shape.fields {
@@ -149,26 +228,48 @@ priv fn fault_in(book: Book) -> Option<str> {
         if f.formula.is_none() { continue }
         if f.sources().is_empty() { return .Some("the figure $path says nothing of what it reads") }
         for read in f.sources() {
-            if (try read.strip_suffix(".*")).ok() is .Some(of) && (of is "job" | "clock" || there.contains("kind $of") || book.onces.any({ one => one.name == "works out $of" })) { continue }
+            if (try read.strip_suffix(".*")).ok() is .Some(of)
+                && (of is "job" | "clock" || there.contains("kind $of") || book.onces.any({ one => one.name == "works out $of" }))
+            {
+                continue
+            }
             let whole = if read.contains(".") { read.clone() } else { "${f.kind}.$read" }
             if !is_field(there, whole) || figures.contains(whole) { return .Some("the figure $path reads $read, which is no stored field") }
         }
     }
     for one in book.goes_by {
-        let .Some(at) = book.shape.fields.find_index({ f => "${f.kind}.${f.name}" == one.field }) else { return .Some("the program goes by ${one.value} of ${one.field}, which is no field") }
-        if !(book.shape.fields[at].choices ?? []).any({ choice => choice.value == one.value }) { return .Some("the program goes by ${one.value}, which is no choice of ${one.field}") }
+        let .Some(at) = book.shape.fields.find_index({ f => "${f.kind}.${f.name}" == one.field }) else {
+            return .Some("the program goes by ${one.value} of ${one.field}, which is no field")
+        }
+        if !(book.shape.fields[at].choices ?? []).any({ choice => choice.value == one.value }) {
+            return .Some("the program goes by ${one.value}, which is no choice of ${one.field}")
+        }
     }
     for rule in book.rules {
-        for kind in rule.kinds { if !there.contains("kind $kind") { return .Some("the rule ${rule.name} waits for $kind, which is no kind") } }
-        for field in rule.fields { if !rule.kinds.any({ kind => is_field(there, "$kind.$field") }) { return .Some("the rule ${rule.name} waits for $field, which is no field") } }
+        for kind in rule.kinds {
+            if !there.contains("kind $kind") { return .Some("the rule ${rule.name} waits for $kind, which is no kind") }
+        }
+        for field in rule.fields {
+            if !rule.kinds.any({ kind => is_field(there, "$kind.$field") }) {
+                return .Some("the rule ${rule.name} waits for $field, which is no field")
+            }
+        }
     }
     for one in book.does {
         if !there.insert("operation ${one.name}") { return .Some("the operation ${one.name} is in it twice") }
-        if one.open is .Everybody && !one.knows.is_empty() { return .Some("the operation ${one.name} is open to everybody, so it says of each question why it reads what is closed") }
-        if one.trials && !one.full.is_empty() && !one.full.contains("\"trial\":") { return .Some("the operation ${one.name} can be tried, and takes no `trial`") }
+        if one.open is .Everybody && !one.knows.is_empty() {
+            return .Some("the operation ${one.name} is open to everybody, so it says of each question why it reads what is closed")
+        }
+        if one.trials && !one.full.is_empty() && !one.full.contains("\"trial\":") {
+            return .Some("the operation ${one.name} can be tried, and takes no `trial`")
+        }
     }
-    for door in book.doors { if !there.insert("door ${door.method} ${door.path}") { return .Some("the door ${door.method} ${door.path} is in it twice") } }
-    for door in book.doors { if book.operation(door.does).is_none() { return .Some("the door ${door.path} leads to ${door.does}, which is not there") } }
+    for door in book.doors {
+        if !there.insert("door ${door.method} ${door.path}") { return .Some("the door ${door.method} ${door.path} is in it twice") }
+    }
+    for door in book.doors {
+        if book.operation(door.does).is_none() { return .Some("the door ${door.path} leads to ${door.does}, which is not there") }
+    }
     .None
 }
 
@@ -176,7 +277,13 @@ priv fn nobody_said_whose(book: Book) -> Vec<str> {
     let out: Vec<str> = []
     for kind in book.shape.kinds {
         if kind.whose.is_some() || kind.on().len() == 1 { continue }
-        let free = ["${f.kind}.${f.name}" for f in book.shape.fields if f.kind == kind.name && f.formula.is_none() && (f.holds is .Text | .Prose | .Data | .Secret | .Email | .Emails | .Phone | .Phones || f.links == .Some("person"))]
+        let free = [
+            "${f.kind}.${f.name}"
+            for f in book.shape.fields
+            if f.kind == kind.name
+                && f.formula.is_none()
+                && (f.holds is .Text | .Prose | .Data | .Secret | .Email | .Emails | .Phone | .Phones || f.links == .Some("person"))
+        ]
         if !free.is_empty() { out.push("${kind.name}, which keeps ${std.text.join(free, ", ")}") }
     }
     out
@@ -214,7 +321,20 @@ pub fn Book.kind(mut b: Book, name: str, words: str, more: AKind = AKind {}) {
     b.adds = false
     if !(b.page is .List | .Names) { return }
     if b.page is .List && !more.hint.is_empty() { b.hints.insert(name.clone(), more.hint.clone()) }
-    b.shape.kinds.push(AKindHere { name: name.clone(), words: words.clone(), single: some_text(more.single), icon: some_text(more.icon), description: .None, opens: some_text(more.opens), label: more.label.clone(), found_when: more.found_when.clone(), mine: some_text(more.mine), seen_with: some_text(more.on), whose: some_text(more.whose), stays: some_text(more.stays) })
+    b.shape.kinds.push(AKindHere {
+        name: name.clone(),
+        words: words.clone(),
+        single: some_text(more.single),
+        icon: some_text(more.icon),
+        description: .None,
+        opens: some_text(more.opens),
+        label: more.label.clone(),
+        found_when: more.found_when.clone(),
+        mine: some_text(more.mine),
+        seen_with: some_text(more.on),
+        whose: some_text(more.whose),
+        stays: some_text(more.stays),
+    })
 }
 
 pub fn Book.more(mut b: Book, kind: str) {
@@ -255,14 +375,33 @@ pub fn Book.field(mut b: Book, name: str, words: str, holds: Holds, more: AField
     if b.page is .List && holds is .Data && !more.says.is_empty() { b.hints.insert("${b.kind}.$name", more.says.clone()) }
     b.added.push(b.adds)
     b.shape.fields.push(AFieldHere {
-        kind: b.kind.clone(), name: name.clone(), words: words.clone(), icon: .None, description: some_text(more.says), holds, links: some_text(more.to), choices: if more.choices.is_empty() { .None } else { .Some([Choice.of(one) for one in more.choices.split(", ")]) },
-        shown: if more.shown.is_empty() { .None } else { .Some(shown_as(more.shown)) }, formula: some_text(more.formula), reads: if more.reads.is_empty() { .None } else { .Some(worded_list(more.reads)) }, goes_by: .None, one: more.one, closed: more.closed, needed: more.needed, fixed: more.fixed, program: more.program, searched: more.searched, given: more.given.clone(),
+        kind: b.kind.clone(),
+        name: name.clone(),
+        words: words.clone(),
+        icon: .None,
+        description: some_text(more.says),
+        holds,
+        links: some_text(more.to),
+        choices: if more.choices.is_empty() { .None } else { .Some([Choice.of(one) for one in more.choices.split(", ")]) },
+        shown: if more.shown.is_empty() { .None } else { .Some(shown_as(more.shown)) },
+        formula: some_text(more.formula),
+        reads: if more.reads.is_empty() { .None } else { .Some(worded_list(more.reads)) },
+        goes_by: .None,
+        one: more.one,
+        closed: more.closed,
+        needed: more.needed,
+        fixed: more.fixed,
+        program: more.program,
+        searched: more.searched,
+        given: more.given.clone(),
         beside: if more.beside.is_empty() { "" } else { "${b.kind}_${more.beside}" },
     })
 }
 
 pub fn Book.goes_by(mut b: Book, field: str, values: str, why: str) {
-    if b.page is .List | .Names { for value in worded_list(values) { b.goes_by.push(GoesBy { field: field.clone(), value: value.clone(), why: why.clone() }) } }
+    if b.page is .List | .Names {
+        for value in worded_list(values) { b.goes_by.push(GoesBy { field: field.clone(), value: value.clone(), why: why.clone() }) }
+    }
 }
 
 pub struct ARight {
@@ -270,14 +409,24 @@ pub struct ARight {
 }
 
 pub fn Book.right(mut b: Book, role: str, kind: str, may: str, more: ARight = ARight {}) {
-    if b.page is .List | .Names { b.shape.rights.push(ARightHere { role: role.clone(), kind: kind.clone(), may: worded_list(may), opens: worded_list(more.opens), trashed: false }) }
+    if b.page is .List | .Names {
+        b.shape.rights.push(ARightHere {
+            role: role.clone(),
+            kind: kind.clone(),
+            may: worded_list(may),
+            opens: worded_list(more.opens),
+            trashed: false,
+        })
+    }
 }
 
 pub fn Book.role(mut b: Book, name: str, words: str, program: bool) {
     if b.page is .List | .Names { b.shape.roles.push(ARoleHere { name: name.clone(), words: words.clone(), program, trashed: false }) }
 }
 
-pub fn Book.setting(mut b: Book, name: str, words: str, holds: Holds) { b.bring("setting", name, [to("name", name), to("words", words), to("type", holds)]) }
+pub fn Book.setting(mut b: Book, name: str, words: str, holds: Holds) {
+    b.bring("setting", name, [to("name", name), to("words", words), to("type", holds)])
+}
 
 pub fn Book.bring(mut b: Book, kind: str, path: str, set: Vec<(str, std.json.Value)>) {
     if b.page is .List | .Names { b.brings.push(Brought { kind: kind.clone(), path: path.clone(), set: Values.of(set) }) }
@@ -288,13 +437,18 @@ pub fn Book.once(mut b: Book, name: str, text: str, more: AOnce = AOnce {}) {
 }
 
 pub fn Book.floor(mut b: Book, name: str, text: str, more: AStep = AStep {}) {
-    if b.page is .List | .Names { b.onces.push(Once { name: name.clone(), text: text.clone(), breaks: more.breaks, floor: true, takes: more.takes.clone() }) }
+    if b.page is .List | .Names {
+        b.onces.push(Once { name: name.clone(), text: text.clone(), breaks: more.breaks, floor: true, takes: more.takes.clone() })
+    }
 }
 
 pub struct AStep { pub breaks: bool = false, pub takes: str = "" }
 
 pub fn Book.unique(mut b: Book, kind: str, fields: str, sentence: str, more: AUnique = AUnique {}) {
-    b.draws("INDEX", sentence, "CREATE UNIQUE INDEX \"$sentence\" ON \"${kind}_all\" (${quoted(fields)}, ${if more.with_trash { "" } else { "trashed, " }}(1))")
+    b.draws(
+        "INDEX", sentence,
+        "CREATE UNIQUE INDEX \"$sentence\" ON \"${kind}_all\" (${quoted(fields)}, ${if more.with_trash { "" } else { "trashed, " }}(1))",
+    )
 }
 
 @derive(Copy)
@@ -316,10 +470,15 @@ pub struct AnIndex {
 pub fn Book.view(mut b: Book, name: str, query: str, words: str) { b.draws("VIEW", name, "CREATE VIEW \"$name\" AS $query", words) }
 
 pub fn Book.works_out(mut b: Book, name: str, columns: str, words: str) {
-    b.once("works out $name", "CREATE TABLE \"$name\" (/* $words. */ id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, $columns) STRICT")
+    b.once(
+        "works out $name",
+        "CREATE TABLE \"$name\" (/* $words. */ id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, $columns) STRICT",
+    )
 }
 
-pub fn Book.called(mut b: Book, kind: str, reads: str) { for one in mut b.shape.kinds { if one.name == kind { one.called = worded_list(reads) } } }
+pub fn Book.called(mut b: Book, kind: str, reads: str) {
+    for one in mut b.shape.kinds { if one.name == kind { one.called = worded_list(reads) } }
+}
 
 priv fn Book.draws(mut b: Book, what: str, name: str, text: str, why: str = "") {
     if b.page is .List | .Names { b.drawn.push(Drawn { what: what.clone(), name: name.clone(), text: text.clone(), why: why.clone() }) }
@@ -344,23 +503,43 @@ pub struct AnOperation {
     pub untried: str = "",
 }
 
-pub fn Book.reads<I: std.Json + Ts, O: std.Json + Ts>(mut b: Book, name: str, words: str, work: I -> O from {} fails E, more: AnOperation = AnOperation {}) fails { Refusal, E } {
+pub fn Book.reads<I: std.Json + Ts, O: std.Json + Ts>(
+    mut b: Book,
+    name: str,
+    words: str,
+    work: I -> O from {} fails E,
+    more: AnOperation = AnOperation {},
+) fails { Refusal, E } {
     if b.at<I, O>(.Reads, name, words, more) { b.answer = std.json.encode(work(asked_for<I>(name, b.input)?)?) }
 }
 
-pub fn Book.writes<I: std.Json + Ts, O: std.Json + Ts>(mut b: Book, name: str, words: str, work: I -> O from {} fails E, more: AnOperation = AnOperation {}) fails { Refusal, E } {
+pub fn Book.writes<I: std.Json + Ts, O: std.Json + Ts>(
+    mut b: Book,
+    name: str,
+    words: str,
+    work: I -> O from {} fails E,
+    more: AnOperation = AnOperation {},
+) fails { Refusal, E } {
     if b.at<I, O>(.Writes, name, words, more) { b.answer = std.json.encode(work(asked_for<I>(name, b.input)?)?) }
 }
 
 pub fn Book.asks<I: std.Json + Ts, M: std.Json, R: std.Json, O: std.Json + Ts>(mut b: Book, name: str, words: str,
-    take: I -> M from {} fails E, send: M -> R from {} fails E, keep: (M, R) -> O from {} fails E, more: AnOperation = AnOperation {}) fails { Refusal, E }
+    take: I -> M from {} fails E,
+    send: M -> R from {} fails E,
+    keep: (M, R) -> O from {} fails E,
+    more: AnOperation = AnOperation {},
+) fails { Refusal, E }
 {
     let _ = b.at<I, O>(.Asks, name, words, more)
     b.in_parts(name, take, send, keep)?
 }
 
 pub fn Book.sends<I: std.Json + Ts, M: std.Json, R: std.Json, O: std.Json + Ts>(mut b: Book, name: str, words: str,
-    take: I -> M from {} fails E, send: M -> R from {} fails E, keep: (M, R) -> O from {} fails E, more: AnOperation = AnOperation {}) fails { Refusal, E }
+    take: I -> M from {} fails E,
+    send: M -> R from {} fails E,
+    keep: (M, R) -> O from {} fails E,
+    more: AnOperation = AnOperation {},
+) fails { Refusal, E }
 {
     let _ = b.at<I, O>(.Sends, name, words, more)
     b.in_parts(name, take, send, keep)?
@@ -407,7 +586,13 @@ priv fn Book.in_two_ways<I: std.Json, M: std.Json, R: std.Json, N: std.Json, S: 
     }
 }
 
-priv fn Book.in_parts<I: std.Json, M: std.Json, R: std.Json, O: std.Json>(mut b: Book, name: str, take: I -> M from {} fails E, send: M -> R from {} fails E, keep: (M, R) -> O from {} fails E) fails { Refusal, E } {
+priv fn Book.in_parts<I: std.Json, M: std.Json, R: std.Json, O: std.Json>(
+    mut b: Book,
+    name: str,
+    take: I -> M from {} fails E,
+    send: M -> R from {} fails E,
+    keep: (M, R) -> O from {} fails E,
+) fails { Refusal, E } {
     if b.want != name { return }
     match b.page {
         .Take => b.answer = std.json.encode(take(asked_for<I>(name, b.input)?)?),
@@ -420,8 +605,24 @@ priv fn Book.in_parts<I: std.Json, M: std.Json, R: std.Json, O: std.Json>(mut b:
     }
 }
 
-pub fn Book.rule(mut b: Book, name: str, kinds: Vec<str>, fields: Vec<str>, work: Vec<Done> -> () from {} fails E, more: ARule = ARule {}) fails { E } {
-    if b.page is .List | .Names { b.rules.push(Follows { name: name.clone(), kinds: kinds.clone(), fields: fields.clone(), area: b.speaks.clone(), checks: more.checks, keeps: more.keeps }) }
+pub fn Book.rule(
+    mut b: Book,
+    name: str,
+    kinds: Vec<str>,
+    fields: Vec<str>,
+    work: Vec<Done> -> () from {} fails E,
+    more: ARule = ARule {},
+) fails { E } {
+    if b.page is .List | .Names {
+        b.rules.push(Follows {
+            name: name.clone(),
+            kinds: kinds.clone(),
+            fields: fields.clone(),
+            area: b.speaks.clone(),
+            checks: more.checks,
+            keeps: more.keeps,
+        })
+    }
     if b.page is .Follow && b.want == name { work(b.news)? }
 }
 
@@ -437,11 +638,29 @@ pub fn Book.door(mut b: Book, method: str, path: str, does: str) {
 
 priv fn Book.at<I: Ts, O: Ts>(mut b: Book, how: How, name: str, words: str, more: AnOperation, twice: bool = false) -> bool {
     if b.page is .List | .Names {
-        let does = Does { name: name.clone(), words: words.clone(), how, open: more.open, in_person: more.in_person, every: more.every.clone(), harmless: more.harmless, keeps: more.keeps, trials: more.trials, types: "", example: "", full: "", untried: more.untried.clone(), knows: more.knows.clone(), area: b.speaks.clone(), twice }
+        let does = Does {
+            name: name.clone(),
+            words: words.clone(),
+            how,
+            open: more.open,
+            in_person: more.in_person,
+            every: more.every.clone(),
+            harmless: more.harmless,
+            keeps: more.keeps,
+            trials: more.trials,
+            types: "",
+            example: "",
+            full: "",
+            untried: more.untried.clone(),
+            knows: more.knows.clone(),
+            area: b.speaks.clone(),
+            twice,
+        }
         if b.page is .List {
             Ts.declare<I>(mut b.known)
             Ts.declare<O>(mut b.known)
-            does.types = "{ with: ${Ts.ts<I>()}, gives: ${if how is .Sends { "null" } else { Ts.ts<O>() }}, writes: ${how is .Writes | .Sends || more.keeps} }"
+            does.types =
+                "{ with: ${Ts.ts<I>()}, gives: ${if how is .Sends { "null" } else { Ts.ts<O>() }}, writes: ${how is .Writes | .Sends || more.keeps} }"
             does.example = Ts.example<I>("", false)
             does.full = Ts.example<I>("", true)
         }
@@ -451,7 +670,9 @@ priv fn Book.at<I: Ts, O: Ts>(mut b: Book, how: How, name: str, words: str, more
 }
 
 priv fn asked_for<I: std.Json>(name: str, input: str) -> I fails { Refusal } {
-    std.json.decode(if input.is_empty() { "{}" } else { input }) catch { e => fail Refusal.new(.Invalid, "$name cannot read what you sent: ${e.format()}.") }
+    std.json.decode(if input.is_empty() { "{}" } else { input }) catch {
+        e => fail Refusal.new(.Invalid, "$name cannot read what you sent: ${e.format()}."),
+    }
 }
 
 pub fn Book.operation(b: Book, name: str) -> Option<view Does> {

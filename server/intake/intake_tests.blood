@@ -99,8 +99,14 @@ test "a submission that the old program took is known again by what it says" {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let _ = website()?
             let old = new_id()
-            let kept = r#"{"trap":"","fields":{"email":"asa@fjall.test"},"pageUrl":"https://example.test/kontakt","visitorId":null,"occurredAt":"2026-12-24T08:00:00.000Z","sourceFormId":"site:contact","submissionId":"visit-0001"}"#
-            let _ = as_scope([Change.make("submission", old, [to("key", "site-1"), to("outside_id", "visit-0001"), to("source", "site:contact"), to("body", decoded<std.json.Value>(kept)?), to("received", "2026-12-24T08:00:01Z"), to("state", "done")])])?
+            let kept =
+                r#"{"trap":"","fields":{"email":"asa@fjall.test"},"pageUrl":"https://example.test/kontakt","visitorId":null,"occurredAt":"2026-12-24T08:00:00.000Z","sourceFormId":"site:contact","submissionId":"visit-0001"}"#
+            let _ = as_scope([Change.make("submission", old, [
+                to("key", "site-1"), to("outside_id", "visit-0001"), to("source", "site:contact"),
+                to("body", decoded<std.json.Value>(kept)?),
+                to("received", "2026-12-24T08:00:01Z"),
+                to("state", "done"),
+            ])])?
             let again = submission("visit-0001", "site:contact", r#"{"email":"asa@fjall.test"}"#)
             assert visit_with(again)? == "200 {\"receiptId\":\"$old\",\"duplicate\":true}"
                 && visit_with(submission(
@@ -130,7 +136,14 @@ test "one address is taken ten times an hour, and what comes again does not coun
             assert visit_with(submission(
                 "visit-0010", "site:contact", r#"{"email":"asa@fjall.test"}"#
             ))?.starts_with("202")
-            let _ = as_scope([Change.make("submission", new_id(), [to("key", "site-1"), to("outside_id", "many $i"), to("source", "x"), to("body", json_of("{}")), to("received", Db.now()), to("state", "done")]) for i in 0..119])?
+            let _ = as_scope([
+                Change.make("submission", new_id(), [
+                    to("key", "site-1"), to("outside_id", "many $i"), to("source", "x"),
+                    to("body", json_of("{}")),
+                    to("received", Db.now()), to("state", "done"),
+                ])
+                for i in 0..119
+            ])?
             assert visit_with(submission("visit-0012", "site:contact", "{}"))?.starts_with("429")
         }
     }

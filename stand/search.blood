@@ -94,7 +94,11 @@ priv fn term(bit: str) -> Want fails { Unknown } {
         "is" if value.lower() is "read" | "unread" | "starred" | "important" => .Is { what, value },
         "has" if value.lower() == "attachment" => .Is { what, value },
         "larger" | "smaller" if size_of(value).is_some() => .Is { what, value },
-        "after" | "newer" | "before" | "older" => if day_of(value).is_some() { .Is { what, value } } else { fail Unknown { what: bit.clone() } },
+        "after" | "newer" | "before" | "older" => if day_of(value).is_some() {
+            .Is { what, value }
+        } else {
+            fail Unknown { what: bit.clone() }
+        },
         "newer_than" | "older_than" => if span_of(value).is_some() { .Is { what, value } } else { fail Unknown { what: bit.clone() } },
         _ => fail Unknown { what: bit.clone() },
     }
@@ -104,7 +108,12 @@ priv fn split_words(value: str) -> Vec<str> {
     let out: Vec<str> = []
     let now = ""
     for c in value.lower().chars() {
-        if c > 127 || std.text.is_ascii_alnum(c.to_u8()) { now.push(std.text.from_scalar(c)) } else if !now.is_empty() { out.push(now.clone()); now = "" }
+        if c > 127 || std.text.is_ascii_alnum(c.to_u8()) {
+            now.push(std.text.from_scalar(c))
+        } else if !now.is_empty() {
+            out.push(now.clone())
+            now = ""
+        }
     }
     if !now.is_empty() { out.push(now) }
     out
@@ -118,7 +127,9 @@ priv fn day_of(value: str) -> Option<i64> {
 }
 
 priv fn span_of(value: str) -> Option<i64> {
-    for (sign, one) in [("h", HOUR), ("d", DAY), ("m", 30 * DAY), ("y", 365 * DAY)] { if (try value.strip_suffix(sign)) is .Ok(count) { return times(count, one) } }
+    for (sign, one) in [("h", HOUR), ("d", DAY), ("m", 30 * DAY), ("y", 365 * DAY)] {
+        if (try value.strip_suffix(sign)) is .Ok(count) { return times(count, one) }
+    }
     .None
 }
 
@@ -141,14 +152,21 @@ pub fn Want.fits(w: Want, a: Account, m: Mail, now: i64) -> bool {
         .All(each) => each.all({ one => one.fits(a, m, now) }),
         .Any(each) => each.any({ one => one.fits(a, m, now) }),
         .Not(each) => !each.any({ one => one.fits(a, m, now) }),
-        .Words { place, words } => if place is "from" | "to" | "cc" | "bcc" && words.len() == 1 && words[0] == "me" { a.sends_as.any({ one => one.proven && has_words(m, place, split_words(one.email)) }) } else { has_words(m, place, words) },
+        .Words { place, words } => if place is "from" | "to" | "cc" | "bcc" && words.len() == 1 && words[0] == "me" {
+            a.sends_as.any({ one => one.proven && has_words(m, place, split_words(one.email)) })
+        } else {
+            has_words(m, place, words)
+        },
         .Is { what, value } => m.is_so(a, what, value.lower(), now),
     }
 }
 
 priv fn has_words(m: Mail, place: str, words: Vec<str>) -> bool {
     let part = message(m.raw)
-    let (sender, to, cc, bcc, subject) = (header(part.lines, "from"), header(part.lines, "to"), header(part.lines, "cc"), header(part.lines, "bcc"), header(part.lines, "subject"))
+    let (sender, to, cc, bcc, subject) = (
+        header(part.lines, "from"), header(part.lines, "to"), header(part.lines, "cc"), header(part.lines, "bcc"),
+        header(part.lines, "subject"),
+    )
     let files = std.text.join([one.file.clone() for one in files_in(part)], " ; ")
     let where_to = match place {
         "from" => sender,
@@ -173,8 +191,25 @@ pub fn Mail.is_so(m: Mail, a: Account, what: str, value: str, now: i64) -> bool 
             "anywhere" => true,
             "archive" => !m.labels.any({ one => one is "INBOX" | "SENT" | "DRAFT" | "SPAM" | "TRASH" }),
             _ => {
-                let name = if what == "category" { "category_$value" } else if value == "drafts" { "draft" } else if value == "chats" { "chat" } else { value.clone() }
-                a.labels.any({ one => m.labels.contains(one.id) && (one.name.lower() == name || one.name.lower().replace(" ", "-").replace("/", "-") == name || one.id.lower() == name) })
+                let name = if what == "category" {
+                    "category_$value"
+                } else if value == "drafts" {
+                    "draft"
+                } else if value == "chats" {
+                    "chat"
+                } else {
+                    value.clone()
+                }
+                a.labels.any(
+                    { one =>
+                        m.labels.contains(one.id)
+                            && (
+                                one.name.lower() == name
+                                    || one.name.lower().replace(" ", "-").replace("/", "-") == name
+                                    || one.id.lower() == name
+                            )
+                    },
+                )
             },
         },
         "is" => if value == "read" { !m.labels.contains("UNREAD") } else { m.labels.contains(value.upper()) },

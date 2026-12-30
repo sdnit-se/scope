@@ -79,7 +79,9 @@ priv fn back_from_outside(book: Book, away: Away, went: Result<str, Refusal>) ->
             .Ok(.Away(more)) => .Away(Away { agent: .Some(number.clone()), ..more.clone() }),
             .Ok(.Ended(text)) if away.does == "file.read" => .Ended(answered_to(number, file_answer(text, away.brief)?)),
             .Ok(.Ended(text)) => .Ended(answered_to(number, shown_to_agent(.Ok(if away.brief { briefly(text) } else { text.clone() })))),
-            .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(if away.does == RUN { run_next(e) } else { with_next(e, [away.does.clone()]) })))),
+            .Err(e) => .Ended(answered_to(number, shown_to_agent(.Err(
+                if away.does == RUN { run_next(e) } else { with_next(e, [away.does.clone()]) },
+            )))),
         }
     }
     match try whoever_waits(book, away) {
@@ -108,13 +110,16 @@ priv fn given_back(book: Book, away: Away) needs { Db, Vault, Outside } {
 priv fn kept_from_outside(book: Book, away: Away, went: Result<str, Refusal>) -> Outcome
     needs { Db, Vault, Outside } fails { Refusal }
 {
-    let answer = match went { .Ok(said) => said.clone(), .Err(e) => {
-        if away.marks && !(e.code is .Unsure) {
-            let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE uid = ${"${away.call}"}")?
+    let answer = match went {
+        .Ok(said) => said.clone(),
+        .Err(e) => {
+            if away.marks && !(e.code is .Unsure) {
+                let _ = Db.ask(sql"UPDATE job SET began = NULL WHERE uid = ${"${away.call}"}")?
+            }
+            if takes_something(away.does) { given_back(book, away) }
+            fail e.clone()
         }
-        if takes_something(away.does) { given_back(book, away) }
-        fail e.clone()
-    } }
+    }
     if away.does == RUN { return .Ended(answer) }
     let part: u64 = if away.way is .Second { 2 } else { 1 }
     let w = Work { made: SECOND_PART * part, ..worked(book, away.by, .Some(away.call)) }
@@ -132,7 +137,10 @@ priv fn done(book: Book, call: Call, by: Actor, inside: bool = false) -> str
 }
 
 priv fn waited(book: Book, came: Outcome) -> str needs { Db, Vault, Outside } fails { Refusal } {
-    match came { .Ended(said) => said.clone(), .Away(away) => waited(book, back_from_outside(book, away, try went_out(away, book.reach))?)? }
+    match came {
+        .Ended(said) => said.clone(),
+        .Away(away) => waited(book, back_from_outside(book, away, try went_out(away, book.reach))?)?,
+    }
 }
 
 priv fn opened_to(book: Book, by: Actor, does: str, visit: str) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {

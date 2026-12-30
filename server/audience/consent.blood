@@ -42,17 +42,22 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.field("stopped_why", "Why nothing is sent there", .Text, program: true)
     b.field("blocked", "A colleague has stopped mailings", .Flag, program: true)
     b.field("newsletters", "Last said to mailings", .Choice, choices: YES_OR_NO, formula: latest("newsletters"),
-        reads: SAID)
+        reads: SAID,
+    )
     b.field("measuring", "Last said to being measured", .Choice, choices: YES_OR_NO, formula: latest("measuring"),
-        reads: SAID)
+        reads: SAID,
+    )
     b.field("personal", "Last said to being measured in personal mail", .Choice, choices: YES_OR_NO,
-        formula: latest("personal"), reads: SAID)
+        formula: latest("personal"), reads: SAID,
+    )
     b.field("asked_at", "Asked about personal mail, without an answer", .Time, program: true)
     b.field("ever_no", "Has ever said no to mailings", .Flag, formula: said_no("t.id"),
-        reads: "consent.address consent.said consent.about")
+        reads: "consent.address consent.said consent.about",
+    )
 
     b.kind("consent", "What people have said to mail", single: "A yes or a no", label: "source", whose: "address",
-        stays: STAYS)
+        stays: STAYS,
+    )
     b.field("address", "Mail address", .Link, to: "address", needed: true, fixed: true, program: true)
     b.field("about", "About", .Choice, choices: ABOUT, needed: true, fixed: true, program: true)
     b.field("said", "Said", .Choice, choices: YES_OR_NO, needed: true, fixed: true, program: true)
@@ -74,7 +79,8 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.view("blocked_address", BLOCKED_ADDRESS, "Each spelling of a living contact’s address at a company that gets no mailings.")
     b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
         "CASE WHEN t.parent IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT stopped FROM blocked_company WHERE id = t.parent)) END",
-        reads: "parent name blocked_at trashed_at")
+        reads: "parent name blocked_at trashed_at",
+    )
     b.rule("mailings-blocked-since", ["person", "company"], ["blocked_at"], { lines =>
         let now = scope.Records.now()
         let changes: Vec<scope.Change> = []
@@ -93,24 +99,34 @@ priv fn addresses(mut b: scope.Book) needs { scope.Records, scope.Vault } fails 
     b.more("person")
     b.field("blocked_at_company", "Mailings blocked at", .Text, formula:
         "CASE WHEN t.company IN (SELECT id FROM blocked_company) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT stopped FROM blocked_company WHERE id = t.company)) END",
-        reads: "company company.parent company.name company.blocked_at company.trashed_at")
+        reads: "company company.parent company.name company.blocked_at company.trashed_at",
+    )
     b.field("blocked_for_address", "Same address on another record with mailings blocked at", .Text, formula:
         "CASE WHEN EXISTS (SELECT 1 FROM blocked_company) AND (t.company IS NULL OR t.company NOT IN (SELECT id FROM blocked_company)) THEN (SELECT $BLOCKED_NAME FROM company c WHERE c.id = (SELECT min(stopped) FROM blocked_address WHERE email = t.email AND person <> t.id)) END",
-        reads: "company email more_emails trashed_at company.parent company.name company.blocked_at company.trashed_at")
+        reads: "company email more_emails trashed_at company.parent company.name company.blocked_at company.trashed_at",
+    )
     b.field("not_measured", "Declined email tracking", .Flag)
     b.field("address", "What the address has said", .Link, to: "address", formula: ITS_ADDRESS,
-        reads: "email address.*")
+        reads: "email address.*",
+    )
     b.rule("block-follows-the-address", ["person"], ["blocked_at", "blocked_why", "email", "more_emails", "trashed_at"],
-        blocks_follow)?
+        blocks_follow
+    )?
 
     for role in ["seller", "recruiter"] { b.right(role, "consent.record", "do") }
     b.writes("consent.record",
         "Writes down that a person has said yes or no to mailings, or to being measured, with where that comes from.",
-        record_consent, open: .Granted, untried: "It takes the address that the person has.")?
+        record_consent, open: .Granted, untried: "It takes the address that the person has.",
+    )?
     b.reads("consent.holds",
         "What a person said last to mailings and to being measured, which holds for their mail address under either spelling of its domain.",
-        what_holds)?
-    b.reads("company.beneath", "How many companies lie below these at any depth, which a stop on mailings to them covers as well.", beneath)?
+        what_holds
+    )?
+    b.reads(
+        "company.beneath",
+        "How many companies lie below these at any depth, which a stop on mailings to them covers as well.",
+        beneath,
+    )?
 }
 
 priv const ITS_ADDRESS: str = """

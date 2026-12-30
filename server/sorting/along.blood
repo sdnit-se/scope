@@ -14,7 +14,9 @@ priv fn collect(r: scope.mail.Reader, retry: bool = false) -> Reading needs { sc
     let watched = if r.watched > scope.moment_after(now, "2 days") { r.watched.clone() } else { "" }
     let reader = scope.mail.Reader { watched, busy: scope.moment_after(now, "5 minutes"), asked: "", ..r.clone() }
     reader.save()?
-    let other: Option<Box> = scope.known_one(boxes(sql"c.member = ${r.member} AND c.account = ${r.account} AND c.sorts AND c.ended_at IS NULL"))?
+    let other: Option<Box> = scope.known_one(boxes(
+        sql"c.member = ${r.member} AND c.account = ${r.account} AND c.sorts AND c.ended_at IS NULL",
+    ))?
     if other is .Some(box) { go_on(box)? }
     let base = if other is .Some(box) && !box.ending && (box.failures == 0 || retry) { reading(box, [], false)? } else { Reading {} }
     Reading { collecting: .Some(Collect { reader, way }), topic: scope.setting<str>("gmail.topic") ?? "", ..base }
@@ -46,7 +48,10 @@ priv fn checked_mail(
 ) -> CheckedMail needs { scope.Outside } fails { scope.Refusal } {
     if ids.is_empty() { return CheckedMail {} }
     let fields = HEADS.clone()
-    fields.append_move(["Bcc", "Message-ID", "References", "Reply-To", "List-Post", "List-Help", "List-Subscribe", "X-Auto-Response-Suppress", "X-Autoreply", "X-Autorespond"])
+    fields.append_move([
+        "Bcc", "Message-ID", "References", "Reply-To", "List-Post", "List-Help", "List-Subscribe", "X-Auto-Response-Suppress",
+        "X-Autoreply", "X-Autorespond",
+    ])
     let query = std.text.join(["&metadataHeaders=$name" for name in fields], "")
     let check: Vec<CheckMail> = []
     for id in ids {
@@ -68,7 +73,8 @@ priv fn matches_for(member: scope.Id, all: CheckedMail) -> Vec<Matched> needs { 
     let out: Vec<Matched> = []
     for one in all.check {
         if scope.mail.customer_mail(member, one.item, ours)? is .Some(on)
-            && scope.mail.wanted_by(member, one.item.mail.id)? {
+            && scope.mail.wanted_by(member, one.item.mail.id)?
+        {
             out.push(Matched { id: one.id.clone(), on })
         }
     }
@@ -112,12 +118,18 @@ priv fn together(one: Reading, plan: Collect) -> Found needs { scope.Outside, sc
     let watch = watched(gmail, one.topic, r.watched, true)
     let other = if one.box is .Some(box) { box.place.clone() } else { "" }
     let from = if number(other) > 0 && number(other) < number(r.place) { other.clone() } else { r.place.clone() }
-    let changes = gmail.get<Changes>("history?startHistoryId=${scope.gmail.percent(from)}&historyTypes=messageAdded&historyTypes=labelAdded&maxResults=$TURNS") catch {
+    let changes = gmail.get<Changes>(
+        "history?startHistoryId=${scope.gmail.percent(from)}&historyTypes=messageAdded&historyTypes=labelAdded&maxResults=$TURNS",
+    ) catch {
         scope.Refusal { code: .Unknown, .. } => return Found { outcome: "forgotten" },
         _ => ?,
     }
     let more = !changes.next.is_empty()
-    let place = if more && !changes.history.is_empty() { changes.history[changes.history.len() - 1].id.clone() } else { changes.place.clone() }
+    let place = if more && !changes.history.is_empty() {
+        changes.history[changes.history.len() - 1].id.clone()
+    } else {
+        changes.place.clone()
+    }
     if place.is_empty() || more && number(place) <= number(from) { return Found { outcome: "failed" } }
     let (all, sorting): (Vec<str>, Vec<str>) = ([], [])
     let labelled: Vec<Labelled> = []

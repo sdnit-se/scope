@@ -24,15 +24,34 @@ pub struct Read { pub lines: Vec<Line>, pub strange: bool = false }
 
 pub fn usual(is: str) -> str {
     match is {
-        "paragraph" => "{\"indent\":0,\"textAlign\":null}", "heading" => "{\"indent\":0,\"textAlign\":null,\"level\":1}", "codeBlock" => "{\"indent\":0,\"language\":null}",
-        "bulletList" | "taskList" | "blockquote" => "{\"indent\":0}", "orderedList" => "{\"indent\":0,\"start\":1,\"type\":null}", "taskItem" => "{\"checked\":false}", "toggle" => "{\"indent\":0,\"id\":null}",
-        "tableCell" | "tableHeader" => "{\"colspan\":1,\"rowspan\":1,\"colwidth\":null,\"align\":null}", "file" => "{\"url\":\"\",\"name\":\"\"}",
-        "image" => "{\"src\":null,\"alt\":null,\"title\":null,\"width\":null,\"height\":null,\"align\":\"left\",\"fileId\":null,\"href\":\"\"}",
+        "paragraph" => "{\"indent\":0,\"textAlign\":null}",
+        "heading" => "{\"indent\":0,\"textAlign\":null,\"level\":1}",
+        "codeBlock" => "{\"indent\":0,\"language\":null}",
+        "bulletList" | "taskList" | "blockquote" => "{\"indent\":0}",
+        "orderedList" => "{\"indent\":0,\"start\":1,\"type\":null}",
+        "taskItem" => "{\"checked\":false}",
+        "toggle" => "{\"indent\":0,\"id\":null}",
+        "tableCell" | "tableHeader" => "{\"colspan\":1,\"rowspan\":1,\"colwidth\":null,\"align\":null}",
+        "file" => "{\"url\":\"\",\"name\":\"\"}",
+        "image" =>
+            "{\"src\":null,\"alt\":null,\"title\":null,\"width\":null,\"height\":null,\"align\":\"left\",\"fileId\":null,\"href\":\"\"}",
         _ => "",
     }
 }
 pub fn has_letters(is: str) -> bool { is is "paragraph" | "heading" | "codeBlock" }
-priv fn is_around(is: str) -> bool { is is "bulletList" | "orderedList" | "taskList" | "listItem" | "taskItem" | "blockquote" | "toggle" | "table" | "tableRow" | "tableCell" | "tableHeader" }
+priv fn is_around(is: str) -> bool {
+    is is "bulletList"
+        | "orderedList"
+        | "taskList"
+        | "listItem"
+        | "taskItem"
+        | "blockquote"
+        | "toggle"
+        | "table"
+        | "tableRow"
+        | "tableCell"
+        | "tableHeader"
+}
 
 pub fn held(set: str, name: str) -> str {
     let c = std.json.Cursor.new(std.bytes.of_str(set).view_of())
@@ -60,7 +79,12 @@ pub fn Around.has(a: Around, name: str) -> str { held(if a.set.is_empty() { usua
 pub fn files_in(k: Kept) -> Vec<str> {
     let out: Vec<str> = []
     let parts = "${k.body} ${k.blocks}".split("/file/")
-    for i in 1..parts.len() { let one = parts[i].clone(); if one.len() >= 36 && (try scope.Id.parse(one[..one.floor_char_boundary(36)])).is_ok() && !out.contains(one[..36]) { out.push(one[..36].clone()) } }
+    for i in 1..parts.len() {
+        let one = parts[i].clone()
+        if one.len() >= 36 && (try scope.Id.parse(one[..one.floor_char_boundary(36)])).is_ok() && !out.contains(one[..36]) {
+            out.push(one[..36].clone())
+        }
+    }
     out
 }
 pub fn sent_with(mut l: Line) -> Option<(scope.Id, u64)> {
@@ -104,7 +128,10 @@ priv fn takes(mut out: Vec<Line>, node: str, within: Vec<Around>, mut next: u64)
     next += 1
     let set = held(node, "attrs")
     if set == usual(is) || set == "null" { set = "" }
-    if has_letters(is) { out.push(Line { id, is: is.clone(), set, runs: runs_of(node, is == "codeBlock")?, within: within.clone() }); return }
+    if has_letters(is) {
+        out.push(Line { id, is: is.clone(), set, runs: runs_of(node, is == "codeBlock")?, within: within.clone() })
+        return
+    }
     if is is "image" | "file" | "divider" { out.push(Line { id, is, set, within: within.clone() }); return }
     let first = out.len()
     if is_around(is) {
@@ -123,14 +150,24 @@ priv fn runs_of(node: str, code: bool) -> Vec<Run> fails { std.json.Bad } {
             let name = type_of(mark)?
             marks.push(if mark == "{\"type\":\"$name\"}" { name } else { mark.clone() })
         }
-        if is == "text" { adds(mut out, Run { text: std.json.decode<str>(held(one, "text"))?, marks }) } else if is == "hardBreak" && !code && held(one, "attrs") == "null" { adds(mut out, Run { text: "\n", marks }) } else { out.push(Run { text: THING, thing: one.clone() }) }
+        if is == "text" {
+            adds(mut out, Run { text: std.json.decode<str>(held(one, "text"))?, marks })
+        } else if is == "hardBreak" && !code && held(one, "attrs") == "null" {
+            adds(mut out, Run { text: "\n", marks })
+        } else {
+            out.push(Run { text: THING, thing: one.clone() })
+        }
     }
     out
 }
 pub fn adds(mut runs: Vec<Run>, move one: Run) {
     if one.text.is_empty() { return }
     let n = runs.len()
-    if n > 0 && one.thing.is_empty() && runs[n - 1].thing.is_empty() && runs[n - 1].marks == one.marks { runs[n - 1].text.push(one.text) } else { runs.push(one) }
+    if n > 0 && one.thing.is_empty() && runs[n - 1].thing.is_empty() && runs[n - 1].marks == one.marks {
+        runs[n - 1].text.push(one.text)
+    } else {
+        runs.push(one)
+    }
 }
 
 pub fn block_end(lines: Vec<Line>, from: u64, depth: u64) -> u64 {
@@ -166,16 +203,22 @@ priv fn puts_line(mut out: str, l: Line) {
     }
     opens(mut out, l.is, l.set)
     let first = true
-    for r in l.runs { for part in pieces(r.text, l.is == "codeBlock") {
-        if part.is_empty() { continue }
-        out.push(if first { ",\"content\":[" } else { "," })
-        first = false
-        if !r.thing.is_empty() { out.push(r.thing); continue }
-        let breaks = part == "\n" && l.is != "codeBlock"
-        out.push(if breaks { "{\"type\":\"hardBreak\"" } else { "{\"type\":\"text\"" })
-        if !r.marks.is_empty() { out.push(",\"marks\":[${std.text.join([if one.starts_with("{") { one.clone() } else { "{\"type\":\"$one\"}" } for one in r.marks], ",")}]") }
-        out.push(if breaks { "}" } else { ",\"text\":${std.json.encode(part)}}" })
-    } }
+    for r in l.runs {
+        for part in pieces(r.text, l.is == "codeBlock") {
+            if part.is_empty() { continue }
+            out.push(if first { ",\"content\":[" } else { "," })
+            first = false
+            if !r.thing.is_empty() { out.push(r.thing); continue }
+            let breaks = part == "\n" && l.is != "codeBlock"
+            out.push(if breaks { "{\"type\":\"hardBreak\"" } else { "{\"type\":\"text\"" })
+            if !r.marks.is_empty() {
+                out.push(
+                    ",\"marks\":[${std.text.join([if one.starts_with("{") { one.clone() } else { "{\"type\":\"$one\"}" } for one in r.marks], ",")}]",
+                )
+            }
+            out.push(if breaks { "}" } else { ",\"text\":${std.json.encode(part)}}" })
+        }
+    }
     if !first { out.push("]") }
     out.push("}")
 }
@@ -222,7 +265,11 @@ pub fn kept(lines: Vec<Line>, was: Kept) -> Kept {
         let same = alike(old, now)
         let body = words(lines)
         if is_all_said(lines, now, body) { return Kept { body } }
-        return Kept { body, blocks: "$HEAD${std.text.join([if same[i] is .Some(at) { before.1[at].clone() } else { now[i].clone() } for i in 0..now.len()], ",")}$FOOT" }
+        return Kept {
+            body,
+            blocks:
+            "$HEAD${std.text.join([if same[i] is .Some(at) { before.1[at].clone() } else { now[i].clone() } for i in 0..now.len()], ",")}$FOOT",
+        }
     }
     let (before, spans) = lines_with_spans(was.body)
     let old = all_blocks(before)
@@ -231,7 +278,15 @@ pub fn kept(lines: Vec<Line>, was: Kept) -> Kept {
     let (body, i, n): (str, u64, u64) = ("", 0, 0)
     while i < lines.len() {
         let end = block_end(lines, i, 0)
-        if n > 0 { body.push(if same[n] is .Some(at) && same[n - 1] is .Some(last) && at == last + 1 { was.body[spans[last].1..spans[at].0].clone() } else { "\n\n" }) }
+        if n > 0 {
+            body.push(
+                if same[n] is .Some(at) && same[n - 1] is .Some(last) && at == last + 1 {
+                    was.body[spans[last].1..spans[at].0].clone()
+                } else {
+                    "\n\n"
+                },
+            )
+        }
         body.push(if same[n] is .Some(at) { was.body[spans[at].0..spans[at].1].clone() } else { words_of(lines, i, end) })
         i = end
         n += 1
@@ -242,17 +297,32 @@ pub fn kept(lines: Vec<Line>, was: Kept) -> Kept {
 fn from_both_ends(a: Vec<str>, b: Vec<str>) -> (Vec<Option<u64>>, u64, u64) {
     let (out, front, back): (Vec<Option<u64>>, u64, u64) = ([Option<u64>.None for _ in a], 0, 0)
     while front < a.len() && front < b.len() && a[front] == b[front] { out[front] = .Some(front); front += 1 }
-    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] { back += 1; out[a.len() - back] = .Some(b.len() - back) }
+    while back < a.len() - front && back < b.len() - front && a[a.len() - 1 - back] == b[b.len() - 1 - back] {
+        back += 1
+        out[a.len() - back] = .Some(b.len() - back)
+    }
     (out, front, back)
 }
 priv fn alike(old: Vec<str>, now: Vec<str>) -> Vec<Option<u64>> {
     let (out, front, back) = from_both_ends(now, old)
     let next = front
-    for i in front..now.len() - back { for at in next..old.len() - back { if old[at] == now[i] { out[i] = .Some(at); next = at + 1; break } } }
+    for i in front..now.len() - back {
+        for at in next..old.len() - back {
+            if old[at] == now[i] {
+                out[i] = .Some(at)
+                next = at + 1
+                break
+            }
+        }
+    }
     out
 }
-fn last_id(lines: Vec<Line>) -> u64 { lines.fold(0u64, { most, l => l.within.fold(std.num.max(most, l.id), { most, a => std.num.max(most, a.id) }) }) }
-pub fn is_empty(lines: Vec<Line>) -> bool { lines.all({ l => l.runs.is_empty() && l.within.is_empty() && l.is == "paragraph" && l.set.is_empty() }) }
+fn last_id(lines: Vec<Line>) -> u64 {
+    lines.fold(0u64, { most, l => l.within.fold(std.num.max(most, l.id), { most, a => std.num.max(most, a.id) }) })
+}
+pub fn is_empty(lines: Vec<Line>) -> bool {
+    lines.all({ l => l.runs.is_empty() && l.within.is_empty() && l.is == "paragraph" && l.set.is_empty() })
+}
 
 pub fn stands_in(l: Line, id: u64) -> bool { l.within.any({ a => a.id == id }) }
 
@@ -280,8 +350,20 @@ priv fn stands_alone(lines: Vec<Line>) -> bool {
         let l = lines[i]
         let deep = l.within.len()
         if lines.len() > 1 && l.is == "paragraph" && l.runs.is_empty() && l.within.is_empty() { return false }
-        if l.is is "image" | "file" | "kept" || l.is == "codeBlock" && !l.runs.is_empty() || l.within.any({ a => a.is is "taskList" | "toggle" }) { return false }
-        if l.runs.is_empty() && i + 1 < lines.len() && deep > 1 && l.within[deep - 1].is == "listItem" && (i == 0 || !stands_in(lines[i - 1], l.within[deep - 2].id) || stands_in(lines[i + 1], l.within[deep - 1].id)) { return false }
+        if l.is is "image" | "file" | "kept"
+            || l.is == "codeBlock" && !l.runs.is_empty()
+            || l.within.any({ a => a.is is "taskList" | "toggle" })
+        {
+            return false
+        }
+        if l.runs.is_empty()
+            && i + 1 < lines.len()
+            && deep > 1
+            && l.within[deep - 1].is == "listItem"
+            && (i == 0 || !stands_in(lines[i - 1], l.within[deep - 2].id) || stands_in(lines[i + 1], l.within[deep - 1].id))
+        {
+            return false
+        }
         let marked = l.runs.len() > 1 && l.runs.any({ r => !r.marks.is_empty() })
         for j in 0..l.runs.len() {
             let r = l.runs[j]
@@ -289,12 +371,16 @@ priv fn stands_alone(lines: Vec<Line>) -> bool {
             if marked {
                 if r.marks.is_empty() {
                     if r.text.contains("`") || r.text.contains("~") { return false }
-                } else if j > 0 && !clear_of_mark(l.runs[j - 1], true) || j + 1 < l.runs.len() && !clear_of_mark(l.runs[j + 1], false) { return false }
+                } else if j > 0 && !clear_of_mark(l.runs[j - 1], true) || j + 1 < l.runs.len() && !clear_of_mark(l.runs[j + 1], false) {
+                    return false
+                }
             }
             if r.is("code") && (r.text.contains("  ") || r.text.starts_with(" ") || r.text.ends_with(" ")) { return false }
             if !r.is("code") && !r.is("link") {
                 let low = r.text.lower()
-                if low.contains("http://") || low.contains("https://") || low.contains("www.") || low.contains("@") && low.contains(".") { return false }
+                if low.contains("http://") || low.contains("https://") || low.contains("www.") || low.contains("@") && low.contains(".") {
+                    return false
+                }
             }
         }
     }

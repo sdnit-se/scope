@@ -11,8 +11,14 @@ test "a morning is ready in advance with only the colleague's counts, and a narr
                 Change.make("company", company, [to("name", "Contact"), to("customer", "current"), to("owner", seller.member)]),
                 Change.make("note", note, [to("body", "A private reminder")]), about_it(note, company)?,
                 Change.make("pass", session, [to("hash", hashed("a visit")), to("member", seller.member)]),
-                Change.make("task", new_id(), [to("title", "Personal task"), to("owner", seller.member), to("due", moment_after(Db.now(), "-1 day"))]),
-                Change.make("task", new_id(), [to("title", "Another task"), to("owner", owner.member), to("due", moment_after(Db.now(), "-1 day"))]),
+                Change.make("task", new_id(), [
+                    to("title", "Personal task"), to("owner", seller.member),
+                    to("due", moment_after(Db.now(), "-1 day")),
+                ]),
+                Change.make("task", new_id(), [
+                    to("title", "Another task"), to("owner", owner.member),
+                    to("due", moment_after(Db.now(), "-1 day")),
+                ]),
             ])?
             let previous = moment_after(start_of("UTC", Db.now(), "day", "0 days"), "-5 hours")
             let _ = as_a_call({ => try Db.ask(sql"INSERT INTO pass_used (id, at) VALUES ($session, $previous)") })?
@@ -40,7 +46,9 @@ test "a morning is ready in advance with only the colleague's counts, and a narr
             let other = tried(admitted("a visit")?, "prepared", day)?
             assert at(other, "state") == "empty" && at(other, "read") == "true" && at(other, "facts").is_empty()
             assert at(tried(owner, "prepared", day)?, "facts.late") == "1"
-            let _ = as_a_call({ => try Db.ask(sql"UPDATE proposal_marks SET revisions = replace(revisions, ${day_in("UTC", Db.now())[..4]}, '2020')") })?
+            let _ = as_a_call(
+                { => try Db.ask(sql"UPDATE proposal_marks SET revisions = replace(revisions, ${day_in("UTC", Db.now())[..4]}, '2020')") },
+            )?
             assert at(tried(seller, "prepared", day)?, "facts.late") == "2"
         }
     }
@@ -49,7 +57,11 @@ test "a morning is ready in advance with only the colleague's counts, and a narr
 priv fn was_here(who: Actor, all: Vec<str>) needs { Db, Vault, Outside } fails { Refusal } {
     let session = new_id()
     let _ = as_scope([Change.make("pass", session, [to("hash", hashed("$session")), to("member", who.member)])])?
-    for at in all { let _ = as_a_call({ => try Db.ask(sql"INSERT INTO pass_used (id, at) VALUES ($session, $at) ON CONFLICT (id) DO UPDATE SET at = excluded.at") })? }
+    for at in all {
+        let _ = as_a_call(
+            { => try Db.ask(sql"INSERT INTO pass_used (id, at) VALUES ($session, $at) ON CONFLICT (id) DO UPDATE SET at = excluded.at") },
+        )?
+    }
 }
 
 test "a day counts from when somebody was last here on an earlier day of theirs, whatever breaks they take" {

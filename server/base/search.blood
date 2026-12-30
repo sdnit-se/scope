@@ -21,10 +21,16 @@ priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
     if fields.is_empty() { return }
     let read: Vec<sql.Query> = [name_at]
     for one in fields {
-        let at = if one.beside.is_empty() { sql"t.${sql.ident(one.name)}" } else { sql"(SELECT x.${sql.ident(one.name)} FROM ${sql.ident(one.beside)} x WHERE x.id = t.id)" }
+        let at = if one.beside.is_empty() {
+            sql"t.${sql.ident(one.name)}"
+        } else {
+            sql"(SELECT x.${sql.ident(one.name)} FROM ${sql.ident(one.beside)} x WHERE x.id = t.id)"
+        }
         read.push(if one.holds is .Link { sql"(SELECT o.name FROM record o WHERE o.id = $at AND o.trashed = 0)" } else { at })
     }
-    let said = Db.ask(sql"SELECT json_array(${sql.join_queries([sql"coalesce($one, '')" for one in read], ", ")}) FROM ${sql.ident("${kind}_all")} t JOIN record r ON r.id = t.id WHERE t.id = $record AND ($keep)")?
+    let said = Db.ask(
+        sql"SELECT json_array(${sql.join_queries([sql"coalesce($one, '')" for one in read], ", ")}) FROM ${sql.ident("${kind}_all")} t JOIN record r ON r.id = t.id WHERE t.id = $record AND ($keep)",
+    )?
     if said.is_empty() {
         for table in ["search", "search_long"] { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE rowid = $record")? }
         return
@@ -49,8 +55,16 @@ priv fn words_kept(kind: str, record: i64) needs { Db } fails { Refusal } {
     let own = own_name(kind)
     if own && name.count(" ") is 3 | 4 | 5 | 6 { name.push("${name.replace(" ", "")} ") }
     let columns = if own { sql"name, more" } else { sql"title, short" }
-    let _ = Db.ask(sql"INSERT OR REPLACE INTO search (rowid, $columns, reach, company, person, marked) VALUES ($record, $name, $short, $reach, $company, $person, $marked)")?
-    let _ = Db.ask(if long.is_empty() { sql"DELETE FROM search_long WHERE rowid = $record" } else { sql"INSERT OR REPLACE INTO search_long (rowid, brief, text, company, person, marked) VALUES ($record, $brief, $long, $company, $person, $marked)" })?
+    let _ = Db.ask(
+        sql"INSERT OR REPLACE INTO search (rowid, $columns, reach, company, person, marked) VALUES ($record, $name, $short, $reach, $company, $person, $marked)",
+    )?
+    let _ = Db.ask(
+        if long.is_empty() {
+            sql"DELETE FROM search_long WHERE rowid = $record"
+        } else {
+            sql"INSERT OR REPLACE INTO search_long (rowid, brief, text, company, person, marked) VALUES ($record, $brief, $long, $company, $person, $marked)"
+        },
+    )?
 }
 
 priv fn words_gone(records: Vec<i64>, erased: bool = true) needs { Db } fails { Refusal } {
@@ -59,7 +73,13 @@ priv fn words_gone(records: Vec<i64>, erased: bool = true) needs { Db } fails { 
         let at = sql.ident(table)
         if !erased { let _ = Db.ask(sql"INSERT INTO $at ($at, rank) VALUES ('automerge', 0)")? }
         let _ = Db.ask(sql"DELETE FROM $at WHERE rowid IN (SELECT value FROM json_each($ids))")?
-        let _ = Db.ask(if erased { sql"INSERT INTO $at ($at) VALUES ('optimize')" } else { sql"INSERT INTO $at ($at, rank) VALUES ('merge', 1), ('automerge', 4)" })?
+        let _ = Db.ask(
+            if erased {
+                sql"INSERT INTO $at ($at) VALUES ('optimize')"
+            } else {
+                sql"INSERT INTO $at ($at, rank) VALUES ('merge', 1), ('automerge', 4)"
+            },
+        )?
     }
 }
 
@@ -72,7 +92,11 @@ priv fn with_words(records: Vec<i64>) -> Vec<i64> needs { Db } fails { Refusal }
 }
 
 priv fn found_by_name(kind: str, record: i64) needs { Db } fails { Refusal } {
-    let from = on_shape({ s => [(one.kind.clone(), one.name.clone()) for one in s.fields if one.searched && one.holds is .Link && (one.links ?? "") == kind] })?
+    let from = on_shape(
+        { s =>
+            [(one.kind.clone(), one.name.clone()) for one in s.fields if one.searched && one.holds is .Link && (one.links ?? "") == kind]
+        },
+    )?
     for (of, field) in from {
         let leads = Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")} WHERE ${sql.ident(field)} = $record")?
         for id in decoded<Vec<i64>>(leads)? { words_kept(of, id)? }
@@ -94,19 +118,33 @@ priv fn name_in(shape: Shape, kind: str) -> sql.Query {
 }
 
 priv fn taken_out(fields: [AFieldHere], label: str) -> bool {
-    let made_of: Vec<str> = for one in fields { if one.name == label && one.formula.is_some() { break one.sources() } } else { [label.clone()] }
+    let made_of: Vec<str> = for one in fields {
+        if one.name == label && one.formula.is_some() { break one.sources() }
+    } else {
+        [label.clone()]
+    }
     !(label == "id" || fields.any({ one => one.searched && made_of.contains(one.name) }))
 }
 
 priv fn ends_in(words: str) -> Vec<str> {
     let out: Vec<str> = []
-    for word in words.trim().split(" ") { if word.len() > 6 && std.bytes.of_str(word).all({ c => std.text.is_ascii_digit(c) }) { out.push(backwards(word)) } }
+    for word in words.trim().split(" ") {
+        if word.len() > 6 && std.bytes.of_str(word).all({ c => std.text.is_ascii_digit(c) }) { out.push(backwards(word)) }
+    }
     out
 }
 
 priv fn marked_by(kind: str, field: str) -> str { "m${std.hash.fnv1a("$kind.$field")}x" }
 
-pub struct Finder { kinds: Vec<str>, called: str = "", open: str = "", closed: Vec<str> = [], reach: Vec<str> = [], leads: str = "", near: Vec<str> = [] }
+pub struct Finder {
+    kinds: Vec<str>,
+    called: str = "",
+    open: str = "",
+    closed: Vec<str> = [],
+    reach: Vec<str> = [],
+    leads: str = "",
+    near: Vec<str> = [],
+}
 
 priv const MOST_FINDERS: u64 = 32
 
@@ -120,7 +158,9 @@ priv fn finder(by: Actor, only: Option<Vec<str>>) -> Finder needs { Db } fails {
     Db.keep({ mut k => { let _ = k.callers.update_or_insert_str(who, { => Caller { is_scope: false, me: "0", sights: [] } }, { mut c => {
         if c.finders.len() >= MOST_FINDERS { c.finders = Map.new() }
         c.finders.insert(key.clone(), new.clone())
-    } }) } })
+    }
+    }) }
+    })
     new
 }
 
@@ -139,7 +179,11 @@ priv fn finder_of(s: Shape, c: Caller, only: Option<Vec<str>>) -> Finder {
         if one.holds is .Link {
             let .Some(to) = s.kind(one.links ?? "") else { continue }
             if !c.sees(to.name, to.label) { continue }
-            if one.closed || one.trashed || !(to.name is "company" | "person") { out.closed.push(marked_by(one.kind, one.name)) } else { leads.push(to.name.clone()) }
+            if one.closed || one.trashed || !(to.name is "company" | "person") {
+                out.closed.push(marked_by(one.kind, one.name))
+            } else {
+                leads.push(to.name.clone())
+            }
         } else if one.closed || one.trashed {
             out.closed.push(marked_by(one.kind, one.name))
             if is_reach(one.holds) { out.reach.push(marked_by(one.kind, one.name)) }
@@ -147,7 +191,26 @@ priv fn finder_of(s: Shape, c: Caller, only: Option<Vec<str>>) -> Finder {
     }
     out.leads = std.text.join([" $one" for one in once_each(leads)], "")
     if apart.is_empty() { return out }
-    let any = AFieldHere { kind: "", name: "", words: "", icon: .None, description: .None, holds: .Any, links: .None, choices: .None, goes_by: .None, shown: .None, formula: .None, reads: .None, one: false, closed: false, needed: false, fixed: false, program: false, searched: false }
+    let any = AFieldHere {
+        kind: "",
+        name: "",
+        words: "",
+        icon: .None,
+        description: .None,
+        holds: .Any,
+        links: .None,
+        choices: .None,
+        goes_by: .None,
+        shown: .None,
+        formula: .None,
+        reads: .None,
+        one: false,
+        closed: false,
+        needed: false,
+        fixed: false,
+        program: false,
+        searched: false,
+    }
     let (called, open) = named_in_sql(s, c, s.kinds[0], any, .Some(apart))
     Finder { called, open, ..out }
 }
@@ -175,12 +238,23 @@ priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } 
     let answer = Answered { hits: [], known: Set.new(), limit: std.num.min(ask.limit ?? 20, 200) }
     let lately: Vec<i64> = []
     if ask.lately is .Some(ids) && !ids.is_empty() {
-        lately = decoded(Db.ask(sql"SELECT json_group_array(coalesce(r.id, 0)) FROM json_each(${std.json.encode(ids)}) j LEFT JOIN record r ON r.uid = j.value")?)?
+        lately = decoded(
+            Db.ask(
+                sql"SELECT json_group_array(coalesce(r.id, 0)) FROM json_each(${std.json.encode(ids)}) j LEFT JOIN record r ON r.uid = j.value",
+            )?,
+        )?
     }
-    let asked = Asked { sought: sought.clone(), run: std.text.join([one.forms[0].clone() for one in sought], ""), lately, web: web.is_some() }
+    let asked = Asked {
+        sought: sought.clone(),
+        run: std.text.join([one.forms[0].clone() for one in sought], ""),
+        lately,
+        web: web.is_some(),
+    }
     let digits = std.bytes.of_str(ask.words).filter({ c => std.text.is_ascii_digit(c) }).len()
 
-    if web.is_some() || ask.words.contains("@") || digits > 6 { let _ = answer.takes(having(who, sought, Within { columns: "reach", marks: who.reach.clone() })?, { one => order_of(one, asked) }) }
+    if web.is_some() || ask.words.contains("@") || digits > 6 {
+        let _ = answer.takes(having(who, sought, Within { columns: "reach", marks: who.reach.clone() })?, { one => order_of(one, asked) })
+    }
     if mail_address(ask.words) is .Some(email) {
         for spelling in mail_spellings(email) {
             if spelling == ask.words.trim().lower() { continue }
@@ -210,11 +284,17 @@ priv fn searched(by: Actor, ask: Search) -> Hits needs { Db } fails { Refusal } 
         }
         for columns in ["name reach more${who.leads}", "title reach short"] {
             let some: Vec<Candidate> = []
-            for words in less { if !words.is_empty() { some.append_move(having(who, words, Within { columns: columns.clone(), marks: who.closed.clone() }, FEW)?) } }
+            for words in less {
+                if !words.is_empty() {
+                    some.append_move(having(who, words, Within { columns: columns.clone(), marks: who.closed.clone() }, FEW)?)
+                }
+            }
             let _ = answer.takes(some, { one => order_of(one, asked) })
             if !answer.hits.is_empty() { break }
         }
-        if answer.hits.is_empty() && !telling.is_empty() { let _ = answer.takes(in_long(who, telling, false)?, { one => order_of(one, asked) }) }
+        if answer.hits.is_empty() && !telling.is_empty() {
+            let _ = answer.takes(in_long(who, telling, false)?, { one => order_of(one, asked) })
+        }
     }
     let shown = answer.shown()?
     if ask.faces == .Some(true) { begun_of(by, mut shown)? }
@@ -237,14 +317,22 @@ priv struct Begun { id: Id, begins: Option<str> = .None }
 
 priv fn in_short(f: Finder, asked: Asked, whole: bool, enough: u64) -> Vec<Candidate> needs { Db } fails { Refusal } {
     let run = if asked.sought.len() > 1 && asked.run.len() > 3 && !whole { asked.run.clone() } else { "" }
-    let all = having(f, asked.sought, Within { columns: "name title reach more short${f.leads}", marks: f.closed.clone(), run: run.clone(), whole })?
+    let all = having(f, asked.sought, Within {
+        columns: "name title reach more short${f.leads}",
+        marks: f.closed.clone(),
+        run: run.clone(),
+        whole,
+    })?
     if all.len() < LOOKED_AT { return all }
     let some: Vec<Candidate> = []
     for (kinds, place) in [
-        (f.kinds.filter { kind => kind is "person" | "company" }, Within { columns: "name", run: run.clone(), whole }), (f.kinds.clone(), Within { columns: "name", run, whole }),
+        (f.kinds.filter { kind => kind is "person" | "company" }, Within { columns: "name", run: run.clone(), whole }),
+        (f.kinds.clone(), Within { columns: "name", run, whole }),
         (f.kinds.clone(), Within { columns: "name reach more${f.leads}", marks: f.closed.clone(), whole }),
     ] {
-        if some.len() < enough && !kinds.is_empty() { some.append_move(having(Finder { kinds: kinds.clone(), ..f.clone() }, asked.sought, place)?) }
+        if some.len() < enough && !kinds.is_empty() {
+            some.append_move(having(Finder { kinds: kinds.clone(), ..f.clone() }, asked.sought, place)?)
+        }
     }
     if some.len() < enough { some.append_move(all) }
     some
@@ -262,7 +350,11 @@ priv struct Candidate { id: i64, kind: str, name: str }
 priv struct Candidates { ids: Vec<i64>, kinds: Vec<str>, names: Vec<str> }
 
 priv fn candidates(query: sql.Query) -> Vec<Candidate> needs { Db } fails { Refusal } {
-    let found: Candidates = decoded(Db.ask(sql"SELECT json_object('ids', json_group_array(id), 'kinds', json_group_array(kind), 'names', json_group_array(coalesce(name, ''))) FROM ($query)")?)?
+    let found: Candidates = decoded(
+        Db.ask(
+            sql"SELECT json_object('ids', json_group_array(id), 'kinds', json_group_array(kind), 'names', json_group_array(coalesce(name, ''))) FROM ($query)",
+        )?,
+    )?
     [Candidate { id: found.ids[i], kind: found.kinds[i].clone(), name: found.names[i].clone() } for i in 0..found.ids.len()]
 }
 
@@ -277,7 +369,11 @@ priv fn having(f: Finder, sought: Vec<Meant>, place: Within, most: u64 = LOOKED_
     let nameless: Vec<i64> = [one.id for one in found if one.name.is_empty()]
     if nameless.is_empty() || f.open.is_empty() { return found }
     let known: Map<i64, str> = Map.new()
-    for one in candidates(sql"SELECT o.id, o.kind, ${sql.frag(f.called)} AS name FROM json_each(${std.json.encode(nameless)}) j CROSS JOIN record o ON o.id = j.value WHERE ${sql.frag(f.open)}")? { known.insert(one.id, one.name.clone()) }
+    for one in candidates(
+        sql"SELECT o.id, o.kind, ${sql.frag(f.called)} AS name FROM json_each(${std.json.encode(nameless)}) j CROSS JOIN record o ON o.id = j.value WHERE ${sql.frag(f.open)}",
+    )? {
+        known.insert(one.id, one.name.clone())
+    }
     for one in mut found { if one.name.is_empty() { one.name = known.lookup(one.id) ?? "" } }
     found
 }
@@ -293,13 +389,19 @@ priv fn Answered.takes(mut a: Answered, found: Vec<Candidate>, order: Candidate 
         let (group, less, name) = order(found[i])
         some.push((group, less, name, i))
     }
-    some.sort_by { x, y => x.0.cmp(y.0).then_with({ => x.1.cmp(y.1) }).then_with({ => x.2.cmp(y.2) }).then_with({ => found[y.3].id.cmp(found[x.3].id) }) }
+    some.sort_by { x, y =>
+        x.0.cmp(y.0).then_with({ => x.1.cmp(y.1) }).then_with({ => x.2.cmp(y.2) }).then_with({ => found[y.3].id.cmp(found[x.3].id) })
+    }
     for one in some { if !a.is_full() { a.hits.push(found[one.3].clone()) } }
     if some.is_empty() { std.u64.MAX } else { some[0].0 }
 }
 
 priv fn Answered.shown(a: Answered) -> Hits needs { Db } fails { Refusal } {
-    let ids: Vec<Id> = decoded(Db.ask(sql"SELECT json_group_array(r.uid) FROM json_each(${std.json.encode([one.id for one in a.hits])}) j CROSS JOIN record r ON r.id = j.value")?)?
+    let ids: Vec<Id> = decoded(
+        Db.ask(
+            sql"SELECT json_group_array(r.uid) FROM json_each(${std.json.encode([one.id for one in a.hits])}) j CROSS JOIN record r ON r.id = j.value",
+        )?,
+    )?
     Hits { hits: [Hit { id: ids[i], kind: a.hits[i].kind.clone(), name: a.hits[i].name.clone() } for i in 0..a.hits.len()] }
 }
 
@@ -314,7 +416,13 @@ priv fn order_of(one: Candidate, asked: Asked) -> (u64, u64, str) {
     let fits = fits_of(words, asked.sought, asked.run)
     let group: u64 = if !own { 2 } else if fits.all { 0 } else { 1 }
     let seen = asked.lately.find_index({ id => id == one.id }) ?? 99
-    let less = ((((if fits.share == 1_000 && fits.whole == asked.sought.len() && !fits.joined { 0 } else { 1 }) * 100 + std.num.min(seen, 99)) * 2 + (if fits.joined { 1 } else { 0 })) * 1_001 + 1_000 - fits.share) * 100 + 99 - std.num.min(fits.whole, 99)
+    let less = (
+        (
+            (
+                (if fits.share == 1_000 && fits.whole == asked.sought.len() && !fits.joined { 0 } else { 1 }) * 100 + std.num.min(seen, 99)
+            ) * 2 + (if fits.joined { 1 } else { 0 })
+        ) * 1_001 + 1_000 - fits.share
+    ) * 100 + 99 - std.num.min(fits.whole, 99)
     (group, (less * 2 + (if fits.begins { 0 } else { 1 })) * 3 + kind, if own { words } else { "" })
 }
 
@@ -338,8 +446,16 @@ priv fn fits_of(name: str, sought: Vec<Meant>, run: str) -> Fits {
         at = end + 1
     }
     if count == 0 { return Fits { all: false, share: 0, whole: 0, begins: false, joined: false } }
-    for i in 0..sought.len() { if !sought[i].apart.is_empty() && sought[i].apart.all({ part => name.contains(" $part") }) { there |= 1u64 << std.num.min(i, 63) } }
-    let out = Fits { all: there.popcount() == std.num.min(sought.len(), 64), share: begun * 1_000 / count, whole: whole.popcount(), begins: begins_so, joined: false }
+    for i in 0..sought.len() {
+        if !sought[i].apart.is_empty() && sought[i].apart.all({ part => name.contains(" $part") }) { there |= 1u64 << std.num.min(i, 63) }
+    }
+    let out = Fits {
+        all: there.popcount() == std.num.min(sought.len(), 64),
+        share: begun * 1_000 / count,
+        whole: whole.popcount(),
+        begins: begins_so,
+        joined: false,
+    }
     if out.all { return out }
     let (length, parts): (u64, u64) = (0, 0)
     if name.replace(" ", "").starts_with(run) {
@@ -348,7 +464,9 @@ priv fn fits_of(name: str, sought: Vec<Meant>, run: str) -> Fits {
     if parts == 0 { out } else { Fits { all: true, share: parts * 1_000 / count, joined: true, ..out } }
 }
 
-priv fn begins(m: Meant, word: view str) -> bool { m.forms.any({ form => word.starts_with(form) }) || m.apart.any({ part => word.starts_with(part) }) }
+priv fn begins(m: Meant, word: view str) -> bool {
+    m.forms.any({ form => word.starts_with(form) }) || m.apart.any({ part => word.starts_with(part) })
+}
 
 priv struct Heard { word: Meant, sound: Vec<u8>, letters: u64, most: u64, sounds: bool, last: bool }
 
@@ -358,7 +476,10 @@ priv fn Answered.nearly(mut a: Answered, who: Finder, asked: Asked, alike: bool)
     Db.look({ k => { if k.names.get_view(key) is .Some(names) { found = nearest(names, asked.sought, alike) } } })
     for (id, slips) in found { if !a.known.contains(id) && far.len() < FEW { far.insert(id, slips) } }
     if far.len() == 0 { return }
-    let _ = a.takes(candidates(sql"SELECT id, kind, name FROM record WHERE id IN (SELECT value FROM json_each(${std.json.encode(far.keys())}))")?, { one => (far.lookup(one.id) ?? 0, customer_first(one.kind), plain(one.name)) })
+    let _ = a.takes(
+        candidates(sql"SELECT id, kind, name FROM record WHERE id IN (SELECT value FROM json_each(${std.json.encode(far.keys())}))")?,
+        { one => (far.lookup(one.id) ?? 0, customer_first(one.kind), plain(one.name)) },
+    )
 }
 
 @derive(std.Json)
@@ -368,7 +489,14 @@ priv fn names_known(kinds: Vec<str>) -> str needs { Db } fails { Refusal } {
     let (key, known): (str, bool) = (std.text.join(kinds, " "), false)
     Db.look({ k => { known = k.names.contains(key) } })
     if known { return key }
-    let (all, names): (Named, str) = (decoded(Db.ask(sql"SELECT json_object('ids', json_group_array(o.id), 'names', json_group_array(o.name)) FROM record o WHERE o.kind IN ${listed(kinds)} AND o.trashed = 0 AND o.name <> ''")?)?, "")
+    let (all, names): (Named, str) = (
+        decoded(
+            Db.ask(
+                sql"SELECT json_object('ids', json_group_array(o.id), 'names', json_group_array(o.name)) FROM record o WHERE o.kind IN ${listed(kinds)} AND o.trashed = 0 AND o.name <> ''",
+            )?,
+        )?,
+        "",
+    )
     for i in 0..all.ids.len() { names.push("${all.ids[i]}${plain(all.names[i])}\n") }
     Db.keep({ mut k => k.names.insert(key.clone(), names.clone()) })
     key
@@ -381,7 +509,14 @@ priv fn nearest(names: str, sought: Vec<Meant>, alike: bool = false) -> Vec<(i64
     for one in sought {
         let (word, sound): (str, Vec<u8>) = (one.forms[0].clone(), [])
         sounded(word, mut sound)
-        heard.push(Heard { word: one.clone(), letters: if one.forms.len() == 1 { letters_in(sound) } else { 0 }, sound, most: if one.apart.is_empty() && !alike { slips_allowed(word) } else { 0 }, sounds: one.apart.is_empty() && slips_allowed(word) > 0, last: heard.len() + 1 == sought.len() })
+        heard.push(Heard {
+            word: one.clone(),
+            letters: if one.forms.len() == 1 { letters_in(sound) } else { 0 },
+            sound,
+            most: if one.apart.is_empty() && !alike { slips_allowed(word) } else { 0 },
+            sounds: one.apart.is_empty() && slips_allowed(word) > 0,
+            last: heard.len() + 1 == sought.len(),
+        })
     }
     let (found, rows, sound): (Vec<(i64, u64)>, Rows, Vec<u8>) = ([], new_rows(), [])
     let text: [u8] = names

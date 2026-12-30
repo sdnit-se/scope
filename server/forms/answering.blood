@@ -2,17 +2,29 @@ namespace scope.forms
 
 priv fn answering(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     b.rule("who-answers-applicants", ["form"], [one.clone() for one in FOR_APPLICANTS], for_applicants, checks: true)?
-    b.rule("a-form-that-answers-has-words", ["form"], ["answers", "answer_from", "answer_subject", "answer_text", "sort"], words_fit, checks: true)?
+    b.rule("a-form-that-answers-has-words", ["form"], [
+        "answers", "answer_from", "answer_subject", "answer_text", "sort",
+    ], words_fit, checks: true)?
     b.rule("somebody-answers-applicants", ["form"], ["answers", "sort", "owner"], somebody_answers, checks: true)?
     b.rule("an-answer-that-did-not-leave", ["letter"], ["held"], did_not_leave)?
-    b.reads("form.letter", "How the answer looks that whoever writes through a form gets at once, with these words. It sends nothing.", look_at_answer, open: .Granted,
-        untried: "It takes a shared mailbox that letters may come from.")?
+    b.reads(
+        "form.letter",
+        "How the answer looks that whoever writes through a form gets at once, with these words. It sends nothing.",
+        look_at_answer, open: .Granted,
+        untried: "It takes a shared mailbox that letters may come from.",
+    )?
     b.writes("form.try", "Sends the answer of a form to yourself, with these words, and to nobody else.", try_answer, open: .Granted,
-        untried: "It takes a shared mailbox that letters may come from.")?
-    b.sends("form.answer", "Sends the answer to a job application, if it still may go.", take_answer, scope.letters.hand_over, scope.letters.went, open: .Inside)?
+        untried: "It takes a shared mailbox that letters may come from.",
+    )?
+    b.sends(
+        "form.answer",
+        "Sends the answer to a job application, if it still may go.",
+        take_answer, scope.letters.hand_over, scope.letters.went, open: .Inside,
+    )?
 }
 
-priv const ANSWER_STANDS: str = "(SELECT l.state FROM (SELECT t.id, ${scope.letters.STATE} AS state FROM letter_all t) l WHERE l.id = t.answer)"
+priv const ANSWER_STANDS: str =
+    "(SELECT l.state FROM (SELECT t.id, ${scope.letters.STATE} AS state FROM letter_all t) l WHERE l.id = t.answer)"
 
 priv const LONGEST_SUBJECT: u64 = 200
 priv const LONGEST_ANSWER: u64 = 5_000
@@ -28,7 +40,9 @@ priv fn words_fit(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.
         """)?
     for one in on {
         if wrong_in(one.subject, one.text) is .Some(why) { fail scope.Refusal { record: .Some(one.id), ..why } }
-        if one.nowhere { fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("answer_from", "Choose which shared address it goes from.") } }
+        if one.nowhere {
+            fail scope.Refusal { record: .Some(one.id), ..scope.Refusal.on("answer_from", "Choose which shared address it goes from.") }
+        }
     }
 }
 
@@ -50,7 +64,10 @@ priv fn handed_on(form: scope.Id, forms: Vec<scope.Done>) -> bool needs { scope.
     let (handed, more) = (false, false)
     for line in forms {
         if line.record != form { continue }
-        if line.is_new() || !line.touched("owner") || line.value("owner").is_empty() || line.touched("answers") || line.touched("sort") { more = true; continue }
+        if line.is_new() || !line.touched("owner") || line.value("owner").is_empty() || line.touched("answers") || line.touched("sort") {
+            more = true
+            continue
+        }
         let was = scope.Id.parse(line.before("owner")) catch { std.Malformed { .. } => { more = true; continue } }
         let leaves: Vec<scope.One> = scope.known(sql"""
             SELECT m.id FROM member_all m JOIN change c ON c.record = m.id JOIN act a ON a.id = c.act JOIN json_each(c.was) w ON w.key = 'left_at'
@@ -62,7 +79,9 @@ priv fn handed_on(form: scope.Id, forms: Vec<scope.Done>) -> bool needs { scope.
     handed && !more
 }
 
-priv const FOR_APPLICANTS: [str; 9] = ["owner", "source", "sort", "state", "answers", "answer_from", "answer_subject", "answer_text", "trashed_at"]
+priv const FOR_APPLICANTS: [str; 9] = [
+    "owner", "source", "sort", "state", "answers", "answer_from", "answer_subject", "answer_text", "trashed_at",
+]
 
 @derive(Copy, std.Json, scope.Row)
 priv struct TakesThem { id: scope.Id, now: bool, answers: bool }
@@ -70,22 +89,33 @@ priv struct TakesThem { id: scope.Id, now: bool, answers: bool }
 priv fn for_applicants(forms: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
     if scope.Records.by().member.is_none() || scope.Records.may("application.answers") { return }
     if scope.Records.kinds()?.any({ kind => kind.name == "role" && kind.may.contains("change") }) { return }
-    let all: Vec<TakesThem> = scope.known(sql"SELECT id, sort IS 'application' AS now, coalesce(answers, false) AS answers FROM form_all WHERE id IN ${scope.these([one.record for one in forms])}")?
+    let all: Vec<TakesThem> = scope.known(
+        sql"SELECT id, sort IS 'application' AS now, coalesce(answers, false) AS answers FROM form_all WHERE id IN ${scope.these([one.record for one in forms])}",
+    )?
     for line in forms {
         let now = all.find({ one => one.id == line.record })
         let takes = now is .Some(one) && one.now
-        let took = !line.is_new() && if line.touched("sort") { line.before("sort") == "application" } else { takes || line.before("sort") == "application" }
+        let took = !line.is_new() && if line.touched("sort") {
+            line.before("sort") == "application"
+        } else {
+            takes || line.before("sort") == "application"
+        }
         if !took && !(takes && now is .Some(one) && one.answers) { continue }
         let field = "sort"
         for name in FOR_APPLICANTS { if line.touched(name) { field = name.clone(); break } }
-        fail scope.Refusal { record: .Some(line.record), ..scope.Refusal.on(field, "Only somebody who may read what applicants write can change this on a form for applications.") }
+        fail scope.Refusal {
+            record: .Some(line.record),
+            ..scope.Refusal.on(field, "Only somebody who may read what applicants write can change this on a form for applications.")
+        }
     }
 }
 
 priv fn wrong_in(subject: str, text: str) -> Option<scope.Refusal> {
     if subject.trim().is_empty() { return .Some(scope.Refusal.on("answer_subject", "Write a subject for the answer first.")) }
     if text.trim().is_empty() { return .Some(scope.Refusal.on("answer_text", "Write the words of the answer first.")) }
-    if subject.char_count() > LONGEST_SUBJECT || subject.contains("\n") || subject.contains("\r") { return .Some(scope.Refusal.on("answer_subject", "A subject is one line of 200 characters at most.")) }
+    if subject.char_count() > LONGEST_SUBJECT || subject.contains("\n") || subject.contains("\r") {
+        return .Some(scope.Refusal.on("answer_subject", "A subject is one line of 200 characters at most."))
+    }
     if text.char_count() > LONGEST_ANSWER { return .Some(scope.Refusal.on("answer_text", "An answer has 5,000 characters at most.")) }
     let nobody = scope.designer.Values { first_name: .None }
     for (field, words) in [("answer_subject", subject.clone()), ("answer_text", text.clone())] {
@@ -109,10 +139,19 @@ priv fn first_name(fields: std.json.Value) -> str {
 
 priv struct Whence { application: bool, mailbox: Option<scope.Id>, owner: Option<scope.Id> }
 
-priv fn letter_to(name: str, from: Whence, subject: str, text: str) -> scope.mailbox.AtOnce needs { scope.Records } fails { scope.Refusal } {
+priv fn letter_to(
+    name: str,
+    from: Whence,
+    subject: str,
+    text: str,
+) -> scope.mailbox.AtOnce needs { scope.Records } fails { scope.Refusal } {
     let values = scope.designer.Values { first_name: if name.is_empty() { .None } else { .Some(name.clone()) } }
     let (subject, text) = (values.filled(subject), values.filled(text))
-    if from.application { scope.mailbox.at_once_from(from.owner, subject, text)? } else { scope.mailbox.at_once(from.mailbox, subject, text)? }
+    if from.application {
+        scope.mailbox.at_once_from(from.owner, subject, text)?
+    } else {
+        scope.mailbox.at_once(from.mailbox, subject, text)?
+    }
 }
 
 @derive(std.Json, scope.Ts)
@@ -138,7 +177,9 @@ priv struct OfForm { application: bool, answer_from: Option<scope.Id>, owner: Op
 priv fn whence(ask: FormLetter) -> Whence needs { scope.Records } fails { scope.Refusal } {
     let form = ask.form ?? return Whence { application: false, mailbox: ask.from, owner: .None }
     if !scope.sees("form", form)? { fail scope.Refusal.new(.Unknown, "That form is gone, or closed to you.") }
-    let found: Option<OfForm> = scope.known_one(sql"SELECT sort IS 'application' AS application, answer_from, owner FROM form WHERE id = $form")?
+    let found: Option<OfForm> = scope.known_one(
+        sql"SELECT sort IS 'application' AS application, answer_from, owner FROM form WHERE id = $form",
+    )?
     let one = found ?? fail scope.Refusal.new(.Unknown, "That form is gone, or closed to you.")
     Whence { application: one.application, mailbox: if ask.from.is_some() { ask.from } else { one.answer_from }, owner: one.owner }
 }
@@ -162,7 +203,12 @@ priv fn try_answer(ask: FormLetter) -> Tried needs { scope.Records, scope.Vault 
     let who = me.get_cloned(0) ?? fail scope.Refusal.new(.Forbidden, "Only a colleague can have it sent to themselves.")
     let it = letter_to(who.given ?? "", whence(ask)?, ask.subject, ask.text)?
     scope.letters.write([scope.letters.Letter {
-        id: scope.Records.fresh()?, goes_by: "letter.send", to: who.email.clone(), subject: it.subject.clone(), text: it.text.clone(), html: it.html.clone(),
+        id: scope.Records.fresh()?,
+        goes_by: "letter.send",
+        to: who.email.clone(),
+        subject: it.subject.clone(),
+        text: it.text.clone(),
+        html: it.html.clone(),
         from: it.from.address.clone(), from_name: it.from.name.clone(), headers: scope.mailbox.by_itself(),
     }])?
     Tried { to: who.email }
@@ -197,9 +243,13 @@ priv fn answers(one: Sorting) needs { scope.Records, scope.Vault } fails { scope
         SELECT l.recipient FROM submission_all s JOIN letter_all l ON l.id = s.answer JOIN record k ON k.id = l.id JOIN act a ON a.id = k.made
         WHERE s.received > ${scope.moment_after(now, "-2 days")} AND a.at > ${scope.moment_after(now, "-1 day")} AND l.held IS NULL AND ${sql.frag(scope.mailbox_begins("l.recipient"))} IN ($low, $high)
         """)?
-    if got.any({ one => scope.one_mailbox(one.recipient) == mine }) { return unanswered(one, "They have had an answer like this within a day.", false)? }
+    if got.any({ one => scope.one_mailbox(one.recipient) == mine }) {
+        return unanswered(one, "They have had an answer like this within a day.", false)?
+    }
     if !scope.letters.reaches(email) || scope.mailbox.is_stopped(email)? { return unanswered(one, NOT_REACHED, false)? }
-    if form.lately >= MOST_IN_AN_HOUR { return unanswered(one, "More than 100 answers in an hour would go, so none goes until there are fewer.", true)? }
+    if form.lately >= MOST_IN_AN_HOUR {
+        return unanswered(one, "More than 100 answers in an hour would go, so none goes until there are fewer.", true)?
+    }
     let went = try sent_at_once(one, form, email, letter)
     if went is .Err(e) {
         if e.code is .Busy { fail e.clone() }
@@ -207,24 +257,46 @@ priv fn answers(one: Sorting) needs { scope.Records, scope.Vault } fails { scope
     }
 }
 
-priv fn sent_at_once(one: Sorting, form: Answer, email: str, letter: scope.Id) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn sent_at_once(
+    one: Sorting,
+    form: Answer,
+    email: str,
+    letter: scope.Id,
+) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     if wrong_in(form.subject, form.text) is .Some(why) { fail why }
     let (id, name) = (one.id, sender_in(one.fields))
     let application = one.came.sort == "application"
-    let goes = letter_to(first_name(one.fields), Whence { application, mailbox: form.answer_from, owner: one.came.owner }, form.subject, form.text)?
+    let goes = letter_to(first_name(one.fields), Whence {
+        application,
+        mailbox: form.answer_from,
+        owner: one.came.owner,
+    }, form.subject, form.text)?
     let set: Vec<(str, std.json.Value)> = [scope.to("answer", letter), scope.to("unanswered", std.json.Value.Null)]
     if application {
         scope.letters.write([scope.letters.Letter {
-            id: letter, goes_by: "form.answer", to: email.clone(), subject: goes.subject.clone(), text: goes.text.clone(), html: goes.html.clone(),
+            id: letter,
+            goes_by: "form.answer",
+            to: email.clone(),
+            subject: goes.subject.clone(),
+            text: goes.text.clone(),
+            html: goes.html.clone(),
             from: goes.from.address.clone(), from_name: goes.from.name.clone(), headers: scope.mailbox.by_itself(),
         }])?
     } else {
         let mailbox = form.answer_from ?? return
         let thread = scope.Records.id_for("submission:$id:thread")?
         scope.mailbox.answers_form(scope.mailbox.ByForm {
-            mailbox, thread, message: scope.Records.id_for("submission:$id:message")?, reply: scope.Records.id_for("submission:$id:reply")?, letter,
+            mailbox,
+            thread,
+            message: scope.Records.id_for("submission:$id:message")?,
+            reply: scope.Records.id_for("submission:$id:reply")?,
+            letter,
             by: scope.mail.Person { address: email.clone(), name: if name == email { "" } else { name } }, form: one.came.name.clone(),
-            said: in_words(one.fields), received: one.came.received.clone(), id: "$id", owner: one.came.owner, done: one.came.sort == "newsletter",
+            said: in_words(one.fields),
+            received: one.came.received.clone(),
+            id: "$id",
+            owner: one.came.owner,
+            done: one.came.sort == "newsletter",
         }, goes)?
         set.push(scope.to("thread", thread))
     }
@@ -237,10 +309,18 @@ priv fn in_words(fields: std.json.Value) -> str {
     if fields is .Object { keys, values } {
         for i in 0..keys.len() {
             let text = told(values.get(i))
-            if !(keys.get(i) is "message" | "email" | "name" | "firstname" | "lastname") && !text.is_empty() { lines.push("${keys.get(i)}: $text") }
+            if !(keys.get(i) is "message" | "email" | "name" | "firstname" | "lastname") && !text.is_empty() {
+                lines.push("${keys.get(i)}: $text")
+            }
         }
     }
-    if lines.is_empty() { message } else if message.is_empty() { std.text.join(lines, "\n") } else { "$message\n\n${std.text.join(lines, "\n")}" }
+    if lines.is_empty() {
+        message
+    } else if message.is_empty() {
+        std.text.join(lines, "\n")
+    } else {
+        "$message\n\n${std.text.join(lines, "\n")}"
+    }
 }
 
 priv fn take_answer(ask: scope.letters.SendLetter) -> scope.letters.Envelope needs { scope.Records, scope.Vault } fails { scope.Refusal } {
@@ -294,10 +374,15 @@ priv fn no_answer(submission: scope.Id, form: Option<scope.Id>, why: str, mend: 
     if mend && form is .Some(of) && whose is .Some(who) {
         let task = scope.Records.id_for("form:$of:unanswered:${scope.moment()[..10]}")?
         if scope.known<scope.One>(sql"SELECT id FROM task_all WHERE id = $task")?.is_empty() {
-            let title = if who.swedish { "Svaret från webbformuläret ${who.name} gick inte iväg" } else { "The answer of the website form ${who.name} did not leave" }
+            let title = if who.swedish {
+                "Svaret från webbformuläret ${who.name} gick inte iväg"
+            } else {
+                "The answer of the website form ${who.name} did not leave"
+            }
             let open = if who.swedish { OPEN_IT.0 } else { OPEN_IT.1 }
             let made = try scope.Records.put([scope.Change.make("task", task, [
-                scope.to("title", title), scope.to("body", "${scope.mail.plain(why)}\n\n[$open](${scope.Records.address()}/forms/$submission)"),
+                scope.to("title", title),
+                scope.to("body", "${scope.mail.plain(why)}\n\n[$open](${scope.Records.address()}/forms/$submission)"),
                 scope.to("owner", who.owner), scope.to("state", "todo"), scope.to("due", scope.moment()),
             ])])
             if made is .Err(e) && e.code is .Busy { fail e.clone() }
@@ -313,5 +398,11 @@ priv fn did_not_leave(letters: Vec<scope.Done>) needs { scope.Records } fails { 
         SELECT s.id, s.form, l.held FROM submission_all s JOIN letter_all l ON l.id = s.answer
         WHERE s.answer IN ${scope.these([one.record for one in letters])} AND l.held IS NOT NULL
         """)?
-    for one in held { no_answer(one.id, one.form, if one.held.contains("@") { NOT_REACHED } else { one.held.clone() }, one.held == scope.mailbox.TOO_LATE)? }
+    for one in held {
+        no_answer(
+            one.id, one.form,
+            if one.held.contains("@") { NOT_REACHED } else { one.held.clone() },
+            one.held == scope.mailbox.TOO_LATE,
+        )?
+    }
 }

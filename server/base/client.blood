@@ -3,7 +3,9 @@ namespace scope
 priv fn doable(book: Book, by: Actor) -> Vec<Does> needs { Db } fails { Refusal } {
     let out: Vec<Does> = []
     for one in book.does {
-        if !is_scope(by) && (one.in_person && !by.in_person() || one.open is .Oneself && (by.member.is_none() || by.narrow.is_some())) { continue }
+        if !is_scope(by) && (one.in_person && !by.in_person() || one.open is .Oneself && (by.member.is_none() || by.narrow.is_some())) {
+            continue
+        }
         if one.open is .Everybody | .Oneself || one.open is .Granted && may(by, one.name)? { out.push(one.clone()) }
     }
     out
@@ -13,7 +15,9 @@ priv fn offered(book: Book, by: Actor) -> (Vec<Does>, Vec<Kind>) needs { Db } fa
     (doable(book, by)?, shapes(by)?)
 }
 
-priv fn line_of(does: Does) -> str { "  /** ${does.words}${if does.in_person { " Only a colleague does this, signed in as themselves: no agent and no key." } else { "" }} */\n  \"${does.name}\": ${does.types}\n" }
+priv fn line_of(does: Does) -> str {
+    "  /** ${does.words}${if does.in_person { " Only a colleague does this, signed in as themselves: no agent and no key." } else { "" }} */\n  \"${does.name}\": ${does.types}\n"
+}
 
 priv fn kind_types(book: Book, kind: Kind, rights: bool = false) -> str {
     let may = if rights { ". You may ${std.text.join(kind.may, ", ")}" } else { "" }
@@ -25,7 +29,9 @@ priv fn kind_types(book: Book, kind: Kind, rights: bool = false) -> str {
             holds = if field.holds is .Choices { "($one)[]" } else { one }
         }
         let hint = book.hints.get("${kind.name}.${field.name}") ?? ""
-        out.push("    /** ${field.words}${if hint.is_empty() { "" } else { ". $hint" }} */\n    ${if field.sets { "" } else { "readonly " }}${field.name}: $holds${if field.name == "id" || field.holds is .Secret { "" } else { " | null" }}\n")
+        out.push(
+            "    /** ${field.words}${if hint.is_empty() { "" } else { ". $hint" }} */\n    ${if field.sets { "" } else { "readonly " }}${field.name}: $holds${if field.name == "id" || field.holds is .Secret { "" } else { " | null" }}\n",
+        )
     }
     out.push("  }\n")
     out
@@ -59,7 +65,11 @@ priv fn first_types(book: Book) -> str {
     let does = book.does.filter { one => !(one.open is .Inside) }
     let kinds: Vec<Kind> = []
     for kind in book.shape.kinds {
-        let fields = [Field { choices: f.choices.clone(), sets: f.formula.is_none() && !f.program, ..Field.plain(f.name, f.words, f.holds) } for f in book.shape.fields if f.kind == kind.name]
+        let fields = [
+            Field { choices: f.choices.clone(), sets: f.formula.is_none() && !f.program, ..Field.plain(f.name, f.words, f.holds) }
+            for f in book.shape.fields
+            if f.kind == kind.name
+        ]
         for one in IN_EVERY_KIND { fields.push(Field { sets: false, ..Field.plain(one.0, one.1, one.2) }) }
         kinds.push(Kind { name: kind.name.clone(), words: kind.words.clone(), label: "", may: [], fields })
     }
@@ -103,7 +113,11 @@ priv fn types_of(book: Book, by: Actor, names: Vec<str>) -> str needs { Db } fai
     let all_names = [one.name.clone() for one in all]
     all_names.append_cloned([one.name.clone() for one in every])
     all_names.append_cloned(common)
-    let none = std.text.join(["// There is nothing called $name. ${or_nearest(name, all_names)}\n" for name in names if !all_names.contains(name)], "")
+    let none = std.text.join([
+        "// There is nothing called $name. ${or_nearest(name, all_names)}\n"
+        for name in names
+        if !all_names.contains(name)
+    ], "")
     "${whole_types(book, does, kinds, std.text.join([known.texts[i].clone() for i in taken], "\n"), true)}$none"
 }
 
@@ -115,7 +129,10 @@ priv fn has_words(line: str, words: Vec<str>, every: bool) -> bool {
 priv fn index(book: Book, by: Actor, words: str = "") -> str needs { Db } fails { Refusal } {
     let (all, every) = offered(book, by)?
     let does = ["${one.name}: ${one.words}" for one in all]
-    let kinds = ["${one.name}: ${one.words}${book.hints.get(one.name) ?? ""}, with ${std.text.join([field.name.clone() for field in one.fields if !field.common], ", ")}" for one in every]
+    let kinds = [
+        "${one.name}: ${one.words}${book.hints.get(one.name) ?? ""}, with ${std.text.join([field.name.clone() for field in one.fields if !field.common], ", ")}"
+        for one in every
+    ]
     let looked = [word.lower() for word in words.split(" ") if !word.is_empty()]
     if !looked.is_empty() {
         if looked.len() == 1 && looked[0].len() <= 2 {
@@ -126,7 +143,9 @@ priv fn index(book: Book, by: Actor, words: str = "") -> str needs { Db } fails 
         let whole = does.any({ line => has_words(line, looked, true) }) || kinds.any({ line => has_words(line, looked, true) })
         does.retain({ line => has_words(line, looked, whole) })
         kinds.retain({ line => has_words(line, looked, whole) })
-        if does.is_empty() && kinds.is_empty() { return "Nothing here has any of these words. They are looked for as they are written, in English. Without words everything is listed.\n" }
+        if does.is_empty() && kinds.is_empty() {
+            return "Nothing here has any of these words. They are looked for as they are written, in English. Without words everything is listed.\n"
+        }
     }
     "What can be done:\n${std.text.join(does, "\n")}\n\nKinds of record:\n${std.text.join(kinds, "\n")}\n"
 }

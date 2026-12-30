@@ -33,7 +33,13 @@ priv fn conversation(id: scope.Id, sights: Vec<scope.Sight>) -> Evidence needs {
     gather(mut evidence, sights, "message", "thread", equal("thread", id))?
     if !evidence.sources.any({ one => one.state == "received" }) { return Evidence { kind: "thread" } }
     if !sees(sights, "about", "item") || !sees(sights, "about", "target") { return evidence }
-    let links = scope.Records.find(scope.Find { kind: "about", fields: .Some(["target"]), fits: .Some(equal("item", id)), order: .Some(["-made_at"]), limit: .Some(8) })?
+    let links = scope.Records.find(scope.Find {
+        kind: "about",
+        fields: .Some(["target"]),
+        fits: .Some(equal("item", id)),
+        order: .Some(["-made_at"]),
+        limit: .Some(8),
+    })?
     let customers: Vec<scope.Id> = []
     for row in links.each<About>()? {
         let .Some(target) = row.target else { continue }
@@ -53,7 +59,12 @@ priv fn arrived(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Re
     for line in lines {
         if line.is_new() && line.value("direction") == "received" {
             let id = scope.uuid(line.value("thread"))?
-            scope.later("prepared.make", Target { kind: "thread", record: id, on_arrival: true }, "proposal for ${line.record}", .None, .Some(id))?
+            scope.later(
+                "prepared.make",
+                Target { kind: "thread", record: id, on_arrival: true },
+                "proposal for ${line.record}",
+                .None, .Some(id),
+            )?
         }
     }
 }
@@ -63,7 +74,8 @@ priv fn catch_up(_ask: scope.Nothing) -> scope.Nothing needs { scope.Records, sc
     if limited(choice, used()?) { return scope.Nothing {} }
     let after = (try scope.Id.parse(scope.remembered("prepared inbox")? ?? "")).ok()
     let found = scope.Records.find(scope.Find { kind: "thread", fields: .Some([]), fits: .Some(equal("state", "needs_reply")),
-        order: .Some(["-latest", "-made_at"]), after, limit: .Some(25) })?
+        order: .Some(["-latest", "-made_at"]), after, limit: .Some(25)
+    })?
     let rows = found.each<scope.One>()?
     let last = ""
     for row in rows {

@@ -40,32 +40,41 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     )?
     b.writes("email.ask", "Sends a letter to your new address. It is yours once you have opened the link in it.",
         email_ask, open: .Oneself, in_person: true, untried: "It takes an address.",
-        knows: "It hears whether an address is taken.")?
+        knows: "It hears whether an address is taken.",
+    )?
     b.door("GET", "/auth/email", "email.prove")
     b.writes("email.prove", "Gives somebody the address that they have shown is theirs.", email_prove, open: .Inside)?
     let once = "The domain is the company's once somebody has opened the link in it."
     b.writes("domain.ask", "Sends a letter to an address at a domain. $once",
         domain_ask, open: .Granted, in_person: true, untried: "It takes an address at a domain.",
-        knows: "It hears whether a domain is taken.")?
+        knows: "It hears whether a domain is taken.",
+    )?
     b.door("GET", "/auth/domain", "domain.prove")
     b.writes("domain.prove", "Takes a domain as the company's.", domain_prove, open: .Inside)?
 
     b.reads("second.begin",
         "Makes a new secret for an authenticator app. It counts once `second.prove` has seen a code from it.",
-        second_begin, open: .Oneself, in_person: true, knows: OWN)?
+        second_begin, open: .Oneself, in_person: true, knows: OWN,
+    )?
     b.writes(
         "second.prove", "Sets up your second factor.", second_prove, open: .Oneself, in_person: true,
         untried: "It takes a secret that was just made.", knows: OWN
     )?
     b.writes("second.drop", "Takes your second factor away.", second_drop, open: .Oneself, in_person: true,
-        knows: OWN)?
+        knows: OWN,
+    )?
     let lost = "Lets a colleague who has lost their phone in once, with a code that you give them."
     b.writes("second.recover",
         "$lost Only its hash is sent here.",
         second_recover, open: .Granted, in_person: true, untried: "It takes a code.",
-        knows: "It hears whether that colleague has a second factor.")?
+        knows: "It hears whether that colleague has a second factor.",
+    )?
 
-    b.writes("signin.tidy", "Forgets the sessions and agents that ended more than ${scope.ENDED_DAYS} days ago, and letters to people outside that count no more.", tidy, open: .Inside, every: "03:50")?
+    b.writes(
+        "signin.tidy",
+        "Forgets the sessions and agents that ended more than ${scope.ENDED_DAYS} days ago, and letters to people outside that count no more.",
+        tidy, open: .Inside, every: "03:50",
+    )?
 }
 
 priv const OWN: str = "It is about what is theirs alone."
@@ -136,14 +145,22 @@ priv const TRIP: str = "way to google"
 priv fn of_trip(what: str, w: Way, trip: str) -> str needs { scope.Vault } { url_text(scope.Vault.sign("$what ${w.chance} $trip")) }
 
 priv fn trip_of(sealed: str) -> Trip needs { scope.Vault } {
-    try { scope.decoded<Trip>(scope.Vault.open(scope.Secret.found(sealed.replace("-", "+").replace("_", "/"), TRIP))?)? } catch { scope.Refusal { .. } => Trip {} }
+    try { scope.decoded<Trip>(scope.Vault.open(scope.Secret.found(sealed.replace("-", "+").replace("_", "/"), TRIP))?)? } catch {
+        scope.Refusal { .. } => Trip {},
+    }
 }
 
 priv fn url_text(bytes: Vec<u8>) -> str { std.enc.base64_str(bytes, .UrlNoPad) }
 
 priv fn begin(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    // A browser that is told no goes there anew when somebody does: https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Purpose
-    if visit.looks_ahead() { return scope.Page { status: if visit.method == "HEAD" { 204 } else { 503 }, head: [scope.Header { name: "cache-control", value: "no-store" }] } }
+    // A browser that is told no goes there anew when somebody does:
+    // https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Sec-Purpose
+    if visit.looks_ahead() {
+        return scope.Page {
+            status: if visit.method == "HEAD" { 204 } else { 503 },
+            head: [scope.Header { name: "cache-control", value: "no-store" }],
+        }
+    }
     let client: str = scope.setting("google.client") catch {
         scope.Refusal { .. } => return sorry("Signing in with Google is not set up here yet."),
     }
@@ -152,7 +169,12 @@ priv fn begin(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vau
         if before.step == "google" && way_is_open(before)? { chance = before.chance.clone() } else { way_ends(before)? }
     }
     let way = Way { step: "google", chance }
-    let trip = scope.Vault.seal(std.json.encode(Trip { until: in_minutes(scope.ON_THE_WAY_MINUTES), back: safe(visit.asked("back") ?? "") }), TRIP).text().replace("+", "-").replace("/", "_")
+    let trip = scope.Vault.seal(
+        std.json.encode(Trip { until: in_minutes(scope.ON_THE_WAY_MINUTES), back: safe(visit.asked("back") ?? "") }),
+        TRIP,
+    ).text()
+        .replace("+", "-")
+        .replace("/", "_")
     let asks: Vec<(str, str)> = [
         ("client_id", client), ("redirect_uri", redirect()), ("response_type", "code"),
         ("scope", "openid email profile"), ("prompt", "select_account"), ("state", "$trip.${of_trip("state", way, trip)}"),
@@ -374,7 +396,8 @@ priv fn out(visit: scope.Visit) -> scope.Page needs { scope.Records } fails { sc
     let nothing = scope.Page.json(200, scope.Nothing {})
     let .Some(hash) = scope.Records.by().pass else { return nothing }
     if ask.pass is .Some(id)
-        && scope.known<scope.One>(sql"SELECT id FROM pass WHERE id = $id AND hash = $hash")?.is_empty() {
+        && scope.known<scope.One>(sql"SELECT id FROM pass WHERE id = $id AND hash = $hash")?.is_empty()
+    {
         return nothing
     }
     scope.Records.acting("signed-out")?
@@ -407,8 +430,10 @@ priv fn come_back(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.
 }
 
 priv fn gone_with_them(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let left = lines.filter { line => !line.is_new() && line.value("member").is_empty()
-        && line.value("came").is_empty() }
+    let left = lines.filter { line =>
+        !line.is_new() && line.value("member").is_empty()
+        && line.value("came").is_empty()
+    }
     if !left.is_empty() { scope.Records.erase_all([line.record for line in left])? }
 }
 
@@ -521,7 +546,9 @@ priv fn was_in(who: scope.Id) -> bool needs { scope.Records } fails { scope.Refu
 }
 
 priv fn may_do_more(who: scope.Id) -> bool needs { scope.Records } fails { scope.Refusal } {
-    for one in scope.known<Theirs>(sql"SELECT role FROM holds WHERE member = $who")? { if scope.colleagues.leads_to_more(one.role)? { return true } }
+    for one in scope.known<Theirs>(sql"SELECT role FROM holds WHERE member = $who")? {
+        if scope.colleagues.leads_to_more(one.role)? { return true }
+    }
     false
 }
 
@@ -542,12 +569,15 @@ priv fn other_account(lines: Vec<scope.Done>) needs { scope.Records, scope.Vault
 priv fn page_at(said: str) -> Option<str> {
     let page = said.trim().clone()
     for scheme in ["https://", "http://"] {
-        if page.lower().starts_with(scheme) { page = page[scheme.len()..].clone()
-        break }
+        if page.lower().starts_with(scheme) {
+            page = page[scheme.len()..].clone()
+            break
+        }
     }
     for c in page.chars() {
         if c <= 32 || c >= 127 && c <= 160 || c == 0x1680 || c >= 0x2000 && c <= 0x200B || c == 0x2028 || c == 0x2029
-            || c == 0x202F || c == 0x205F || c == 0x3000 {
+            || c == 0x202F || c == 0x205F || c == 0x3000
+        {
             return .None
         }
     }

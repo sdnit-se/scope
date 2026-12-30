@@ -35,22 +35,57 @@ pub struct Flight {
 @derive(std.Json)
 pub struct LeftHere { pub call: str, pub name: str, pub value: str }
 @derive(std.Json)
-pub struct Making { pub form: str = "", pub was_there: bool = false, pub given: Vec<Put> = [], pub call: str = "", pub field: str = "", pub sorry: str = "" }
+pub struct Making {
+    pub form: str = "",
+    pub was_there: bool = false,
+    pub given: Vec<Put> = [],
+    pub call: str = "",
+    pub field: str = "",
+    pub sorry: str = "",
+}
 
 @derive(std.Json)
-pub struct Pending { pub turn: u64, pub call: str, pub kind: str, pub id: str, pub set: str = "{}", pub beside: Vec<Pair> = [], pub make: bool = false, pub trash: bool = false, pub done: u64 = 0 }
+pub struct Pending {
+    pub turn: u64,
+    pub call: str,
+    pub kind: str,
+    pub id: str,
+    pub set: str = "{}",
+    pub beside: Vec<Pair> = [],
+    pub make: bool = false,
+    pub trash: bool = false,
+    pub done: u64 = 0,
+}
 
 @derive(std.Json)
 pub struct Held { pub call: str, pub about: str, pub value: str, until: i64 = 0,
-    before: str = "" }
+    before: str = ""
+}
 
 @derive(std.Json)
-pub struct Sending { pub id: scope.Id, pub key: str, pub name: str, pub size: u64, pub on: scope.Id, pub picture: bool = false, pub draft: bool = false, pub call: str = "", pub pours: bool = false, pub out: bool = false,
+pub struct Sending {
+    pub id: scope.Id,
+    pub key: str,
+    pub name: str,
+    pub size: u64,
+    pub on: scope.Id,
+    pub picture: bool = false,
+    pub draft: bool = false,
+    pub call: str = "",
+    pub pours: bool = false,
+    pub out: bool = false,
     pub quiet: bool = false,
 }
 
 @derive(Copy, std.Json)
-pub struct Wire { pub begun: bool = false, pub up: bool = false, pub asked: bool = false, pub heard: i64 = 0, pub next: i64 = 0, pub day: i64 = 0 }
+pub struct Wire {
+    pub begun: bool = false,
+    pub up: bool = false,
+    pub asked: bool = false,
+    pub heard: i64 = 0,
+    pub next: i64 = 0,
+    pub day: i64 = 0,
+}
 
 @derive(std.Json)
 pub struct Notice {
@@ -125,7 +160,10 @@ pub struct Exchange {
 impl std.Json for Exchange {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Exchange {} }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.json.skip_value_at(bytes, mut at, depth)?
+        Exchange {}
+    }
     fn absent() -> Self fails { std.json.Bad } { Exchange {} }
 }
 @derive(std.Json)
@@ -144,7 +182,13 @@ pub struct Data {
     pub mail_open: bool = false,
     pub letters: Vec<str> = [],
     pub named: Vec<str> = [],
-    pub signed_out: bool = false, pub ended: bool = false, anew: bool = false, pub again: i64 = 0, pub newer: bool = false, pub away: bool = false, wonders: bool = false,
+    pub signed_out: bool = false,
+    pub ended: bool = false,
+    anew: bool = false,
+    pub again: i64 = 0,
+    pub newer: bool = false,
+    pub away: bool = false,
+    wonders: bool = false,
     @std.Json(omit_empty) path: str = "",
     pub notices: Vec<Notice> = [],
     @std.Json(omit_empty) pub importing: Option<Importing> = .None,
@@ -209,18 +253,22 @@ pub fn Data.find<T: Row + std.Json>(mut d: Data, mut into: Asked<T>, move ask: s
     }
     let since = into.turn
     if k.version != into.version || d.refused > since {
-        let found = std.json.decode<Rows<T>>(k.text) catch { bad => {
-            into.sorry = "The answer cannot be read: ${bad.format()}"
-            return
-        } }
+        let found = std.json.decode<Rows<T>>(k.text) catch {
+            bad => {
+                into.sorry = "The answer cannot be read: ${bad.format()}"
+                return
+            }
+        }
         into.rows = found.rows
         into.stands = k.version * 1_000_000
         since = 0
     }
-    for p in d.pending { if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
-        shows(p, mut into, ask)
-        into.stands = k.version * 1_000_000 + p.turn
-    } }
+    for p in d.pending {
+        if p.turn > since && p.kind == ask.kind && !(p.done != 0 && p.done <= k.knows) {
+            shows(p, mut into, ask)
+            into.stands = k.version * 1_000_000 + p.turn
+        }
+    }
     into.version = k.version
     into.turn = turn
     into.waits = false
@@ -284,7 +332,9 @@ pub fn Data.fresh_page(mut d: Data, ask: scope.Find, start: bool) -> Answer<Vec<
     let rows = std.json.decode<Rows<Record>>(k.text) catch { bad => return .Sorry(bad.format()) }
     .Here(rows.rows)
 }
-pub fn Data.look<I: std.Json, T: std.Json>(mut d: Data, name: str, input: I) -> (bool, Option<T>) { looked(mut d.known, step(name, input), d.turn) }
+pub fn Data.look<I: std.Json, T: std.Json>(mut d: Data, name: str, input: I) -> (bool, Option<T>) {
+    looked(mut d.known, step(name, input), d.turn)
+}
 fn looked<T: std.Json>(mut known: Map<str, Known>, ask: str, turn: u64) -> (bool, Option<T>) {
     uses(mut known, ask, turn)
     let .Some(k) = known.get_view(ask) else { return (true, .None) }
@@ -297,11 +347,16 @@ pub struct Learnt<T> {
     priv ask: str, priv version: u64,
 }
 pub fn Learnt.none<T>() -> Learnt<T> { Learnt { now: .None, sorry: "", ask: "", version: 0 } }
-pub fn Learnt.state<T>(a: Learnt<T>) -> State { if a.now.is_some() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else { .Waits } }
+pub fn Learnt.state<T>(a: Learnt<T>) -> State {
+    if a.now.is_some() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else { .Waits }
+}
 impl<T> std.Json for Learnt<T> {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Learnt.none() }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.json.skip_value_at(bytes, mut at, depth)?
+        Learnt.none()
+    }
     fn absent() -> Self fails { std.json.Bad } { Learnt.none() }
 }
 const WOULD: str = "would "
@@ -310,12 +365,23 @@ pub fn Data.apart<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, na
     d.learns(mut into, "$APART${step(name, input)}")
 }
 pub fn Data.forget_apart<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$APART${step(name, input)}") }
-pub fn Data.forget_all_apart(mut d: Data, name: str) { let begins = "$APART{\"do\":${std.json.encode(name)},"; d.known.retain({ ask, _k => !ask.starts_with(begins) }) }
-pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, "$WOULD${step(name, input)}") }
+pub fn Data.forget_all_apart(mut d: Data, name: str) {
+    let begins = "$APART{\"do\":${std.json.encode(name)},"
+    d.known.retain({ ask, _k => !ask.starts_with(begins) })
+}
+pub fn Data.asks_before<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) {
+    d.learns(mut into, "$WOULD${step(name, input)}")
+}
 pub fn Data.forgets_before<I: std.Json>(mut d: Data, name: str, input: I) { let _ = d.known.remove("$WOULD${step(name, input)}") }
 pub fn Data.asks<I: std.Json, T: std.Json>(mut d: Data, mut into: Learnt<T>, name: str, input: I) { d.learns(mut into, step(name, input)) }
 
-pub fn Data.updates<T: std.Json + std.Storable>(mut d: Data, mut into: Learnt<T>, name: str, join: (Option<T>, T) -> Option<T>, revision: (T) -> u64) {
+pub fn Data.updates<T: std.Json + std.Storable>(
+    mut d: Data,
+    mut into: Learnt<T>,
+    name: str,
+    join: (Option<T>, T) -> Option<T>,
+    revision: (T) -> u64,
+) {
     let ask = step(name, scope.Nothing {})
     let version = answered(d.known, ask)
     if version == 0 || version == into.version { d.learns(mut into, ask); return }
@@ -348,7 +414,9 @@ priv fn Data.learns<T: std.Json>(mut d: Data, mut into: Learnt<T>, ask: str) {
     into.now = (try std.json.decode<T>(k.text)).ok()
 }
 
-pub fn Data.is_so<T>(d: Data, answer: Learnt<T>) -> bool { if d.known.get_view(answer.ask) is .Some(k) { k.version > 0 && !k.old && !k.flies } else { false } }
+pub fn Data.is_so<T>(d: Data, answer: Learnt<T>) -> bool {
+    if d.known.get_view(answer.ask) is .Some(k) { k.version > 0 && !k.old && !k.flies } else { false }
+}
 pub fn Data.came_at<T>(d: Data, answer: Learnt<T>) -> i64 { if d.known.get_view(answer.ask) is .Some(k) { k.came } else { 0 } }
 pub fn Learnt.stamp<T>(answer: Learnt<T>) -> u64 { answer.version }
 
@@ -378,7 +446,9 @@ pub fn put<T: std.Json>(field: str, value: T) -> Put {
     let shown = std.json.encode(value)
     Put { field: field.clone(), value: std.json.decode<std.json.Value>(shown) ?? .Null, shown }
 }
-pub fn put_shown(field: str, value: std.json.Value, shown: std.json.Value) -> Put { Put { field: field.clone(), value: value.clone(), shown: std.json.encode(shown) } }
+pub fn put_shown(field: str, value: std.json.Value, shown: std.json.Value) -> Put {
+    Put { field: field.clone(), value: value.clone(), shown: std.json.encode(shown) }
+}
 pub fn put_link(field: str, to: Link) -> Put { Put { shown: std.json.encode(to), ..put(field, to.id) } }
 pub fn shows_as<T: std.Json>(field: str, value: T) -> Put { Put { sent: false, ..put(field, value) } }
 pub fn Put.from<T: std.Json>(move p: Put, was: T) -> Put { Put { from: .Some(was_seen(std.json.encode(was))), ..p } }
@@ -410,7 +480,15 @@ pub fn restore(kind: str, id: scope.Id, leaves: bool = false) -> Write {
     let w = write(kind, id, [], false)
     Write { change: scope.Change { trash: .Some(false), set: .None, ..w.change }, shown: Pending { trash: leaves, ..w.shown } }
 }
-pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write { Write { change: scope.Change { from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set, ..w.change }, shown: w.shown } }
+pub fn Write.only_if(move w: Write, field: str, was: std.json.Value) -> Write {
+    Write {
+        change: scope.Change {
+            from: scope.Change.to(w.shown.kind, w.change.id ?? return w, [(field.clone(), was.clone())]).set,
+            ..w.change
+        },
+        shown: w.shown,
+    }
+}
 pub fn Write.beside(move w: Write, field: str, id: scope.Id) -> Write {
     w.shown.beside.push(Pair { name: field.clone(), value: "$id" })
     w
@@ -420,37 +498,89 @@ pub fn Data.writes(mut d: Data, kind: str, id: str, field: str, value: str, show
     d.stands_wrong(id, field, "", "")
     if !from.is_empty() && (value == from || value == std.json.encode(was_seen(from))) { return }
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
-    let put = Put { field: field.clone(), value: std.json.decode<std.json.Value>(value) ?? .Null, shown: shown.clone(), from: if from.is_empty() { .None } else { .Some(was_seen(from)) } }
+    let put = Put {
+        field: field.clone(),
+        value: std.json.decode<std.json.Value>(value) ?? .Null,
+        shown: shown.clone(),
+        from: if from.is_empty() { .None } else { .Some(was_seen(from)) },
+    }
     if kind == "member" && d.member == .Some(at) && ONES_OWN.contains(field) { d.writes_own(put, says); return }
     let is_secret = from.is_empty()
     d.change([write(kind, at, [put], false)], Words { key: says.clone() })
     if is_secret { d.stays() }
 }
 pub fn Data.stays(mut d: Data) { if !d.flights.is_empty() { let last = d.flights.len() - 1; d.flights[last].stays = true } }
-const ONES_OWN: Vec<str> = ["given", "family", "title", "zone", "look", "language", "places", "opens", "dates", "times", "numbers", "week", "size"]
+const ONES_OWN: Vec<str> = [
+    "given", "family", "title", "zone", "look", "language", "places", "opens", "dates", "times", "numbers", "week", "size",
+]
 priv fn Data.writes_own(mut d: Data, move put: Put, says: str) {
     let me = d.member ?? return
     let call = "${d.fresh()}"
-    d.pending.push(Pending { turn: d.turn, call: call.clone(), kind: "member", id: "$me", set: "{${std.json.encode(put.field)}:${put.shown}}" })
+    d.pending.push(Pending {
+        turn: d.turn,
+        call: call.clone(),
+        kind: "member",
+        id: "$me",
+        set: "{${std.json.encode(put.field)}:${put.shown}}",
+    })
     if put.from is .Some(was) { d.other_ways.push(Pair { name: call.clone(), value: own_step(put.field, was) }) }
-    d.flights.push(Flight { id: call, steps: own_step(put.field, put.value), says: std.json.encode(says), turn: d.turn, back: put.from.is_none() })
+    d.flights.push(Flight {
+        id: call,
+        steps: own_step(put.field, put.value),
+        says: std.json.encode(says),
+        turn: d.turn,
+        back: put.from.is_none(),
+    })
 }
-fn own_step(field: str, value: std.json.Value) -> str { "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]" }
-pub fn Data.saves(mut d: Data, kind: str, id: str, set: Vec<Pair>, from: Vec<Pair>, slot: u64, call: str, gone: Vec<str>, back: Vec<str>, files: Vec<Pair>, by_itself: bool = false) {
+fn own_step(field: str, value: std.json.Value) -> str {
+    "[{\"do\":\"profile.change\",\"with\":{${std.json.encode(field)}:${if value is .Null { "\"\"" } else { std.json.encode(value) }}}}]"
+}
+pub fn Data.saves(
+    mut d: Data,
+    kind: str,
+    id: str,
+    set: Vec<Pair>,
+    from: Vec<Pair>,
+    slot: u64,
+    call: str,
+    gone: Vec<str>,
+    back: Vec<str>,
+    files: Vec<Pair>,
+    by_itself: bool = false,
+) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
-    let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in from])
+    let (now, was) = ([(one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null) for one in set], [
+        (one.name.clone(), std.json.decode<std.json.Value>(one.value) ?? .Null)
+        for one in from
+    ])
     let change = scope.Change { from: scope.Change.to(kind, at, was).set, ..scope.Change.to(kind, at, now) }
     let changes: Vec<scope.Change> = [change]
-    for (ids, trash) in [(gone.clone(), true), (back.clone(), false)] { if !ids.is_empty() {
-        let these = scope.Where { all: .Some([scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) }, is("on", at)]) }
-        changes.push(scope.Change { kind: "file", fits: .Some(these), trash: .Some(trash) })
-    } }
-    d.flights.push(Flight { id: call.clone(), steps: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes })}}]", turn: d.turn, own: true, slot, back: by_itself })
+    for (ids, trash) in [(gone.clone(), true), (back.clone(), false)] {
+        if !ids.is_empty() {
+            let these = scope.Where {
+                all: .Some([
+                    scope.Where { field: .Some("id"), equals: .Some(std.json.decode(std.json.encode(ids)) ?? .Null) },
+                    is("on", at),
+                ]),
+            }
+            changes.push(scope.Change { kind: "file", fits: .Some(these), trash: .Some(trash) })
+        }
+    }
+    d.flights.push(Flight {
+        id: call.clone(),
+        steps: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes })}}]",
+        turn: d.turn,
+        own: true,
+        slot,
+        back: by_itself,
+    })
     d.puts_on([(scope.Id.parse(one.name) ?? at, std.num.parse_u64(one.value) ?? 1) for one in files], at)
 }
 pub fn Data.stands_wrong(mut d: Data, id: str, field: str, shown: str, sentence: str, moved: bool = false) {
     d.wrong.retain({ one => one.id != id || one.field != field })
-    if !sentence.is_empty() { d.wrong.push(Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone(), moved }) }
+    if !sentence.is_empty() {
+        d.wrong.push(Wrong { id: id.clone(), field: field.clone(), shown: shown.clone(), sentence: sentence.clone(), moved })
+    }
 }
 
 pub fn Data.change(mut d: Data, move writes: Vec<Write>, says: Words) { d.sends_changes(writes, says, []) }
@@ -489,8 +619,15 @@ fn Data.changes_anyway(mut d: Data, id: u64) {
     d.changes_together(one.again, one.names)
 }
 
-pub fn Data.goes_on_with(mut d: Data, name: str, value: str) { d.left_here.push(LeftHere { call: d.flights[d.flights.len() - 1].id.clone(), name: name.clone(), value: value.clone() }) }
-pub fn Data.goes_back_by(mut d: Data, writes: Vec<Write>) { d.other_ways.push(Pair { name: d.flights[d.flights.len() - 1].id.clone(), value: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes: [w.change.clone() for w in writes] })}}]" }) }
+pub fn Data.goes_on_with(mut d: Data, name: str, value: str) {
+    d.left_here.push(LeftHere { call: d.flights[d.flights.len() - 1].id.clone(), name: name.clone(), value: value.clone() })
+}
+pub fn Data.goes_back_by(mut d: Data, writes: Vec<Write>) {
+    d.other_ways.push(Pair {
+        name: d.flights[d.flights.len() - 1].id.clone(),
+        value: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes: [w.change.clone() for w in writes] })}}]",
+    })
+}
 pub fn Data.makes_by(mut d: Data, move writes: Vec<Write>, says: Words, leads: str) {
     d.change(writes, says)
     let last = d.flights.len() - 1
@@ -505,7 +642,11 @@ fn Data.made_before(d: Data, form: str) -> Making {
     if d.flights.any({ f => f.form == form }) { return Making {} }
     Making { form: form.clone(), was_there: true, given }
 }
-pub fn Data.keeps_given(mut d: Data) { if !d.making.form.is_empty() { d.keep("form given ${d.making.form} ${d.path}", if d.making.given.is_empty() { "" } else { std.json.encode(d.making.given) }) } }
+pub fn Data.keeps_given(mut d: Data) {
+    if !d.making.form.is_empty() {
+        d.keep("form given ${d.making.form} ${d.path}", if d.making.given.is_empty() { "" } else { std.json.encode(d.making.given) })
+    }
+}
 
 pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before: str = "") -> str {
     d.flights.retain({ f => f.out || f.id != before })
@@ -516,7 +657,15 @@ pub fn Data.sends_own(mut d: Data, steps: Vec<scope.Step>, wait: i64 = 0, before
 pub fn Data.holds_back<I: std.Json>(mut d: Data, name: str, input: I, says: Words, about: str, value: str) {
     let id = "${d.fresh()}"
     let before = or_empty(d.latest())
-    d.flights.push(Flight { id: id.clone(), steps: "[${step(name, input)}]", says: std.json.encode(""), turn: d.turn, stays: true, held: true, wait: d.now + HELD_FOR })
+    d.flights.push(Flight {
+        id: id.clone(),
+        steps: "[${step(name, input)}]",
+        says: std.json.encode(""),
+        turn: d.turn,
+        stays: true,
+        held: true,
+        wait: d.now + HELD_FOR,
+    })
     d.held.push(Held { call: id.clone(), about: about.clone(), value: value.clone(), before })
     d.tell(says.key, false, id, says.holds)
 }
@@ -530,8 +679,18 @@ const COUNTS: i64 = 60_000
 pub fn Data.sends_here(mut d: Data, steps: Vec<scope.Step>, says: Words, own: bool = false) -> str {
     let id = d.fresh()
     d.past.push("")
-    let until: Option<str> = if d.scope_ahead is .Some(ahead) { .Some(std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + ahead + COUNTS) * 1_000_000 })) } else { .None }
-    d.flights.push(Flight { own, here: HERE, pressed: d.now, says: std.json.encode(says), ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until }, "$id", d.turn, "") })
+    let until: Option<str> = if d.scope_ahead is .Some(ahead) {
+        .Some(std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + ahead + COUNTS) * 1_000_000 }))
+    } else {
+        .None
+    }
+    d.flights.push(Flight {
+        own,
+        here: HERE,
+        pressed: d.now,
+        says: std.json.encode(says),
+        ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until }, "$id", d.turn, "")
+    })
     "$id"
 }
 pub fn Data.hears_clock(mut d: Data, least: i64, took: i64) {
@@ -551,22 +710,42 @@ pub fn Data.is_at(mut d: Data, path: str) {
     for (id, left) in lost {
         let told = d.flights.any({ f => f.id == id && f.began > 0 && !f.own })
         d.withdraw(id)
-        if told { d.tell(if left { t"You left before Scope had answered. Nothing is done later by itself.".key } else { t"Scope has not answered for a minute. Nothing is done later by itself.".key }, true) }
+        if told {
+            d.tell(
+                if left {
+                    t"You left before Scope had answered. Nothing is done later by itself.".key
+                } else {
+                    t"Scope has not answered for a minute. Nothing is done later by itself.".key
+                },
+                true,
+            )
+        }
     }
 }
 pub fn Data.fate(d: Data, call: str) -> Fate {
     for f in d.flights { if f.id == call { return if f.tries >= 2 { .Late } else { .Goes } } }
     if d.pictures.any({ one => one.call == call }) { return .Goes }
-    for one in d.fates { if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } } }
+    for one in d.fates {
+        if one.call == call && !one.refusal.is_empty() { return .No { why: one.refusal.clone(), code: one.code.clone() } }
+    }
     .Done
 }
 pub fn Data.asks_whether(mut d: Data, call: str, steps: Vec<scope.Step>) {
     if d.flights.any({ f => f.id == call }) || d.fates.any({ one => one.call == call }) { return }
     let id = scope.Id.parse(call) catch { std.Malformed { .. } => return }
-    d.flights.push(Flight { own: true, ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until: .Some("2000-01-01T00:00:00Z") }, call, d.turn, "") })
+    d.flights.push(Flight {
+        own: true,
+        ..checked(scope.Call { id: .Some(id), steps: steps.clone(), until: .Some("2000-01-01T00:00:00Z") }, call, d.turn, "")
+    })
 }
 pub fn Data.brings(mut d: Data, picked: str, of: str = "", cut: Option<Cut> = .None) -> str {
-    let one: Picked = if of.is_empty() { let all = std.json.decode<Vec<Picked>>(picked) ?? return ""; if all.is_empty() { return "" }; all[0].clone() } else { Picked { key: "", name: "", size: 0 } }
+    let one: Picked = if of.is_empty() {
+        let all = std.json.decode<Vec<Picked>>(picked) ?? return ""
+        if all.is_empty() { return "" }
+        all[0].clone()
+    } else {
+        Picked { key: "", name: "", size: 0 }
+    }
     let call = "${d.fresh()}"
     d.pictures.push(Picturing { call: call.clone(), key: one.key.clone(), of: of.clone(), name: one.name.clone(), cut })
     call
@@ -578,7 +757,11 @@ pub fn Data.brought(d: Data, call: str) -> str {
 pub fn Data.pictured(mut d: Data, call: str, status: u64, body: [u8]) {
     if !d.pictures.any({ one => one.call == call }) { return }
     d.pictures.retain({ one => one.call != call })
-    let refusal = if status == 200 { "" } else { (std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence.clone() }
+    let refusal = if status == 200 {
+        ""
+    } else {
+        (std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence.clone()
+    }
     d.fates.push(End { call: call.clone(), refusal, code: if status == 200 { std.text.from_utf8_lossy(body) } else { "" } })
 }
 pub fn Data.keep(mut d: Data, name: str, value: str) {
@@ -602,10 +785,20 @@ pub fn Data.sends_files(mut d: Data, picked: str, on: scope.Id, picture: bool = 
         if picture { for f in d.files.clone() { if f.picture && f.on == on { d.stops_file(f.id) } } }
         let (id, call) = (d.fresh(), "${d.fresh()}")
         d.files.push(Sending { id, key: one.key.clone(), name: one.name.clone(), size: one.size, on, picture, draft, call: call.clone() })
-        d.flights.push(Flight { id: call, steps: "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]", turn: d.turn, back: true })
+        d.flights.push(Flight {
+            id: call,
+            steps:
+            "[{\"do\":\"change\",\"with\":${std.json.encode(scope.Changes { changes: [scope.Change.make("file", id, [scope.to("name", one.name)])] })}}]",
+            turn: d.turn,
+            back: true,
+        })
         if picture { break }
     }
-    if picture { for one in all { if !d.files.any({ f => f.key == one.key }) { d.now_here.local_files.push(.StopPour { id: "", key: one.key.clone() }) } } }
+    if picture {
+        for one in all {
+            if !d.files.any({ f => f.key == one.key }) { d.now_here.local_files.push(.StopPour { id: "", key: one.key.clone() }) }
+        }
+    }
 }
 @derive(std.Json)
 pub struct Picked { pub key: str, pub name: str, pub size: u64, pub type: str = "" }
@@ -636,21 +829,33 @@ pub fn Data.encloses(mut d: Data, picked: str, on: scope.Id) -> Vec<Enclosed> {
     for i in before..d.files.len() {
         d.files[i].quiet = true
         let one = all[i - before].clone()
-        out.push(Enclosed { id: "${d.files[i].id}", name: one.name, size: std.num.max(1, one.size), picture: one.type is "image/png" | "image/jpeg" | "image/gif" | "image/webp" })
+        out.push(Enclosed {
+            id: "${d.files[i].id}",
+            name: one.name,
+            size: std.num.max(1, one.size),
+            picture: one.type is "image/png" | "image/jpeg" | "image/gif" | "image/webp",
+        })
     }
     out
 }
 pub fn Data.puts_on(mut d: Data, files: Vec<(scope.Id, u64)>, on: scope.Id) {
     if d.flights.is_empty() { return }
     let last = d.flights.len() - 1
-    for (id, size) in files { d.flights[last].steps = "${d.flights[last].steps[..d.flights[last].steps.len() - 1]},${step("file.done", Finish { id, on, size, picture: false, draft: false })}]" }
+    for (id, size) in files {
+        d.flights[
+            last
+        ].steps =
+            "${d.flights[last].steps[..d.flights[last].steps.len() - 1]},${step("file.done", Finish { id, on, size, picture: false, draft: false })}]"
+    }
 }
 pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let .Some(at) = d.files.find_index({ one => "${one.id}" == id }) else { return }
     let one = d.files[at].clone()
     if status != 200 {
         let _ = d.files.try_remove(at)
-        let why = (std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }).sentence
+        let why = (
+            std.json.decode<Refused>(std.text.from_utf8_lossy(body)) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }
+        ).sentence
         d.lost.push("${one.id}")
         d.tell(why, true)
         return
@@ -658,7 +863,12 @@ pub fn Data.poured(mut d: Data, id: str, status: u64, body: [u8]) {
     let call = "${d.fresh()}"
     d.files[at].pours = false
     d.files[at].call = call.clone()
-    d.flights.push(Flight { id: call, steps: "[${step("file.done", Finish { id: one.id, on: one.on, size: one.size, picture: one.picture, draft: one.draft })}]", turn: d.turn, back: true })
+    d.flights.push(Flight {
+        id: call,
+        steps: "[${step("file.done", Finish { id: one.id, on: one.on, size: one.size, picture: one.picture, draft: one.draft })}]",
+        turn: d.turn,
+        back: true,
+    })
 }
 priv fn Data.files_go(mut d: Data, call: str, refusal: str) {
     let refused = !refusal.is_empty()
@@ -692,14 +902,25 @@ pub fn somebody(words: str) -> (str, str, str) {
     let number = std.text.join([one.clone() for one in all if in_number(one) == one.len()], " ")
     let has_phone = in_number(number, true) >= 6
     if email.is_empty() && !has_phone { return (words.trim().clone(), "", "") }
-    (std.text.join([one.clone() for one in all if one != email && !(has_phone && in_number(one) == one.len())], " "), if has_phone { number } else { "" }, email.replace("mailto:", ""))
+    (
+        std.text.join([one.clone() for one in all if one != email && !(has_phone && in_number(one) == one.len())], " "),
+        if has_phone { number } else { "" },
+        email.replace("mailto:", ""),
+    )
 }
 fn in_number(text: str, digits: bool = false) -> u64 {
     let n: u64 = 0
     for i in 0..text.len() { let b = text.byte(i); if b >= '0' && b <= '9' || !digits && b is '+' | '-' | '(' | ')' | '/' | '.' { n += 1 } }
     n
 }
-pub fn called_in(kind: str, words: str) -> str { if kind == "person" { let (name, _, _) = somebody(words); if name.is_empty() { words.trim().clone() } else { name } } else { words.trim().clone() } }
+pub fn called_in(kind: str, words: str) -> str {
+    if kind == "person" {
+        let (name, _, _) = somebody(words)
+        if name.is_empty() { words.trim().clone() } else { name }
+    } else {
+        words.trim().clone()
+    }
+}
 pub fn named(kind: str, label: str, name: str) -> Vec<Put> {
     let bare = called_in(kind, name)
     if kind != "person" { return [put(label, bare)] }
@@ -714,7 +935,16 @@ pub fn named(kind: str, label: str, name: str) -> Vec<Put> {
 pub fn Data.makes(mut d: Data, kind: str, id: str, field: str, from: str, to: str, name: str) {
     let at = scope.Id.parse(id) catch { std.Malformed { .. } => return }
     let (new, label) = (d.fresh(), if d.kind(to) is .Some(k) { k.label.clone() } else { "name" })
-    d.change([make(to, new, named(to, label, name)), set(kind, at, [Put { from: .Some(was_seen(from)), ..put_link(field, Link { id: new, name: .Some(called_in(to, name)), kind: .Some(to.clone()) }) }])], t"${called_in(to, name)} added.")
+    d.change(
+        [
+            make(to, new, named(to, label, name)),
+            set(kind, at, [Put {
+                from: .Some(was_seen(from)),
+                ..put_link(field, Link { id: new, name: .Some(called_in(to, name)), kind: .Some(to.clone()) })
+            }]),
+        ],
+        t"${called_in(to, name)} added.",
+    )
 }
 
 @derive(std.Json)
@@ -737,7 +967,14 @@ pub fn Data.knock(mut d: Data, name: str, to: str, body: str) {
 pub fn Data.wants<I: std.Json>(mut d: Data, name: str, operation: str, input: I) {
     d.heard.retain({ one => one.name != name })
     let id = "${d.fresh()}"
-    d.flights.push(Flight { id, steps: "[${step(operation, input)}]", says: std.json.encode(""), turn: d.turn, back: true, name: name.clone() })
+    d.flights.push(Flight {
+        id,
+        steps: "[${step(operation, input)}]",
+        says: std.json.encode(""),
+        turn: d.turn,
+        back: true,
+        name: name.clone(),
+    })
 }
 pub fn Data.hears(mut d: Data, name: str) -> Option<Heard> {
     let at = d.heard.find_index({ one => one.name == name })?
@@ -753,15 +990,35 @@ pub fn Data.focus(mut d: Data, name: str) { d.steps.push(.Focus(name.clone())) }
 pub fn Data.focus_gently(mut d: Data, name: str) { d.steps.push(.Gently(name.clone())) }
 pub fn Data.resolve<A: std.Json>(mut d: Data, at: A) { d.resolved = std.json.encode(at) }
 pub fn Data.go(mut d: Data, to: str) { d.steps.push(.Go(to.clone())) }
-pub fn Data.copies(mut d: Data, text: str, says: Option<Words> = .None) { d.now_here.copying = says.clone(); d.steps.push(.Copy(text.clone())) }
+pub fn Data.copies(mut d: Data, text: str, says: Option<Words> = .None) {
+    d.now_here.copying = says.clone()
+    d.steps.push(.Copy(text.clone()))
+}
 pub fn Data.tells(mut d: Data, says: Words) { d.tell(says.key, false, "", says.holds) }
-pub fn Data.tell(mut d: Data, english: str, bad: bool = false, undo: str = "", holds: Vec<Hold> = [], return_to: str = "", sheet: str = "") {
+pub fn Data.tell(
+    mut d: Data,
+    english: str,
+    bad: bool = false,
+    undo: str = "",
+    holds: Vec<Hold> = [],
+    return_to: str = "",
+    sheet: str = "",
+) {
     d.versions += 1
     if d.notices.len() >= 2 {
         let oldest = d.notices.find_index { one => !d.held.any({ pending => pending.call == one.undo }) }
         if oldest is .Some(at) { let _ = d.notices.try_remove(at) }
     }
-    d.notices.push(Notice { id: d.versions, text: english.clone(), holds: holds.clone(), bad, undo: undo.clone(), sheet: sheet.clone(), return_to: return_to.clone(), until: d.now + (if bad { 12_000 } else { OFFERED }) })
+    d.notices.push(Notice {
+        id: d.versions,
+        text: english.clone(),
+        holds: holds.clone(),
+        bad,
+        undo: undo.clone(),
+        sheet: sheet.clone(),
+        return_to: return_to.clone(),
+        until: d.now + (if bad { 12_000 } else { OFFERED }),
+    })
 }
 
 @overflow(wrap)
@@ -797,10 +1054,12 @@ fn merged(over: str, under: str) -> str {
 
 fn shows<T: Row + std.Json>(p: Pending, mut into: Asked<T>, ask: scope.Find) {
     let at: Option<u64> = .None
-    for i in 0..into.rows.len() { if Row.key(into.rows[i]) == p.id {
-        at = .Some(i)
-        break
-    } }
+    for i in 0..into.rows.len() {
+        if Row.key(into.rows[i]) == p.id {
+            at = .Some(i)
+            break
+        }
+    }
     if at is .Some(i) {
         if p.trash {
             let _ = into.rows.try_remove(i)
@@ -819,17 +1078,33 @@ fn shows<T: Row + std.Json>(p: Pending, mut into: Asked<T>, ask: scope.Find) {
 
 fn fits(p: Pending, asked: Option<scope.Where>) -> bool {
     let .Some(w) = asked else { return true }
-    if w.any.is_some() || w.none.is_some() || w.words.is_some() || w.has.is_some() || w.from.is_some() || w.before.is_some() || w.to.is_some() || w.empty.is_some() { return false }
+    if w.any.is_some()
+        || w.none.is_some()
+        || w.words.is_some()
+        || w.has.is_some()
+        || w.from.is_some()
+        || w.before.is_some()
+        || w.to.is_some()
+        || w.empty.is_some()
+    {
+        return false
+    }
     for one in w.all ?? [] { if !fits(p, .Some(one.clone())) { return false } }
     let .Some(field) = w.field else { return true }
     let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
     let held: str = try { std.text.from_utf8_lossy(c.field(field)?.raw()?) } catch { std.json.Bad { .. } => "null" }
-    if w.equals is .Some(value) && !p.beside.any({ one => one.name == field && is_one_of(value, std.json.encode(one.value)) }) && !is_one_of(value, held) { return false }
+    if w.equals is .Some(value)
+        && !p.beside.any({ one => one.name == field && is_one_of(value, std.json.encode(one.value)) })
+        && !is_one_of(value, held)
+    {
+        return false
+    }
     w.differs is .None || w.differs is .Some(value) && !is_one_of(value, held)
 }
 pub fn is_one_of(all: std.json.Value, one: str) -> bool {
     let raw = std.json.encode(all)
-    raw == one || raw.starts_with("[") && ((try std.json.decode<Vec<std.json.Value>>(raw)).ok() ?? []).any({ it => std.json.encode(it) == one })
+    raw == one
+        || raw.starts_with("[") && ((try std.json.decode<Vec<std.json.Value>>(raw)).ok() ?? []).any({ it => std.json.encode(it) == one })
 }
 
 @derive(std.Json)
@@ -880,7 +1155,13 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
     let after = d.after_write()
     let (turn, now, hidden, asks): (u64, i64, bool, Vec<str>) = (d.turn, d.now, d.hidden, [])
     d.known.for_each_mut({ ask, mut k =>
-        for rest in k.rests { if rest == "clock" && now - k.came >= 60_000 || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms { k.old = true } }
+        for rest in k.rests {
+            if rest == "clock" && now - k.came >= 60_000
+                || rest.starts_with("clock:") && moment(rest[6..]) is .Some(at) && at.ms <= now && k.came < at.ms
+            {
+                k.old = true
+            }
+        }
         if k.used == turn && k.old && !k.flies && (!hidden || k.version == 0 || k.download) && k.ask_at(after) <= now {
             k.flies = true
             k.old = false
@@ -904,9 +1185,21 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
         let extra = ""
         if !f.part_of.is_empty() { extra.push(",\"part_of\":\"${f.part_of}\",\"through\":\"import\"") }
         if !f.expect.is_empty() { extra.push(",\"expect\":${std.json.encode(f.expect)}") }
-        out.push(.Fetch { id: f.id.clone(), body: if f.checked is .Some(call) { std.json.encode(call) } else { "{\"id\":\"${f.id}\",\"steps\":${f.steps}$extra${if f.preview { ",\"preview\":true" } else { "" }}}" } })
+        out.push(.Fetch {
+            id: f.id.clone(),
+            body: if f.checked is .Some(call) {
+                std.json.encode(call)
+            } else {
+                "{\"id\":\"${f.id}\",\"steps\":${f.steps}$extra${if f.preview { ",\"preview\":true" } else { "" }}}"
+            },
+        })
     }
-    for one in mut d.pictures { if !one.out { one.out = true; out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut }) } }
+    for one in mut d.pictures {
+        if !one.out {
+            one.out = true
+            out.push(.Picture { call: one.call.clone(), key: one.key.clone(), of: one.of.clone(), name: one.name.clone(), cut: one.cut })
+        }
+    }
     for one in mut d.files { if one.pours && !one.out { one.out = true; out.push(.Pour { id: "${one.id}", key: one.key.clone() }) } }
     if !d.line.up && !d.line.begun && d.line.next <= now && d.member.is_some() {
         d.line.begun = true
@@ -927,8 +1220,18 @@ pub fn Data.sends(mut d: Data, mut out: Vec<Errand>) {
 }
 
 priv fn Data.asks_for(mut d: Data, move asks: Vec<str>) {
-    for one in asks { if one.starts_with(WOULD) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[WOULD.len()..]}]", asks: [one.clone()], preview: true, turn: d.turn }) } }
-    for one in asks { if one.starts_with(APART) { let id = "${d.fresh()}"; d.flights.push(Flight { id, steps: "[${one[APART.len()..]}]", asks: [one.clone()], turn: d.turn }) } }
+    for one in asks {
+        if one.starts_with(WOULD) {
+            let id = "${d.fresh()}"
+            d.flights.push(Flight { id, steps: "[${one[WOULD.len()..]}]", asks: [one.clone()], preview: true, turn: d.turn })
+        }
+    }
+    for one in asks {
+        if one.starts_with(APART) {
+            let id = "${d.fresh()}"
+            d.flights.push(Flight { id, steps: "[${one[APART.len()..]}]", asks: [one.clone()], turn: d.turn })
+        }
+    }
     asks.retain({ one => !one.starts_with(WOULD) && !one.starts_with(APART) })
     if asks.is_empty() { return }
     let id = "${d.fresh()}"
@@ -952,7 +1255,15 @@ pub fn Data.due(d: Data) -> i64 {
     if !d.line.begun && d.line.next > 0 { at = std.num.min(at, d.line.next) }
     d.known.for_each({ _ask, k =>
         if k.used == turn && k.old && !k.flies && (!d.hidden || k.version == 0 || k.download) { at = std.num.min(at, k.ask_at(after)) }
-        if k.used == turn && !k.old && !k.flies { for rest in k.rests { if rest == "clock" { at = std.num.min(at, k.came + 60_000) } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now { at = std.num.min(at, m.ms) } } }
+        if k.used == turn && !k.old && !k.flies {
+            for rest in k.rests {
+                if rest == "clock" {
+                    at = std.num.min(at, k.came + 60_000)
+                } else if rest.starts_with("clock:") && moment(rest[6..]) is .Some(m) && m.ms > d.now {
+                    at = std.num.min(at, m.ms)
+                }
+            }
+        }
     })
     std.num.max(at, d.now + 1)
 }
@@ -997,12 +1308,27 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
         if !d.signed_out { d.signed_out = true; d.ended = d.member.is_none(); d.again = if d.ended { std.i64.MAX } else { d.now } }
         return
     }
-    let why = if whole { Refused { sentence: "" } } else { std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } } }
+    let why = if whole {
+        Refused { sentence: "" }
+    } else {
+        std.json.decode_bytes<Refused>(body) catch { std.json.Bad { .. } => Refused { sentence: AWAY } }
+    }
     let checked = f.checked.is_some() && !f.looks()
-    let uncertain = checked && !(status >= 400 && status < 500 && !(status is 408 | 429) && why.code != "signed-out" && !why.code.is_empty() && !why.sentence.is_empty())
+    let uncertain = checked
+        && !(
+            status >= 400
+                && status < 500
+                && !(status is 408 | 429)
+                && why.code != "signed-out"
+                && !why.code.is_empty()
+                && !why.sentence.is_empty()
+        )
     let away = status == 0 || status == 429 || status > 500 || uncertain
     let busy = f.report && why.code == "busy" && f.tries < 5
-    if !whole && (away || status == 200 || status == 500 || busy) && (if !f.looks() { away || f.report || f.tries < 8 } else { f.tries < 2 }) {
+    if !whole
+        && (away || status == 200 || status == 500 || busy)
+        && (if !f.looks() { away || f.report || f.tries < 8 } else { f.tries < 2 })
+    {
         d.flights[at].out = false
         d.flights[at].tries += 1
         d.flights[at].wait = d.now + (if f.tries == 0 { 300 } else if f.tries == 1 { 1_500 } else { 5_000 })
@@ -1010,21 +1336,36 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
     }
     let _ = d.flights.try_remove(at)
     let refusal = if whole || checked && status == 409 && why.code == "done" { "" }
-        else if checked && status == 409 && why.code == "late" { t"This was not sent.".key }
-        else { why.sentence.clone() }
+    else if checked && status == 409 && why.code == "late" { t"This was not sent.".key }
+    else { why.sentence.clone() }
     if f.checked is .Some(call) && call.preview {
         if call.id is .Some(uid) { d.saw("$uid", body, answers, refusal, why) }
         return
     }
     if f.report {
         let seen = if whole && f.preview { ((try std.json.decode_bytes<PreviewSeen>(body)).ok() ?? PreviewSeen {}).seen } else { "" }
-        d.now_here.receipt = .Some(Receipt { call: f.id.clone(), refusal: refusal.clone(), record: why.record.clone(), answers: answers.clone(), seen })
+        d.now_here.receipt = .Some(Receipt {
+            call: f.id.clone(),
+            refusal: refusal.clone(),
+            record: why.record.clone(),
+            answers: answers.clone(),
+            seen,
+        })
         if f.preview { return }
         if !f.part_of.is_empty() && !refusal.is_empty() { return }
     }
     if f.asks.is_empty() {
-        if !f.name.is_empty() { d.heard.push(Heard { name: f.name.clone(), status: if whole { 200 } else { status }, text: if whole { answers[0].clone() } else { std.text.from_utf8_lossy(body) } }) }
-        d.written(f, refusal, why.code, or_empty(why.field), if answers.is_empty() { Finishing {} } else { std.json.decode<Finishing>(answers[0]) ?? Finishing {} })
+        if !f.name.is_empty() {
+            d.heard.push(Heard {
+                name: f.name.clone(),
+                status: if whole { 200 } else { status },
+                text: if whole { answers[0].clone() } else { std.text.from_utf8_lossy(body) },
+            })
+        }
+        d.written(
+            f, refusal, why.code, or_empty(why.field),
+            if answers.is_empty() { Finishing {} } else { std.json.decode<Finishing>(answers[0]) ?? Finishing {} },
+        )
         return
     }
     if !whole && f.asks.len() > 1 && status >= 400 && status < 500 && status != 401 {
@@ -1037,7 +1378,9 @@ pub fn Data.came(mut d: Data, id: str, status: u64, body: [u8]) {
 
 fn Data.before(mut d: Data, call: str, body: [u8]) {
     let (asks, answers): (Vec<str>, Vec<str>) = ([], [])
-    if !read_answers(std.bytes.of_str(call), mut asks, "steps") || !read_answers(body, mut answers) || asks.len() != answers.len() { return }
+    if !read_answers(std.bytes.of_str(call), mut asks, "steps") || !read_answers(body, mut answers) || asks.len() != answers.len() {
+        return
+    }
     for ask in asks { d.known.insert(ask.clone(), Known { old: false, paid: d.now + TURN }) }
     d.heard(asks, answers, true, 200, "")
 }
@@ -1046,7 +1389,13 @@ priv fn Data.heard(mut d: Data, asks: Vec<str>, answers: Vec<str>, whole: bool, 
     for i in 0..asks.len() {
         d.versions += 1
         let (version, now, text) = (d.versions, d.now, if whole { answers[i].clone() } else { "" })
-        let rests: Vec<str> = if asks[i].starts_with("{\"do\":\"me\"") { ["member", "holds", "role"] } else if asks[i].starts_with("{\"do\":\"uses\"") { ["field", "view", "page", "dashboard"] } else { (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests }
+        let rests: Vec<str> = if asks[i].starts_with("{\"do\":\"me\"") {
+            ["member", "holds", "role"]
+        } else if asks[i].starts_with("{\"do\":\"uses\"") {
+            ["field", "view", "page", "dashboard"]
+        } else {
+            (std.json.decode<Rests>(text) catch { std.json.Bad { .. } => Rests {} }).rests
+        }
         let _ = d.known.modify(asks[i], { mut k =>
             k.flies = false
             k.sorry = refusal.clone()
@@ -1070,7 +1419,9 @@ struct Would { changes: Vec<Touched> = [] }
 struct Touched { kind: str, id: str }
 fn touches(body: [u8], answers: Vec<str>) -> str {
     let ids: Vec<str> = []
-    for one in (std.json.decode_bytes<Would>(body) catch { std.json.Bad { .. } => Would {} }).changes { if one.kind != "about" && !ids.contains(one.id) { ids.push(one.id.clone()) } }
+    for one in (std.json.decode_bytes<Would>(body) catch { std.json.Bad { .. } => Would {} }).changes {
+        if one.kind != "about" && !ids.contains(one.id) { ids.push(one.id.clone()) }
+    }
     "{\"records\":${ids.len()},\"says\":${if answers.is_empty() { "null" } else { answers[0] }}}"
 }
 @derive(std.Json)
@@ -1098,11 +1449,16 @@ fn Data.left_out(mut d: Data, f: Flight, done: Finishing, names: Vec<Pair>) {
     let again: Vec<Write> = []
     let steps = std.json.decode<Vec<scope.Step>>(f.steps) ?? []
     if !steps.is_empty() && (try std.json.decode<scope.Changes>(steps[0].input)).ok() is .Some(ask) {
-        for one in ask.changes { if one.id is .Some(id) && done.skipped.contains("$id") {
-            if d.pending.find_index({ p => p.call == f.id && p.id == "$id" }) is .Some(at) {
-                again.push(Write { change: scope.Change { from: .None, ..one.clone() }, shown: Pending { done: 0, ..d.pending[at].clone() } })
+        for one in ask.changes {
+            if one.id is .Some(id) && done.skipped.contains("$id") {
+                if d.pending.find_index({ p => p.call == f.id && p.id == "$id" }) is .Some(at) {
+                    again.push(Write {
+                        change: scope.Change { from: .None, ..one.clone() },
+                        shown: Pending { done: 0, ..d.pending[at].clone() },
+                    })
+                }
             }
-        } }
+        }
     }
     d.pending.retain({ p => p.call != f.id || !done.skipped.contains(p.id) })
     d.refused = d.turn
@@ -1116,7 +1472,13 @@ fn Data.left_out(mut d: Data, f: Flight, done: Finishing, names: Vec<Pair>) {
 fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = "", done: Finishing = Finishing {}) {
     let (turn, moved) = (d.turn, code == "moved")
     d.files_go(f.id, refusal)
-    if f.held { if refusal.is_empty() { for one in mut d.held { if one.call == f.id { one.until = d.now + 3_000 } } } else { d.held.retain({ one => one.call != f.id }) } }
+    if f.held {
+        if refusal.is_empty() {
+            for one in mut d.held { if one.call == f.id { one.until = d.now + 3_000 } }
+        } else {
+            d.held.retain({ one => one.call != f.id })
+        }
+    }
     if f.own {
         let end = End { call: f.id.clone(), refusal: refusal.clone(), code: code.clone(), slot: f.slot }
         if f.slot != 0 { if refusal.is_empty() && !f.back { d.past.push(f.id.clone()) }; d.ends.push(end) } else { d.fates.push(end) }
@@ -1152,25 +1514,37 @@ fn Data.written(mut d: Data, f: Flight, refusal: str, code: str, about: str = ""
             let words = t"$n [record|records] changed."
             d.tell(words.key, false, if n > 0 { f.id } else { "" }, words.holds)
         } else {
-            let says = if done.finishing.is_empty() { std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" } } else { Words { key: done.finishing.clone() } }
+            let says = if done.finishing.is_empty() {
+                std.json.decode<Words>(f.says) ?? Words { key: std.json.decode<str>(f.says) ?? "" }
+            } else {
+                Words { key: done.finishing.clone() }
+            }
             if !says.key.is_empty() { d.tell(says.key, false, if f.back || f.stays { "" } else { f.id }, says.holds, f.here) }
         }
         if nothing || f.back { d.groups.retain({ one => one.call != f.id }) }
     } else {
-        for p in d.pending { if p.call == f.id && !p.make && !p.trash {
-            let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
-            while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(one) {
-                let field = one.key_str() catch { std.json.Bad { .. } => continue }
-                d.stands_wrong(p.id, field, std.text.from_utf8_lossy(one.value.raw() catch { std.json.Bad { .. } => continue }), refusal, moved)
+        for p in d.pending {
+            if p.call == f.id && !p.make && !p.trash {
+                let c = std.json.Cursor.new(std.bytes.of_str(p.set).view_of())
+                while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(one) {
+                    let field = one.key_str() catch { std.json.Bad { .. } => continue }
+                    d.stands_wrong(
+                        p.id, field,
+                        std.text.from_utf8_lossy(one.value.raw() catch { std.json.Bad { .. } => continue }),
+                        refusal, moved,
+                    )
+                }
             }
-        } }
+        }
         d.hides(f.id)
         d.other_ways.retain({ one => one.name != f.id })
         d.groups.retain({ one => one.call != f.id })
         d.flights.retain({ one => !one.back || !one.steps.contains("\"call\":\"${f.id}\"") })
         if f.name.is_empty() && (f.form.is_empty() || d.making.call != f.id) { d.tell(refusal, true) }
     }
-    if !f.form.is_empty() && refusal.is_empty() && (d.making.form != f.form || d.making.call == f.id) { d.keep("form given ${f.form} ${f.path}", "") }
+    if !f.form.is_empty() && refusal.is_empty() && (d.making.form != f.form || d.making.call == f.id) {
+        d.keep("form given ${f.form} ${f.path}", "")
+    }
     if !f.form.is_empty() && d.making.call == f.id {
         if refusal.is_empty() { d.steps.push(.Comes { form: f.form.clone(), to: f.leads.clone() }); d.making = Making {} } else {
             let last = d.making.given[d.making.given.len() - 1].field.clone()
@@ -1240,10 +1614,11 @@ pub fn Data.takes_back(mut d: Data, call: str) {
     } else if !d.past.contains(call) { return }
     d.past.retain({ one => one != call })
     d.notices.retain({ one => one.undo != call })
-    if call.starts_with(FILE) { if (try scope.Id.parse(call[FILE.len()..])).ok() is .Some(file) {
-        d.change([trash("file", file)], t"Moved to the trash.")
-        d.flights[d.flights.len() - 1].back = true
-    }; return }
+    if call.starts_with(FILE) {
+        if (try scope.Id.parse(call[FILE.len()..])).ok() is .Some(file) {
+            d.change([trash("file", file)], t"Moved to the trash.")
+            d.flights[d.flights.len() - 1].back = true
+        }; return }
     let id = "${d.fresh()}"
     if d.other_ways.find_index({ one => one.name == call }) is .Some(at) {
         let steps = d.other_ways[at].value.clone()
@@ -1255,7 +1630,13 @@ pub fn Data.takes_back(mut d: Data, call: str) {
         d.groups[at].call = id.clone()
         ",\"skip_moved\":true"
     } else { "" }
-    d.flights.push(Flight { id, steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"$skip}}]", says: std.json.encode("Undone."), turn: d.turn, back: true })
+    d.flights.push(Flight {
+        id,
+        steps: "[{\"do\":\"undo\",\"with\":{\"call\":\"$call\"$skip}}]",
+        says: std.json.encode("Undone."),
+        turn: d.turn,
+        back: true,
+    })
 }
 
 pub fn Data.undoes(mut d: Data, calls: Vec<scope.Id>) {
@@ -1298,7 +1679,11 @@ pub fn Data.line_said(mut d: Data, text: str) -> bool {
 fn Data.caught_up(mut d: Data, drawn: u64) {
     if !d.checking_changes { return }
     let (turn, waiting) = (d.turn, false)
-    d.known.for_each({ _ask, k => if (k.used == turn || k.used == drawn) && k.version > 0 && (k.old || k.flies || !k.sorry.is_empty()) { waiting = true } })
+    d.known.for_each(
+        { _ask, k =>
+            if (k.used == turn || k.used == drawn) && k.version > 0 && (k.old || k.flies || !k.sorry.is_empty()) { waiting = true }
+        },
+    )
     d.checking_changes = waiting
 }
 

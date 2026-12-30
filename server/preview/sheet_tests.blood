@@ -6,7 +6,11 @@ test "a saved csv cell is read as text including a quote, a line break and a har
     let cell = csv_cell(name)
     assert cell.starts_with("\"› =")
     bytes.push_str("\u{feff}Record Id,Name,City\r\nx,$cell,Kiruna\r\n")
-    assert text_sheet("people.csv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[0].at(1) == "Name" && s.rows[1].at(1) == name && s.rows[1].at(2) == "Kiruna"
+    assert text_sheet("people.csv", bytes.view_of()) is .Some(s)
+        && s.rows.len() == 2
+        && s.rows[0].at(1) == "Name"
+        && s.rows[1].at(1) == name
+        && s.rows[1].at(2) == "Kiruna"
 }
 test "the mark on an older cell only comes off before an old formula starter" {
     let file = "Name,Note\r\n\u{200d}=1+2,\"\u{200d}@Kim, Åsa\"\r\n\u{200d}Åsa,\u{200d}＝1\r\n"
@@ -17,14 +21,21 @@ test "the mark on an older cell only comes off before an old formula starter" {
 }
 
 test "text stays in one cell and keeps any marks of its own" {
-    for name in ["=1", "+1", "-1", "@Åsa", "\tBo", "\rBo", "\nBo", "＝1", "＋1", "－1", "＠Bo", "  =1", "\u{feff}=1", "› =1", "› › +1", "\u{200d}-1"] {
+    for name in [
+        "=1", "+1", "-1", "@Åsa", "\tBo", "\rBo", "\nBo", "＝1", "＋1", "－1", "＠Bo", "  =1",
+        "\u{feff}=1",
+        "› =1", "› › +1",
+        "\u{200d}-1",
+    ] {
         let cell = csv_cell(name)
         assert cell.starts_with("› ") || cell.starts_with("\"› ")
-        assert text_sheet("names.csv", std.bytes.of_str("Post-id;Name;City\r\nx;$cell;Åre\r\n")) is .Some(s) && s.rows[1].cells == ["x", name.clone(), "Åre"]
+        assert text_sheet("names.csv", std.bytes.of_str("Post-id;Name;City\r\nx;$cell;Åre\r\n")) is .Some(s)
+            && s.rows[1].cells == ["x", name.clone(), "Åre"]
     }
     for name in ["Åsa", "› Åsa", "A+B", "  Åsa", "O'Neil"] { assert csv_cell(name) == name }
     let note = "Åsa\t=1,\";@Bo\r\n+2"
-    assert text_sheet("notes.csv", std.bytes.of_str("Note,City\r\n${csv_cell(note)},Åre\r\n")) is .Some(s) && s.rows[1].cells == [note, "Åre"]
+    assert text_sheet("notes.csv", std.bytes.of_str("Note,City\r\n${csv_cell(note)},Åre\r\n")) is .Some(s)
+        && s.rows[1].cells == [note, "Åre"]
 }
 
 test "a Swedish sheet with a title uses semicolons and keeps the original row numbers" {
@@ -39,7 +50,10 @@ test "the workbook follows the sheet id, decodes runs and leaves the gap before 
         ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="rId3" Target="worksheets/sheet7.xml"/></Relationships>"#),
         ("xl/styles.xml", r#"<styleSheet><cellXfs><xf numFmtId="0"/><xf numFmtId="14"/></cellXfs></styleSheet>"#),
         ("xl/sharedStrings.xml", r#"<sst><si><r><t>Å &amp; </t></r><r><t>Ö</t></r></si></sst>"#),
-        ("xl/worksheets/sheet7.xml", r#"<worksheet><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>Name</t></is></c></row><row r="5"><c r="A5" t="s"><v>0</v></c><c r="C5" s="1"><v>25569</v></c></row></sheetData></worksheet>"#),
+        (
+            "xl/worksheets/sheet7.xml",
+            r#"<worksheet><sheetData><row r="2"><c r="A2" t="inlineStr"><is><t>Name</t></is></c></row><row r="5"><c r="A5" t="s"><v>0</v></c><c r="C5" s="1"><v>25569</v></c></row></sheetData></worksheet>"#,
+        ),
     ] { a.put(pair.0, std.bytes.of_str(pair.1), .Deflated)? }
     let book = workbook(a.to_bytes()) ?? []
     assert book.len() == 1 && book[0].name == "Kunder"
@@ -55,7 +69,10 @@ test "an Excel CSV saved as Windows-1252 keeps Swedish letters and the euro sign
 test "Excel Unicode text starts with a little endian byte order mark" {
     let bytes = std.bytes.Bytes.new()
     for u in std.utf16.utf8_to_utf16("\u{feff}Namn\tOrt\r\nÅsa\tÖrebro") { bytes.push_u16_le(u) }
-    assert text_sheet("people.tsv", bytes.view_of()) is .Some(s) && s.rows.len() == 2 && s.rows[1].at(0) == "Åsa" && s.rows[1].at(1) == "Örebro"
+    assert text_sheet("people.tsv", bytes.view_of()) is .Some(s)
+        && s.rows.len() == 2
+        && s.rows[1].at(0) == "Åsa"
+        && s.rows[1].at(1) == "Örebro"
 }
 
 test "the number in a workbook keeps its currency and is scaled only once" {
@@ -69,12 +86,14 @@ test "the number in a workbook keeps its currency and is scaled only once" {
           <numFmt numFmtId="166" formatCode="[$€-1] #,##0.00"/>
           <numFmt numFmtId="167" formatCode="[$-41D]000 00"/>
           <numFmt numFmtId="168" formatCode="&quot;+46 &quot;0"/>
-        </numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="9"/></cellXfs></styleSheet>"##),
+        </numFmts><cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="167"/><xf numFmtId="168"/><xf numFmtId="9"/></cellXfs></styleSheet>"##
+        ),
         ("xl/worksheets/sheet.xml", r#"<worksheet><sheetData><row>
           <c s="1"><v>850</v></c><c s="2"><v>850123</v></c><c s="3"><v>875</v></c>
           <c s="4"><v>1145</v></c><c s="5"><v>317001234</v></c><c s="6"><v>0.125</v></c>
           <c><v>124.375</v></c><c t="e"><v>#N/A</v></c>
-        </row></sheetData></worksheet>"#),
+        </row></sheetData></worksheet>"#
+        ),
     ] { a.put(pair.0, std.bytes.of_str(pair.1), .Deflated)? }
     let book = workbook(a.to_bytes()) ?? []
     assert book.len() == 1
@@ -90,7 +109,11 @@ test "the file excerpt ends at the byte limit even with repeated strings and a w
     assert prices.starts_with("[\"1\",\"€\"]") && prices.len() <= EXCERPT && more
     let a = zip.Archive.new()
     a.put("xl/workbook.xml", b"<workbook><sheet name=\"Values\" r:id=\"one\"/></workbook>", .Deflated)?
-    a.put("xl/_rels/workbook.xml.rels", b"<Relationships><Relationship Id=\"one\" Target=\"worksheets/a.xml\"/></Relationships>", .Deflated)?
+    a.put(
+        "xl/_rels/workbook.xml.rels",
+        b"<Relationships><Relationship Id=\"one\" Target=\"worksheets/a.xml\"/></Relationships>",
+        .Deflated,
+    )?
     let name = "long".repeat(2000)
     a.put("xl/sharedStrings.xml", std.bytes.of_str("<sst><si><t>$name</t></si></sst>"), .Deflated)?
     let row = "<row><c t=\"s\"><v>0</v></c></row>".repeat(1000)
@@ -123,12 +146,19 @@ test "shared and inline workbook cells keep their meaning under any headings" {
     let a = zip.Archive.new()
     for pair in [
         ("xl/workbook.xml", r#"<workbook><sheets><sheet name="Old" r:id="r1"/><sheet name="New" r:id="r2"/></sheets></workbook>"#),
-        ("xl/_rels/workbook.xml.rels", r#"<Relationships><Relationship Id="r1" Target="worksheets/old.xml"/><Relationship Id="r2" Target="worksheets/new.xml"/></Relationships>"#),
+        (
+            "xl/_rels/workbook.xml.rels",
+            r#"<Relationships><Relationship Id="r1" Target="worksheets/old.xml"/><Relationship Id="r2" Target="worksheets/new.xml"/></Relationships>"#,
+        ),
         ("xl/sharedStrings.xml", r#"<sst><si><t>› -today</t></si><si><t>Record Id</t></si></sst>"#),
     ] { a.put(pair.0, std.bytes.of_str(pair.1), .Deflated)? }
     for (name, first) in [("old", r#"<c t="inlineStr"><is><t>Id</t></is></c>"#), ("new", r#"<c t="s"><v>1</v></c>"#)] {
         let row = r#"<row><c t="s"><v>0</v></c><c t="inlineStr"><is><t>› +1</t></is></c></row>"#
-        a.put("xl/worksheets/$name.xml", std.bytes.of_str("<worksheet><sheetData><row>$first</row>$row</sheetData></worksheet>"), .Deflated)?
+        a.put(
+            "xl/worksheets/$name.xml",
+            std.bytes.of_str("<worksheet><sheetData><row>$first</row>$row</sheetData></worksheet>"),
+            .Deflated,
+        )?
     }
     let book = workbook(a.to_bytes()) ?? []
     assert book.len() == 2 && book[0].rows[1].cells == ["-today", "+1"]

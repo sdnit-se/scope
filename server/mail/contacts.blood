@@ -13,7 +13,9 @@ pub fn customer_mail(member: scope.Id, found: SafeMail, ours: Ours) -> Option<Cu
     let hidden = found.hidden.clone()
     for id in found.related { if blocked_thread(id)? { return .None } }
     let addresses = scope.once_each([p.address.clone() for p in everybody(mail)])
-    if addresses.len() + hidden.len() > 50 || !addresses.any({ address => ours.own.any({ own => scope.same_mail(address, own) }) }) { return .None }
+    if addresses.len() + hidden.len() > 50 || !addresses.any({ address => ours.own.any({ own => scope.same_mail(address, own) }) }) {
+        return .None
+    }
     let (contacts, companies, domains, unknown): (Vec<scope.Id>, Vec<scope.Id>, Vec<str>, Vec<str>) = ([], [], [], [])
     let all = addresses.clone()
     all.append_cloned(hidden)
@@ -47,7 +49,8 @@ pub fn private_words(words: str) -> bool {
     let low = scope.plain(words)
     ["privat", "prive", "personlig", "personal", "personnel", "personlich", "confidenti", "konfidenti",
         "sekretess", "fortrolig", "hemlig", "hemmelig", "vertraulich", "geheim", "secret", "luottamuksell",
-        "yksityi", "salainen", "confidencial", "riservat", "prywat", "poufne"].any({ word => low.contains(" $word") })
+        "yksityi", "salainen", "confidencial", "riservat", "prywat", "poufne"
+    ].any({ word => low.contains(" $word") })
 }
 
 @derive(std.Json)
@@ -55,11 +58,14 @@ pub struct SafeMail { pub mail: Message, pub hidden: Vec<str>, pub related: Vec<
 
 pub fn safe_mail(raw: GmailMessage, excluded: Vec<str>, known: Vec<str>, since: str) -> Option<SafeMail> {
     let at: Option<str> = try scope.moment_of(came_at(raw.came)?)
-    if at? < since || raw.labels.any({ name => name is "SPAM" | "TRASH" | "DRAFT" || excluded.contains(name) || !known.contains(name) }) { return .None }
+    if at? < since || raw.labels.any({ name => name is "SPAM" | "TRASH" | "DRAFT" || excluded.contains(name) || !known.contains(name) }) {
+        return .None
+    }
     let part = part_in_gmail(raw.payload?)
     if part.heads.any({ h => h.name.starts_with("list-") || h.name is "x-auto-response-suppress" | "x-autoreply" | "x-autorespond"
         || h.name == "auto-submitted" && h.value.trim().lower() != "no"
-        || h.name == "precedence" && scope.words_of(h.value.lower()).any({ w => w is "bulk" | "list" | "junk" }) }) { return .None }
+        || h.name == "precedence" && scope.words_of(h.value.lower()).any({ w => w is "bulk" | "list" | "junk" })
+    }) { return .None }
     let (hidden, related): (Vec<str>, Vec<str>) = ([], [])
     for field in ["from", "to", "cc", "bcc", "reply-to", "subject", "message-id", "references", "in-reply-to"] {
         let values = [h.value.clone() for h in part.heads if h.name == field]
@@ -84,7 +90,8 @@ pub fn safe_mail(raw: GmailMessage, excluded: Vec<str>, known: Vec<str>, since: 
     let mail = message_of(part, raw.came)?
     if !is_real(mail.id) || private_words(mail.subject) || mail.from.is_none() { return .None }
     if ["automatic reply", "auto reply", "out of office", "automatiskt svar", "franvaromeddelande",
-        "abwesenheitsnotiz", "reponse automatique"].any({ tag => scope.plain(mail.subject).starts_with(" $tag ") }) { return .None }
+        "abwesenheitsnotiz", "reponse automatique"
+    ].any({ tag => scope.plain(mail.subject).starts_with(" $tag ") }) { return .None }
     mail.text = scope.mailbox.opening(mail.text, mail.subject)?
     related.push(mail.id.clone())
     .Some(SafeMail { mail, hidden, related: scope.once_each(related) })

@@ -47,7 +47,8 @@ priv const TOOLS: str = r#""tools":[
 "steps":{"type":"array","items":{"type":"object","required":["do"],"properties":{"do":{"type":"string"},"with":{"type":"object"}}}}}},"annotations":{"readOnlyHint":false,"destructiveHint":true,"openWorldHint":true}}],"ttlMs":3600000,"cacheScope":"public""#
 
 priv const RUN: str = "scope_run"
-priv const RUN_TOOL: str = r#"{"name":"scope_run","description":"Runs a JavaScript program beside the data: loops, joins and counts over many records, or a change worked out from what it reads. For one question or one change scope_do costs less. The program is the body of an async function that has\ndeclare function scope<N extends keyof Operations>(name: N, input: Operations[N][\"with\"]): Promise<Operations[N][\"gives\"]>\nand scope.all(steps: Step[]) for several steps, all or none, with the types of scope_types. Such as: const { rows } = await scope(\"find\", { kind: \"person\", fields: [\"company\"], where: { field: \"phone\", empty: true } }); return rows.length\nA refusal throws an Error with its sentence and code. No network and no import; console.log comes back as printed. At most 30 seconds, 1,000 calls and 24,000 characters returned. The answer is { id, gives, printed?, calls, changed? }: changed counts lines of history by kind, and undo with that id takes back all that the run wrote.","inputSchema":{"type":"object","required":["code"],"properties":{
+priv const RUN_TOOL: str =
+    r#"{"name":"scope_run","description":"Runs a JavaScript program beside the data: loops, joins and counts over many records, or a change worked out from what it reads. For one question or one change scope_do costs less. The program is the body of an async function that has\ndeclare function scope<N extends keyof Operations>(name: N, input: Operations[N][\"with\"]): Promise<Operations[N][\"gives\"]>\nand scope.all(steps: Step[]) for several steps, all or none, with the types of scope_types. Such as: const { rows } = await scope(\"find\", { kind: \"person\", fields: [\"company\"], where: { field: \"phone\", empty: true } }); return rows.length\nA refusal throws an Error with its sentence and code. No network and no import; console.log comes back as printed. At most 30 seconds, 1,000 calls and 24,000 characters returned. The answer is { id, gives, printed?, calls, changed? }: changed counts lines of history by kind, and undo with that id takes back all that the run wrote.","inputSchema":{"type":"object","required":["code"],"properties":{
 "code":{"type":"string"},"id":{"type":"string","description":"A UUID you choose, the same when you try again: nothing is written twice"},
 "preview":{"type":"boolean","description":"Writes nothing and says what would change. What the program reads after its first change is Scope as it is, not as changed"}}}}"#
 
@@ -58,12 +59,19 @@ priv struct Run { code: str, @std.Json(omit_empty) id: Option<Id> = .None, previ
 priv fn tools(book: Book) -> str { if book.runs { TOOLS.replace("],\"ttlMs\"", ",$RUN_TOOL],\"ttlMs\"") } else { TOOLS.clone() } }
 
 priv fn from_no_other_page(book: Book, head: str) fails { Refusal } {
-    if header_in(head, "origin") is .Some(from) && !book.address.is_empty() && from != book.address { fail Refusal.new(.Forbidden, "Agents are not spoken to from the page of another site.") }
+    if header_in(head, "origin") is .Some(from) && !book.address.is_empty() && from != book.address {
+        fail Refusal.new(.Forbidden, "Agents are not spoken to from the page of another site.")
+    }
 }
 
 priv fn not_spoken(id: str, status: u16, code: i64, message: str, data: str = "") -> Reply {
     let more = if data.is_empty() { "" } else { ",\"data\":$data" }
-    Reply { status, ..ok("{\"jsonrpc\":\"2.0\",\"id\":${if id.is_empty() { "null" } else { id }},\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}$more}}") }
+    Reply {
+        status,
+        ..ok(
+            "{\"jsonrpc\":\"2.0\",\"id\":${if id.is_empty() { "null" } else { id }},\"error\":{\"code\":$code,\"message\":${std.json.encode(message)}$more}}",
+        )
+    }
 }
 
 priv fn tool_named(head: str) -> Option<str> {
@@ -82,7 +90,11 @@ priv fn turned_away(head: str, message: Message, speaks: Versed) -> Option<Reply
     }
     let .Some(version) = (if meta.is_some() { meta.clone() } else { header.clone() }) else { return .None }
     if !SPEAKS.contains(version) {
-        return .Some(not_spoken(id, 400, -32022, "That version of the protocol is not spoken here.", "{\"supported\":$versions,\"requested\":${std.json.encode(version)}}"))
+        return .Some(not_spoken(
+            id, 400, -32022,
+            "That version of the protocol is not spoken here.",
+            "{\"supported\":$versions,\"requested\":${std.json.encode(version)}}",
+        ))
     }
     if version != SPEAKS[0] { return .None }
     if header.is_none() { return .Some(not_spoken(id, 400, -32020, "The header MCP-Protocol-Version is missing.")) }
@@ -93,29 +105,49 @@ priv fn turned_away(head: str, message: Message, speaks: Versed) -> Option<Reply
         return .Some(not_spoken(id, 400, -32020, "The header Mcp-Name has to say ${speaks.name ?? ""}, as the message does."))
     }
     if meta.is_none() || (speaks.meta is .Some(said) && said.can.is_empty()) {
-        return .Some(not_spoken(id, 400, -32602, "Every message has io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities in params._meta."))
+        return .Some(not_spoken(
+            id, 400, -32602,
+            "Every message has io.modelcontextprotocol/protocolVersion and io.modelcontextprotocol/clientCapabilities in params._meta.",
+        ))
     }
     if !(message.method is "server/discover" | "tools/list" | "tools/call") {
-        return .Some(not_spoken(id, 404, -32601, "There is no method called ${message.method}. There are server/discover, tools/list and tools/call."))
+        return .Some(not_spoken(
+            id, 404, -32601,
+            "There is no method called ${message.method}. There are server/discover, tools/list and tools/call.",
+        ))
     }
     .None
 }
 
-priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "", head: str = "") -> First needs { Db, Vault, Outside } fails { Refusal } {
-    let message: Message = std.json.decode_bytes(input) catch { e => fail Refusal.new(.Invalid, "The message cannot be read: ${e.format()}.") }
+priv fn listened_to(
+    book: Book,
+    by: Actor,
+    input: [u8],
+    id: str = "",
+    head: str = "",
+) -> First needs { Db, Vault, Outside } fails { Refusal } {
+    let message: Message = std.json.decode_bytes(input) catch {
+        e => fail Refusal.new(.Invalid, "The message cannot be read: ${e.format()}."),
+    }
     if message.id.is_empty() { return .Replied(Reply { status: 202, ..ok("") }) }
-    let speaks: Versed = std.json.decode(if message.params.is_empty() { "{}" } else { message.params }) catch { std.json.Bad { .. } => Versed {} }
+    let speaks: Versed = std.json.decode(if message.params.is_empty() { "{}" } else { message.params }) catch {
+        std.json.Bad { .. } => Versed {},
+    }
     if turned_away(head, message, speaks) is .Some(reply) { return .Replied(reply) }
     let named = speaks.name ?? ""
     if message.method == "tools/call" && !(named is "scope_types" | "scope_do" || named == RUN && book.runs) {
-        return .Replied(not_spoken(message.id, 200, -32602, "There is no tool called $named. There are scope_types${if book.runs { ", scope_do and scope_run" } else { " and scope_do" }}."))
+        return .Replied(not_spoken(
+            message.id, 200, -32602,
+            "There is no tool called $named. There are scope_types${if book.runs { ", scope_do and scope_run" } else { " and scope_do" }}.",
+        ))
     }
     let result: str = match message.method {
         "initialize" => {
             let asked = speaks.version ?? ""
             "{\"protocolVersion\":\"${if SPEAKS.contains(asked) && asked != SPEAKS[0] { asked } else { SPEAKS[1].clone() }}\",$HELLO}"
         },
-        "server/discover" => "{$COMPLETE,\"supportedVersions\":${std.json.encode(SPEAKS)},\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}",
+        "server/discover" =>
+            "{$COMPLETE,\"supportedVersions\":${std.json.encode(SPEAKS)},\"ttlMs\":3600000,\"cacheScope\":\"public\",$HELLO}",
         "ping" => "{}",
         "tools/list" => "{$COMPLETE,${tools(book)}}",
         "tools/call" => match try used(book, by, message.params, id) {
@@ -129,7 +161,10 @@ priv fn listened_to(book: Book, by: Actor, input: [u8], id: str = "", head: str 
 }
 
 priv fn spoken(book: Book, by: Actor, input: [u8], id: str = "") -> str needs { Db, Vault, Outside } fails { Refusal } {
-    match listened_to(book, by, input, id)? { .Replied(reply) => std.text.from_utf8_lossy(reply.body), .Away(away) => waited(book, .Away(away.clone()))? }
+    match listened_to(book, by, input, id)? {
+        .Replied(reply) => std.text.from_utf8_lossy(reply.body),
+        .Away(away) => waited(book, .Away(away.clone()))?,
+    }
 }
 
 priv fn answered_to(number: str, result: str) -> str { "{\"jsonrpc\":\"2.0\",\"id\":$number,\"result\":$result}" }
@@ -171,7 +206,9 @@ priv fn briefly(answer: str) -> str {
 
 priv fn brief_into(v: std.json.Value, mut out: str, completed: bool = false) {
     match v {
-        .Str { value } if value.len() > BEGINS + 100 => out.push(std.json.encode("${value[..value.floor_char_boundary(BEGINS)]}… [${value.char_count()} characters. $CUT")),
+        .Str { value } if value.len() > BEGINS + 100 => out.push(std.json.encode(
+            "${value[..value.floor_char_boundary(BEGINS)]}… [${value.char_count()} characters. $CUT",
+        )),
         .List { items } => {
             out.push("[")
             for i in 0..items.len() {
@@ -191,7 +228,11 @@ priv fn brief_into(v: std.json.Value, mut out: str, completed: bool = false) {
                     out.push("],\"more_changes\":\"${items.len() - 1} more history lines. Send the same id with whole true to read them.\"")
                     continue
                 }
-                if sealed && values.get(i) is .Object { .. } { out.push(values.get(i).encode()) } else { brief_into(values.get(i), mut out) }
+                if sealed && values.get(i) is .Object { .. } {
+                    out.push(values.get(i).encode())
+                } else {
+                    brief_into(values.get(i), mut out)
+                }
             }
             out.push("}")
         },
@@ -227,8 +268,12 @@ priv fn meant(book: Book, by: Actor, call: Call, e: Refusal) -> str needs { Db }
     for step in call.steps {
         if book.operation(step.name).is_none() { return or_nearest(step.name, [one.name.clone() for one in doable(book, by) ?? []]) }
         for name in kinds_in(step) {
-            let .Some(at) = kinds.find_index({ kind => kind.name == name }) else { return or_nearest(name, [kind.name.clone() for kind in kinds]) }
-            if e.field is .Some(field) && !kinds[at].fields.any({ one => one.name == field }) { return or_nearest(field, [one.name.clone() for one in kinds[at].fields]) }
+            let .Some(at) = kinds.find_index({ kind => kind.name == name }) else {
+                return or_nearest(name, [kind.name.clone() for kind in kinds])
+            }
+            if e.field is .Some(field) && !kinds[at].fields.any({ one => one.name == field }) {
+                return or_nearest(field, [one.name.clone() for one in kinds[at].fields])
+            }
         }
     }
     ""
@@ -240,17 +285,29 @@ priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
     if e.next.is_some() { return e.clone() }
     let next = match e.code {
         .Invalid => "Read what it takes, scope_types with names ${std.json.encode(names)}, and send scope_do again.",
-        .Unknown => "See what there is: scope_types lists the operations and kinds, with words only those that have them. find and search in scope_do look for records, and find with trashed true looks in the trash.",
-        .Forbidden if e.field.is_some() && e.sentence.ends_with(FILLED_IN) && names.contains("change") => "Leave that field out of what you write: Scope fills it in, or works it out from other records. Its line in scope_types with names ${std.json.encode(names)} says which, and a kind of that name is where you write it, as the kind about is for what a note is about.",
-        .Forbidden => "No other call gets around this. Tell your person: it is theirs to do, or somebody's whose role may. The operation roles in scope_do says which role may what.",
-        .Moved => "Something else stands there now than this call went by. Read it again with find in scope_do before you decide what to do.",
-        .Taken => "Something else has that already. Look with find in scope_do for what is there, and change that one or choose another value. If it was the id or the part_of of the call, choose a new UUID.",
+        .Unknown =>
+            "See what there is: scope_types lists the operations and kinds, with words only those that have them. find and search in scope_do look for records, and find with trashed true looks in the trash.",
+        .Forbidden if e.field.is_some()
+            && e.sentence.ends_with(FILLED_IN)
+            && names.contains(
+                "change",
+            ) =>
+                "Leave that field out of what you write: Scope fills it in, or works it out from other records. Its line in scope_types with names ${std.json.encode(names)} says which, and a kind of that name is where you write it, as the kind about is for what a note is about.",
+        .Forbidden =>
+            "No other call gets around this. Tell your person: it is theirs to do, or somebody's whose role may. The operation roles in scope_do says which role may what.",
+        .Moved =>
+            "Something else stands there now than this call went by. Read it again with find in scope_do before you decide what to do.",
+        .Taken =>
+            "Something else has that already. Look with find in scope_do for what is there, and change that one or choose another value. If it was the id or the part_of of the call, choose a new UUID.",
         .Unsure => "Do not send it again yet. The operation jobs in scope_do says how it stands and what settles it.",
         .Busy => "Send the same scope_do again, with the same id.",
         .Late => "It was not done. If it is still wanted, send the same steps with a new id and a later until, or with none.",
         .Done => "Do not send it again. changes in scope_do with mine true shows what it wrote.",
-        .Unset => "Something that this needs has not been set up here. If the sentence names a setting, somebody who may change settings fills it in: change on the kind setting, in scope_do. Tell your person.",
-        .SignedOut | .Broken => "This is not about what you sent, so do not send it again. Say what is wrong with wrong.tell in scope_do, in words, and tell your person what you tried.",
+        .Unset =>
+            "Something that this needs has not been set up here. If the sentence names a setting, somebody who may change settings fills it in: change on the kind setting, in scope_do. Tell your person.",
+        .SignedOut
+            | .Broken =>
+                "This is not about what you sent, so do not send it again. Say what is wrong with wrong.tell in scope_do, in words, and tell your person what you tried.",
     }
     Refusal { next: .Some("$first$next"), ..e.clone() }
 }
@@ -258,10 +315,13 @@ priv fn with_next(e: Refusal, names: Vec<str>, first: str = "") -> Refusal {
 priv fn run_next(e: Refusal) -> Refusal {
     let next = match e.code {
         .Busy => "Send the same scope_run again in a few seconds, with the same id.",
-        .Taken => "If its answer was lost, read what you need with scope_do: changes with mine true shows what it wrote. To do it over, undo with the id of the run as the call takes all of it back. Then, or to go on from where it stopped, send scope_run with a new id.",
-        .Unsure => "Before anything else, see what it wrote: changes in scope_do with mine true lists your latest changes. Then send scope_run with a new id, for what is left to do.",
+        .Taken =>
+            "If its answer was lost, read what you need with scope_do: changes with mine true shows what it wrote. To do it over, undo with the id of the run as the call takes all of it back. Then, or to go on from where it stopped, send scope_run with a new id.",
+        .Unsure =>
+            "Before anything else, see what it wrote: changes in scope_do with mine true lists your latest changes. Then send scope_run with a new id, for what is left to do.",
         .Unset => "Do the same with scope_do, one call at a time.",
-        _ => "Mend the program where the sentence says, and send scope_run again with a new id. When an operation in it was refused, scope_types with the name of that operation says what it takes.",
+        _ =>
+            "Mend the program where the sentence says, and send scope_run again with a new id. When an operation in it was refused, scope_types with the name of that operation says what it takes.",
     }
     Refusal { next: .Some(next), ..e.clone() }
 }
@@ -274,30 +334,73 @@ priv fn used(book: Book, by: Actor, params: str, id: str) -> Outcome needs { Db,
     let ask: Use = std.json.decode(params) catch { e => fail Refusal.new(.Invalid, "The tool call cannot be read: ${e.format()}.") }
     match ask.name {
         "scope_types" => {
-            let wanted: Wanted = std.json.decode(if ask.arguments.is_empty() { "{}" } else { ask.arguments }) catch { std.json.Bad { .. } => Wanted {} }
+            let wanted: Wanted = std.json.decode(if ask.arguments.is_empty() { "{}" } else { ask.arguments }) catch {
+                std.json.Bad { .. } => Wanted {},
+            }
             let names = wanted.names ?? []
-            .Ended(if names.is_empty() { index(book, by, wanted.words ?? "")? } else if names.contains("*") { types(book, by)? } else { types_of(book, by, names)? })
+            .Ended(
+                if names.is_empty() {
+                    index(book, by, wanted.words ?? "")?
+                } else if names.contains("*") {
+                    types(book, by)?
+                } else {
+                    types_of(book, by, names)?
+                },
+            )
         },
         "scope_do" => {
-            let call: Call = std.json.decode(ask.arguments) catch { e => fail with_next(Refusal.new(.Invalid, "The call cannot be read: ${e.format()}."), ["find"]) }
-            if is_excerpt_back(book, call, ask.arguments) { fail with_next(Refusal.new(.Invalid, "A text in this call is an excerpt, as its end says. To add to that text or replace a piece of it, use text.change in scope_do, which needs none of the rest. Or read it with whole true, and send all of it."), asked_about(call)) }
-            let came = taken_up(book, by_this_id(call, id), by) catch { e => fail with_next(e, asked_about(call), meant(book, by, call, e)) }
+            let call: Call = std.json.decode(ask.arguments) catch {
+                e => fail with_next(Refusal.new(.Invalid, "The call cannot be read: ${e.format()}."), ["find"]),
+            }
+            if is_excerpt_back(book, call, ask.arguments) {
+                fail with_next(
+                    Refusal.new(
+                        .Invalid,
+                        "A text in this call is an excerpt, as its end says. To add to that text or replace a piece of it, use text.change in scope_do, which needs none of the rest. Or read it with whole true, and send all of it.",
+                    ),
+                    asked_about(call),
+                )
+            }
+            let came = taken_up(book, by_this_id(call, id), by) catch {
+                e => fail with_next(e, asked_about(call), meant(book, by, call, e)),
+            }
             match came {
                 .Ended(text) => .Ended(if call.whole { text.clone() } else { briefly(text) }),
                 .Away(away) => .Away(Away { brief: !call.whole, ..away.clone() }),
             }
         },
         "scope_run" if book.runs => {
-            let sent: Run = std.json.decode(ask.arguments) catch { e => fail run_next(Refusal.new(.Invalid, "The program cannot be read: ${e.format()}.")) }
-            if sent.code.contains(" characters. $CUT") { fail run_next(Refusal.new(.Invalid, "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.")) }
+            let sent: Run = std.json.decode(ask.arguments) catch {
+                e => fail run_next(Refusal.new(.Invalid, "The program cannot be read: ${e.format()}.")),
+            }
+            if sent.code.contains(" characters. $CUT") {
+                fail run_next(Refusal.new(
+                    .Invalid,
+                    "A text in this program is an excerpt, as its end says. A program reads every text whole: have it read the text there, and write none of it into the program.",
+                ))
+            }
             let run = sent.id ?? ((try Id.parse(id)).ok() ?? drawn_id())
             let acts = acts_where(sql"whole = ${"$run"}")?
             if !sent.preview && !acts.is_empty() {
                 let wrote = lines(by, Stretch { acts: .Some(acts) })?.0
-                let said = std.text.join(["${wrote.filter({ one => one.kind == kind }).len()} of $kind" for kind in once_each([one.kind.clone() for one in wrote])], ", ")
-                fail run_next(Refusal.new(.Taken, "A run with this id has run already, and nothing is done twice. ${if said.is_empty() { "It left no line of history that you see." } else { "What it wrote stands: lines of history, $said." }}"))
+                let said = std.text.join([
+                    "${wrote.filter({ one => one.kind == kind }).len()} of $kind"
+                    for kind in once_each([one.kind.clone() for one in wrote])
+                ], ", ")
+                fail run_next(Refusal.new(
+                    .Taken,
+                    "A run with this id has run already, and nothing is done twice. ${if said.is_empty() { "It left no line of history that you see." } else { "What it wrote stands: lines of history, $said." }}",
+                ))
             }
-            .Away(Away { call: run, by: by.clone(), does: RUN.clone(), area: "", taken: std.json.encode(Run { id: .Some(run), ..sent.clone() }), way: .Only, writes: false })
+            .Away(Away {
+                call: run,
+                by: by.clone(),
+                does: RUN.clone(),
+                area: "",
+                taken: std.json.encode(Run { id: .Some(run), ..sent.clone() }),
+                way: .Only,
+                writes: false,
+            })
         },
         _ => fail Refusal.new(.Unknown, "There is no tool called ${ask.name}."),
     }

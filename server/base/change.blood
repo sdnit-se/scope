@@ -17,9 +17,13 @@ pub struct Change {
     @std.Json(omit_empty) pub from: Option<std.json.Value> = .None,
 }
 
-pub fn Change.make(kind: str, id: Id, set: Vec<(str, std.json.Value)>) -> Change { Change { kind: kind.clone(), id: .Some(id), make: true, set: .Some(objected(set)) } }
+pub fn Change.make(kind: str, id: Id, set: Vec<(str, std.json.Value)>) -> Change {
+    Change { kind: kind.clone(), id: .Some(id), make: true, set: .Some(objected(set)) }
+}
 
-pub fn Change.to(kind: str, id: Id, set: Vec<(str, std.json.Value)>) -> Change { Change { kind: kind.clone(), id: .Some(id), set: .Some(objected(set)) } }
+pub fn Change.to(kind: str, id: Id, set: Vec<(str, std.json.Value)>) -> Change {
+    Change { kind: kind.clone(), id: .Some(id), set: .Some(objected(set)) }
+}
 
 priv fn objected(set: Vec<(str, std.json.Value)>) -> std.json.Value { std.json.decode(Values.of(set).text()) ?? .Null }
 
@@ -34,8 +38,19 @@ priv struct Act { id: i64, scope: bool }
 priv fn call_noted(w: Work) -> (i64, bool) needs { Db } fails { Refusal } {
     let there = Db.ask(sql"SELECT id FROM act WHERE uid = ${"${w.call}"}")?
     if !there.is_empty() { return (decoded(there)?, false) }
-    let whole = if w.whole is .Some(id) { sql"${"$id"}" } else { sql"(SELECT a.uid FROM job j JOIN act a ON a.id = j.act WHERE j.uid = ${"${w.call}"})" }
-    (decoded(Db.ask(sql"INSERT INTO act (uid, at, by, via, whole) VALUES (${"${w.call}"}, :now, ${it(w.by.member)}, ${w.by.via}, $whole) RETURNING id")?)?, true)
+    let whole = if w.whole is .Some(id) {
+        sql"${"$id"}"
+    } else {
+        sql"(SELECT a.uid FROM job j JOIN act a ON a.id = j.act WHERE j.uid = ${"${w.call}"})"
+    }
+    (
+        decoded(
+            Db.ask(
+                sql"INSERT INTO act (uid, at, by, via, whole) VALUES (${"${w.call}"}, :now, ${it(w.by.member)}, ${w.by.via}, $whole) RETURNING id",
+            )?,
+        )?,
+        true,
+    )
 }
 
 priv fn call_act(w: Work) -> i64 needs { Db, Working } fails { Refusal } {
@@ -59,8 +74,14 @@ priv fn act_found(holds: sql.Query) -> sql.Query {
 
 priv fn act_of(w: Work) -> Act needs { Db, Working } fails { Refusal } {
     let (call, scope) = (call_act(w)?, w.rule.is_some())
-    if Working.pen() is .Some(pen) && pen.member == w.by.member && pen.rule == w.rule && pen.acted == w.acted && pen.untold == w.untold { return Act { id: pen.act, scope } }
-    let act: i64 = decoded(Db.ask(sql"INSERT INTO act (at, by, via, why, acted, call, stays) VALUES (:now, ${it(w.by.member)}, ${w.by.via}, ${w.rule}, ${w.acted}, $call, ${if w.untold { sql"'untold'" } else { sql"NULL" }}) RETURNING id")?)?
+    if Working.pen() is .Some(pen) && pen.member == w.by.member && pen.rule == w.rule && pen.acted == w.acted && pen.untold == w.untold {
+        return Act { id: pen.act, scope }
+    }
+    let act: i64 = decoded(
+        Db.ask(
+            sql"INSERT INTO act (at, by, via, why, acted, call, stays) VALUES (:now, ${it(w.by.member)}, ${w.by.via}, ${w.rule}, ${w.acted}, $call, ${if w.untold { sql"'untold'" } else { sql"NULL" }}) RETURNING id",
+        )?,
+    )?
     Working.takes(Pen { call, act, member: w.by.member, rule: w.rule.clone(), acted: w.acted, untold: w.untold })
     Act { id: act, scope }
 }
@@ -88,13 +109,24 @@ priv fn changed_together(w: Work, changes: Vec<Change>, skip_moved: bool) -> Cha
     for change in changes {
         let at = kinds.find_index({ kind => kind.name == change.kind }) ?? { kinds.push(shape(hand(w), change.kind)?); kinds.len() - 1 }
         let before = if skip_moved { Db.writes() } else { 0 }
-        let n = if change.make { made(w, act, kinds[at], change)?; 1 } else { changed(w, act, kinds[at], change)? } catch { e => {
-            if skip_moved && !change.make && change.id is .Some(id) && change.from.is_some() && e.code is .Moved && Db.writes() == before {
-                done.skipped.push(id)
-                continue
+        let n = if change.make {
+            made(w, act, kinds[at], change)?
+            1
+        } else { changed(w, act, kinds[at], change)? } catch {
+            e => {
+                if skip_moved
+                    && !change.make
+                    && change.id is .Some(id)
+                    && change.from.is_some()
+                    && e.code is .Moved
+                    && Db.writes() == before
+                {
+                    done.skipped.push(id)
+                    continue
+                }
+                fail Refusal { record: if e.record.is_some() { e.record } else { change.id }, ..e.clone() }
             }
-            fail Refusal { record: if e.record.is_some() { e.record } else { change.id }, ..e.clone() }
-        } }
+        }
         done.touched += n
     }
     if w.rule != .Some(RELEASED) && changes.any({ one => is_of_shape(one.kind) }) { shape_changed()? }
@@ -112,9 +144,14 @@ priv fn is_of_shape(kind: str) -> bool { kind == "setting" || FIRST.contains(kin
 
 priv fn put_in(field: Field, value: str) -> Vec<(str, sql.Query)> fails { Refusal } {
     let name = field.name.clone()
-    if value == "null" { return if field.holds is .Money { [(name, sql"NULL"), ("${field.name}_in", sql"NULL")] } else { [(name, sql"NULL")] } }
+    if value == "null" {
+        return if field.holds is .Money { [(name, sql"NULL"), ("${field.name}_in", sql"NULL")] } else { [(name, sql"NULL")] }
+    }
     match field.holds {
-        .Money => { let money: Money = decoded(value)?; [(name, sql"${hundredths(money.amount.text)}"), ("${field.name}_in", sql"${money.currency}")] },
+        .Money => {
+            let money: Money = decoded(value)?
+            [(name, sql"${hundredths(money.amount.text)}"), ("${field.name}_in", sql"${money.currency}")]
+        },
         .Link | .Any => [(name, sql"${uuid(decoded(value)?)?}")],
         .Data | .Choices | .Emails | .Phones => [(name, sql"$value")],
         .Flag => [(name, sql"${value == "true"}")],
@@ -136,14 +173,33 @@ priv fn put(kind: Kind, record: i64, set: Vec<(str, str)>, new: bool) needs { Db
         if columns.is_empty() && !(new && i == 0) { continue }
         let names = [sql.ident(one.0) for one in columns]
         if new || i > 0 {
-            let all = sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries(both([sql"id"], names), ", ")}) VALUES (${sql.join_queries(both([sql"$record"], [one.1.clone() for one in columns]), ", ")})"
-            let _ = Db.ask(if new { all } else { sql"$all ON CONFLICT (id) DO UPDATE SET ${sql.join_queries([sql"$one = excluded.$one" for one in names], ", ")}" })?
-        } else { let _ = Db.ask(sql"UPDATE ${sql.ident(table)} SET ${sql.join_queries([sql"${sql.ident(one.0)} = ${one.1}" for one in columns], ", ")} WHERE id = $record")? }
+            let all =
+                sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries(both([sql"id"], names), ", ")}) VALUES (${sql.join_queries(both([sql"$record"], [one.1.clone() for one in columns]), ", ")})"
+            let _ = Db.ask(
+                if new {
+                    all
+                } else {
+                    sql"$all ON CONFLICT (id) DO UPDATE SET ${sql.join_queries([sql"$one = excluded.$one" for one in names], ", ")}"
+                },
+            )?
+        } else {
+            let _ = Db.ask(
+                sql"UPDATE ${sql.ident(table)} SET ${sql.join_queries([sql"${sql.ident(one.0)} = ${one.1}" for one in columns], ", ")} WHERE id = $record",
+            )?
+        }
     }
 }
 
 priv fn placed(kind: str) -> Vec<AFieldHere> needs { Db } fails { Refusal } {
-    on_shape({ s => if s.kind(kind) is .Some(it) { [one.clone() for one in s.of(it) if !one.beside.is_empty() || !one.given.is_empty()] } else { [] } })?
+    on_shape(
+        { s =>
+            if s.kind(kind) is .Some(it) {
+                [one.clone() for one in s.of(it) if !one.beside.is_empty() || !one.given.is_empty()]
+            } else {
+                []
+            }
+        },
+    )?
 }
 
 priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, Working } fails { Refusal } {
@@ -154,12 +210,22 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
     for field in kind.fields {
         if field.formula.is_some() || set.any({ one => one.0 == field.name }) { continue }
         let usual = [one.value.clone() for one in field.choices ?? [] if one.is_given()]
-        if !usual.is_empty() { set.push((field.name.clone(), if field.holds is .Choices { std.json.encode(usual) } else { std.json.encode(usual[0]) })) } else if field.needed { fail Refusal.on(field.name, "${field.words} is needed.") }
+        if !usual.is_empty() {
+            set.push((field.name.clone(), if field.holds is .Choices { std.json.encode(usual) } else { std.json.encode(usual[0]) }))
+        } else if field.needed {
+            fail Refusal.on(field.name, "${field.words} is needed.")
+        }
         for one in places {
             if one.name != field.name { continue }
-            if one.given == "me" && w.by.in_person() && w.rule.is_none() && w.by.member is .Some(me) { set.push((field.name.clone(), std.json.encode(me))) }
+            if one.given == "me" && w.by.in_person() && w.rule.is_none() && w.by.member is .Some(me) {
+                set.push((field.name.clone(), std.json.encode(me)))
+            }
             if one.given is "yes" | "no" { set.push((field.name.clone(), if one.given == "yes" { "true" } else { "false" })) }
-            if one.given == "first" { set.push((field.name.clone(), Db.ask(sql"SELECT coalesce(min(${sql.ident(field.name)}), 0) - 1 FROM ${sql.ident(kind.name)}")?)) }
+            if one.given == "first" {
+                set.push(
+                    (field.name.clone(), Db.ask(sql"SELECT coalesce(min(${sql.ident(field.name)}), 0) - 1 FROM ${sql.ident(kind.name)}")?),
+                )
+            }
         }
     }
     for (name, value) in set {
@@ -176,9 +242,18 @@ priv fn made(w: Work, act: Act, kind: Kind, change: Change) needs { Db, Vault, W
     if searched { words_kept(kind.name, record)? }
     seen_after(kind, record)?
     let now = std.json.object()
-    for (name, value) in set { if value != "null" { now.push(name, if kind.field(name)?.holds is .Secret { .Bool { value: true } } else { decoded(value)? }) } }
+    for (name, value) in set {
+        if value != "null" { now.push(name, if kind.field(name)?.holds is .Secret { .Bool { value: true } } else { decoded(value)? }) }
+    }
     if change.trash == .Some(true) { now.push("trashed_at", .Str { value: Db.now() }) }
-    Working.wrote(Done { n: record.to_u64(), kind: kind.name.clone(), record: id, was: .None, now: .Some(now.finish()), rule: w.rule.clone() })
+    Working.wrote(Done {
+        n: record.to_u64(),
+        kind: kind.name.clone(),
+        record: id,
+        was: .None,
+        now: .Some(now.finish()),
+        rule: w.rule.clone(),
+    })
 }
 
 priv fn thrown(kind: Kind, record: i64, by: i64) needs { Db } fails { Refusal } {
@@ -190,21 +265,42 @@ priv fn thrown(kind: Kind, record: i64, by: i64) needs { Db } fails { Refusal } 
 
 priv fn seen_after(kind: Kind, record: i64) needs { Db } fails { Refusal } {
     if kind.guarded == "true" || !Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $record AND ${kind.guard()}")?.is_empty() { return }
-    fail Refusal.new(.Forbidden, "That would put something in ${kind.words} that is somebody else's, or belongs to a record that is closed to you.")
+    fail Refusal.new(
+        .Forbidden,
+        "That would put something in ${kind.words} that is somebody else's, or belongs to a record that is closed to you.",
+    )
 }
 
 priv fn linked(w: Work, field: Field, value: str) needs { Db } fails { Refusal } {
     if !(field.holds is .Link | .Any) || value == "null" { return }
     let id = uuid(decoded(value)?)?
-    let there = Db.ask(sql"SELECT iif(${if w.rule.is_some() { sql"${field.holds is .Any} OR o.kind = ${field.links}" } else if field.open.is_empty() { sql"false" } else { sql.frag(field.open) }}, 'yes', 'no') FROM record o WHERE o.uid = ${"$id"}")?
-    if there.is_empty() { fail Refusal { code: if w.rule.is_some() { .Invalid } else { .Unknown }, record: .Some(id), ..Refusal.on(field.name, "What you chose for ${field.words} is gone, in the trash, or closed to you.") } }
-    if there == "no" { fail Refusal { code: .Unknown, record: .Some(id), ..Refusal.on(field.name, "What you chose for ${field.words} is gone, in the trash, or closed to you.") } }
+    let there = Db.ask(
+        sql"SELECT iif(${if w.rule.is_some() { sql"${field.holds is .Any} OR o.kind = ${field.links}" } else if field.open.is_empty() { sql"false" } else { sql.frag(field.open) }}, 'yes', 'no') FROM record o WHERE o.uid = ${"$id"}",
+    )?
+    if there.is_empty() {
+        fail Refusal {
+            code: if w.rule.is_some() { .Invalid } else { .Unknown },
+            record: .Some(id),
+            ..Refusal.on(field.name, "What you chose for ${field.words} is gone, in the trash, or closed to you.")
+        }
+    }
+    if there == "no" {
+        fail Refusal {
+            code: .Unknown,
+            record: .Some(id),
+            ..Refusal.on(field.name, "What you chose for ${field.words} is gone, in the trash, or closed to you.")
+        }
+    }
 }
 
 priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, Vault, Working } fails { Refusal } {
     let which: Vec<sql.Query> = [kind.guard()]
     let rests: Vec<str> = []
-    if ask.id is .Some(id) { which.push(sql"r.uid = ${"$id"}") } else if ask.fits is .Some(fits) { which.push(tested(hand(w), w.by, kind, fits, mut rests)?) } else {
+    if ask.id is .Some(id) {
+        which.push(sql"r.uid = ${"$id"}")
+    } else if ask.fits is .Some(fits) {
+        which.push(tested(hand(w), w.by, kind, fits, mut rests)?)
+    } else {
         fail Refusal.new(.Invalid, "Say which record with `id`, or which ones with `where`.")
     }
     if ask.trash.is_none() && w.rule.is_none() { which.push(sql"NOT t.trashed") }
@@ -212,7 +308,9 @@ priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, V
     if ask.trash.is_some() { kind.needs("trash")? }
     let set = cleaned(w, kind, ask)?
     if set.is_empty() && ask.trash.is_none() { fail Refusal.new(.Invalid, "Nothing to change: send `set`, `trash` or both.") }
-    let found: Vec<Row_of> = rows(sql"SELECT r.id, r.uid, t.trashed <> 0 AS trashed FROM ${kind.rows()} WHERE ${sql.and_all(which)} ORDER BY r.id")?
+    let found: Vec<Row_of> = rows(
+        sql"SELECT r.id, r.uid, t.trashed <> 0 AS trashed FROM ${kind.rows()} WHERE ${sql.and_all(which)} ORDER BY r.id",
+    )?
     if found.is_empty() && ask.id.is_some() { fail Refusal.new(.Unknown, "That record is gone, in the trash, or closed to you.") }
     let names = [one.0.clone() for one in set]
     let count: u64 = 0
@@ -220,20 +318,35 @@ priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, V
         let uid = uuid(one.uid)?
         if ask.from is .Some(from) { unmoved(w, kind, from, uid)? }
         let was: std.json.Value = decoded(json_of_row(kind, names, uid)?)?
-        let (before, now, new): (std.json.ObjectBuilder, std.json.ObjectBuilder, Vec<(str, str)>) = (std.json.object(), std.json.object(), [])
+        let (before, now, new): (
+            std.json.ObjectBuilder, std.json.ObjectBuilder, Vec<(str, str)>,
+        ) = (std.json.object(), std.json.object(), [])
         for (name, value) in set {
             let (field, held) = (kind.field(name)?, was.get(name) ?? .Null)
             if !(field.holds is .Secret) && alike(held, decoded(value)?) { continue }
-            if field.fixed && !(held is .Null) && !(field.holds is .Link | .Any && value == "null") && w.rule != .Some(RELEASED) { fail Refusal.on(name, "${field.words} is kept as it was first written.") }
+            if field.fixed && !(held is .Null) && !(field.holds is .Link | .Any && value == "null") && w.rule != .Some(RELEASED) {
+                fail Refusal.on(name, "${field.words} is kept as it was first written.")
+            }
             if field.one { alone(kind, field, uid, value)? }
             linked(w, field, value)?
             before.push(name, held)
             now.push(name, if field.holds is .Secret && value != "null" { .Bool { value: true } } else { decoded(value)? })
             new.push((name.clone(), value.clone()))
         }
-        let trash: Option<i64> = if ask.trash is .Some(trash) && trash != one.trashed { .Some(if trash { act.id } else { 0 }) } else { .None }
+        let trash: Option<i64> = if ask.trash is .Some(trash) && trash != one.trashed {
+            .Some(if trash { act.id } else { 0 })
+        } else {
+            .None
+        }
         if trash.is_some() {
-            before.push("trashed_at", if one.trashed { .Str { value: Db.ask(sql"SELECT a.at FROM record r JOIN act a ON a.id = r.trashed WHERE r.id = ${one.id}")? } } else { .Null })
+            before.push(
+                "trashed_at",
+                if one.trashed {
+                    .Str { value: Db.ask(sql"SELECT a.at FROM record r JOIN act a ON a.id = r.trashed WHERE r.id = ${one.id}")? }
+                } else {
+                    .Null
+                },
+            )
             now.push("trashed_at", if one.trashed { .Null } else { .Str { value: Db.now() } })
         }
         if now.keys.len() == 0 { continue }
@@ -247,24 +360,46 @@ priv fn changed(w: Work, act: Act, kind: Kind, ask: Change) -> u64 needs { Db, V
 @derive(std.Json, Row)
 priv struct Row_of { id: i64, uid: str, trashed: bool }
 
-priv fn set_down(w: Work, act: Act, kind: Kind, one: Row_of, set: Vec<(str, str)>, trash: Option<i64>, was: std.json.Value, now: std.json.Value) needs { Db, Working } fails { Refusal } {
+priv fn set_down(
+    w: Work,
+    act: Act,
+    kind: Kind,
+    one: Row_of,
+    set: Vec<(str, str)>,
+    trash: Option<i64>,
+    was: std.json.Value,
+    now: std.json.Value,
+) needs { Db, Working } fails { Refusal } {
     if !set.is_empty() { put(kind, one.id, set, false)? }
     if trash is .Some(by) { thrown(kind, one.id, by)? }
     let n: u64 = if w.untold { 0 } else { line_written(act, one.id, was)? }
     if !act.scope { let _ = Db.ask(sql"UPDATE record SET changed = ${act.id} WHERE id = ${one.id}")? }
     kept_beside(kind, one.id, set)?
-    Working.wrote(Done { n, kind: kind.name.clone(), record: uuid(one.uid)?, was: .Some(was.clone()), now: .Some(now.clone()), rule: w.rule.clone() })
+    Working.wrote(Done {
+        n,
+        kind: kind.name.clone(),
+        record: uuid(one.uid)?,
+        was: .Some(was.clone()),
+        now: .Some(now.clone()),
+        rule: w.rule.clone(),
+    })
 }
 
 pub fn alike(one: std.json.Value, other: std.json.Value) -> bool {
     match (one, other) {
         (.Number { value: a }, .Number { value: b }) => (std.num.parse_f64(a.text) ?? 0.0) == (std.num.parse_f64(b.text) ?? 1.0),
-        (.Object { keys, .. }, .Object { keys: others, .. }) => keys.len() == others.len() && for i in 0..keys.len() { if !alike(one.get(keys.get(i)) ?? .Null, other.get(keys.get(i)) ?? .Null) { break false } } else { true },
+        (.Object { keys, .. }, .Object { keys: others, .. }) => keys.len() == others.len() && for i in 0..keys.len() {
+            if !alike(one.get(keys.get(i)) ?? .Null, other.get(keys.get(i)) ?? .Null) { break false }
+        } else {
+            true
+        },
         _ => one == other,
     }
 }
 
-priv fn is_in(new: Option<Vec<(str, str)>>, name: str) -> bool { if new is .Some(some) { some.any({ one => one.0 == name }) } else { true } }
+priv fn is_in(new: Option<Vec<(str, str)>>, name: str) -> bool {
+    if new is .Some(some) { some.any({ one => one.0 == name }) } else { true }
+}
 
 priv fn called_at_first(id: Id, set: Vec<(str, str)>, reads: Vec<str>) -> Option<str> fails { Refusal } {
     let there = std.json.object()
@@ -297,8 +432,13 @@ priv fn naming_and_searched(s: Shape, name: str, new: Option<Vec<(str, str)>>) -
     let fields = s.of(kind)
     let reads: Vec<str> = if kind.called.is_empty() { [kind.label.clone()] } else { kind.called.clone() }
     let from = [read.split(".")[0].clone() for read in reads]
-    let named = kind.mine.is_none() && kind.on().is_empty() && from.any({ one => is_in(new, one) }) && from.all({ one => one == "id" || fields.any({ f => f.name == one && f.formula.is_none() }) })
-    let searched = fields.any { f => f.searched && is_in(new, f.name) || f.name == kind.found_when && f.sources().any({ read => is_in(new, read) }) }
+    let named = kind.mine.is_none()
+        && kind.on().is_empty()
+        && from.any({ one => is_in(new, one) })
+        && from.all({ one => one == "id" || fields.any({ f => f.name == one && f.formula.is_none() }) })
+    let searched = fields.any { f =>
+        f.searched && is_in(new, f.name) || f.name == kind.found_when && f.sources().any({ read => is_in(new, read) })
+    }
     (if named { reads } else { [] }, searched)
 }
 
@@ -326,8 +466,12 @@ priv fn cleaned(w: Work, kind: Kind, ask: Change) -> Vec<(str, str)> needs { Db,
     let out: Vec<(str, str)> = []
     for i in 0..keys.len() {
         let field = kind.field(keys.get(i))?
-        if !field.sets && !w.ours.contains(field.name) { fail Refusal { code: .Forbidden, ..Refusal.on(field.name, "${field.words} is filled in by Scope or closed to your role.") } }
-        let value = clean(w.by, field, values.get(i), w.rule.is_some()) catch { _ => clean(w.by, field, values.get(i), false, standing(kind, field, ask)?)? } ?? "null"
+        if !field.sets && !w.ours.contains(field.name) {
+            fail Refusal { code: .Forbidden, ..Refusal.on(field.name, "${field.words} is filled in by Scope or closed to your role.") }
+        }
+        let value = clean(w.by, field, values.get(i), w.rule.is_some()) catch {
+            _ => clean(w.by, field, values.get(i), false, standing(kind, field, ask)?)?,
+        } ?? "null"
         if field.needed && value == "null" { fail Refusal.on(field.name, "${field.words} cannot be empty.") }
         if field.holds is .Secret && value != "null" {
             let .Some(id) = ask.id else { fail Refusal.on(field.name, "${field.words} is set for one record at a time.") }
@@ -355,13 +499,26 @@ priv fn alone(kind: Kind, field: Field, id: Id, value: str) needs { Db } fails {
     for one in placed(kind.name)? { if one.name == field.name && !one.beside.is_empty() { table = one.beside.clone() } }
     let same = if field.holds is .Email {
         sql"lower(x.${sql.ident(field.name)}) IN ${listed(mail_spellings(decoded(value)?))}"
-    } else if field.holds is .Link | .Any { sql"x.${sql.ident(field.name)} = (SELECT id FROM record WHERE uid = json_extract($value, '$$'))" } else {
+    } else if field.holds is .Link | .Any {
+        sql"x.${sql.ident(field.name)} = (SELECT id FROM record WHERE uid = json_extract($value, '$$'))"
+    } else {
         sql"lower(x.${sql.ident(field.name)}) = lower(json_extract($value, '$$'))"
     }
-    let found: Option<Holder> = first(sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE $same AND r.uid <> ${"$id"} LIMIT 1")?
+    let found: Option<Holder> = first(
+        sql"SELECT r.id, r.trashed <> 0 AS trashed FROM ${sql.ident(table)} x JOIN record r ON r.id = x.id WHERE $same AND r.uid <> ${"$id"} LIMIT 1",
+    )?
     let .Some(holder) = found else { return }
     let what = field.words.lower()
-    fail Refusal { code: .Taken, sentence: if holder.trashed { "A record in the trash already has that $what. Take it back instead." } else { "Another record already has that $what." }, field: .Some(field.name.clone()), record: .Some(holder.id) }
+    fail Refusal {
+        code: .Taken,
+        sentence: if holder.trashed {
+            "A record in the trash already has that $what. Take it back instead."
+        } else {
+            "Another record already has that $what."
+        },
+        field: .Some(field.name.clone()),
+        record: .Some(holder.id),
+    }
 }
 
 priv fn or_nothing(value: std.json.Value) -> std.json.Value { if std.json.encode(value) is "\"\"" | "[]" { .Null } else { value.clone() } }
@@ -373,7 +530,13 @@ priv fn unmoved(w: Work, kind: Kind, from: std.json.Value, id: Id) needs { Db } 
     for i in 0..names.len() {
         let field = kind.field(names[i])?
         if field.holds is .Secret { fail Refusal.on(field.name, "${field.words} is secret, so nobody has seen it.") }
-        let held: std.json.Value = if field.holds is .Link | .Any && !Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${hollow(field)}")?.is_empty() { .Null } else { or_nothing(there.get(names[i]) ?? .Null) }
+        let held: std.json.Value = if field.holds is .Link | .Any
+            && !Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${hollow(field)}")?.is_empty()
+        {
+            .Null
+        } else {
+            or_nothing(there.get(names[i]) ?? .Null)
+        }
         if alike(held, or_nothing(values.get(i))) { continue }
         let kept = try clean(w.by, field, values.get(i), true)
         if kept is .Ok(value) && alike(held, decoded(value ?? "null")?) { continue }
@@ -403,11 +566,20 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         let name = Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?
         if name.is_empty() { continue }
         if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'hold_all'")?.is_empty() {
-            if !Db.ask(sql"SELECT 1 FROM hold WHERE held = $id LIMIT 1")?.is_empty() { fail Refusal { record: .Some(id), ..Refusal.new(.Invalid, "This is on legal hold and cannot be erased by anybody.") } }
+            if !Db.ask(sql"SELECT 1 FROM hold WHERE held = $id LIMIT 1")?.is_empty() {
+                fail Refusal { record: .Some(id), ..Refusal.new(.Invalid, "This is on legal hold and cannot be erased by anybody.") }
+            }
         }
         for (field, table) in may_lead_to(name)? {
             for there in leading(field, table, [id])? {
-                if field.needed || field.holds is .Any { if !all.contains(there) { all.push(there) } } else { let _ = changed(Work { rule: .Some((w.rule ?? "erased").clone()), ..w.clone() }, act, shape_of(field.kind)?, Change.to(field.kind, there, [(field.name.clone(), std.json.Value.Null)]))? }
+                if field.needed || field.holds is .Any {
+                    if !all.contains(there) { all.push(there) }
+                } else {
+                    let _ = changed(Work { rule: .Some((w.rule ?? "erased").clone()), ..w.clone() }, act, shape_of(field.kind)?, Change.to(
+                        field.kind, there,
+                        [(field.name.clone(), std.json.Value.Null)],
+                    ))?
+                }
             }
         }
     }
@@ -418,13 +590,19 @@ priv fn erased(w: Work, ids: Vec<Id>) needs { Db, Vault, Working } fails { Refus
         if kind.is_empty() { continue }
         if is_of_shape(kind) { touched_shape = true }
         let whole = shape_of(kind)?
-        let was: std.json.Value = decoded(json_of_row(whole, [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()], id)?)?
+        let was: std.json.Value = decoded(
+            json_of_row(whole, [field.name.clone() for field in whole.fields if !field.common && field.reads.is_none()], id)?,
+        )?
         let n = next_number(act)?
         let _ = Db.ask(sql"INSERT INTO erased (id, uid, kind) VALUES ($n, ${"$id"}, $kind) ON CONFLICT (uid) DO NOTHING")?
-        let _ = Db.ask(sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM (SELECT act FROM change WHERE record = $id UNION SELECT made FROM record WHERE id = $id) x JOIN act a ON a.id = x.act)")?
+        let _ = Db.ask(
+            sql"UPDATE answer SET said = '{}' WHERE act IN (SELECT coalesce(a.call, a.id) FROM (SELECT act FROM change WHERE record = $id UNION SELECT made FROM record WHERE id = $id) x JOIN act a ON a.id = x.act)",
+        )?
         let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL AND does <> 'mailing.send' AND instr(input, ${"$id"}) > 0")?
         if whole.label != "id" {
-            let _ = Db.ask(sql"UPDATE act SET gone = json_insert(coalesce(gone, '[]'), '$$[#]', json_array((SELECT id FROM erased WHERE uid = ${"$id"}), (SELECT made FROM record WHERE id = $id))) WHERE id IN (SELECT act FROM change WHERE record = $id)")?
+            let _ = Db.ask(
+                sql"UPDATE act SET gone = json_insert(coalesce(gone, '[]'), '$$[#]', json_array((SELECT id FROM erased WHERE uid = ${"$id"}), (SELECT made FROM record WHERE id = $id))) WHERE id IN (SELECT act FROM change WHERE record = $id)",
+            )?
         }
         let number: i64 = decoded(Db.ask(sql"SELECT id FROM record WHERE uid = ${"$id"}")?)?
         if on_shape({ s => searched_in(s, kind).is_empty() })? { silent.push(number) } else { gone.push(number) }
@@ -447,10 +625,12 @@ priv fn kept_where_shown(w: Work, act: Act, mut all: Vec<Id>, named: Vec<Id>) ne
     if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'file_all'")?.is_empty() { return }
     let (going, moved): (sql.Query, Vec<Id>) = (these(all), [])
     for name in ["note", "task"] {
-        let on_them = sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f CROSS JOIN record r ON r.id = f.id CROSS JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name AND f.id NOT IN ${these(named)}"
+        let on_them =
+            sql"SELECT f.id, '/file/' || r.uid AS address FROM file_all f CROSS JOIN record r ON r.id = f.id CROSS JOIN record o ON o.id = f.\"on\" WHERE f.\"on\" IN $going AND o.kind = $name AND f.id NOT IN ${these(named)}"
         if Db.ask(sql"SELECT 1 FROM ($on_them) LIMIT 1")?.is_empty() { continue }
         let kind = shape_of(name)?
-        let text = sql"concat_ws(char(10), ${sql.join_queries([field.at() for field in kind.fields if field.name is "body" | "blocks"], ", ")})"
+        let text =
+            sql"concat_ws(char(10), ${sql.join_queries([field.at() for field in kind.fields if field.name is "body" | "blocks"], ", ")})"
         let found: Vec<Shown_in> = rows(sql"""
             WITH c AS MATERIALIZED ($on_them)
             SELECT c.id AS file, t.id AS "on" FROM ${kind.rows()} CROSS JOIN c
@@ -459,7 +639,11 @@ priv fn kept_where_shown(w: Work, act: Act, mut all: Vec<Id>, named: Vec<Id>) ne
         for one in found {
             if moved.contains(one.file) { continue }
             moved.push(one.file)
-            let _ = changed(Work { rule: .Some((w.rule ?? "erased").clone()), ..w.clone() }, act, shape_of("file")?, Change.to("file", one.file, [to("on", one.on)]))?
+            let _ = changed(
+                Work { rule: .Some((w.rule ?? "erased").clone()), ..w.clone() },
+                act, shape_of("file")?,
+                Change.to("file", one.file, [to("on", one.on)]),
+            )?
         }
     }
     all.retain({ id => !moved.contains(id) })
@@ -473,7 +657,10 @@ priv fn may_lead_to(kind: str) -> Vec<(AFieldHere, str)> needs { Db } fails { Re
 }
 
 priv fn leading(field: AFieldHere, table: str, ids: Vec<Id>) -> Vec<Id> needs { Db } fails { Refusal } {
-    [one.id for one in rows<One>(sql"SELECT t.id FROM ${sql.ident(table)} t WHERE t.${sql.ident(field.name)} IN ${these(ids)} ORDER BY t.id")?]
+    [
+        one.id
+        for one in rows<One>(sql"SELECT t.id FROM ${sql.ident(table)} t WHERE t.${sql.ident(field.name)} IN ${these(ids)} ORDER BY t.id")?
+    ]
 }
 
 priv fn led(w: Work, from: Vec<Id>, into: Id) -> Vec<(str, u64)> needs { Db, Vault, Working } fails { Refusal } {
@@ -490,11 +677,22 @@ priv fn led(w: Work, from: Vec<Id>, into: Id) -> Vec<(str, u64)> needs { Db, Vau
         let (twice, both) = twins(kind, field, ids)?
         for id in there {
             if both.contains(id) { continue }
-            let how = if twice.contains(id) { Change { trash: .Some(true), ..Change.to(kind.name, id, []) } } else { Change.to(kind.name, id, [(field.name.clone(), if ids.contains(id) { std.json.Value.Null } else { std.json.Value.Str { value: "$into" } })]) }
-            let done = changed(w, act, kind, how) catch { e => {
-                if !(e.code is .Taken) { fail e.clone() }
-                fail Refusal.new(.Taken, "Both have a ${(kind.single ?? kind.words).lower()} where only one can stay. Settle which one it is first.")
-            } }
+            let how = if twice.contains(id) {
+                Change { trash: .Some(true), ..Change.to(kind.name, id, []) }
+            } else {
+                Change.to(kind.name, id, [
+                    (field.name.clone(), if ids.contains(id) { std.json.Value.Null } else { std.json.Value.Str { value: "$into" } })
+                ])
+            }
+            let done = changed(w, act, kind, how) catch {
+                e => {
+                    if !(e.code is .Taken) { fail e.clone() }
+                    fail Refusal.new(
+                        .Taken,
+                        "Both have a ${(kind.single ?? kind.words).lower()} where only one can stay. Settle which one it is first.",
+                    )
+                }
+            }
             if !theirs.contains(id) { count += done }
         }
         out.push((kind.name.clone(), count))
@@ -516,7 +714,9 @@ priv fn twins(kind: Kind, field: AFieldHere, ids: Vec<Id>) -> (Vec<Id>, Vec<Id>)
     if !field.needed || !others.any({ one => one.needed && one.holds is .Link | .Any }) { return ([], []) }
     let bare = [sql"coalesce(${one.at()}, '') = ''" for one in others if !(one.holds is .Link | .Any)]
     bare.push(sql"t.${sql.ident(field.name)} IN ${these(ids)}")
-    let found: Vec<Twin> = rows(sql"SELECT t.id, concat_ws(' ', t.trashed, ${sql.join_queries(ends, ", ")}) AS says, t.trashed FROM ${kind.rows()} WHERE ${sql.and_all(bare)} ORDER BY t.${sql.ident(field.name)} IS NOT ${ids[0]}, t.id")?
+    let found: Vec<Twin> = rows(
+        sql"SELECT t.id, concat_ws(' ', t.trashed, ${sql.join_queries(ends, ", ")}) AS says, t.trashed FROM ${kind.rows()} WHERE ${sql.and_all(bare)} ORDER BY t.${sql.ident(field.name)} IS NOT ${ids[0]}, t.id",
+    )?
     let (seen, twice, both): (Set<str>, Vec<Id>, Vec<Id>) = (Set.new(), [], [])
     for one in found { if !seen.insert(one.says.clone()) { if one.trashed == 0 { twice.push(one.id) } else { both.push(one.id) } } }
     (twice, both)
@@ -531,7 +731,9 @@ pub fn mail_address(text: str) -> Option<str> {
     let low = text.trim().lower()
     let pair = low.split_once("@") catch { NotFound => return .None }
     let odd = std.bytes.of_str(low).any({ c => c <= ' ' || c == '"' || c == '<' || c == '>' || c == ',' || c == 127 })
-    if odd || pair.before.is_empty() || pair.before.len() > 64 || low.len() > 255 || pair.after.contains("@") || !pair.after.contains(".") { return .None }
+    if odd || pair.before.is_empty() || pair.before.len() > 64 || low.len() > 255 || pair.after.contains("@") || !pair.after.contains(".") {
+        return .None
+    }
     let email = mail_spellings(low)[0].clone()
     if email.len() > 255 { .None } else { .Some(email) }
 }
@@ -570,24 +772,51 @@ pub fn web_address(text: str) -> Option<str> {
     low = low.strip_suffix(".") ?? low
     if (try low.strip_prefix("www.")).ok() is .Some(rest) && rest.contains(".") { low = rest.clone() }
     let parts = low.split(".")
-    let odd = std.bytes.of_str(low).any({ c => c <= ' ' || c < 128 && !(std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '-' || c == '.') || c == 127 })
+    let odd = std.bytes.of_str(low)
+        .any(
+            { c => c <= ' ' || c < 128 && !(std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '-' || c == '.') || c == 127 },
+        )
     let last = parts[parts.len() - 1].clone()
-    if odd || low.len() > 253 || parts.len() < 2 || parts.any({ one => one.is_empty() || one.len() > 63 }) || std.bytes.of_str(last).all({ c => std.text.is_ascii_digit(c) }) { .None } else { .Some(low) }
+    if odd
+        || low.len() > 253
+        || parts.len() < 2
+        || parts.any({ one => one.is_empty() || one.len() > 63 })
+        || std.bytes.of_str(last).all({ c => std.text.is_ascii_digit(c) })
+    {
+        .None
+    } else {
+        .Some(low)
+    }
 }
 
 priv fn number_in(field: Field, said: str, stands: bool) -> str fails { Refusal } {
     let country = field.country ?? ""
     if phone_number(said, country) is .Some(number) { return number }
     if stands { return said.clone() }
-    let why = if country.is_empty() { ", since nobody has filled in yet which country the company is in" } else { ", neither here nor abroad" }
-    fail Refusal.on(field.name, "${shortly(said)} cannot be read as a phone number$why. With the code of its country one is written as +46 70 123 45 67.")
+    let why = if country.is_empty() {
+        ", since nobody has filled in yet which country the company is in"
+    } else {
+        ", neither here nor abroad"
+    }
+    fail Refusal.on(
+        field.name,
+        "${shortly(said)} cannot be read as a phone number$why. With the code of its country one is written as +46 70 123 45 67.",
+    )
 }
 
 priv const LONGEST: u64 = 10_000
 
 priv fn moment_where(zone: str, text: str) -> Option<str> {
     if !std.bytes.of_str(text).all({ c => c < 128 }) || text.len() > 10 && !(text.byte(10) is 'T' | 't' | ' ') { return .None }
-    let time = if text.len() == 10 { "00:00:00" } else if text.len() == 16 { "${text[11..]}:00" } else if text.len() == 19 { text[11..].clone() } else { return .None }
+    let time = if text.len() == 10 {
+        "00:00:00"
+    } else if text.len() == 16 {
+        "${text[11..]}:00"
+    } else if text.len() == 19 {
+        text[11..].clone()
+    } else {
+        return .None
+    }
     if (try std.time.parse_rfc3339("${text[..10]}T${time}Z")).is_err() { return .None }
     .Some(moment_in(zone, text[..10], time))
 }
@@ -602,20 +831,38 @@ priv fn clean(by: Actor, field: Field, value: std.json.Value, stands: bool = fal
             .Text => if text.len() <= LONGEST { text.clone() } else { fail Refusal.on(field.name, "${field.words} is too long.") },
             .Email => mail_address(text) ?? fail Refusal.on(field.name, "$text is not an e-mail address."),
             .Phone => number_in(field, text, stands)?,
-            .Web => web_address(text) ?? if stands { text.clone() } else { fail Refusal.on(field.name, "${shortly(text)} is not a web address.") },
+            .Web => web_address(text) ?? if stands {
+                text.clone()
+            } else {
+                fail Refusal.on(field.name, "${shortly(text)} is not a web address.")
+            },
             .Choice => if chooses(field, text, stands) { text.clone() } else { fail Refusal.on(field.name, not) },
-            .Link if text == "me" => by.member.map({ move id => "$id" }) ?? fail Refusal.on(field.name, "`me` is a colleague, and you are not one here."),
+            .Link if text == "me" => by.member.map({ move id => "$id" }) ?? fail Refusal.on(
+                field.name,
+                "`me` is a colleague, and you are not one here.",
+            ),
             .Link | .Any | .Id => "${Id.parse(text) catch { _ => fail Refusal.on(field.name, not) }}",
-            .Date => if (try std.time.parse_rfc3339("${text}T00:00:00Z")).is_ok() { text.clone() } else { fail Refusal.on(field.name, not) },
+            .Date => if (try std.time.parse_rfc3339("${text}T00:00:00Z")).is_ok() {
+                text.clone()
+            } else {
+                fail Refusal.on(field.name, not)
+            },
             .Time if stands => moment_of(text) ?? fail Refusal.on(field.name, not),
-            .Time => moment_of(text) ?? moment_where(by.zone, text) ?? fail Refusal.on(field.name, "${field.words} takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31."),
+            .Time => moment_of(text) ?? moment_where(by.zone, text) ?? fail Refusal.on(
+                field.name,
+                "${field.words} takes a moment such as 2026-12-31T15:00:00Z, or a day such as 2026-12-31.",
+            ),
             .Data => return .Some(std.json.encode(value)),
             _ => fail Refusal.on(field.name, not),
         },
         .Object { .. } if field.holds is .Money => {
-            let money: Money = std.json.decode(std.json.encode(value)) catch { _ => fail Refusal.on(field.name, "${field.words} needs an amount and a currency.") }
+            let money: Money = std.json.decode(std.json.encode(value)) catch {
+                _ => fail Refusal.on(field.name, "${field.words} needs an amount and a currency."),
+            }
             if !plain_number(std.json.encode(money.amount)) { fail Refusal.on(field.name, not) }
-            if money.currency.len() != 3 || !std.bytes.of_str(money.currency).all({ c => c >= 'A' && c <= 'Z' }) { fail Refusal.on(field.name, "A currency is three capitals, such as SEK.") }
+            if money.currency.len() != 3 || !std.bytes.of_str(money.currency).all({ c => c >= 'A' && c <= 'Z' }) {
+                fail Refusal.on(field.name, "A currency is three capitals, such as SEK.")
+            }
             return .Some("{\"amount\":${in_whole(hundredths(money.amount.text))},\"currency\":\"${money.currency}\"}")
         },
         .Number { .. } if field.holds is .Number && plain_number(std.json.encode(value)) => return .Some(std.json.encode(value)),
@@ -624,7 +871,13 @@ priv fn clean(by: Actor, field: Field, value: std.json.Value, stands: bool = fal
             let all: Vec<str> = []
             for i in 0..items.len() {
                 let said = if items.get(i) is .Str { value: text } { text.clone() } else { std.json.encode(items.get(i)) }
-                all.push(if field.holds is .Phones { number_in(field, said, stands || there.contains(said))? } else { mail_address(said) ?? fail Refusal.on(field.name, "$said is not an e-mail address.") })
+                all.push(
+                    if field.holds is .Phones {
+                        number_in(field, said, stands || there.contains(said))?
+                    } else {
+                        mail_address(said) ?? fail Refusal.on(field.name, "$said is not an e-mail address.")
+                    },
+                )
             }
             return .Some(std.json.encode(once_each(all)))
         },
@@ -643,7 +896,9 @@ priv fn clean(by: Actor, field: Field, value: std.json.Value, stands: bool = fal
     .Some(std.json.encode(text))
 }
 
-pub fn shortly(text: str, most: u64 = 80) -> str { if text.len() <= most { text.clone() } else { "${text[..text.floor_char_boundary(most)]}…" } }
+pub fn shortly(text: str, most: u64 = 80) -> str {
+    if text.len() <= most { text.clone() } else { "${text[..text.floor_char_boundary(most)]}…" }
+}
 
 pub fn in_whole(hundredths: i64) -> str {
     let (sign, n) = if hundredths < 0 { ("-", 0 - hundredths) } else { ("", hundredths) }

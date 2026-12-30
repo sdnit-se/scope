@@ -5,12 +5,22 @@ const A_STAGE: str = "00000000-0000-4000-8000-000000000502"
 const OWN: str = "00000000-0000-4000-8000-000000000503"
 fn shapes_at(address: str) -> web.Trial {
     let site = a_site([web.page<Shapes, ListAt, ListSaid>("kinds"), web.page<Settings, SettingsAt, SettingsSaid>("settings")])
-    let kinds = "[${staff_kind("kind", "Kinds", "name", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("single", "Name of one", "text")])},${staff_kind("field", "Fields", "name", [field("words", "Name", "text"), field("description", "Description", "text")])}]"
-    let stages = "[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"},{\"is\":\"won\",\"words\":\"Won\"}]"
-    let fields = "[{\"id\":\"$A_STAGE\",\"kind\":\"deal\",\"name\":\"stage\",\"words\":\"Stage\",\"type\":\"choice\",\"choices\":$stages,\"needed\":true},{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"c_colour\",\"words\":\"Colour\",\"type\":\"text\",\"searched\":true}]"
-    web.trial(site, address, [("kind", "[{\"id\":\"$KIND\",\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\"}]"), ("field", fields), ("rights", "[{\"id\":\"$OWN\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\",\"make\"]}]")], kinds: kinds, says: [
+    let kinds =
+        "[${staff_kind("kind", "Kinds", "name", [field("name", "Permanent name", "text"), field("words", "Name", "text"), field("single", "Name of one", "text")])},${staff_kind("field", "Fields", "name", [field("words", "Name", "text"), field("description", "Description", "text")])}]"
+    let stages =
+        "[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"},{\"is\":\"won\",\"words\":\"Won\"}]"
+    let fields =
+        "[{\"id\":\"$A_STAGE\",\"kind\":\"deal\",\"name\":\"stage\",\"words\":\"Stage\",\"type\":\"choice\",\"choices\":$stages,\"needed\":true},{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"c_colour\",\"words\":\"Colour\",\"type\":\"text\",\"searched\":true}]"
+    web.trial(site, address, [
+        ("kind", "[{\"id\":\"$KIND\",\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\"}]"),
+        ("field", fields),
+        ("rights", "[{\"id\":\"$OWN\",\"role\":\"seller\",\"kind\":\"company\",\"may\":[\"see\",\"make\"]}]"),
+    ], kinds: kinds, says: [
         ("choice.drop", "{\"records\":3000,\"changed\":[],\"private\":0}"),
-        ("uses", "{\"records\":200,\"fields\":[{\"field\":\"stage\",\"filled\":200,\"used_in\":[\"My deals\"],\"private\":1,\"choices\":[{\"is\":\"offer\",\"records\":12}]},{\"field\":\"c_colour\",\"filled\":3,\"used_in\":[],\"private\":0,\"choices\":[]}],\"links\":[]}"),
+        (
+            "uses",
+            "{\"records\":200,\"fields\":[{\"field\":\"stage\",\"filled\":200,\"used_in\":[\"My deals\"],\"private\":1,\"choices\":[{\"is\":\"offer\",\"records\":12}]},{\"field\":\"c_colour\",\"filled\":3,\"used_in\":[],\"private\":0,\"choices\":[]}],\"links\":[]}",
+        ),
     ])
 }
 
@@ -39,7 +49,11 @@ test "a kind shows its fields, and says which of them are hardly used" {
     assert p.shows("200 records") && p.shows("Colour Text, mostly empty") && p.shows("Stage One of several")
     p.press("Stage One of several")
     p.settles()
-    assert p.address() == "/kinds/$A_STAGE" && p.shows("My deals") && p.shows("1 private") && p.shows("Offer 12") && p.shows("Meeting Default")
+    assert p.address() == "/kinds/$A_STAGE"
+        && p.shows("My deals")
+        && p.shows("1 private")
+        && p.shows("Offer 12")
+        && p.shows("Meeting Default")
     assert p.has_attr("href", "/kinds/$KIND")
 }
 
@@ -47,7 +61,10 @@ test "choices are moved, called something else, added and no longer offered, eac
     let p = shapes_at("/kinds/$A_STAGE")
     p.drops("Move Won", "{\"zone\":\"all\",\"before\":\"meeting\"}")
     assert p.last().contains("\"set\":{\"choices\":[{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"meeting\"") 
-    assert p.last().contains("\"from\":{\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"}")
+    assert p.last()
+        .contains(
+            "\"from\":{\"choices\":[{\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true},{\"is\":\"offer\",\"color\":\"sky\",\"words\":\"Offer\"}",
+        )
     p.settles()
     p.press("New choice")
     p.types("New choice", "Offer")
@@ -60,7 +77,8 @@ test "choices are moved, called something else, added and no longer offered, eac
     p.settles()
     p.press("More for Won")
     p.press("Set as default")
-    assert !p.last().contains("\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true}],") && p.last().contains("\"is\":\"won\",\"words\":\"Won\",\"usual\":true")
+    assert !p.last().contains("\"is\":\"meeting\",\"words\":\"Meeting\",\"usual\":true}],")
+        && p.last().contains("\"is\":\"won\",\"words\":\"Won\",\"usual\":true")
 }
 
 test "before a choice goes somebody says what the records that have it are to be" {
@@ -71,7 +89,8 @@ test "before a choice goes somebody says what the records that have it are to be
     p.settles()
     assert p.shows("Replace this choice in 3,000 records, including trash?") && !p.shows("Clear 3,000 values")
     p.press("Make them Won")
-    assert p.last().contains("{\"do\":\"choice.drop\",\"with\":{\"kind\":\"deal\",\"field\":\"stage\",\"is\":\"offer\",\"becomes\":\"won\"}}")
+    assert p.last()
+        .contains("{\"do\":\"choice.drop\",\"with\":{\"kind\":\"deal\",\"field\":\"stage\",\"is\":\"offer\",\"becomes\":\"won\"}}")
 }
 
 test "a choice that Scope goes by says why it stays, and offers nothing" {
@@ -89,13 +108,16 @@ test "a field of one's own is made, and a kind is there for whoever sees custome
     p.press("Percentage 35 %")
     p.press("Create field")
     let sent = std.text.join(p.sent, "")
-    assert sent.contains("\"kind\":\"deal\",\"name\":\"c_win_chance\",\"words\":\"Win chance\",\"type\":\"number\",\"closed\":false,\"searched\":false,\"shown\":{\"as\":\"percent\"}")
+    assert sent.contains(
+        "\"kind\":\"deal\",\"name\":\"c_win_chance\",\"words\":\"Win chance\",\"type\":\"number\",\"closed\":false,\"searched\":false,\"shown\":{\"as\":\"percent\"}",
+    )
     let q = shapes_at("/kinds/new")
     q.types("Plural name", "Avtal")
     q.types("Singular name", "Avtal")
     q.press("Create kind")
     let made = std.text.join(q.sent, "")
-    assert made.contains("\"name\":\"c_avtal\",\"words\":\"Avtal\",\"single\":\"Avtal\",\"label\":\"c_name\"") && made.contains("\"role\":\"seller\",\"kind\":\"c_avtal\",\"may\":[\"see\",\"make\"]")
+    assert made.contains("\"name\":\"c_avtal\",\"words\":\"Avtal\",\"single\":\"Avtal\",\"label\":\"c_name\"")
+        && made.contains("\"role\":\"seller\",\"kind\":\"c_avtal\",\"may\":[\"see\",\"make\"]")
 }
 
 test "a name that something has already, also what is off, becomes another permanent name" {
@@ -141,8 +163,13 @@ test "a choice has a colour, which stands beside its words wherever it is shown"
     p.press("More for Offer")
     p.press("Colour")
     p.press("Green")
-    assert p.last().contains("{\"is\":\"offer\",\"color\":\"green\",\"words\":\"Offer\"}") || p.last().contains("\"is\":\"offer\",\"words\":\"Offer\",\"color\":\"green\"")
-    assert part.hue_of(.Some("sky")) == "blue" && part.hue_of(.Some("turquoise")) == "blue" && part.hue_of(.Some("mint")) == "green" && part.hue_of(.Some("url(x)")) == "" && part.hue_of(.None) == ""
+    assert p.last().contains("{\"is\":\"offer\",\"color\":\"green\",\"words\":\"Offer\"}")
+        || p.last().contains("\"is\":\"offer\",\"words\":\"Offer\",\"color\":\"green\"")
+    assert part.hue_of(.Some("sky")) == "blue"
+        && part.hue_of(.Some("turquoise")) == "blue"
+        && part.hue_of(.Some("mint")) == "green"
+        && part.hue_of(.Some("url(x)")) == ""
+        && part.hue_of(.None) == ""
 }
 
 test "a list that is pasted is known by its words in either language, and nothing is taken from any record" {
@@ -153,9 +180,15 @@ test "a list that is pasted is known by its words in either language, and nothin
     let capitals = part.choices_from(by, all, "Meeting\nOFFER\nWon")
     assert capitals.renamed.len() == 1 && capitals.now[1].value == "b" && capitals.now[1].words == .Some("OFFER") && capitals.new.is_empty()
     let more = part.choices_from(by, all, "Won\nMeeting\nOffer\nSigned\nPaid")
-    assert more.new == ["Signed", "Paid"] && more.let_go.is_empty() && [one.value.clone() for one in more.now] == ["c", "a", "b", "signed", "paid"]
+    assert more.new == ["Signed", "Paid"]
+        && more.let_go.is_empty()
+        && [one.value.clone() for one in more.now] == ["c", "a", "b", "signed", "paid"]
     let mended = part.choices_from(by, all, "Meeting\nProposal\nWon")
-    assert mended.renamed.len() == 1 && mended.renamed[0].0 == "Offer" && mended.new.is_empty() && mended.now[1].value == "b" && mended.now[1].words == .Some("Proposal")
+    assert mended.renamed.len() == 1
+        && mended.renamed[0].0 == "Offer"
+        && mended.new.is_empty()
+        && mended.now[1].value == "b"
+        && mended.now[1].words == .Some("Proposal")
     let swapped = part.choices_from(by, all, "Meeting\nWon\nSigned")
     assert swapped.renamed.is_empty() && swapped.new == ["Signed"] && swapped.let_go == ["Offer"] && swapped.now[2].value == "signed"
     let fewer = part.choices_from(by, all, "Meeting\nWon")
@@ -202,7 +235,10 @@ test "a field that is off says nothing of the one that was open before it" {
     let said = p.reads()
     assert said.contains("12")
     let off = "00000000-0000-4000-8000-000000000504"
-    p.becomes("field trashed", "[{\"id\":\"$off\",\"kind\":\"company\",\"name\":\"stage\",\"words\":\"Stage before\",\"type\":\"choice\",\"choices\":[{\"is\":\"offer\",\"words\":\"Offer\"}]}]")
+    p.becomes(
+        "field trashed",
+        "[{\"id\":\"$off\",\"kind\":\"company\",\"name\":\"stage\",\"words\":\"Stage before\",\"type\":\"choice\",\"choices\":[{\"is\":\"offer\",\"words\":\"Offer\"}]}]",
+    )
     p.goes("/kinds/$off")
     p.settles()
     assert p.shows("Stage before") && !p.shows("12") && !p.shows("My deals")
@@ -210,12 +246,18 @@ test "a field that is off says nothing of the one that was open before it" {
 
 test "how exactly a sum and a number are written is chosen on their field, and all else that is said of them stays" {
     let p = shapes_at("/kinds/$OWN")
-    p.becomes("field", "[{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"amount\",\"words\":\"Amount\",\"type\":\"money\",\"shown\":{\"measure\":\"amount\"}}]")
+    p.becomes(
+        "field",
+        "[{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"amount\",\"words\":\"Amount\",\"type\":\"money\",\"shown\":{\"measure\":\"amount\"}}]",
+    )
     p.press("In whole kronor")
     p.press("With öre")
     assert p.last().contains("\"decimals\":2") && p.last().contains("\"measure\":\"amount\"") && p.shows("With öre")
     p.settles()
-    p.becomes("field", "[{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"size\",\"words\":\"Size\",\"type\":\"number\",\"shown\":{\"decimals\":1}}]")
+    p.becomes(
+        "field",
+        "[{\"id\":\"$OWN\",\"kind\":\"deal\",\"name\":\"size\",\"words\":\"Size\",\"type\":\"number\",\"shown\":{\"decimals\":1}}]",
+    )
     p.press("1 decimal")
     p.press("As it was written")
     assert p.last().contains("\"set\":{\"shown\":null}")
@@ -229,21 +271,28 @@ test "each kind says how many records it has, and one that is closed to whoever 
     p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$deal,"))
     p.hears("bye")
     p.settles()
-    assert p.sent.any({ one => one.contains("\"do\":\"total\"") && one.contains("\"kind\":\"deal\"") }) && (p.shows("1250") || p.shows("1 250") || p.shows("1,250") || p.shows("1\u{a0}250"))
+    assert p.sent.any({ one => one.contains("\"do\":\"total\"") && one.contains("\"kind\":\"deal\"") })
+        && (p.shows("1250") || p.shows("1 250") || p.shows("1,250") || p.shows("1\u{a0}250"))
 }
 
 test "a kind of one's own has a sign that is chosen for it, and is known by it elsewhere" {
     let p = shapes_at("/kinds/$KIND")
     assert !p.shows("Icon")
-    p.becomes("kind", "[{\"id\":\"$KIND\",\"name\":\"c_contracts\",\"words\":\"Contracts\",\"single\":\"Contract\",\"label\":\"c_name\",\"icon\":null}]")
+    p.becomes(
+        "kind",
+        "[{\"id\":\"$KIND\",\"name\":\"c_contracts\",\"words\":\"Contracts\",\"single\":\"Contract\",\"label\":\"c_name\",\"icon\":null}]",
+    )
     p.press("No icon")
     p.press("Invoices")
     assert p.last().contains("\"set\":{\"icon\":\"IconReceipt\"}")
-    let own = staff_kind("c_contracts", "Contracts", "name", [field("name", "Name", "text")]).replace("\"label\":", "\"icon\":\"IconReceipt\",\"label\":")
+    let own = staff_kind("c_contracts", "Contracts", "name", [field("name", "Name", "text")])
+        .replace("\"label\":", "\"icon\":\"IconReceipt\",\"label\":")
     p.answers.insert("kinds", (p.answers.lookup("kinds") ?? "").replace("{\"kinds\":[", "{\"kinds\":[$own,"))
     p.hears("bye")
     p.settles()
-    assert part.sign_in(p.app.v, "c_contracts") == .Invoice && part.sign_in(p.app.v, "c_other") == .Link && part.sign_in(p.app.v, "deal") == .Deals
+    assert part.sign_in(p.app.v, "c_contracts") == .Invoice
+        && part.sign_in(p.app.v, "c_other") == .Link
+        && part.sign_in(p.app.v, "deal") == .Deals
 }
 
 test "a list among the settings has its name and its tools in one row beside what is open" {

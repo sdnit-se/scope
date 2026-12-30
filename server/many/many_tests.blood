@@ -77,7 +77,11 @@ test "a seller takes back their own merge, also where it led elsewhere what they
             assert refusal(
                 sven,
                 "change",
-                these_changes([Change { kind: "month", fits: .Some(Where { all: .Some([]) }), set: .Some(objected([to("company", stays)])) }])
+                these_changes([Change {
+                    kind: "month",
+                    fits: .Some(Where { all: .Some([]) }),
+                    set: .Some(objected([to("company", stays)])),
+                }])
             ).starts_with("forbidden")
             let call = at(called(sven, "merge", scope.many.Merge { kind: "company", into: stays, from: [goes] })?, "id")
             let led = sql"""
@@ -135,7 +139,23 @@ test "a company that takes over the one that it belonged to stays in the group" 
 }
 
 priv fn such(holds: Holds, n: str) -> std.json.Value fails { Refusal } {
-    decoded(match holds { .Email => "\"n$n@example.test\"", .Phone => "\"+4670123456$n\"", .Phones => "[\"+4670765432$n\"]", .Web => "\"n$n.example.test\"", .Emails => "[\"m$n@example.test\"]", .Flag => if n == "1" { "true" } else { "false" }, .Data => "{\"n\":$n}", .Money => "{\"amount\":$n,\"currency\":\"SEK\"}", .Number => n.clone(), .Date => "\"2026-01-0$n\"", .Time => "\"2026-01-0${n}T00:00:00Z\"", .Choices => "[\"$n\"]", _ => "\"$n\"" })?
+    decoded(
+        match holds {
+            .Email => "\"n$n@example.test\"",
+            .Phone => "\"+4670123456$n\"",
+            .Phones => "[\"+4670765432$n\"]",
+            .Web => "\"n$n.example.test\"",
+            .Emails => "[\"m$n@example.test\"]",
+            .Flag => if n == "1" { "true" } else { "false" },
+            .Data => "{\"n\":$n}",
+            .Money => "{\"amount\":$n,\"currency\":\"SEK\"}",
+            .Number => n.clone(),
+            .Date => "\"2026-01-0$n\"",
+            .Time => "\"2026-01-0${n}T00:00:00Z\"",
+            .Choices => "[\"$n\"]",
+            _ => "\"$n\"",
+        },
+    )?
 }
 
 test "a seller merges companies whatever is closed to them, and what the one that stays has otherwise lies in the trash with the others" {
@@ -206,12 +226,18 @@ test "the one that stays can be given what no two may share, and one that is tak
 }
 
 test "every link to a record that can be merged can be led to another, or the merge would leave something behind" {
-    provide { Trying } { provide { sqlite.Database.File("", ""), Db.Tried, Vault.Live(WORD), Outside.Nobody } {
-        let fields = whole_book()?.shape.fields
-        let merged = [one.kind.clone() for one in fields if one.name == "merged_into"]
-        let stuck = ["${one.kind}.${one.name}" for one in fields if one.fixed && (one.holds is .Any || one.links is .Some(kind) && merged.contains(kind))]
-        assert merged.len() == 8 && stuck == ["hold.held"]
-    } }
+    provide { Trying } {
+        provide { sqlite.Database.File("", ""), Db.Tried, Vault.Live(WORD), Outside.Nobody } {
+            let fields = whole_book()?.shape.fields
+            let merged = [one.kind.clone() for one in fields if one.name == "merged_into"]
+            let stuck = [
+                "${one.kind}.${one.name}"
+                for one in fields
+                if one.fixed && (one.holds is .Any || one.links is .Some(kind) && merged.contains(kind))
+            ]
+            assert merged.len() == 8 && stuck == ["hold.held"]
+        }
+    }
 }
 
 test "a merge keeps every address, number and yes, and the figures that are closed to whoever merges" {
@@ -253,7 +279,8 @@ test "a merge keeps every address, number and yes, and the figures that are clos
                     )
                 )?,
                 "rows.0"
-            ) == "{\"id\":\"$stays\",\"email\":\"asa@example.test\",\"more_emails\":[\"a@example.test\",\"asa.berg@example.test\"],\"phone\":\"+46701234567\",\"more_phones\":[\"+4687654321\"],\"known_as\":[\"customer\",\"broker\"],\"not_measured\":true}"
+            ) ==
+                "{\"id\":\"$stays\",\"email\":\"asa@example.test\",\"more_emails\":[\"a@example.test\",\"asa.berg@example.test\"],\"phone\":\"+46701234567\",\"more_phones\":[\"+4687654321\"],\"known_as\":[\"customer\",\"broker\"],\"not_measured\":true}"
             let (one, other) = (new_id(), new_id())
             let _ = as_scope([
                 Change.make("company", one, [to("name", "A"), to("kleer_numbers", worded_list("7"))]), Change.make(
@@ -383,7 +410,10 @@ test "people and companies that may be the same are named with the reason, and t
                     "company", new_id(), [to("name", "nord ")]
                 ),
             ])?
-            let _ = as_scope([Change.make("person", new_id(), [to("given", name), to("phone", "08-765 43 21")]) for name in ["Bo", "Eva", "Ida", "Jan", "Kim"]])?
+            let _ = as_scope([
+                Change.make("person", new_id(), [to("given", name), to("phone", "08-765 43 21")])
+                for name in ["Bo", "Eva", "Ida", "Jan", "Kim"]
+            ])?
             let people = tried(sven, "alike", scope.many.Alike { kind: "person" })?
             assert at(people, "pairs.*.why") == "[\"name\",\"phone\"]"
                 && at(
@@ -408,7 +438,10 @@ test "people and companies that may be the same are named with the reason, and t
             let _ = tried(
                 sven,
                 "change",
-                these_changes([Change.make("unlike", new_id(), [to("one", at(people, "pairs.0.other")), to("other", at(people, "pairs.0.one"))])])
+                these_changes([Change.make("unlike", new_id(), [
+                    to("one", at(people, "pairs.0.other")),
+                    to("other", at(people, "pairs.0.one")),
+                ])])
             )?
             assert at(tried(sven, "alike", scope.many.Alike { kind: "person" })?, "pairs") == "[]"
         }
@@ -423,7 +456,10 @@ priv fn merged(
     let _ = tried(by, "merge", scope.many.Merge { kind: kind.clone(), into: one, from: [other] })?
     let held: std.json.Value = decoded(json_of_row(shape_of(kind)?, fields.split(" "), one)?)?
     std.text.join(
-        [if (held.get(name) ?? .Null) is .Str(value) { value[..std.num.min(value.len(), 16)].clone() } else { "-" } for name in fields.split(" ")],
+        [
+            if (held.get(name) ?? .Null) is .Str(value) { value[..std.num.min(value.len(), 16)].clone() } else { "-" }
+            for name in fields.split(" ")
+        ],
         "|"
     )
 }
@@ -480,7 +516,8 @@ test "a choice that was retired is still found and still merged, and nobody pick
                 as_a_call({ => try {
                     let _ = Db.ask(sql"UPDATE field_all SET choices = ${std.json.encode(choices)} WHERE id = $id")?
                     shape_changed()?
-                } })?
+                }
+                })?
             }
             for (ask, found) in [
                 (r#"{"field":"stage","is":"won"}"#, "Won"), (r#"{"field":"stage","is":["won","lost"]}"#, "Won"),
@@ -513,10 +550,13 @@ priv fn whole(kind: str) -> str needs { Db } fails { Refusal } {
     for one in decoded<Vec<Id>>(Db.ask(
         sql"SELECT json_group_array(uid) FROM (SELECT uid FROM record WHERE kind = $kind ORDER BY id)"
     )?)? {
-        out.push("${json_of_row(of, names, one)?} ${Db.ask(sql"SELECT trashed || ' ' || coalesce(name, '-') FROM record WHERE id = $one")?}")
+        out.push(
+            "${json_of_row(of, names, one)?} ${Db.ask(sql"SELECT trashed || ' ' || coalesce(name, '-') FROM record WHERE id = $one")?}",
+        )
     }
     std.text.join(out, "
-")
+"
+    )
 }
 
 test "a merge of any kind takes every sort of field along, either way round, and undoing it leaves nothing behind" {
@@ -606,7 +646,9 @@ test "whoever can change and trash companies still needs the grant to merge" {
             assert allowed.kinds.any({ k => k.name == "company" && k.may.contains("merge") })
             shut_to("seller", "merge")?
             let closed = decoded<Shapes>(std.json.encode(tried(sven, "kinds", WhichKinds { merge: true })?))?
-            assert closed.kinds.any({ k => k.name == "company" && k.may.contains("change") && k.may.contains("trash") && !k.may.contains("merge") })
+            assert closed.kinds.any(
+                { k => k.name == "company" && k.may.contains("change") && k.may.contains("trash") && !k.may.contains("merge") },
+            )
             let ask = scope.many.Merge { kind: "company", into: new_id(), from: [new_id()] }
             assert (try calls(sven, Call { steps: [step("merge", ask)], preview: true })) is .Err(e) && e.code is .Forbidden
         }
@@ -662,11 +704,13 @@ test "choosing a main e-mail address keeps all the others, even when the choice 
                 Change.make("person", c, [to("given", "Eva")]),
             ]))?
             let override = scope.many.Merge { kind: "person", into: a, from: [b, c],
-                take: [scope.many.Source { field: "not_measured", record: a }] }
+                take: [scope.many.Source { field: "not_measured", record: a }]
+            }
             assert (try tried(sven, "merge", override)) is .Err(_)
             for source in [b, c] {
                 let ask = scope.many.Merge { kind: "person", into: a, from: [b, c],
-                    take: [scope.many.Source { field: "email", record: source }] }
+                    take: [scope.many.Source { field: "email", record: source }]
+                }
                 let done = called(sven, "merge", ask)?
                 let row = tried(sven, "find", asking("person", r#"{"fields":["email","more_emails"]}"#))?
                 let more = at(row, "rows.0.more_emails")
@@ -700,7 +744,8 @@ test "one press takes a whole address, a name or the text with its title, never 
             let _ = tried(sven, "merge", ask)?
             assert Db.ask(sql"SELECT street || postcode || city FROM company WHERE id = $a AND region IS NULL")? == "Kajen 4111 22Visby"
             let _ = tried(sven, "merge", scope.many.Merge { kind: "person", into: ada, from: [per],
-                take: [scope.many.Source { field: "given", record: per }] })?
+                take: [scope.many.Source { field: "given", record: per }]
+            })?
             assert Db.ask(sql"SELECT given FROM person WHERE id = $ada AND family IS NULL")? == "Per"
             let notes = scope.many.Merge { kind: "note", into: first, from: [last] }
             let call = at(called(sven, "merge", notes)?, "id")
@@ -767,14 +812,20 @@ test "taking a closed stage does not start the time for keeping a case again" {
             let checked = "2025-03-01T10:00:00.000000Z"
             let _ = Db.ask(sql"UPDATE application_all SET closed_at = $closed, confirmed_at = $checked WHERE id = $b")?
             let ask = scope.many.Merge { kind: "application", into: a, from: [b],
-                take: [scope.many.Source { field: "stage", record: b }] }
+                take: [scope.many.Source { field: "stage", record: b }]
+            }
             let call = at(called(by, "merge", ask)?, "id")
             assert Db.ask(sql"""
                 SELECT stage FROM application WHERE id = $a AND closed_at = $closed
                   AND confirmed_at = $checked AND closed_on = '2025-02-01'
                 """)? == "lost"
             let _ = tried(by, "undo", Undo { call: uuid(call)? })?
-            let _ = tried(by, "merge", scope.many.Merge { into: b, from: [a], take: [scope.many.Source { field: "stage", record: a }], ..ask })?
+            let _ = tried(by, "merge", scope.many.Merge {
+                into: b,
+                from: [a],
+                take: [scope.many.Source { field: "stage", record: a }],
+                ..ask
+            })?
             assert Db.ask(sql"SELECT stage FROM application WHERE id = $b AND closed_at IS NULL AND closed_on IS NULL")? == "interview"
         }
     }

@@ -19,7 +19,10 @@ priv fn left_out(by: Actor, list: Id, ground: str) -> str needs { Db, Vault, Out
         tried(by, "audience", scope.audience.AskAudience { list })?
     ))?
     std.text.join(
-        ["${one.name ?? "?"}:${(if ground == "business" { one.business.clone() } else { one.newsletter.clone() }) ?? "gets it"}" for one in answer.people],
+        [
+            "${one.name ?? "?"}:${(if ground == "business" { one.business.clone() } else { one.newsletter.clone() }) ?? "gets it"}"
+            for one in answer.people
+        ],
         " "
     )
 }
@@ -236,7 +239,9 @@ test "a block that came along with the person holds for whoever else has the add
             let (sven, olga) = (hired("Sven", ["seller"])?, olga()?)
             let (list, people) = listed_people(sven, ["anna@acme.example", "bo@acme.example"])?
             let _ = Db.ask(sql"UPDATE person_all SET blocked_at = :now, more_emails = '[\"bo@acme.example\"]' WHERE id = ${people[0]}")?
-            let _ = Db.ask(sql"INSERT INTO person_email (email, person, hash) SELECT 'bo@acme.example', p.id, ${address_key("bo@acme.example")} FROM person p WHERE p.id = ${people[0]}")?
+            let _ = Db.ask(
+                sql"INSERT INTO person_email (email, person, hash) SELECT 'bo@acme.example', p.id, ${address_key("bo@acme.example")} FROM person p WHERE p.id = ${people[0]}",
+            )?
             assert count(sql"SELECT 1 FROM address WHERE blocked")? == "0"
                 && left_out(sven, list, "business")? == "anna:blocked bo:blocked"
             wrote(sven, [Change { kind: "person", id: .Some(people[0]), trash: .Some(true) }])?
@@ -289,7 +294,8 @@ test "a list follows a view with the rights of whoever asks, and one that cannot
                 && e.field == .Some("c_size")
             let cia = new_id()
             wrote(sven, [Change.make("person", cia, [to("given", "cia"), to("email", "cia@acme.example")])])?
-            let no = "invalid: That list follows a view, so whoever the view shows is on it. Change the view, or have the list stop following it."
+            let no =
+                "invalid: That list follows a view, so whoever the view shows is on it. Change the view, or have the list stop following it."
             for name in ["anna", "cia"] {
                 assert refusal(
                     sven,
@@ -431,7 +437,14 @@ priv fn at_way_out(
     method: str, token: str, body: str = "", kind: str = "application/x-www-form-urlencoded", query: str = ""
 ) -> str needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     let does = if method == "POST" { "way_out.press" } else { "way_out.show" }
-    let reply = at_door(.Visit { does, method: method.clone(), names: [token.clone()], query: query.clone(), head: "Host: crm.example.test\r\nContent-Type: $kind\r\n", body: std.bytes.of_str(body) })?
+    let reply = at_door(.Visit {
+        does,
+        method: method.clone(),
+        names: [token.clone()],
+        query: query.clone(),
+        head: "Host: crm.example.test\r\nContent-Type: $kind\r\n",
+        body: std.bytes.of_str(body),
+    })?
     "${reply.status} ${std.text.from_utf8_lossy(reply.body)}"
 }
 
@@ -442,7 +455,9 @@ test "whoever has the link says no with one press, and a program that only opens
             let (list, people) = listed_people(sven, ["anna@acme.example"])?
             assert says(sven, people[0], "anna@acme.example", true, "2026-03-01T10:00:00Z") == "done"
             old_link("an-old-token")?
-            let _ = as_scope([Change.to("brand", id_of("brand:brand"), [to("kit", json_of(scope.designer.PLAIN_BRAND.replace("\"name\":\"Scope\"", "\"name\":\"Acme & Co\"")))])])?
+            let _ = as_scope([Change.to("brand", id_of("brand:brand"), [to("kit", json_of(scope.designer.PLAIN_BRAND.replace(
+                "\"name\":\"Scope\"", "\"name\":\"Acme & Co\"",
+            )))])])?
             for method in ["GET", "HEAD"] { assert at_way_out(method, "an-old-token")?.starts_with("200") }
             assert at_way_out("GET", "another")?.starts_with("404")
                 && at_way_out("POST", "another", "List-Unsubscribe=One-Click")?.starts_with("404")
@@ -499,7 +514,14 @@ test "somebody who has agreed to be measured takes that back on the same page an
                 ("GET", "", "Får vi se när du öppnar våra mejl?"), ("POST", "action=no", "Klart"),
                 ("POST", "action=yes", "Tack!"), ("GET", "", "Sluta mäta"),
             ] {
-                let old = at_door(.Visit { does: if method == "GET" { "way_out.show" } else { "way_out.press" }, method: method.clone(), names: worded_list("token a-signature an-invitation"), query: "", head: "Host: crm.example.test\r\n", body: std.bytes.of_str(body) })?
+                let old = at_door(.Visit {
+                    does: if method == "GET" { "way_out.show" } else { "way_out.press" },
+                    method: method.clone(),
+                    names: worded_list("token a-signature an-invitation"),
+                    query: "",
+                    head: "Host: crm.example.test\r\n",
+                    body: std.bytes.of_str(body),
+                })?
                 assert old.status == 200 && std.text.from_utf8_lossy(old.body).contains(says)
             }
             assert Db.ask(sql"""
@@ -540,7 +562,8 @@ priv fn still_there(by: Actor, list: Id, people: Vec<Id>) -> Vec<Id> needs { Db,
     let w = worked(working_book()?, by, .None)
     as_a_call({ => try {
         provide { Working.Live(w.clone()), Records.Live } { scope.audience.still_on(list, people)? }
-    } })?
+    }
+    })?
 }
 
 test "an address that somebody has for themselves is known by its domain, and one at a company is not taken for it" {
@@ -622,7 +645,9 @@ test "what is kept with an answer is what stood beside the button, with the comp
             let (_, people) = listed_people(by, ["one@acme.example"])?
             agrees(by, people, ["one@acme.example"])?
             old_link("former")?
-            let _ = as_scope([Change.to("brand", id_of("brand:brand"), [to("kit", json_of(scope.designer.PLAIN_BRAND.replace("\"name\":\"Scope\"", "\"name\":\"Acme & Co\"")))])])?
+            let _ = as_scope([Change.to("brand", id_of("brand:brand"), [to("kit", json_of(scope.designer.PLAIN_BRAND.replace(
+                "\"name\":\"Scope\"", "\"name\":\"Acme & Co\"",
+            )))])])?
             let form = "application/x-www-form-urlencoded"
             assert at_way_out("GET", "former", "", "", "personal")?.contains("The person at Acme &amp; Co who writes to you would like")
             assert at_way_out("POST", "former", "action=no", form, "personal")?.contains("Acme &amp; Co mäter inte längre")
@@ -633,7 +658,8 @@ test "what is kept with an answer is what stood beside the button, with the comp
                 """
             assert Db.ask(noes)? == "measuring personal 1"
             assert at_way_out("POST", "former", "action=yes", form, "personal")?.contains("Tack!")
-            assert at_way_out("GET", "former", "", "", "personal")?.contains("The person at Acme &amp; Co who writes to you has your permission")
+            assert at_way_out("GET", "former", "", "", "personal")?
+                .contains("The person at Acme &amp; Co who writes to you has your permission")
             assert at_way_out("POST", "former", "action=stop", form, "personal")?.contains("Klart")
             assert count(sql"SELECT 1 FROM consent WHERE source LIKE 'Du har sagt ja till att den på Acme & Co som%'")? == "1"
             assert count(sql"SELECT 1 FROM consent WHERE source LIKE '%&amp;%'")? == "0"
@@ -735,7 +761,9 @@ test "a company keeps its people and those below out of mailings, including new 
             assert at(tried(seller, "company.beneath", scope.audience.AskBeneath { companies: [top, leaf] })?, "count") == "1"
             for (kind, id) in [("company", middle), ("person", people[0])] {
                 let later_on = Change.to(kind, id, [to("blocked_at", moment_after(Db.now(), "+1 day"))])
-                assert refusal(seller, "change", these_changes([later_on])) == "invalid: A mailing block starts at once. Choose a time that has passed."
+                assert refusal(
+                    seller, "change", these_changes([later_on]),
+                ) == "invalid: A mailing block starts at once. Choose a time that has passed."
             }
             let ahead = moment_after(Db.now(), "+1 minute")
             wrote(seller, [
@@ -757,7 +785,10 @@ test "a company keeps its people and those below out of mailings, including new 
             wrote(seller, [Change { kind: "company", id: .Some(middle), trash: .Some(true) }])?
             assert left_out(seller, list, "business")? == "a:gets it b:blocked c:company d:gets it"
             wrote(seller, [Change { kind: "company", id: .Some(middle), trash: .Some(false) }])?
-            let child = tried(seller, "find", asking("company", r#"{"fields":["blocked_at_company"],"where":{"field":"name","is":"Bay"}}"#))?
+            let child = tried(seller, "find", asking(
+                "company",
+                r#"{"fields":["blocked_at_company"],"where":{"field":"name","is":"Bay"}}"#,
+            ))?
             assert at(child, "rows.0.blocked_at_company") == "East"
             let both = tried(seller, "audience", scope.audience.AskAudience { list })?
             assert at(both, "people.2.blocked_at_company") == "North" && at(both, "people.3.blocked_at_company") == "East"
@@ -822,9 +853,16 @@ test "a filter adds a full mailing at once and one more leaves the list untouche
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, list, extra) = (hired("Sven", ["seller"])?, new_id(), new_id())
             wrote(sven, [Change.make("list", list, [to("name", "Readers")]),
-                Change.make("person", extra, [to("given", "Kim"), to("family", "Berg")])])?
-            wrote(sven, [Change.make("person", new_id(), [to("given", "Reader $i"), to("family", "Berg")]) for i in 0..scope.audience.MOST])?
-            let ask = scope.audience.AddToList { list, fits: .Some(Where { field: .Some("family"), equals: .Some(to("family", "Berg").1) }) }
+                Change.make("person", extra, [to("given", "Kim"), to("family", "Berg")])
+            ])?
+            wrote(sven, [
+                Change.make("person", new_id(), [to("given", "Reader $i"), to("family", "Berg")])
+                for i in 0..scope.audience.MOST
+            ])?
+            let ask = scope.audience.AddToList {
+                list,
+                fits: .Some(Where { field: .Some("family"), equals: .Some(to("family", "Berg").1) }),
+            }
             assert (try tried(sven, "list.add", ask)) is .Err(e) && e.code is .Invalid
                 && e.sentence == "At most ${scope.audience.MOST} people are put on a list at once."
             assert count(sql"SELECT 1 FROM listed WHERE list = $list")? == "0"

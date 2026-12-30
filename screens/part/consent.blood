@@ -7,8 +7,16 @@ const CONSENT_WAY: web.Look = web.look("consent-way", [.Row(.S4), .Keep, .Back(.
 const CONSENT_FORM: web.Look = web.look("consent-form", [.Stack(.S4), .Pad(.S5, .S5), .Wide(.Beside)])
 
 const ABOUTS: [str; 3] = ["newsletters", "measuring", "personal"]
-fn about_short(about: str) -> web.Words { match about { "newsletters" => t"Newsletters", "measuring" => t"Tracking in mailings", _ => t"Tracking in mail" } }
-fn about_words(about: str) -> web.Words { match about { "newsletters" => t"Newsletters", "measuring" => t"Opens and clicks in mailings", _ => t"Opens and clicks in personal mail" } }
+fn about_short(about: str) -> web.Words {
+    match about { "newsletters" => t"Newsletters", "measuring" => t"Tracking in mailings", _ => t"Tracking in mail" }
+}
+fn about_words(about: str) -> web.Words {
+    match about {
+        "newsletters" => t"Newsletters",
+        "measuring" => t"Opens and clicks in mailings",
+        _ => t"Opens and clicks in personal mail",
+    }
+}
 
 fn only_row(mut v: web.View, kind: str, id: scope.Id) -> Option<web.Record> {
     let (_, found) = v.looks<scope.Find, Rows>("find", scope.Find { kind: kind.clone(), limit: .Some(1), fits: .Some(web.is("id", id)) })
@@ -34,37 +42,72 @@ pub fn consents(mut v: web.View, r: web.Record) {
         let (_, holds) = v.looks<scope.audience.AskHolds, scope.audience.Holding>("consent.holds", scope.audience.AskHolds { person })
         let kind: Option<scope.Kind> = if v.kind("person") is .Some(k) { .Some(k.to_owned()) } else { .None }
         let may = kind is .Some(k) && k.may.contains("change")
-        if address is .Some(a) && a.field("stopped_at") != "null" { stands_in_way(mut v, .Warning) { v =>
-            let why = a.text("stopped_why")
-            v.say(match why { "bounced" => t"No mail: bounced", "complained" => t"No mail: reported as spam", "" => t"No mail", _ => t"No mail: $why" })
-        } }
-        if web.moment(r.text("blocked_at")) is .Some(when) { stands_in_way(mut v, .Lock) { v =>
-            let why = r.text("blocked_why")
-            v.say(if why.is_empty() { t"Mailings stopped $when" } else { t"Mailings stopped $when: $why" })
-        } }
+        if address is .Some(a) && a.field("stopped_at") != "null" {
+            stands_in_way(mut v, .Warning) { v =>
+                let why = a.text("stopped_why")
+                v.say(
+                    match why {
+                        "bounced" => t"No mail: bounced",
+                        "complained" => t"No mail: reported as spam",
+                        "" => t"No mail",
+                        _ => t"No mail: $why",
+                    },
+                )
+            }
+        }
+        if web.moment(r.text("blocked_at")) is .Some(when) {
+            stands_in_way(mut v, .Lock) { v =>
+                let why = r.text("blocked_why")
+                v.say(if why.is_empty() { t"Mailings stopped $when" } else { t"Mailings stopped $when: $why" })
+            }
+        }
         if email.is_empty() { v.says("p", QUIET, t"No mail address") } else if holds is .Some(it) {
             let told = said_before(mut v, it.addresses)
             what_they_say(mut v, person, email, it, told, may)
         } else { waits(mut v) }
         if may && r.field("blocked_at") != "null" {
             let why = scope.Field { needed: true, ..scope.Field.plain("why", "Reason", .Text) }
-            actions(mut v, "consent", [Item { words: t"Allow mailings again", act: web.nothing(), sign: .Lock, body: .Value { field: why, now: "null", writes: web.does(Do.Unmute { kind: "person", id: r.id.clone(), why: web.TYPED, was: r.field("blocked_at") }) } }])
-        } else if may && kind is .Some(k) && can_one("mute", k, On { r: r.clone(), opens: "" }) is .Some(it) { actions(mut v, "consent", [it]) }
+            actions(mut v, "consent", [Item {
+                words: t"Allow mailings again",
+                act: web.nothing(),
+                sign: .Lock,
+                body: .Value {
+                    field: why,
+                    now: "null",
+                    writes: web.does(Do.Unmute { kind: "person", id: r.id.clone(), why: web.TYPED, was: r.field("blocked_at") }),
+                },
+            }])
+        } else if may && kind is .Some(k) && can_one("mute", k, On { r: r.clone(), opens: "" }) is .Some(it) {
+            actions(mut v, "consent", [it])
+        }
     }
 }
 @inline
-fn stands_in_way(mut v: web.View, of: Sign, body: (mut web.View) -> ()) { v.el("div", CONSENT_WAY, [.Role("status")]) { v => sign(mut v, of); v.el("span", PROSE, []) { v => body(mut v) } } }
+fn stands_in_way(mut v: web.View, of: Sign, body: (mut web.View) -> ()) {
+    v.el("div", CONSENT_WAY, [.Role("status")]) { v =>
+        sign(mut v, of)
+        v.el("span", PROSE, []) { v => body(mut v) }
+    }
+}
 
 fn said_last(v: web.View, person: scope.Id, about: str, holds: Option<str>, told: Vec<Consent>) -> (str, Option<std.time.Date>) {
     let newest: i64 = 0
-    for one in told { if one.about == .Some(about.clone()) && web.moment(web.or_empty(one.happened)) is .Some(when) { newest = std.num.max(newest, when.ms) } }
+    for one in told {
+        if one.about == .Some(about.clone()) && web.moment(web.or_empty(one.happened)) is .Some(when) {
+            newest = std.num.max(newest, when.ms)
+        }
+    }
     if v.held_as("consent $person $about") is .Some(now) {
         let two = now.split(" ")
         if web.moment(two[1]) is .Some(when) && when.ms >= newest { return (two[0].clone(), .Some(v.tongue.clock(when).0)) }
     }
     let last = web.or_empty(holds)
     if last.is_empty() { return ("", .None) }
-    for one in told { if one.about == .Some(about.clone()) && one.said == .Some(last.clone()) { return (last, if web.moment(web.or_empty(one.happened)) is .Some(when) { .Some(v.tongue.clock(when).0) } else { .None }) } }
+    for one in told {
+        if one.about == .Some(about.clone()) && one.said == .Some(last.clone()) {
+            return (last, if web.moment(web.or_empty(one.happened)) is .Some(when) { .Some(v.tongue.clock(when).0) } else { .None })
+        }
+    }
     (last, .None)
 }
 fn yes_or_no(v: web.View, said: str, day: Option<std.time.Date>) -> (web.Words, Sign) {
@@ -79,28 +122,46 @@ fn what_they_say(mut v: web.View, person: scope.Id, email: str, holds: scope.aud
     let (now, day) = said_last(v, person, "newsletters", holds.newsletters, told)
     let (words, of) = yes_or_no(v, now, day)
     v.el("div", CONSENT_LINE, [.Key("newsletters")]) { v =>
-        v.el("button", HOLDS, [.Attr("type", "button"), .Press(details.set(!details.now)), .Aria("expanded", "${details.now}"), .Name("consent"), .IsIf("open", details.now)]) { v =>
+        v.el("button", HOLDS, [
+            .Attr("type", "button"), .Press(details.set(!details.now)),
+            .Aria("expanded", "${details.now}"),
+            .Name("consent"), .IsIf("open", details.now),
+        ]) { v =>
             sign(mut v, of)
             v.say(words)
             sign(mut v, if details.now { .Up } else { .Down })
         }
         v.leaf("span", GAP, [])
-        if may && now.is_empty() && !details.now { for yes in [true, false] {
-            let source = v.tongue.says(t"Told us")
-            button(mut v, if yes { t"Yes" } else { t"No" }, web.does(Do.Consent { person, email: email.clone(), about: "newsletters", yes, source, at: "" }).and(web.focus("consent")))
-        } }
+        if may && now.is_empty() && !details.now {
+            for yes in [true, false] {
+                let source = v.tongue.says(t"Told us")
+                button(
+                    mut v,
+                    if yes { t"Yes" } else { t"No" },
+                    web.does(Do.Consent { person, email: email.clone(), about: "newsletters", yes, source, at: "" })
+                        .and(web.focus("consent")),
+                )
+            }
+        }
     }
     for (about, its) in [("measuring", holds.measuring.clone()), ("personal", holds.personal.clone())] {
         let (last, when) = said_last(v, person, about, its, told)
         if last.is_empty() { continue }
         let (words, of) = yes_or_no(v, last, when)
-        v.el("div", CONSENT_LINE, [.Key(about.clone())]) { v => v.el("div", CONSENT_OF, [.Attr("title", v.tongue.says(about_words(about)))]) { v => v.say(about_short(about)) }; sign(mut v, of); v.say(words) }
+        v.el("div", CONSENT_LINE, [.Key(about.clone())]) { v =>
+            v.el("div", CONSENT_OF, [.Attr("title", v.tongue.says(about_words(about)))]) { v => v.say(about_short(about)) }
+            sign(mut v, of)
+            v.say(words)
+        }
     }
     if !details.now { return }
     if may { writes_down(mut v, person, email, details) }
     told_before(mut v, told)
 }
-const HOLDS: web.Look = web.look("consent-says", [.Row(.S3), .Keep, .LowAtLeast(.Button), .Pad(.S2, .S3), .Beyond(.S3), .Round(.Corner), .Hand, .Catch, .Weight(.Firm), .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("open", [.Back(.Chosen)])])
+const HOLDS: web.Look = web.look("consent-says", [
+    .Row(.S3), .Keep, .LowAtLeast(.Button), .Pad(.S2, .S3), .Beyond(.S3), .Round(.Corner), .Hand, .Catch, .Weight(.Firm),
+    .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("open", [.Back(.Chosen)]),
+])
 const WRITTEN_HERE: web.Look = web.look("consent-here", [.Stack(.S4), .Keep, .Pad(.S3, .None)])
 const HOWS: web.Look = web.look("consent-hows", [.Row(.S2), .Wrap])
 
@@ -110,21 +171,42 @@ fn writes_down(mut v: web.View, person: scope.Id, email: str, details: web.Own<b
         let about = asks.now.clone()
         let (yes, source) = (v.own("yes $about", ""), v.kept("consent $person $about", ""))
         let day = v.kept("form consent day $person $about", "")
-        v.el("div", HOWS, [.Role("group"), .Label(t"About")]) { v => for one in ABOUTS { button(mut v, about_short(one), asks.set(one.clone()), kind: .Bare, on: about == one) } }
+        v.el("div", HOWS, [.Role("group"), .Label(t"About")]) { v =>
+            for one in ABOUTS { button(mut v, about_short(one), asks.set(one.clone()), kind: .Bare, on: about == one) }
+        }
         v.el("div", HOWS, [.Role("group"), .Label(t"What they said")]) { v =>
             button(mut v, t"They say yes", yes.set("yes"), on: yes.now == "yes")
             button(mut v, t"They say no", yes.set("no"), on: yes.now == "no")
         }
-        v.el("div", HOWS, [.Role("group"), .Label(t"How")]) { v => for (short, whole) in [(t"Fair", t"At a fair"), (t"Phone", t"By phone"), (t"Form", t"On a form"), (t"Paper", t"On paper")] { let how = v.tongue.says(whole); button(mut v, short, source.set(how.clone()), on: source.now == how) } }
+        v.el("div", HOWS, [.Role("group"), .Label(t"How")]) { v =>
+            for (short, whole) in [(t"Fair", t"At a fair"), (t"Phone", t"By phone"), (t"Form", t"On a form"), (t"Paper", t"On paper")] {
+                let how = v.tongue.says(whole)
+                button(mut v, short, source.set(how.clone()), on: source.now == how)
+            }
+        }
         text(mut v, t"Source", source, web.nothing(), name: "source")
         let (typed, today) = (day.now.trim().clone(), v.tongue.today())
         let when: Option<std.time.Date> = if typed.is_empty() { .Some(today) } else { day_said(typed, today) }
         let wrong = if when is .Some(it) { std.time.days_from_civil(it) > std.time.days_from_civil(today) } else { true }
-        field(mut v, t"Day", day.now, day.set(web.TYPED), sign: .Date, wrong: wrong, says: if when is .Some(it) { .Some(t"$it") } else { .None })
+        field(
+            mut v, t"Day", day.now, day.set(web.TYPED), sign: .Date, wrong: wrong,
+            says: if when is .Some(it) { .Some(t"$it") } else { .None },
+        )
         let ready = !wrong && !yes.now.is_empty()
         let how = if source.now.trim().is_empty() { v.tongue.says(t"Told us") } else { source.now.trim().clone() }
-        let said_ = web.does(Do.Consent { person, email: email.clone(), about: about.clone(), yes: yes.now == "yes", source: how, at: if when is .Some(it) && it != today { said_at(v.tongue, it, yes.now == "yes") } else { "" } })
-        let writes = if ready { web.sends_along(day, "", web.sends(source, "", said_)).and(details.set(false)).and(web.focus("consent")) } else { web.nothing() }
+        let said_ = web.does(Do.Consent {
+            person,
+            email: email.clone(),
+            about: about.clone(),
+            yes: yes.now == "yes",
+            source: how,
+            at: if when is .Some(it) && it != today { said_at(v.tongue, it, yes.now == "yes") } else { "" },
+        })
+        let writes = if ready {
+            web.sends_along(day, "", web.sends(source, "", said_)).and(details.set(false)).and(web.focus("consent"))
+        } else {
+            web.nothing()
+        }
         v.el("div", HOWS, []) { v => button(mut v, t"Write it down", writes, kind: .Main, off: !ready) }
     }
 }
@@ -137,49 +219,84 @@ fn said_at(t: web.Tongue, day: std.time.Date, yes: bool) -> str {
 @derive(std.Json)
 struct Consents { rows: Vec<Consent> = [] }
 @derive(std.Json)
-struct Consent { id: scope.Id, about: Option<str>, said: Option<str>, source: Option<str>, told_by: Option<str>, happened: Option<str>, made_by: Option<web.Link> }
+struct Consent {
+    id: scope.Id,
+    about: Option<str>,
+    said: Option<str>,
+    source: Option<str>,
+    told_by: Option<str>,
+    happened: Option<str>,
+    made_by: Option<web.Link>,
+}
 fn said_before(mut v: web.View, addresses: Vec<scope.Id>) -> Vec<Consent> {
     if addresses.is_empty() { return [] }
-    let ask = scope.Find { kind: "consent", fields: .Some(["about", "said", "source", "told_by", "happened", "made_by"]), order: .Some(["-happened"]), limit: .Some(100), fits: .Some(scope.Where { any: .Some([web.is("address", one) for one in addresses]) }) }
+    let ask = scope.Find {
+        kind: "consent",
+        fields: .Some(["about", "said", "source", "told_by", "happened", "made_by"]),
+        order: .Some(["-happened"]),
+        limit: .Some(100),
+        fits: .Some(scope.Where { any: .Some([web.is("address", one) for one in addresses]) }),
+    }
     if v.looks<scope.Find, Consents>("find", ask).1 is .Some(all) { all.rows } else { [] }
 }
 fn told_before(mut v: web.View, told: Vec<Consent>) {
     if told.is_empty() { return }
     v.el("div", web.PLAIN, [.Key("before")]) { v =>
         v.says("h3", web.PLAIN, t"History")
-        for one in told { v.el("div", SAID, [.Key("${one.id}")]) { v =>
-            v.el("div", CONSENT_LINE, []) { v =>
-                sign(mut v, if one.said == .Some("yes") { .Done } else { .Close })
-                v.says("span", STRONG, if one.said == .Some("yes") { t"Yes" } else { t"No" })
-                v.say(about_words(web.or_empty(one.about)))
-                v.leaf("span", GAP, [])
-                if web.moment(web.or_empty(one.happened)) is .Some(when) { v.says("time", QUIET, t"$when") }
+        for one in told {
+            v.el("div", SAID, [.Key("${one.id}")]) { v =>
+                v.el("div", CONSENT_LINE, []) { v =>
+                    sign(mut v, if one.said == .Some("yes") { .Done } else { .Close })
+                    v.says("span", STRONG, if one.said == .Some("yes") { t"Yes" } else { t"No" })
+                    v.say(about_words(web.or_empty(one.about)))
+                    v.leaf("span", GAP, [])
+                    if web.moment(web.or_empty(one.happened)) is .Some(when) { v.says("time", QUIET, t"$when") }
+                }
+                v.texts("p", PROSE, web.or_empty(one.source))
+                let who = if web.or_empty(one.told_by).is_empty() {
+                    web.name_of(one.made_by)
+                } else {
+                    told_by(v.tongue, web.or_empty(one.told_by))
+                }
+                if !who.is_empty() { v.says("p", QUIET, t"Written down by $who") }
             }
-            v.texts("p", PROSE, web.or_empty(one.source))
-            let who = if web.or_empty(one.told_by).is_empty() { web.name_of(one.made_by) } else { told_by(v.tongue, web.or_empty(one.told_by)) }
-            if !who.is_empty() { v.says("p", QUIET, t"Written down by $who") }
-        } }
+        }
     }
 }
-fn told_by(by: web.Tongue, who: str) -> str { match who { "recipient" => by.says(t"the person themselves"), "import" => by.says(t"an import"), _ if who.starts_with("website") => by.says(t"the website"), _ => by.word(who) } }
+fn told_by(by: web.Tongue, who: str) -> str {
+    match who {
+        "recipient" => by.says(t"the person themselves"),
+        "import" => by.says(t"an import"),
+        _ if who.starts_with("website") => by.says(t"the website"),
+        _ => by.word(who),
+    }
+}
 
 fn stops(mut v: web.View, ids: Vec<str>, name: str, label: web.Words) {
     let all = [id for one in ids if (try scope.Id.parse(one)).ok() is .Some(id)]
-    let (waiting, found) = v.looks<scope.audience.AskBeneath, scope.audience.Beneath>("company.beneath", scope.audience.AskBeneath { companies: all })
-    popup(mut v, label, "dialog", web.shuts()) { v => v.el("div", CONSENT_FORM, []) { v =>
-        let (n, below) = (ids.len(), if found is .Some(it) { it.count } else { 0u64 })
-        let asks = if !name.is_empty() {
-            if below > 0 { t"Stop mailings to $name and $below below it?" } else { t"Stop mailings to $name?" }
-        } else if n == 1 {
-            if below > 0 { t"Stop mailings to one company and $below below it?" } else { t"Stop mailings to one company?" }
-        } else if below > 0 { t"Stop mailings to $n companies and $below below them?" } else { t"Stop mailings to $n companies?" }
-        v.says("h3", web.PLAIN, asks)
-        let path = v.own("path", v.path.clone()).now
-        let why = begun(mut v, "${v.open} $path")
-        field(mut v, t"Reason", why.text, why.types(), name: "why")
-        sorry(mut v, why.sorry)
-        let because: Option<str> = if why.text.trim().is_empty() { .None } else { .Some(why.text.trim().clone()) }
-        button(mut v, label, why.goes(web.does(Do.Mute { kind: "company", ids: ids.clone(), why: because })).and(web.shuts()), kind: .Main, waits: waiting)
-        begins_again(mut v, why.was_there, why.clears())
-    } }
+    let (waiting, found) = v.looks<scope.audience.AskBeneath, scope.audience.Beneath>("company.beneath", scope.audience.AskBeneath {
+        companies: all,
+    })
+    popup(mut v, label, "dialog", web.shuts()) { v =>
+        v.el("div", CONSENT_FORM, []) { v =>
+            let (n, below) = (ids.len(), if found is .Some(it) { it.count } else { 0u64 })
+            let asks = if !name.is_empty() {
+                if below > 0 { t"Stop mailings to $name and $below below it?" } else { t"Stop mailings to $name?" }
+            } else if n == 1 {
+                if below > 0 { t"Stop mailings to one company and $below below it?" } else { t"Stop mailings to one company?" }
+            } else if below > 0 { t"Stop mailings to $n companies and $below below them?" } else { t"Stop mailings to $n companies?" }
+            v.says("h3", web.PLAIN, asks)
+            let path = v.own("path", v.path.clone()).now
+            let why = begun(mut v, "${v.open} $path")
+            field(mut v, t"Reason", why.text, why.types(), name: "why")
+            sorry(mut v, why.sorry)
+            let because: Option<str> = if why.text.trim().is_empty() { .None } else { .Some(why.text.trim().clone()) }
+            button(
+                mut v, label,
+                why.goes(web.does(Do.Mute { kind: "company", ids: ids.clone(), why: because })).and(web.shuts()),
+                kind: .Main, waits: waiting,
+            )
+            begins_again(mut v, why.was_there, why.clears())
+        }
+    }
 }

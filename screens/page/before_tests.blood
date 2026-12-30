@@ -4,14 +4,42 @@ test "each word is for one place or action that there is, and each of those has 
     let (seen, twice, wrong): (Map<str, str>, Vec<str>, Vec<str>) = (Map.new(), [], [])
     let names = [one.name.clone() for one in part.deeds()]
     for one in part.before() {
-        let to: str = match one.now { .Goes(it) => it.clone(), .Does(it) => { if !names.contains(it.replace(" back", "")) { wrong.push(it.clone()) }; "does $it" }, .Makes(it) => "makes $it", .Not(_) => { wrong.push(one.was.key.clone()); "" } }
-        for word in scope.once_each([plainly(one.was.key), plainly(one.sv)]) { if seen.lookup(word) is .Some(was) && was != to { twice.push("$word: $was, $to") }; seen.insert(word.clone(), to.clone()) }
+        let to: str = match one.now {
+            .Goes(it) => it.clone(),
+            .Does(it) => {
+                if !names.contains(it.replace(" back", "")) { wrong.push(it.clone()) }
+                "does $it"
+            },
+            .Makes(it) => "makes $it",
+            .Not(_) => {
+                wrong.push(one.was.key.clone())
+                ""
+            },
+        }
+        for word in scope.once_each([plainly(one.was.key), plainly(one.sv)]) {
+            if seen.lookup(word) is .Some(was) && was != to { twice.push("$word: $was, $to") }
+            seen.insert(word.clone(), to.clone())
+        }
     }
     assert std.text.join(wrong, " | ") == "" && std.text.join(twice, " | ") == ""
     let lacks: Vec<str> = []
     let olds = part.before()
-    for group in part.settings() { for one in group.all { if !part.KINDS_BEFORE.any({ it => it.many == one.words.key }) && !olds.any({ it => it.was.key == one.words.key && it.now is .Goes(to) && to == one.to }) { lacks.push(one.words.key.clone()) } } }
-    for deed in part.deeds() { if !(deed.name is "deal" | "erase" | "pick") && !olds.any({ it => it.was.key == deed.words.key && it.now is .Does(name) && name == deed.name }) { lacks.push(deed.words.key.clone()) } }
+    for group in part.settings() {
+        for one in group.all {
+            if !part.KINDS_BEFORE.any({ it => it.many == one.words.key })
+                && !olds.any({ it => it.was.key == one.words.key && it.now is .Goes(to) && to == one.to })
+            {
+                lacks.push(one.words.key.clone())
+            }
+        }
+    }
+    for deed in part.deeds() {
+        if !(deed.name is "deal" | "erase" | "pick")
+            && !olds.any({ it => it.was.key == deed.words.key && it.now is .Does(name) && name == deed.name })
+        {
+            lacks.push(deed.words.key.clone())
+        }
+    }
     assert std.text.join(lacks, " | ") == ""
     provide { std.sys.Host } {
         let known = swedish()?
@@ -21,9 +49,20 @@ test "each word is for one place or action that there is, and each of those has 
 }
 
 fn sees_all(address: str = "/note") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Today, TodayAt, TodaySaid>("today"), web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
+    let site = web.Site {
+        around: part.site,
+        does: .Some(part.does),
+        over: .Some(web.page<Line, web.Over, str>("line")),
+        pages: [
+            web.page<Today, TodayAt, TodaySaid>("today"),
+            web.page<Settings, SettingsAt, SettingsSaid>("settings"),
+            web.page<Any, ListAt, ListSaid>("*"),
+        ],
+    }
     let names: Vec<(str, str)> = [(one.kind.clone(), one.many.clone()) for one in part.KINDS_BEFORE]
-    for one in ["setting", "member", "role", "rights", "field", "connection", "file", "design", "brand", "kind", "pass", "entry"] { names.push((one.clone(), "The $one")) }
+    for one in ["setting", "member", "role", "rights", "field", "connection", "file", "design", "brand", "kind", "pass", "entry"] {
+        names.push((one.clone(), "The $one"))
+    }
     let kinds = [for_kind(one.0, one.1) for one in names]
     let p = web.trial(site, address, [("note", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("search", "{\"hits\":[]}")])
     p.app.d.first.consulting = true
@@ -54,22 +93,70 @@ test "every word for a place leads there on Enter: the rest in Swedish" { assert
 
 test "every word for an action says by its name that it needs a record, while none is open" {
     let out: Vec<str> = []
-    for one in part.before() { if one.now is .Does(name) { for word in [one.was.key.clone(), one.sv.clone()] {
-        if name is "link" | "restore" | "erase_trashed" { continue }
-        let p = sees_all()
-        looks_for(mut p, word)
-        for deed in part.deeds() { if deed.name == name.replace(" back", "") && !in_words(p, "${deed.words.key} Open or select a record first") && !in_words(p, "${deed.words.key} $word · Open or select a record first") { out.push(word.clone()) } }
-    } } }
+    for one in part.before() {
+        if one.now is .Does(name) {
+            for word in [one.was.key.clone(), one.sv.clone()] {
+                if name is "link" | "restore" | "erase_trashed" { continue }
+                let p = sees_all()
+                looks_for(mut p, word)
+                for deed in part.deeds() {
+                    if deed.name == name.replace(" back", "")
+                        && !in_words(p, "${deed.words.key} Open or select a record first")
+                        && !in_words(p, "${deed.words.key} $word · Open or select a record first")
+                    {
+                        out.push(word.clone())
+                    }
+                }
+            }
+        }
+    }
     assert std.text.join(out, " | ") == ""
 }
 fn in_words(p: web.Trial, words: str) -> bool { p.reads().replace("  ", " ").contains(words) }
 
 fn before_line(address: str, swedish: str = "") -> web.Trial {
-    let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Today, TodayAt, TodaySaid>("today"), web.page<Mailings, MailingsAt, MailingsSaid>("mailings"), web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Settings, SettingsAt, SettingsSaid>("settings"), web.page<Any, ListAt, ListSaid>("*")] }
-    let kinds = [for_kind(one.0, one.1) for one in [("company", "Companies"), ("person", "People"), ("deal", "Deals"), ("task", "Tasks"), ("note", "Notes"), ("opening", "Jobs"), ("application", "Applications"), ("list", "Mailing lists"), ("dashboard", "Dashboards"), ("thread", "Conversations"), ("form", "Website forms"), ("submission", "What visitors sent"), ("news", "News"), ("mailing", "Mailings"), ("setting", "Settings"), ("mailbox", "Shared mailboxes"), ("reply", "Replies"), ("member", "Colleagues")]]
-    web.trial(site, address, [("company", companies()), ("person", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("search", "{\"hits\":[]}")], begins: web.Begins { language: if swedish.is_empty() { .English } else { .Swedish }, words: swedish.clone() })
+    let site = web.Site {
+        around: part.site,
+        does: .Some(part.does),
+        over: .Some(web.page<Line, web.Over, str>("line")),
+        pages: [
+            web.page<Customers, ListAt, ListSaid>("customers"),
+            web.page<Today, TodayAt, TodaySaid>("today"),
+            web.page<Mailings, MailingsAt, MailingsSaid>("mailings"),
+            web.page<Figures, FiguresAt, FiguresSaid>("figures"),
+            web.page<Settings, SettingsAt, SettingsSaid>("settings"),
+            web.page<Any, ListAt, ListSaid>("*"),
+        ],
+    }
+    let kinds = [
+        for_kind(one.0, one.1)
+        for one in [
+            ("company", "Companies"), ("person", "People"), ("deal", "Deals"), ("task", "Tasks"), ("note", "Notes"), ("opening", "Jobs"),
+            ("application", "Applications"), ("list", "Mailing lists"), ("dashboard", "Dashboards"), ("thread", "Conversations"),
+            ("form", "Website forms"),
+            ("submission", "What visitors sent"),
+            ("news", "News"), ("mailing", "Mailings"), ("setting", "Settings"), ("mailbox", "Shared mailboxes"), ("reply", "Replies"),
+            ("member", "Colleagues"),
+        ]
+    ]
+    web.trial(
+        site, address,
+        [("company", companies()), ("person", "[]")],
+        kinds: "[${std.text.join(kinds, ",")}]",
+        says: [("search", "{\"hits\":[]}")],
+        begins: web.Begins { language: if swedish.is_empty() { .English } else { .Swedish }, words: swedish.clone() },
+    )
 }
-fn for_kind(kind: str, words: str) -> str { let whom = match kind { "application" => ",${field("person", "Person", "link", ",\"links\":\"person\"")},${field("opening", "Job", "link", ",\"links\":\"opening\"")},${field("stage", "Stage", "text")}", "assignment" => ",${field("until", "Until", "date")},${field("runs_on", "Runs on", "flag")}", "entry" => ",${field("member", "Whose", "link", ",\"links\":\"member\"")},${field("target", "What", "any")}", _ => "" }; "{\"name\":\"$kind\",\"words\":\"$words\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")}$whom]}" }
+fn for_kind(kind: str, words: str) -> str {
+    let whom = match kind {
+        "application" =>
+            ",${field("person", "Person", "link", ",\"links\":\"person\"")},${field("opening", "Job", "link", ",\"links\":\"opening\"")},${field("stage", "Stage", "text")}",
+        "assignment" => ",${field("until", "Until", "date")},${field("runs_on", "Runs on", "flag")}",
+        "entry" => ",${field("member", "Whose", "link", ",\"links\":\"member\"")},${field("target", "What", "any")}",
+        _ => "",
+    }
+    "{\"name\":\"$kind\",\"words\":\"$words\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"merge\"],\"fields\":[${field("name", "Name", "text")}$whom]}"
+}
 
 fn enters(words: str, address: str = "/note") -> str needs { std.test.Asserts } {
     let p = before_line(address)
@@ -77,14 +164,25 @@ fn enters(words: str, address: str = "/note") -> str needs { std.test.Asserts } 
     p.keys_if("Search Scope", "Enter")
     p.settles()
     assert !p.sent.any({ one => one.contains("\"make\":true") || one.contains("\"trash\":true") })
-    for form in ["New company", "New person", "New deal", "New task", "New job", "New mailing list"] { let holds = p.holds(form); if !holds.starts_with("there is no") { return "$form: $holds" } }
+    for form in ["New company", "New person", "New deal", "New task", "New job", "New mailing list"] {
+        let holds = p.holds(form)
+        if !holds.starts_with("there is no") { return "$form: $holds" }
+    }
     p.address()
 }
 
 test "the old names in Search lead only to the consultant’s places" {
-    let kinds = [for_kind(one.0, one.1) for one in [("company", "Companies"), ("person", "People"), ("task", "Tasks"), ("note", "Notes"), ("file", "Files")]]
+    let kinds = [
+        for_kind(one.0, one.1)
+        for one in [("company", "Companies"), ("person", "People"), ("task", "Tasks"), ("note", "Notes"), ("file", "Files")]
+    ]
     for words in ["mailing", "Utskick", "shared inbox", "Delad inkorg", "forms", "reports", "kleer", "Profile"] {
-        let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Any, ListAt, ListSaid>("*")] }
+        let site = web.Site {
+            around: part.site,
+            does: .Some(part.does),
+            over: .Some(web.page<Line, web.Over, str>("line")),
+            pages: [web.page<Any, ListAt, ListSaid>("*")],
+        }
         let p = web.trial(site, "/note", [("note", "[]")], kinds: "[${std.text.join(kinds, ",")}]", says: [("search", "{\"hits\":[]}")])
         looks_for(mut p, words)
         for name in ["Mail to many", "Shared inbox", "Forms", "Reports", "Kleer"] { assert !p.shows(name) }
@@ -101,11 +199,29 @@ test "the two that made a company of their own name lead where they did" {
 
 test "what somebody would go to or begin is found by what they call it, in English and in Swedish" {
     for (words, to) in [
-        ("Candidates", "/application"), ("cand", "/application"), ("Rekrytering", "/application"), ("Siffror", "/figures"), ("Kunder", "/customers"), ("kund", "/customers"), ("Address book", "/people"), ("adressb", "/people"), ("Pipeline", "/deal"), ("Go to newsletters", "/mailings"), ("Gå till nyhetsbrev", "/mailings"),
-        ("Key figures", "/figures"), ("nyckel", "/figures"), ("Att göra", "/today?only=task"), ("Inkorg", "/today"), ("Förfrågningar", "/today?tray=forms"), ("Protokoll", "/note"),
-        ("Dark mode", "/settings/look?at=look"), ("Mörkt läge", "/settings/look?at=look"), ("Byt språk", "/settings/look?at=language"), ("Authenticator", "/settings/signing-in?at=second"), ("Logga ut", "/settings/signing-in"), ("Go to settings: My account", "/settings/you"), ("Gå till inställningar: Mitt konto", "/settings/you"),
-        ("Ladda ner allt", "/settings/everything"), ("Go to Settings", "/settings"), ("Gå till inställningar", "/settings"), ("Go to people", "/people"), ("Gå till anteckningar", "/note"),
-        ("Create company", "New company: "), ("Skapa person", "New person: "), ("Ny affär", "New deal: "), ("Skapa uppgift", "New task: "), ("Create job", "New job: "),
+        ("Candidates", "/application"), ("cand", "/application"), ("Rekrytering", "/application"), ("Siffror", "/figures"),
+        ("Kunder", "/customers"), ("kund", "/customers"), ("Address book", "/people"), ("adressb", "/people"), ("Pipeline", "/deal"),
+        ("Go to newsletters", "/mailings"),
+        ("Gå till nyhetsbrev", "/mailings"),
+        ("Key figures", "/figures"), ("nyckel", "/figures"), ("Att göra", "/today?only=task"), ("Inkorg", "/today"),
+        ("Förfrågningar", "/today?tray=forms"),
+        ("Protokoll", "/note"),
+        ("Dark mode", "/settings/look?at=look"),
+        ("Mörkt läge", "/settings/look?at=look"),
+        ("Byt språk", "/settings/look?at=language"),
+        ("Authenticator", "/settings/signing-in?at=second"),
+        ("Logga ut", "/settings/signing-in"),
+        ("Go to settings: My account", "/settings/you"),
+        ("Gå till inställningar: Mitt konto", "/settings/you"),
+        ("Ladda ner allt", "/settings/everything"),
+        ("Go to Settings", "/settings"),
+        ("Gå till inställningar", "/settings"),
+        ("Go to people", "/people"), ("Gå till anteckningar", "/note"),
+        ("Create company", "New company: "),
+        ("Skapa person", "New person: "),
+        ("Ny affär", "New deal: "),
+        ("Skapa uppgift", "New task: "),
+        ("Create job", "New job: "),
     ] { let got = enters(words, "/deal"); std.test.assert_msg(got == to, "$words: $got") }
 }
 
@@ -136,8 +252,13 @@ test "what is done with a record is not taken for something new while none is op
 }
 
 test "an ordinary word leads where it did before the old words were known" {
-    for (words, to) in [("mail", "/mailings"), ("new", "New company: "), ("task", "New task: "), ("deals", "/deal"), ("setti", "/settings")] {
-        for address in ["/note", "/customers/$B?view=all"] { let got = enters(words, address); assert "$words at $address: $got" == "$words at $address: $to" }
+    for (words, to) in [
+        ("mail", "/mailings"), ("new", "New company: "), ("task", "New task: "), ("deals", "/deal"), ("setti", "/settings"),
+    ] {
+        for address in ["/note", "/customers/$B?view=all"] {
+            let got = enters(words, address)
+            assert "$words at $address: $got" == "$words at $address: $to"
+        }
     }
 }
 
@@ -162,13 +283,25 @@ test "of two places the one that is called just that comes first" {
 }
 
 test "the beginning of what a place was called leads there, and not to what only sounds like it" {
-    for words in ["shared", "shared i", "delad", "delad inkor", "Go to shared"] { let got = enters(words); assert "$words: $got" == "$words: /today?tray=team" }
-    assert enters("shared mail") == "/mailbox" && enters("repo") == "/settings/wrong" && enters("reports") == "/figures" && enters("inb") == "/today"
+    for words in ["shared", "shared i", "delad", "delad inkor", "Go to shared"] {
+        let got = enters(words)
+        assert "$words: $got" == "$words: /today?tray=team"
+    }
+    assert enters("shared mail") == "/mailbox"
+        && enters("repo") == "/settings/wrong"
+        && enters("reports") == "/figures"
+        && enters("inb") == "/today"
 }
 
 test "whoever reads Swedish gets there by the words of either language, and sees theirs beside the name" {
-    let words = "New person = Ny person\nNew task = Ny uppgift\nTasks = Uppgifter\nSearch Scope = Sök i Scope\nRecruitment = Rekrytering\nCompanies = Företag\nCustomers = Kunder\nCandidates = Kandidater"
-    for (typed, reads, to) in [("Kandidater", "Rekrytering Kandidater", "/application"), ("Candidates", "Rekrytering Candidates", "/application"), ("Recruitment", "Rekrytering Recruitment", "/application"), ("kunder", "Företag Kunder", "/customers")] {
+    let words =
+        "New person = Ny person\nNew task = Ny uppgift\nTasks = Uppgifter\nSearch Scope = Sök i Scope\nRecruitment = Rekrytering\nCompanies = Företag\nCustomers = Kunder\nCandidates = Kandidater"
+    for (typed, reads, to) in [
+        ("Kandidater", "Rekrytering Kandidater", "/application"),
+        ("Candidates", "Rekrytering Candidates", "/application"),
+        ("Recruitment", "Rekrytering Recruitment", "/application"),
+        ("kunder", "Företag Kunder", "/customers"),
+    ] {
         let p = before_line("/note", words)
         p.hits("Mod+k")
         p.settles()
@@ -203,20 +336,49 @@ test "a place that is called just what somebody writes stands above a record of 
 test "an address of the screens before these leads to the same thing here" {
     let id = "0198c0de-0000-7000-8000-000000000001"
     for (was, now) in [
-        ("/object/person/$id", part.address_of("person", id)), ("/object/task/$id", part.address_of("task", id)), ("/object/company/$id?tab=notes", part.address_of("company", id)), ("/object/person/nobody", "/people"),
-        ("/object/opportunity/$id", part.address_of("deal", id)), ("/object/jobApplication/$id", part.address_of("application", id)), ("/object/thread/$id", part.address_of("thread", id)), ("/object/c_contracts/$id", part.address_of("c_contracts", id)),
-        ("/objects/companies?viewId=$id", "/customers?view=$id"), ("/objects/opportunities?viewId=$id&x=1", "/deal?view=$id"), ("/objects/companies?viewId=nobody", "/customers"),
-        ("/objects/companies", "/customers"), ("/objects/people", "/people"), ("/objects/opportunities", "/deal"), ("/objects/messageCampaigns", "/mailings"), ("/objects/news", "/news"), ("/objects/c_contracts", "/c_contracts"),
-        ("/objects/companies?viewId=$id&panel=%2Fobject%2Fcompany%2F$id%23notes", part.address_of("company", id)), ("/objects/companies?panel=%2F%2Felsewhere.example", "/customers"), ("/home", "/today"),
-        ("/forms/$id", part.address_of("submission", id)), ("/forms", "/today?tray=forms"), ("/mailbox/$id", part.address_of("thread", id)), ("/mailbox", "/today?tray=team"), ("/inbox", "/today"),
-        ("/access?person=$id", "/colleagues/$id"), ("/access?person=nobody", "/colleagues"), ("/access", "/colleagues"), ("/settings/members?x=1", "/settings/members?x=1"), ("/welcome?back=/next/people?sort=name", "/welcome?back=/next/people?sort=name"),
-        ("/objects/s", "/s"), ("/object/s/$id", part.address_of("s", id)), ("/objects/attachments", "/files"), ("/objects/attachments?viewId=$id", "/files?view=$id"), ("", "/"),
+        ("/object/person/$id", part.address_of("person", id)),
+        ("/object/task/$id", part.address_of("task", id)),
+        ("/object/company/$id?tab=notes", part.address_of("company", id)),
+        ("/object/person/nobody", "/people"),
+        ("/object/opportunity/$id", part.address_of("deal", id)),
+        ("/object/jobApplication/$id", part.address_of("application", id)),
+        ("/object/thread/$id", part.address_of("thread", id)),
+        ("/object/c_contracts/$id", part.address_of("c_contracts", id)),
+        ("/objects/companies?viewId=$id", "/customers?view=$id"),
+        ("/objects/opportunities?viewId=$id&x=1", "/deal?view=$id"),
+        ("/objects/companies?viewId=nobody", "/customers"),
+        ("/objects/companies", "/customers"),
+        ("/objects/people", "/people"),
+        ("/objects/opportunities", "/deal"),
+        ("/objects/messageCampaigns", "/mailings"),
+        ("/objects/news", "/news"),
+        ("/objects/c_contracts", "/c_contracts"),
+        ("/objects/companies?viewId=$id&panel=%2Fobject%2Fcompany%2F$id%23notes", part.address_of("company", id)),
+        ("/objects/companies?panel=%2F%2Felsewhere.example", "/customers"),
+        ("/home", "/today"),
+        ("/forms/$id", part.address_of("submission", id)),
+        ("/forms", "/today?tray=forms"),
+        ("/mailbox/$id", part.address_of("thread", id)),
+        ("/mailbox", "/today?tray=team"), ("/inbox", "/today"),
+        ("/access?person=$id", "/colleagues/$id"),
+        ("/access?person=nobody", "/colleagues"),
+        ("/access", "/colleagues"),
+        ("/settings/members?x=1", "/settings/members?x=1"),
+        ("/welcome?back=/next/people?sort=name", "/welcome?back=/next/people?sort=name"),
+        ("/objects/s", "/s"),
+        ("/object/s/$id", part.address_of("s", id)),
+        ("/objects/attachments", "/files"),
+        ("/objects/attachments?viewId=$id", "/files?view=$id"),
+        ("", "/"),
     ] { let there = part.led("/old$was") ?? "nowhere"; std.test.assert_msg(there == now, "$was: $there") }
     for one in ["/", "/today", "/people/$id", "/mailbox/$id", "/objects/companies"] { std.test.assert_msg(part.led(one).is_none(), one) }
 }
 
 test "a record that is called just what was typed stands above another word for a place or an action, and below its real name" {
-    for (called, first) in [("Support", true), ("Pipeline", true), ("Dela", true), ("Reports", true), ("Figures", false), ("Rekrytering", true), ("Shared inbox", false)] {
+    for (called, first) in [
+        ("Support", true), ("Pipeline", true), ("Dela", true), ("Reports", true), ("Figures", false), ("Rekrytering", true),
+        ("Shared inbox", false),
+    ] {
         let others = [("{\"id\":\"00000000-0000-4000-8000-0000000001$n\",\"name\":\"$called A$n\"}") for n in 10..13]
         let p = before_line("/note")
         p.becomes("company", "[{\"id\":\"$A\",\"name\":\"$called\"},${std.text.join(others, ",")}]")
@@ -245,8 +407,19 @@ test "the words of an action lead to it also where it has another title" {
 
 test "what lies in the trash is brought back by the words for that" {
     for words in ["Bring back", "Hämta tillbaka", "Restore", "Återställ"] {
-        let site = web.Site { around: part.site, does: .Some(part.does), over: .Some(web.page<Line, web.Over, str>("line")), pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")] }
-        let p = web.trial(site, "/customers/$B?view=all&trashed=yes", [("company", "[]"), ("company trashed", companies())], kinds: "[${for_kind("company", "Companies")}]", says: [("search", "{\"hits\":[]}")])
+        let site = web.Site {
+            around: part.site,
+            does: .Some(part.does),
+            over: .Some(web.page<Line, web.Over, str>("line")),
+            pages: [web.page<Customers, ListAt, ListSaid>("customers"), web.page<Any, ListAt, ListSaid>("*")],
+        }
+        let p = web.trial(
+            site,
+            "/customers/$B?view=all&trashed=yes",
+            [("company", "[]"), ("company trashed", companies())],
+            kinds: "[${for_kind("company", "Companies")}]",
+            says: [("search", "{\"hits\":[]}")],
+        )
         looks_for(mut p, words)
         assert p.shows("Restore") && !p.shows("Move to trash") && !p.shows("Write a note")
         p.keys("Search Scope", "Enter")
@@ -255,7 +428,10 @@ test "what lies in the trash is brought back by the words for that" {
 }
 
 test "after Tab the same words find what can be done with it, the best first" {
-    for (words, action) in [("Quick look", "Open beside"), ("Bokmärk", "Favorite"), ("Följ upp", "Set a date"), ("Comment", "Write a note"), ("log", "Log mail"), ("copy", "Copy link")] {
+    for (words, action) in [
+        ("Quick look", "Open beside"), ("Bokmärk", "Favorite"), ("Följ upp", "Set a date"), ("Comment", "Write a note"),
+        ("log", "Log mail"), ("copy", "Copy link"),
+    ] {
         let p = before_line("/note")
         p.app.d.letters = ["mail.write", "mail.log"]
         looks_for(mut p, "stenvik")
@@ -269,14 +445,23 @@ test "after Tab the same words find what can be done with it, the best first" {
 }
 
 const WITHIN: Vec<str> = [
-    "All", "Open", "Closed", "Mine", "To do", "Done", "Ended", "Everyday", "CV", "Details", "Month", "Week", "History", "New choice", "New folder", "New signing key", "New customer task", "New screens", "New contacts", "New mail is sorted from now on.", "New mail stays as it comes.", "Until when?",
+    "All", "Open", "Closed", "Mine", "To do", "Done", "Ended", "Everyday", "CV", "Details", "Month", "Week", "History", "New choice",
+    "New folder", "New signing key", "New customer task", "New screens", "New contacts", "New mail is sorted from now on.",
+    "New mail stays as it comes.", "Until when?",
 ]
 fn on_tabs() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let out: Vec<str> = []
     for source in sources("screens/page")? {
         for one in words_in(source) { if one.starts_with("New ") && !one.contains("{}") { out.push(one.clone()) } }
         let tabs = source.split("Tab { ")
-        for i in 1..tabs.len() { let own = tabs[i].split("}")[0].clone(); let words = own.split("words: t\""); if words.len() > 1 { let name = words[1].split("\"")[0].clone(); if !name.contains("$") { out.push(name) } } }
+        for i in 1..tabs.len() {
+            let own = tabs[i].split("}")[0].clone()
+            let words = own.split("words: t\"")
+            if words.len() > 1 {
+                let name = words[1].split("\"")[0].clone()
+                if !name.contains("$") { out.push(name) }
+            }
+        }
     }
     [one.clone() for one in scope.once_each(out) if !WITHIN.contains(one)]
 }
@@ -285,14 +470,21 @@ test "every name that stands on a tab or a button leads somewhere, in English an
         let (known, lost): (Map<str, str>, Vec<str>) = (swedish()?, [])
         let names = on_tabs()?
         assert names.len() > 25
-        for name in names { for word in [name.clone(), known.lookup(name) ?? ""] {
-            let p = sees_all()
-            looks_for(mut p, word)
-            let (says, needs) = (has_all(p.reads(), wanted(word)) || has_all(p.reads(), wanted(name)), p.shows("Open or select a record first"))
-            p.keys_if("Search Scope", "Enter")
-            p.settles()
-            if !says || !needs && p.address() == "/note" && name != "Notes" && !p.app.v.open.starts_with("line does") { lost.push(word.clone()) }
-        } }
+        for name in names {
+            for word in [name.clone(), known.lookup(name) ?? ""] {
+                let p = sees_all()
+                looks_for(mut p, word)
+                let (says, needs) = (
+                    has_all(p.reads(), wanted(word)) || has_all(p.reads(), wanted(name)),
+                    p.shows("Open or select a record first"),
+                )
+                p.keys_if("Search Scope", "Enter")
+                p.settles()
+                if !says || !needs && p.address() == "/note" && name != "Notes" && !p.app.v.open.starts_with("line does") {
+                    lost.push(word.clone())
+                }
+            }
+        }
         assert std.text.join(lost, " | ") == ""
     }
 }
@@ -335,16 +527,24 @@ fn first_letters(words: str, company: str) -> web.Trial needs { std.test.Asserts
 test "the first letters of a customer lead to them and not to a place by another word, and Enter never means one and then the other" {
     for (words, company, to) in [
         ("sales", "Salesforce", ""), ("staff", "Staffanstorp", ""), ("bin", "Binero", ""), ("support", "Support AB", ""), 
-        ("figures", "Figures and more", "/figures"), ("sales", "Nordic Sales", ""), ("sales", "Kustfrys", "/deal"), ("bin", "Kustfrys", "/trash"),
+        ("figures", "Figures and more", "/figures"),
+        ("sales", "Nordic Sales", ""), ("sales", "Kustfrys", "/deal"), ("bin", "Kustfrys", "/trash"),
     ] {
         let there = if to.is_empty() { "/customers/$A" } else { to }
         let early = first_letters(words, company)
         early.keys_if("Search Scope", "Enter")
-        std.test.assert_msg(early.address() == "/note" || early.address().starts_with(there), "$words before $company is known: ${early.address()}")
+        std.test.assert_msg(
+            early.address() == "/note" || early.address().starts_with(there),
+            "$words before $company is known: ${early.address()}",
+        )
         for answered in [false, true] {
             let p = first_letters(words, company)
             p.settles()
-            if !answered && to is "/deal" | "/trash" && company != "Nordic Sales" { p.keys_if("Search Scope", "Enter"); assert p.address() == "/note"; continue }
+            if !answered && to is "/deal" | "/trash" && company != "Nordic Sales" {
+                p.keys_if("Search Scope", "Enter")
+                assert p.address() == "/note"
+                continue
+            }
             if answered { p.waits(250); p.settles() }
             p.keys("Search Scope", "Enter")
             std.test.assert_msg(p.address().starts_with(there), "$words with $company: ${p.address()}")
@@ -353,8 +553,15 @@ test "the first letters of a customer lead to them and not to a place by another
 }
 
 test "the words for bringing back, erasing for good and seeing what was deleted lead to the trash while nothing from there is open" {
-    for words in ["Restore", "Återställ", "Bring back", "Hämta tillbaka", "Undelete", "Ångra borttagning", "Recover", "Återskapa", "Erase for good", "Radera för alltid", "Delete forever", "Radera permanent", "Delete permanently", "Ta bort permanent", "Deleted records", "Show deleted", "Visa borttagna"] {
-        for address in ["/note", "/customers/$B?view=all"] { let got = enters(words, address); std.test.assert_msg(got == "/trash", "$words at $address: $got") }
+    for words in [
+        "Restore", "Återställ", "Bring back", "Hämta tillbaka", "Undelete", "Ångra borttagning", "Recover", "Återskapa", "Erase for good",
+        "Radera för alltid", "Delete forever", "Radera permanent", "Delete permanently", "Ta bort permanent", "Deleted records",
+        "Show deleted", "Visa borttagna",
+    ] {
+        for address in ["/note", "/customers/$B?view=all"] {
+            let got = enters(words, address)
+            std.test.assert_msg(got == "/trash", "$words at $address: $got")
+        }
     }
 }
 
@@ -371,30 +578,61 @@ test "a new application from Search asks who it is and stands at the first stage
         p.settles()
         p.keys("New applications", "Enter")
         let made = p.sent.find({ one => one.contains("\"kind\":\"application\"") && one.contains("\"make\":true") }) ?? "nothing"
-        std.test.assert_msg(made.contains("\"name\":\"Bo Alm\"") && made.contains("\"stage\":\"application\"") && made.split("\"person\":\"$C\"").len() == 2 && made.contains("\"opening\":\"$A\"") == opening, "$address: $made")
+        std.test.assert_msg(
+            made.contains("\"name\":\"Bo Alm\"")
+                && made.contains("\"stage\":\"application\"")
+                && made.split("\"person\":\"$C\"").len() == 2
+                && made.contains("\"opening\":\"$A\"") == opening,
+            "$address: $made",
+        )
     }
 }
 
 test "a name for one direction of an action counts only when that is what is offered" {
-    for (runs, words, does) in [("null", "Does not run on", false), ("null", "Löper inte vidare", false), ("null", "Löper vidare", true), ("true", "Does not run on", true), ("true", "Löper inte vidare", true), ("true", "Löper vidare", false)] {
+    for (runs, words, does) in [
+        ("null", "Does not run on", false),
+        ("null", "Löper inte vidare", false),
+        ("null", "Löper vidare", true), ("true", "Does not run on", true),
+        ("true", "Löper inte vidare", true),
+        ("true", "Löper vidare", false),
+    ] {
         let p = sees_all("/assignment/$A?view=all")
         p.becomes("assignment", "[{\"id\":\"$A\",\"name\":\"Elin Sand\",\"until\":\"2027-01-31\",\"runs_on\":$runs}]")
         looks_for(mut p, words)
         p.keys_if("Search Scope", "Enter")
-        std.test.assert_msg(p.sent.any({ one => one.contains("\"kind\":\"assignment\"") && one.contains("\"do\":\"change\"") }) == does, "$words, runs on: $runs")
+        std.test.assert_msg(
+            p.sent.any({ one => one.contains("\"kind\":\"assignment\"") && one.contains("\"do\":\"change\"") }) == does,
+            "$words, runs on: $runs",
+        )
     }
-    for (kept, words, does) in [(false, "Bookmark", true), (true, "Bookmark", false), (true, "Fäst", false), (true, "Ta bort från favoriter", true), (false, "Remove from favorites", false)] {
+    for (kept, words, does) in [
+        (false, "Bookmark", true), (true, "Bookmark", false), (true, "Fäst", false),
+        (true, "Ta bort från favoriter", true),
+        (false, "Remove from favorites", false),
+    ] {
         let p = sees_all("/company/$B?view=all")
         p.becomes("company", companies())
-        if kept { p.becomes("entry", "[{\"id\":\"$C\",\"name\":null,\"member\":{\"id\":\"$ME\",\"name\":\"Kim\"},\"target\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"}}]") }
+        if kept {
+            p.becomes(
+                "entry",
+                "[{\"id\":\"$C\",\"name\":null,\"member\":{\"id\":\"$ME\",\"name\":\"Kim\"},\"target\":{\"id\":\"$B\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"}}]",
+            )
+        }
         looks_for(mut p, words)
         p.keys_if("Search Scope", "Enter")
-        std.test.assert_msg(p.sent.any({ one => one.contains("\"kind\":\"entry\"") && one.contains("\"do\":\"change\"") }) == does, "$words, kept: $kept")
+        std.test.assert_msg(
+            p.sent.any({ one => one.contains("\"kind\":\"entry\"") && one.contains("\"do\":\"change\"") }) == does,
+            "$words, kept: $kept",
+        )
     }
 }
 
 test "what cannot be done from Search is not promised there" {
-    for words in ["Select", "Tick", "Kryssa i"] { let p = sees_all(); looks_for(mut p, words); std.test.assert_msg(!p.shows("Open or select a record first"), words) }
+    for words in ["Select", "Tick", "Kryssa i"] {
+        let p = sees_all()
+        looks_for(mut p, words)
+        std.test.assert_msg(!p.shows("Open or select a record first"), words)
+    }
 }
 
 test "nobody who wants another last day loses the one there is" {
@@ -408,12 +646,19 @@ test "nobody who wants another last day loses the one there is" {
 }
 
 test "half of another word writes nothing, and the whole of it does" {
-    for (words, to, writes) in [("book", "/bookkeeping", false), ("bok", "/bookkeeping", false), ("bookma", "/company/$B?view=all", false), ("Bookmark", "/company/$B?view=all", true)] {
+    for (words, to, writes) in [
+        ("book", "/bookkeeping", false), ("bok", "/bookkeeping", false),
+        ("bookma", "/company/$B?view=all", false),
+        ("Bookmark", "/company/$B?view=all", true),
+    ] {
         let p = sees_all("/company/$B?view=all")
         p.becomes("company", companies())
         looks_for(mut p, words)
         p.keys_if("Search Scope", "Enter")
-        std.test.assert_msg(p.sent.any({ one => one.contains("\"do\":\"change\"") }) == writes && p.address() == to, "$words: ${p.address()}")
+        std.test.assert_msg(
+            p.sent.any({ one => one.contains("\"do\":\"change\"") }) == writes && p.address() == to,
+            "$words: ${p.address()}",
+        )
     }
 }
 

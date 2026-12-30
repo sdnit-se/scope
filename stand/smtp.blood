@@ -15,7 +15,9 @@ pub struct Dialog {
 
 priv enum Expects { Command, User, Password { user: str }, Both, Letter }
 
-pub fn Dialog.new(seal: Seal) -> Dialog { Dialog { seal, greeted: false, user: "", from: .None, to: [], stuck: false, expects: .Command, got: [] } }
+pub fn Dialog.new(seal: Seal) -> Dialog {
+    Dialog { seal, greeted: false, user: "", from: .None, to: [], stuck: false, expects: .Command, got: [] }
+}
 
 pub struct Said { pub text: str, pub seals: bool = false, pub leaves: bool = false }
 
@@ -33,14 +35,20 @@ priv fn says(what: str) -> Said { Said { text: what.clone() } }
 
 pub fn World.greets(mut w: World, now: i64) -> Turn<Said> {
     let (way, n) = w.hears_of("smtp connect", [], [], now)
-    let said = if undoing(way) is .Some(told) { refused_line(told, "421 Too many connections, try again later.") } else { "220 stand ESMTP" }
+    let said = if undoing(way) is .Some(told) {
+        refused_line(told, "421 Too many connections, try again later.")
+    } else {
+        "220 stand ESMTP"
+    }
     w.gives(way, n, says(said))
 }
 
 pub fn World.hears(mut w: World, mut d: Dialog, line: [u8], now: i64) -> Turn<Said> {
     let in_letter = d.expects is .Letter
     if in_letter && !std.slice.eq(line, b".\r\n") {
-        if d.got.len() <= LARGEST_LETTER { d.got.append_copy(std.slice.to_vec(if line.len() > 1 && line[0] == '.' { line[1..] } else { line })) }
+        if d.got.len() <= LARGEST_LETTER {
+            d.got.append_copy(std.slice.to_vec(if line.len() > 1 && line[0] == '.' { line[1..] } else { line }))
+        }
         return Turn<Said> { answer: says(""), end: .Whole, ms: 0 }
     }
     let said = std.text.from_utf8_lossy(line).trim_end()
@@ -55,7 +63,11 @@ pub fn World.hears(mut w: World, mut d: Dialog, line: [u8], now: i64) -> Turn<Sa
 
 priv fn refused_line(way: Way, usual: str) -> str {
     if way.text is .Some(whole) { return whole.clone() }
-    if way.status == 0 { usual.clone() } else { "${way.status} ${if way.reason.is_empty() { "The stand was told to refuse." } else { way.reason }}" }
+    if way.status == 0 {
+        usual.clone()
+    } else {
+        "${way.status} ${if way.reason.is_empty() { "The stand was told to refuse." } else { way.reason }}"
+    }
 }
 
 pub fn Dialog.forgets(mut d: Dialog) { d.from = .None; d.to = []; d.got = []; d.stuck = false; d.expects = .Command }
@@ -97,7 +109,13 @@ pub fn World.obeys(mut w: World, mut d: Dialog, line: str, now: i64) -> Said {
             let how = rest.splitn(" ", 2)
             match how[0].upper() {
                 "PLAIN" => if how.len() > 1 { w.knows_both(mut d, how[1]) } else { d.expects = .Both; says("334 Ok") },
-                "LOGIN" => if how.len() > 1 { d.expects = .Password { user: std.text.from_utf8_lossy(from_base64(how[1]) ?? []) }; says("334 UGFzc3dvcmQ6") } else { d.expects = .User; says("334 VXNlcm5hbWU6") },
+                "LOGIN" => if how.len() > 1 {
+                    d.expects = .Password { user: std.text.from_utf8_lossy(from_base64(how[1]) ?? []) }
+                    says("334 UGFzc3dvcmQ6")
+                } else {
+                    d.expects = .User
+                    says("334 VXNlcm5hbWU6")
+                },
                 _ => says("504 The requested authentication mechanism is not supported"),
             }
         },
@@ -135,7 +153,11 @@ priv fn address_after(rest: str, word: str) -> Option<str> {
     let said = rest[word.len()..].trim()
     if !said.starts_with("<") { return .None }
     let two = (try said[1..].clone().split_once(">")).ok()?
-    if two.before.is_empty() && word == "FROM:" || is_address(two.before) && std.text.is_ascii(two.before) { .Some(two.before.clone()) } else { .None }
+    if two.before.is_empty() && word == "FROM:" || is_address(two.before) && std.text.is_ascii(two.before) {
+        .Some(two.before.clone())
+    } else {
+        .None
+    }
 }
 
 pub fn World.knows_both(mut w: World, mut d: Dialog, sent: str) -> Said {
@@ -144,7 +166,8 @@ pub fn World.knows_both(mut w: World, mut d: Dialog, sent: str) -> Said {
 }
 
 pub fn World.knows(mut w: World, mut d: Dialog, user: str, password: str) -> Said {
-    let known = (user == w.setup.mail.user && password == w.setup.mail.password) || (user == w.amazon.setup.user && password == w.amazon.setup.password)
+    let known = (user == w.setup.mail.user && password == w.setup.mail.password)
+        || (user == w.amazon.setup.user && password == w.amazon.setup.password)
     if user.is_empty() || !known { return says("535 Authentication Credentials Invalid") }
     d.user = user.clone()
     says("235 Authentication successful.")
@@ -159,7 +182,20 @@ pub fn World.takes(mut w: World, mut d: Dialog, now: i64) -> Said {
     let id = w.fresh("letter")[..10].clone()
     let said = "250 2.0.0 Ok: queued as ${id.upper()}"
     let whole = std.text.from_utf8_lossy(raw)
-    w.letters.push(Letter { server: "mail", at: iso(now), from, to, raw: whole.clone(), sent: whole, said: said.clone(), id: id.upper(), odd: oddities(raw), set: "", tags: [], when: now })
+    w.letters.push(Letter {
+        server: "mail",
+        at: iso(now),
+        from,
+        to,
+        raw: whole.clone(),
+        sent: whole,
+        said: said.clone(),
+        id: id.upper(),
+        odd: oddities(raw),
+        set: "",
+        tags: [],
+        when: now,
+    })
     says(said)
 }
 
@@ -170,7 +206,11 @@ pub fn World.posts(mut w: World, user: str, password: str, from: str, to: Vec<st
     let hello = w.greets(now)
     if !(hello.end is .Whole) { return .Gone }
     if !hello.answer.text.starts_with("220") { return .Refused { said: hello.answer.text.clone() } }
-    let before: Vec<(str, str)> = [("EHLO test", "250"), ("AUTH PLAIN ${std.enc.base64_str("\0$user\0$password", .Standard)}", "235"), ("MAIL FROM:<$from>", "250")]
+    let before: Vec<(str, str)> = [
+        ("EHLO test", "250"),
+        ("AUTH PLAIN ${std.enc.base64_str("\0$user\0$password", .Standard)}", "235"),
+        ("MAIL FROM:<$from>", "250"),
+    ]
     for one in to { before.push(("RCPT TO:<$one>", "250")) }
     before.push(("DATA", "354"))
     for (line, good) in before {
@@ -182,5 +222,9 @@ pub fn World.posts(mut w: World, user: str, password: str, from: str, to: Vec<st
     d.got = std.bytes.of_str(whole)
     let last = w.hears(mut d, b".\r\n", now)
     if !(last.end is .Whole) { return .Unknown }
-    if last.answer.text.starts_with("250") { .Taken { said: last.answer.text.clone() } } else { .Refused { said: last.answer.text.clone() } }
+    if last.answer.text.starts_with("250") {
+        .Taken { said: last.answer.text.clone() }
+    } else {
+        .Refused { said: last.answer.text.clone() }
+    }
 }

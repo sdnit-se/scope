@@ -3,7 +3,13 @@ namespace letter
 @derive(Eq, std.Json)
 struct LetterMarks { bold: bool = false, italic: bool = false, link: Option<str> = .None }
 @derive(std.Json)
-struct LetterRun { t: str, @std.Json(omit_empty) text: str = "", @std.Json(omit_empty) field: str = "", @std.Json(omit_empty) fallback: str = "", marks: LetterMarks = LetterMarks {} }
+struct LetterRun {
+    t: str,
+    @std.Json(omit_empty) text: str = "",
+    @std.Json(omit_empty) field: str = "",
+    @std.Json(omit_empty) fallback: str = "",
+    marks: LetterMarks = LetterMarks {},
+}
 @derive(std.Json)
 struct LetterBlock { list: bool, inline: Vec<LetterRun> }
 
@@ -11,7 +17,11 @@ pub const FIELDS: Vec<str> = ["firstName", "company", "title", "ownerName", "mon
 pub const BOOKING: str = "https://booking.scope.invalid"
 
 pub fn written(json: str, lines: bool, called: Vec<(str, str)>) -> prose.Writing {
-    let all: Vec<LetterBlock> = if lines { (try std.json.decode<Vec<LetterBlock>>(json)).ok() ?? [] } else { [LetterBlock { list: false, inline: (try std.json.decode<Vec<LetterRun>>(json)).ok() ?? [] }] }
+    let all: Vec<LetterBlock> = if lines {
+        (try std.json.decode<Vec<LetterBlock>>(json)).ok() ?? []
+    } else {
+        [LetterBlock { list: false, inline: (try std.json.decode<Vec<LetterRun>>(json)).ok() ?? [] }]
+    }
     let (out, next, list): (Vec<prose.Line>, u64, u64) = ([], 1, 0)
     for b in all {
         let within: Vec<prose.Around> = []
@@ -23,7 +33,10 @@ pub fn written(json: str, lines: bool, called: Vec<(str, str)>) -> prose.Writing
         out.push(prose.Line { id: next, runs: runs_for(b.inline, called), within })
         next += 1
     }
-    prose.Writing { only: if lines { ["bold", "italic", "link", "field", "bulletList", "@"] } else { ["bold", "italic", "link", "field", "@"] }, ..prose.writing(out) }
+    prose.Writing {
+        only: if lines { ["bold", "italic", "link", "field", "bulletList", "@"] } else { ["bold", "italic", "link", "field", "@"] },
+        ..prose.writing(out)
+    }
 }
 fn runs_for(runs: Vec<LetterRun>, called: Vec<(str, str)>) -> Vec<prose.Run> {
     let out: Vec<prose.Run> = []
@@ -33,9 +46,17 @@ fn runs_for(runs: Vec<LetterRun>, called: Vec<(str, str)>) -> Vec<prose.Run> {
         if r.marks.bold { marks.push("bold") }
         if r.marks.italic { marks.push("italic") }
         if r.t == "break" {
-            let before: Vec<str> = if out.is_empty() || !out[out.len() - 1].thing.is_empty() { [] } else { out[out.len() - 1].marks.clone() }
+            let before: Vec<str> = if out.is_empty() || !out[out.len() - 1].thing.is_empty() {
+                []
+            } else {
+                out[out.len() - 1].marks.clone()
+            }
             prose.adds(mut out, prose.Run { text: "\n", marks: before })
-        } else if r.t == "field" { prose.adds(mut out, prose.Run { text: prose.THING, marks, thing: field(r.field, r.fallback, called) }) } else { prose.adds(mut out, prose.Run { text: r.text.replace("\n", " "), marks }) }
+        } else if r.t == "field" {
+            prose.adds(mut out, prose.Run { text: prose.THING, marks, thing: field(r.field, r.fallback, called) })
+        } else {
+            prose.adds(mut out, prose.Run { text: r.text.replace("\n", " "), marks })
+        }
     }
     out
 }
@@ -53,8 +74,26 @@ pub fn text_of(all: Vec<prose.Line>, lines: bool) -> str {
     if all.len() == 1 && all[0].runs.is_empty() && all[0].within.is_empty() { return "[]" }
     list_of(["{\"list\":${l.within.any({ a => a.is == "bulletList" })},\"inline\":${runs_raw(runs_of(l.runs))}}" for l in all])
 }
-fn leads_to(to: str) -> Option<str> { if to == BOOKING { .Some("{{bookingLink}}") } else if to.starts_with("/") || to.lower().starts_with("tel:") { .None } else { link_of(to) } }
-pub fn leads_astray(all: Vec<prose.Line>) -> bool { all.any({ l => l.runs.any({ r => r.marks.any({ m => prose.mark_is(m, "link") && leads_to(prose.held_text(prose.held(m, "attrs"), "href")).is_none() }) }) }) }
+fn leads_to(to: str) -> Option<str> {
+    if to == BOOKING {
+        .Some("{{bookingLink}}")
+    } else if to.starts_with("/") || to.lower().starts_with("tel:") {
+        .None
+    } else {
+        link_of(to)
+    }
+}
+pub fn leads_astray(all: Vec<prose.Line>) -> bool {
+    all.any(
+        { l =>
+            l.runs.any(
+                { r =>
+                    r.marks.any({ m => prose.mark_is(m, "link") && leads_to(prose.held_text(prose.held(m, "attrs"), "href")).is_none() })
+                },
+            )
+        },
+    )
+}
 fn runs_of(runs: Vec<prose.Run>) -> Vec<LetterRun> {
     let out: Vec<LetterRun> = []
     for r in runs {
@@ -85,7 +124,11 @@ fn first_field(text: str) -> (str, Option<(str, str)>, str) {
     while (try text.find_from("{{", at)).ok() is .Some(from) {
         let end = (try text.find_from("}}", from)).ok() ?? break
         let inside = text[from + 2..end].clone()
-        let (name, otherwise): (str, str) = if (try inside.split_once("|")).ok() is .Some(two) { (two.before.trim().clone(), two.after.clone()) } else { (inside.trim().clone(), "") }
+        let (name, otherwise): (str, str) = if (try inside.split_once("|")).ok() is .Some(two) {
+            (two.before.trim().clone(), two.after.clone())
+        } else {
+            (inside.trim().clone(), "")
+        }
         if FIELDS.contains(name) { return (text[..from].clone(), .Some((name, otherwise)), text[end + 2..].clone()) }
         at = from + 2
     }
@@ -95,21 +138,35 @@ fn runs_raw(runs: Vec<LetterRun>) -> str {
     let all: Vec<str> = []
     for r in runs {
         let marks = "\"marks\":${std.json.encode(r.marks)}"
-        all.push(if r.t == "break" { "{\"t\":\"break\"}" } else if r.t == "field" { "{\"t\":\"field\",\"field\":\"${r.field}\",\"fallback\":${std.json.encode(r.fallback)},$marks}" } else { "{\"t\":\"text\",\"text\":${std.json.encode(r.text)},$marks}" })
+        all.push(
+            if r.t == "break" {
+                "{\"t\":\"break\"}"
+            } else if r.t == "field" {
+                "{\"t\":\"field\",\"field\":\"${r.field}\",\"fallback\":${std.json.encode(r.fallback)},$marks}"
+            } else {
+                "{\"t\":\"text\",\"text\":${std.json.encode(r.text)},$marks}"
+            },
+        )
     }
     list_of(all)
 }
 
 pub fn fields_in(json: str) -> Vec<(str, str)> {
     let out: Vec<(str, str)> = []
-    for r in all_runs(json) { if r.t == "field" && !out.any({ one => one.0 == r.field }) { out.push((r.field.clone(), r.fallback.clone())) } }
+    for r in all_runs(json) {
+        if r.t == "field" && !out.any({ one => one.0 == r.field }) { out.push((r.field.clone(), r.fallback.clone())) }
+    }
     out
 }
 pub fn with_fallback(json: str, name: str, fallback: str) -> str {
-    if (try std.json.decode<Vec<LetterBlock>>(json)).ok() is .Some(blocks) { return list_of(["{\"list\":${b.list},\"inline\":${runs_raw(for_none(b.inline, name, fallback))}}" for b in blocks]) }
+    if (try std.json.decode<Vec<LetterBlock>>(json)).ok() is .Some(blocks) {
+        return list_of(["{\"list\":${b.list},\"inline\":${runs_raw(for_none(b.inline, name, fallback))}}" for b in blocks])
+    }
     runs_raw(for_none(all_runs(json), name, fallback))
 }
-fn for_none(runs: Vec<LetterRun>, name: str, fallback: str) -> Vec<LetterRun> { [if r.t == "field" && r.field == name { LetterRun { fallback: fallback.clone(), ..r.clone() } } else { r.clone() } for r in runs] }
+fn for_none(runs: Vec<LetterRun>, name: str, fallback: str) -> Vec<LetterRun> {
+    [if r.t == "field" && r.field == name { LetterRun { fallback: fallback.clone(), ..r.clone() } } else { r.clone() } for r in runs]
+}
 fn all_runs(json: str) -> Vec<LetterRun> {
     if (try std.json.decode<Vec<LetterRun>>(json)).ok() is .Some(runs) { return runs }
     let out: Vec<LetterRun> = []
@@ -118,11 +175,20 @@ fn all_runs(json: str) -> Vec<LetterRun> {
 }
 pub fn is_unwritten(json: str) -> bool { !all_runs(json).any({ r => r.t == "field" || !r.text.trim().is_empty() }) }
 pub const SIGNS: Vec<(str, str)> = [("# ", "heading 1"), ("## ", "heading 2"), ("### ", "heading 3"), ("> ", "quote")]
-pub fn sign_in(line: str) -> str { let bare = line.replace("\u{a0}", " "); for one in SIGNS { if one.0 == bare { return one.1.clone() } }; "" }
+pub fn sign_in(line: str) -> str {
+    let bare = line.replace("\u{a0}", " ")
+    for one in SIGNS { if one.0 == bare { return one.1.clone() } }
+    ""
+}
 pub fn first_line(json: str) -> str {
     let out: str = ""
     let blocks = (try std.json.decode<Vec<LetterBlock>>(json)).ok()
-    for r in if blocks is .Some(all) { if all.is_empty() { [] } else { all[0].inline.clone() } } else { all_runs(json) } { if r.t == "break" { break }; out.push(if r.t == "field" { r.fallback.clone() } else { r.text.clone() }) }
+    for r in if blocks is .Some(all) {
+        if all.is_empty() { [] } else { all[0].inline.clone() }
+    } else { all_runs(json) } {
+        if r.t == "break" { break }
+        out.push(if r.t == "field" { r.fallback.clone() } else { r.text.clone() })
+    }
     out.trim().clone()
 }
 
@@ -131,6 +197,16 @@ pub fn link_of(text: str) -> Option<str> {
     if bare.is_empty() { return .None }
     let low = bare.lower()
     let begins: Vec<str> = ["https://", "http://", "mailto:", "{{bookinglink"]
-    let whole = if begins.any({ one => low.starts_with(one) }) { bare } else if bare.contains("@") && !bare.contains("/") { "mailto:$bare" } else { "https://$bare" }
-    if scope.designer.is_link(whole) && (whole.starts_with("{{") || whole.contains(".") || whole.contains("//localhost")) { .Some(whole) } else { .None }
+    let whole = if begins.any({ one => low.starts_with(one) }) {
+        bare
+    } else if bare.contains("@") && !bare.contains("/") {
+        "mailto:$bare"
+    } else {
+        "https://$bare"
+    }
+    if scope.designer.is_link(whole) && (whole.starts_with("{{") || whole.contains(".") || whole.contains("//localhost")) {
+        .Some(whole)
+    } else {
+        .None
+    }
 }

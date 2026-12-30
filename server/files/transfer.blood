@@ -4,11 +4,20 @@ priv fn transfers(mut b: scope.Book) needs { scope.Records, scope.Outside, scope
     b.works_out("file_used", "uses TEXT NOT NULL", "Recent single-use transfers of this file")
     b.door("GET", "/file/{file}/download", "file.download")
     b.writes("file.download", "Uses a download link once.", download, open: .Inside)?
-    b.reads("file.upload", "After making a file with a name, POST one part (0 to 1,535) to this URL within ten minutes. Whoever holds the link can use it, once, so ask separately and keep it private. Then file.done.", upload, untried: "It takes the id of an unfinished file.")?
+    b.reads(
+        "file.upload",
+        "After making a file with a name, POST one part (0 to 1,535) to this URL within ten minutes. Whoever holds the link can use it, once, so ask separately and keep it private. Then file.done.",
+        upload,
+        untried: "It takes the id of an unfinished file.",
+    )?
     b.asks("file.put", "After making a file with a name, write text directly. Then call file.done with the size in bytes.",
-        take, store, accept, keeps: true, untried: "It takes the id of an unfinished file.")?
-    b.asks("file.read", "Read text, spreadsheet rows or a small picture. Otherwise download within ten minutes. Whoever holds the link can use it, once, so keep it private. In code request bytes by part.",
-        choose, read, show, untried: "It takes the id of a file.")?
+        take, store, accept, keeps: true, untried: "It takes the id of an unfinished file.",
+    )?
+    b.asks(
+        "file.read",
+        "Read text, spreadsheet rows or a small picture. Otherwise download within ten minutes. Whoever holds the link can use it, once, so keep it private. In code request bytes by part.",
+        choose, read, show, untried: "It takes the id of a file.",
+    )?
 }
 
 priv fn missing() -> scope.Refusal { scope.Refusal.new(.Unknown, "That file is gone, or closed to you.") }
@@ -75,7 +84,13 @@ priv struct Ledger { id: i64, uses: Vec<Used> }
 
 priv fn again() -> scope.Refusal { scope.Refusal.new(.Unknown, "That link is no longer available. Ask for a new file link.") }
 
-priv fn redeem(token: str, id: scope.Id, part: Option<u64>, storing: bool, call: str = "") needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn redeem(
+    token: str,
+    id: scope.Id,
+    part: Option<u64>,
+    storing: bool,
+    call: str = "",
+) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let data = scope.Vault.open(scope.Secret.found(token, PLACE)) catch { _ => fail again() }
     let ticket: Ticket = std.json.decode(data) catch { _ => fail again() }
     if ticket.id != id || ticket.part != part || !storing && ticket.until <= scope.Records.now() { fail again() }

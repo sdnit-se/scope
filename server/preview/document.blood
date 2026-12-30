@@ -1,12 +1,23 @@
 namespace scope.preview
 
-const PREVIEW_LIMITS: zip.Options = zip.Options { max_entries: 512, max_archive_bytes: 8_000_000, max_entry_bytes: 5_000_000, max_inflated_bytes: 12_000_000 }
+const PREVIEW_LIMITS: zip.Options = zip.Options {
+    max_entries: 512,
+    max_archive_bytes: 8_000_000,
+    max_entry_bytes: 5_000_000,
+    max_inflated_bytes: 12_000_000,
+}
 
 fn office_archive(bytes: [u8], limits: zip.Options, mut large: bool) -> Option<zip.Archive> {
-    let archive = zip.Archive.from_bytes_with(bytes, limits) catch { why => {
-        large = why is .TooManyEntries { .. } | .ArchiveTooLarge { .. } | .EntryTooLarge { .. } | .AggregateTooLarge { .. } | .InflatedTooLarge { .. }
-        return .None
-    } }
+    let archive = zip.Archive.from_bytes_with(bytes, limits) catch {
+        why => {
+            large = why is .TooManyEntries { .. }
+                | .ArchiveTooLarge { .. }
+                | .EntryTooLarge { .. }
+                | .AggregateTooLarge { .. }
+                | .InflatedTooLarge { .. }
+            return .None
+        }
+    }
     .Some(archive)
 }
 
@@ -84,73 +95,77 @@ pub fn document_preview(bytes: [u8], mut more: bool) -> Option<Vec<Passage>> {
         }
         if !(t.kind is .StartTag | .EmptyTag | .EndTag) { continue }
         let tag = std.text.from_utf8_lossy(t.local(buf))
-        if !(t.kind is .EndTag) { match tag {
-            "p" => line = Passage {},
-            "t" => words = true,
-            "tab" => line.text.push("\t"),
-            "br" | "cr" => line.text.push("\n"),
-            "pStyle" => {
-                let style = attribute(t, buf, "val").lower()
-                line.heading = style.starts_with("heading") || style == "title"
-                line.point = style.starts_with("list")
-            },
-            "numPr" => line.point = true,
-            "tbl" => {
-                if stack.len() >= 32 { more = true; break }
-                stack.push((row.clone(), cell.clone(), inside))
-                cell = ""
-                inside = false
-                row = Passage {}
-                tables += 1
-            },
-            "tr" => row = Passage { table: tables },
-            "tblHeader" => row.heading = !(attribute(t, buf, "val") is "0" | "false" | "off"),
-            "tc" => { inside = true; cell = "" },
-            "blip" => {
-                let key = attribute(t, buf, "embed")
-                if key.is_empty() || !attribute(t, buf, "link").is_empty() { continue }
-                let path = paths.lookup(key) ?? continue
-                pictures += 1
-                if pictures > 16 { more = true; continue }
-                let data = (try book.bytes(path, PREVIEW_LIMITS)).ok() ?? continue
-                size += data.len()
-                if data.len() > 2_000_000 || size > 4_000_000 { more = true; continue }
-                let kind = raster(data)
-                if !kind.is_empty() { out.push(Passage { picture: "data:$kind;base64,${std.enc.base64_str(data, .Standard)}" }) }
-            },
-            _ => (),
-        } }
-        if !(t.kind is .StartTag) { match tag {
-            "t" => words = false,
-            "p" => {
-                if inside {
-                    if !cell.is_empty() { cell.push("\n") }
-                    cell.push(line.text)
-                } else if !line.text.is_empty() { out.push(line.clone()) }
-                line = Passage {}
-            },
-            "tc" => { row.cells.push(cell.clone()); cell = ""; inside = false },
-            "tr" => {
-                if !row.cells.is_empty() {
-                    if stack.len() > 1 {
-                        let enclosing = (try stack.pop()).ok() ?? return .None
-                        let outer_cell = enclosing.1.clone()
-                        if !outer_cell.is_empty() { outer_cell.push("\n") }
-                        outer_cell.push(std.text.join(row.cells, " · "))
-                        stack.push((enclosing.0.clone(), outer_cell, enclosing.2))
-                    } else { out.push(row.clone()) }
-                }
-                row = Passage {}
-            },
-            "tbl" => {
-                let outer = (try stack.pop()).ok() ?? return .None
-                row = outer.0.clone()
-                cell = outer.1.clone()
-                inside = outer.2
-                if stack.len() > 0 { tables = row.table }
-            },
-            _ => (),
-        } }
+        if !(t.kind is .EndTag) {
+            match tag {
+                "p" => line = Passage {},
+                "t" => words = true,
+                "tab" => line.text.push("\t"),
+                "br" | "cr" => line.text.push("\n"),
+                "pStyle" => {
+                    let style = attribute(t, buf, "val").lower()
+                    line.heading = style.starts_with("heading") || style == "title"
+                    line.point = style.starts_with("list")
+                },
+                "numPr" => line.point = true,
+                "tbl" => {
+                    if stack.len() >= 32 { more = true; break }
+                    stack.push((row.clone(), cell.clone(), inside))
+                    cell = ""
+                    inside = false
+                    row = Passage {}
+                    tables += 1
+                },
+                "tr" => row = Passage { table: tables },
+                "tblHeader" => row.heading = !(attribute(t, buf, "val") is "0" | "false" | "off"),
+                "tc" => { inside = true; cell = "" },
+                "blip" => {
+                    let key = attribute(t, buf, "embed")
+                    if key.is_empty() || !attribute(t, buf, "link").is_empty() { continue }
+                    let path = paths.lookup(key) ?? continue
+                    pictures += 1
+                    if pictures > 16 { more = true; continue }
+                    let data = (try book.bytes(path, PREVIEW_LIMITS)).ok() ?? continue
+                    size += data.len()
+                    if data.len() > 2_000_000 || size > 4_000_000 { more = true; continue }
+                    let kind = raster(data)
+                    if !kind.is_empty() { out.push(Passage { picture: "data:$kind;base64,${std.enc.base64_str(data, .Standard)}" }) }
+                },
+                _ => (),
+            }
+        }
+        if !(t.kind is .StartTag) {
+            match tag {
+                "t" => words = false,
+                "p" => {
+                    if inside {
+                        if !cell.is_empty() { cell.push("\n") }
+                        cell.push(line.text)
+                    } else if !line.text.is_empty() { out.push(line.clone()) }
+                    line = Passage {}
+                },
+                "tc" => { row.cells.push(cell.clone()); cell = ""; inside = false },
+                "tr" => {
+                    if !row.cells.is_empty() {
+                        if stack.len() > 1 {
+                            let enclosing = (try stack.pop()).ok() ?? return .None
+                            let outer_cell = enclosing.1.clone()
+                            if !outer_cell.is_empty() { outer_cell.push("\n") }
+                            outer_cell.push(std.text.join(row.cells, " · "))
+                            stack.push((enclosing.0.clone(), outer_cell, enclosing.2))
+                        } else { out.push(row.clone()) }
+                    }
+                    row = Passage {}
+                },
+                "tbl" => {
+                    let outer = (try stack.pop()).ok() ?? return .None
+                    row = outer.0.clone()
+                    cell = outer.1.clone()
+                    inside = outer.2
+                    if stack.len() > 0 { tables = row.table }
+                },
+                _ => (),
+            }
+        }
     }
     if out.is_empty() { .None } else { .Some(out) }
 }

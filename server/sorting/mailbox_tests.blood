@@ -45,7 +45,8 @@ priv fn judges(what: str, sure: f64, now: f64 = 0.0) needs { Posted } {
 priv fn in_gmail(
     id: str, labels: str = "\"INBOX\"", from: str = "News <news@letters.test>", subject: str = "Ten offers"
 ) needs { Posted } {
-    let whole = "{\"id\":\"$id\",\"threadId\":\"t$id\",\"labelIds\":[$labels],\"historyId\":\"5\",\"snippet\":\"Buy now\",\"payload\":{\"headers\":[{\"name\":\"From\",\"value\":${std.json.encode(from)}},{\"name\":\"To\",\"value\":\"sven@example.test\"},{\"name\":\"Subject\",\"value\":${std.json.encode(subject)}},{\"name\":\"Date\",\"value\":\"Mon, 21 Dec 2026 09:00:00 +0100\"},{\"name\":\"List-Id\",\"value\":\"<letters.test>\"}]}}"
+    let whole =
+        "{\"id\":\"$id\",\"threadId\":\"t$id\",\"labelIds\":[$labels],\"historyId\":\"5\",\"snippet\":\"Buy now\",\"payload\":{\"headers\":[{\"name\":\"From\",\"value\":${std.json.encode(from)}},{\"name\":\"To\",\"value\":\"sven@example.test\"},{\"name\":\"Subject\",\"value\":${std.json.encode(subject)}},{\"name\":\"Date\",\"value\":\"Mon, 21 Dec 2026 09:00:00 +0100\"},{\"name\":\"List-Id\",\"value\":\"<letters.test>\"}]}}"
     Posted.answers("messages/$id?", 200, whole)
 }
 
@@ -242,7 +243,8 @@ test "when the program ends between writing down and changing, nothing is done t
             assert stands()? == "a1 unsure" && mailbox()? == "off unsure 110 0" && asked_out("/modify") == 0
             in_gmail("a1", "\"INBOX\"")
             let settles = scope.sorting.SettleSorted { sorted: the_sorted("message", "a1")?, undo: true }
-            assert std.json.encode(tried(box.sven, "sort.history", scope.sorting.AskHistory { limit: .None })?).contains("\"unchecked\":true")
+            assert std.json.encode(tried(box.sven, "sort.history", scope.sorting.AskHistory { limit: .None })?)
+                .contains("\"unchecked\":true")
             assert refusal(box.sven, "sort.settle", settles).contains("which labels were already there")
             let _ = tried(box.sven, "sort.settle", scope.sorting.SettleSorted { undo: false, ..settles })?
             assert stands()? == "a1 kept" && asked_out("/modify") == 0
@@ -293,7 +295,10 @@ test "somebody one has written to is known in a preview, also where only a rule 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             judges("conversation", 0.9)
-            Posted.answers("messages/a1?", 200, r#"{"id":"a1","threadId":"t1","labelIds":["INBOX"],"historyId":"5","snippet":"Lunch?","payload":{"headers":[{"name":"From","value":"Kim <kim@boats.test>"},{"name":"To","value":"sven@example.test"},{"name":"Subject","value":"Lunch"},{"name":"Date","value":"Mon, 21 Dec 2026 09:00:00 +0100"}]}}"#)
+            Posted.answers(
+                "messages/a1?", 200,
+                r#"{"id":"a1","threadId":"t1","labelIds":["INBOX"],"historyId":"5","snippet":"Lunch?","payload":{"headers":[{"name":"From","value":"Kim <kim@boats.test>"},{"name":"To","value":"sven@example.test"},{"name":"Subject","value":"Lunch"},{"name":"Date","value":"Mon, 21 Dec 2026 09:00:00 +0100"}]}}"#,
+            )
             Posted.answers("q=in%3Asent", 200, r#"{"messages":[{"id":"b7"}]}"#)
             let ask = scope.sorting.Preview { ids: ["a1"], own: ["sven@example.test"], labels: [] }
             assert at(tried(box.sven, "sort.preview", ask)?, "mails.0.evidence.sender") == "correspondent"
@@ -328,7 +333,10 @@ test "a preview changes nothing, and what would leave the inbox is looked at onc
             let _ = tried(
                 box.sven,
                 "change",
-                these_changes([Change.make("person", new_id(), [to("given", "Nea"), to("email", "news@letters.test"), to("known_as", worded_list("customer"))])])
+                these_changes([Change.make("person", new_id(), [
+                    to("given", "Nea"), to("email", "news@letters.test"),
+                    to("known_as", worded_list("customer")),
+                ])])
             )?
             let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: picks })?
             let models = asked_out("/run/@cf")
@@ -374,17 +382,37 @@ test "mail goes where somebody saw that it would, or nowhere, and that is said" 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             for id in ["a1", "a2"] { in_gmail(id) }
-            let by = [scope.sorting.Label { key: key.clone(), name: if key == "nyhetsbrev" { "Letters" } else { key.clone() }, on: true, leaves: key == "nyhetsbrev" } for key in scope.sorting.BUILT_IN]
-            let seen = tried(box.sven, "sort.preview", scope.sorting.Preview { ids: ["a1", "a2"], own: ["sven@example.test"], labels: by.clone(), connection: .Some(box.connection) })?
+            let by = [
+                scope.sorting.Label {
+                    key: key.clone(),
+                    name: if key == "nyhetsbrev" { "Letters" } else { key.clone() },
+                    on: true,
+                    leaves: key == "nyhetsbrev",
+                }
+                for key in scope.sorting.BUILT_IN
+            ]
+            let seen = tried(box.sven, "sort.preview", scope.sorting.Preview {
+                ids: ["a1", "a2"],
+                own: ["sven@example.test"],
+                labels: by.clone(),
+                connection: .Some(box.connection),
+            })?
             let picks: Vec<scope.sorting.Pick> = [scope.sorting.Pick {
-                message: "a${i + 1}", seen: .Some(std.json.decode(at(seen, "mails.$i.evidence.seen"))?), shown: .Some(scope.sorting.Shown { labels: ["nyhetsbrev"], leaves: i == 0 }),
+                message: "a${i + 1}",
+                seen: .Some(std.json.decode(at(seen, "mails.$i.evidence.seen"))?),
+                shown: .Some(scope.sorting.Shown { labels: ["nyhetsbrev"], leaves: i == 0 }),
             } for i in 0..2u64]
             let others = by.clone()
             others[0].name = "Clients"
             let ask = scope.sorting.SortMail { mails: picks.clone(), labels: .Some(by.clone()), connection: .Some(box.connection) }
-            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail { labels: .Some(others), ..ask.clone() }) == "moved: Your labels have changed since. See where it would go now."
-            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail { connection: .Some(new_id()), ..ask.clone() }).starts_with("moved: Another Gmail")
-            assert refusal(box.sven, "sort.list", scope.sorting.Listing { connection: .Some(new_id()), inbox: true }).starts_with("moved: Another Gmail")
+            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail {
+                labels: .Some(others),
+                ..ask.clone()
+            }) == "moved: Your labels have changed since. See where it would go now."
+            assert refusal(box.sven, "sort.mail", scope.sorting.SortMail { connection: .Some(new_id()), ..ask.clone() })
+                .starts_with("moved: Another Gmail")
+            assert refusal(box.sven, "sort.list", scope.sorting.Listing { connection: .Some(new_id()), inbox: true })
+                .starts_with("moved: Another Gmail")
             let _ = tried(box.sven, "sort.mail", ask)?
             let _ = worked_off()?
             assert stands()? == "a1 done Label_9 left, a2 kept" && asked_out("messages/a2/modify") == 0
@@ -395,7 +423,12 @@ test "mail goes where somebody saw that it would, or nowhere, and that is said" 
 
 priv fn put_under(id: str, key: str = "kunder", name: str = "kunder") -> scope.sorting.SortMail {
     let shown = scope.sorting.Shown { labels: [key.clone()], leaves: false, names: [name.clone()] }
-    scope.sorting.SortMail { mails: [scope.sorting.Pick { message: one.clone(), labels: .Some([key.clone()]), shown: .Some(shown.clone()) } for one in id.split(" ")] }
+    scope.sorting.SortMail {
+        mails: [
+            scope.sorting.Pick { message: one.clone(), labels: .Some([key.clone()]), shown: .Some(shown.clone()) }
+            for one in id.split(" ")
+        ],
+    }
 }
 
 priv fn held_as(message: str) -> str needs { Db } fails { Refusal } {
@@ -445,8 +478,13 @@ test "a press meets the name that a label has in Gmail by now, and the next one 
             for id in ["a1", "a2", "a3", "a4"] { in_gmail(id) }
             let _ = tried(box.sven, "sort.mail", put_under("a1 a2"))?
             let _ = worked_off()?
-            assert stands()? == "a1 kept, a2 kept" && held_as("a1")? == "renamed" && held_as("a2")? == "changed" && asked_out("/modify") == 0
-            assert Db.ask(sql"SELECT name || ' ' || called || ' ' || gmail FROM label WHERE key = 'kunder'")? == "Boss-Urgent Boss-Urgent Label_77"
+            assert stands()? == "a1 kept, a2 kept"
+                && held_as("a1")? == "renamed"
+                && held_as("a2")? == "changed"
+                && asked_out("/modify") == 0
+            assert Db.ask(
+                sql"SELECT name || ' ' || called || ' ' || gmail FROM label WHERE key = 'kunder'",
+            )? == "Boss-Urgent Boss-Urgent Label_77"
             let _ = tried(box.sven, "sort.mail", put_under("a3", "kunder", "Boss-Urgent"))?
             let _ = worked_off()?
             assert stands()? == "a1 kept, a2 kept, a3 done Label_77" && asked_out("PATCH") == 0
@@ -455,12 +493,19 @@ test "a press meets the name that a label has in Gmail by now, and the next one 
             let _ = worked_off()?
             assert held_as("a4")? == "renamed" && Db.ask(sql"SELECT name FROM label WHERE key = 'kunder'")? == "Boss-Urgent"
             let _ = as_scope([Change.to("label", label_called(box.sven, "moten")?, [to("gmail", "Label_78"), to("called", "moten")])])?
-            Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"Work/Updates","type":"user"},{"id":"Label_78","name":"Home/Updates","type":"user"}]}"#)
+            Posted.answers(
+                "/labels", 200,
+                r#"{"labels":[{"id":"Label_77","name":"Work/Updates","type":"user"},{"id":"Label_78","name":"Home/Updates","type":"user"}]}"#,
+            )
             in_gmail("a5")
             let shown = scope.sorting.Shown { labels: ["kunder", "moten"], leaves: false, names: ["Boss-Urgent", "moten"] }
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a5", labels: .Some(["kunder", "moten"]), shown: .Some(shown) }] })?
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail {
+                mails: [scope.sorting.Pick { message: "a5", labels: .Some(["kunder", "moten"]), shown: .Some(shown) }],
+            })?
             let _ = worked_off()?
-            assert held_as("a5")? == "renamed" && stands()?.ends_with("a5 kept") && Db.ask(sql"SELECT count(*) FROM label WHERE name = 'Updates'")? == "1"
+            assert held_as("a5")? == "renamed"
+                && stands()?.ends_with("a5 kept")
+                && Db.ask(sql"SELECT count(*) FROM label WHERE name = 'Updates'")? == "1"
         }
     }
 }
@@ -471,14 +516,18 @@ test "new mail goes on into a label with another name in Gmail, and so does what
             let box = a_sorted_mailbox()?
             let _ = tried(box.sven, "sort.on", Nothing {})?
             let _ = worked_off()?
-            let _ = as_scope([Change.to("label", label_called(box.sven, "nyhetsbrev")?, [to("gmail", "Label_77"), to("called", "Letters")])])?
+            let _ = as_scope([Change.to("label", label_called(box.sven, "nyhetsbrev")?, [
+                to("gmail", "Label_77"), to("called", "Letters"),
+            ])])?
             Posted.answers("/labels", 200, r#"{"labels":[{"id":"Label_77","name":"To read","type":"user"}]}"#)
             in_gmail("a1")
             arrived(["a1"], "110")
             next_look()?
             assert stands()? == "a1 done Label_77 left"
             in_gmail("a0")
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a0", labels: .Some(["nyhetsbrev"]) }] })?
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail {
+                mails: [scope.sorting.Pick { message: "a0", labels: .Some(["nyhetsbrev"]) }],
+            })?
             let _ = worked_off()?
             assert stands()? == "a0 done Label_77, a1 done Label_77 left"
             in_gmail("a2")
@@ -499,7 +548,11 @@ test "what was sorted in the Gmail before is forgotten also when another is conn
             sorted_for_months(box.sven.member, 3)?
             let _ = as_scope([Change.to("connection", box.connection, [to("over_at", Db.now())])])?
             let other = new_id()
-            let _ = as_scope([Change.make("connection", other, [to("member", box.sven.member), to("purpose", "sort"), to("account", "other@example.test"), to("changes", true), to("key", "k")])])?
+            let _ = as_scope([Change.make("connection", other, [
+                to("member", box.sven.member), to("purpose", "sort"),
+                to("account", "other@example.test"),
+                to("changes", true), to("key", "k"),
+            ])])?
             let _ = as_scope([Change.make("sorted", new_id(), [to("member", box.sven.member), to("message", "b1"), to("state", "kept")])])?
             let _ = tried_inside("sort.night")?
             assert stands()? == "b1 kept"
@@ -511,13 +564,18 @@ test "only the inbox is listed when that is asked for, and what somebody sorts b
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
-            let _ = tried(box.sven, "change", these_changes([Change.make("label", new_id(), [to("member", box.sven.member), to("key", "mine"), to("name", "Mine"), to("on", true), to("leaves", false), to("asks", "Offers")])]))?
+            let _ = tried(box.sven, "change", these_changes([Change.make("label", new_id(), [
+                to("member", box.sven.member), to("key", "mine"), to("name", "Mine"), to("on", true), to("leaves", false),
+                to("asks", "Offers"),
+            ])]))?
             Posted.answers("messages?maxResults=200", 200, r#"{"messages":[{"id":"a1"}]}"#)
             let _ = tried(box.sven, "sort.list", scope.sorting.Listing { inbox: true })?
             assert asked_out("q=in%3Ainbox") == 1
             in_gmail("a1")
             Posted.answers("/run/@cf/cloudflare/clef", 401, "{}")
-            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail { mails: [scope.sorting.Pick { message: "a1", labels: .Some(["kunder"]) }] })?
+            let _ = tried(box.sven, "sort.mail", scope.sorting.SortMail {
+                mails: [scope.sorting.Pick { message: "a1", labels: .Some(["kunder"]) }],
+            })?
             let _ = worked_off()?
             assert stands()? == "a1 done Label_1" && asked_out("/run/@cf") == 0
         }
@@ -543,7 +601,11 @@ test "labels hold together, and a new name is given to the label in Gmail too" {
             assert refusal(
                 box.sven,
                 "change",
-                these_changes([Change { kind: "label", fits: .Some(std.json.decode(r#"{"field":"on","is":true}"#)?), set: .Some(std.json.decode(r#"{"on":false}"#)?) }])
+                these_changes([Change {
+                    kind: "label",
+                    fits: .Some(std.json.decode(r#"{"field":"on","is":true}"#)?),
+                    set: .Some(std.json.decode(r#"{"on":false}"#)?),
+                }])
             ).contains("at least one label")
             let _ = as_scope([Change.to("label", of, [to("gmail", "Label_1"), to("called", "kunder")])])?
             let _ = tried(box.sven, "change", these_changes([Change.to("label", of, [to("name", "Customers")])]))?
@@ -730,14 +792,20 @@ test "an agent that was let in with less than its colleague does not learn from 
 priv fn sorting_at_google() -> Sorting needs { Db, Vault, Outside, Posted } fails { Refusal } {
     let box = a_sorted_mailbox()?
     let _ = Posted.told("DELETE /ways", "")?
-    let token = Posted.told("POST /google/token", r#"{"account":"seller@scope.example.test","scopes":["https://www.googleapis.com/auth/gmail.modify"]}"#)?
+    let token = Posted.told(
+        "POST /google/token",
+        r#"{"account":"seller@scope.example.test","scopes":["https://www.googleapis.com/auth/gmail.modify"]}"#,
+    )?
     Posted.answers("/token", 200, std.json.encode(token))
     let _ = as_scope([Change.to("connection", box.connection, [to("sorts", true)])])?
     box
 }
 
 priv fn to_be_sorted(box: Sorting, keys: Vec<str>, leaves: bool = true) -> str needs { Posted, Db, Vault, Outside } fails { Refusal } {
-    let mail = Posted.told("POST /gmail/arrive", r#"{"account":"seller@scope.example.test","raw":"From: mail@example.test\r\nSubject: Offers\r\n\r\nNews"}"#)?
+    let mail = Posted.told(
+        "POST /gmail/arrive",
+        r#"{"account":"seller@scope.example.test","raw":"From: mail@example.test\r\nSubject: Offers\r\n\r\nNews"}"#,
+    )?
     let message = at(mail, "id")
     let _ = as_scope([Change.make("sorted", new_id(), [
         to("member", box.sven.member), to("message", message), to("keys", keys),
@@ -747,7 +815,9 @@ priv fn to_be_sorted(box: Sorting, keys: Vec<str>, leaves: bool = true) -> str n
 }
 
 priv fn labels_there(id: str, add: Vec<str> = []) -> str needs { Posted } fails { Refusal } {
-    std.json.encode(Posted.told("POST /gmail/change", "{\"account\":\"seller@scope.example.test\",\"id\":\"$id\",\"add\":${std.json.encode(add)}}")?)
+    std.json.encode(
+        Posted.told("POST /gmail/change", "{\"account\":\"seller@scope.example.test\",\"id\":\"$id\",\"add\":${std.json.encode(add)}}")?,
+    )
 }
 
 priv fn sorting_begins(book: Book, box: Sorting) -> Outcome needs { Db, Vault, Outside } fails { Refusal } {
@@ -990,8 +1060,11 @@ test "a change that Gmail has no time for is tried later and later, and in the e
                 due_now()?
             }
             let _ = worked_off()?
-            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'sort.apply'")? == "0" && asked_out("/modify") == scope.sorting.MOST_FAILURES
-            assert stands()?.starts_with("1000 done") && mailbox()?.starts_with("off failing") && Db.ask(sql"SELECT waited FROM connection WHERE ended_at IS NULL")? == "0"
+            assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'sort.apply'")? == "0"
+                && asked_out("/modify") == scope.sorting.MOST_FAILURES
+            assert stands()?.starts_with("1000 done")
+                && mailbox()?.starts_with("off failing")
+                && Db.ask(sql"SELECT waited FROM connection WHERE ended_at IS NULL")? == "0"
             let again = scope.sorting.UndoSorting { sorted: .Some(the_sorted("state", "done")?) }
             let _ = tried(box.sven, "sort.undo", again)?
             assert worked_off()? > 0 && Db.ask(sql"${sql.frag(waits)}")? == "1"
@@ -1015,7 +1088,9 @@ test "a change that waits keeps its own time, and new mail is read and written d
             let _ = worked_off()?
             Posted.answers("/modify", 429, "")
             for n in 1..5 {
-                let _ = Db.ask(sql"UPDATE job SET trouble = ${if n == 4 { sql.text(UNDER_WAY) } else { sql.null() }} WHERE does = 'sort.apply'")?
+                let _ = Db.ask(
+                    sql"UPDATE job SET trouble = ${if n == 4 { sql.text(UNDER_WAY) } else { sql.null() }} WHERE does = 'sort.apply'",
+                )?
                 in_gmail("a$n")
                 arrived(["a$n"], "${100 + n}")
                 let _ = Db.ask(sql"UPDATE job SET due = :now WHERE does = 'sort.read' AND every IS NULL")?
@@ -1027,7 +1102,8 @@ test "a change that waits keeps its own time, and new mail is read and written d
             Posted.answers("/modify", 200, r#"{"id":"it"}"#)
             let _ = Db.ask(sql"UPDATE job SET trouble = NULL WHERE does = 'sort.apply'")?
             next_look()?
-            assert Db.ask(sql"SELECT count(*) FROM sorted WHERE state = 'done'")? == "4" && Db.ask(sql"SELECT waited FROM connection")? == "0"
+            assert Db.ask(sql"SELECT count(*) FROM sorted WHERE state = 'done'")? == "4"
+                && Db.ask(sql"SELECT waited FROM connection")? == "0"
         }
     }
 }

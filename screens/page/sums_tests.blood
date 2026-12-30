@@ -24,12 +24,17 @@ test "what is left empty is counted, and shares are" {
     assert in_order(p, ["Cameras", "Network", "Switches", "Without 2 Different 2 Most 210,000\u{a0}kr With 33\u{a0}%"])
     let answer = "{\"count\":3,\"filled_company\":1,\"filled_closes\":2,\"different_stage\":2,\"yes_ok\":1,\"filled_ok\":2}"
     let f = scope.Field.plain("closes", "Closes", .Date)
-    assert sum_said(web.Tongue {}, f, "filled_share", answer) == "67\u{a0}%" && sum_said(web.Tongue {}, f, "empty", answer) == "1" && sum_said(web.Tongue {}, scope.Field.plain("ok", "Ok", .Flag), "no", answer) == "1"
+    assert sum_said(web.Tongue {}, f, "filled_share", answer) == "67\u{a0}%"
+        && sum_said(web.Tongue {}, f, "empty", answer) == "1"
+        && sum_said(web.Tongue {}, scope.Field.plain("ok", "Ok", .Flag), "no", answer) == "1"
     assert p.shows("210,000\u{a0}kr") && p.shows("33\u{a0}%")
 }
 
 test "a saved view has its sums, and what somebody chooses is kept with a list" {
-    let p = a_list("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"most\"}],\"groups\":null}]")
+    let p = a_list(
+        "/deal?view=$K",
+        "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"most\"}],\"groups\":null}]",
+    )
     assert in_order(p, ["Cameras", "Network", "Switches", "210,000\u{a0}kr", "210,000\u{a0}kr"])
     let mine = a_list("/deal?view=all&sums=${web.encoded("amount=least")}")
     mine.press("Save list")
@@ -40,7 +45,10 @@ test "a saved view has its sums, and what somebody chooses is kept with a list" 
 
 test "the server is asked for the same when there is more than comes at once" {
     let ask = asks_sums(scope.Total { kind: "deal" }, [("amount", "sum"), ("closes", "empty"), ("ok", "no"), ("name", "count")])
-    assert std.json.encode(ask) == "{\"kind\":\"deal\",\"sum\":[\"amount\"],\"figures\":[{\"works\":\"filled\",\"field\":\"closes\"},{\"works\":\"yes\",\"field\":\"ok\"},{\"works\":\"filled\",\"field\":\"ok\"}],\"trashed\":false}"
+    assert std.json.encode(
+        ask,
+    ) ==
+        "{\"kind\":\"deal\",\"sum\":[\"amount\"],\"figures\":[{\"works\":\"filled\",\"field\":\"closes\"},{\"works\":\"yes\",\"field\":\"ok\"},{\"works\":\"filled\",\"field\":\"ok\"}],\"trashed\":false}"
 }
 
 test "only what adds up is added up, and what has nothing in it is empty, as the server has it" {
@@ -48,33 +56,52 @@ test "only what adds up is added up, and what has nothing in it is empty, as the
     shared.shown = .Some(std.json.decode("{\"measure\":\"shared\"}") ?? .Null)
     let all = Tab { key: "all", words: t"All" }
     assert sums_of(ListAt {}, all, [scope.Field.plain("amount", "Amount", .Money), shared.clone()]) == [("amount", "sum")]
-    assert !sums_for(shared).any({ one => one.0 == "sum" }) && sums_for(scope.Field.plain("chance", "Chance", .Number)).any({ one => one.0 == "sum" })
+    assert !sums_for(shared).any({ one => one.0 == "sum" })
+        && sums_for(scope.Field.plain("chance", "Chance", .Number)).any({ one => one.0 == "sum" })
     let people = scope.Field.plain("people", "People", .Links)
     assert is_hollow(people, "{\"count\":0,\"first\":[]}") && !is_hollow(people, "{\"count\":1,\"first\":[]}")
     let chance = scope.Field.plain("chance", "Chance", .Number)
     chance.shown = .Some(std.json.decode("{\"as\":\"percent\"}") ?? .Null)
-    assert sum_said(web.Tongue {}, chance, "average", "{\"count\":3,\"average_chance\":0.58333333333}") == part.said(web.Tongue {}, chance, "0.583") && part.said(web.Tongue {}, chance, "0.583").starts_with("58.3")
+    assert sum_said(
+        web.Tongue {},
+        chance, "average",
+        "{\"count\":3,\"average_chance\":0.58333333333}",
+    ) == part.said(web.Tongue {}, chance, "0.583")
+        && part.said(web.Tongue {}, chance, "0.583").starts_with("58.3")
     let number = scope.Field.plain("many", "Many", .Number)
-    assert exactly(number, "least", 0.001) == "0.001" && exactly(number, "most", 1.125) == "1.125" && exactly(number, "average", 33.3333) == "33.33" && exactly(shared, "average", 33.333) == "33.33"
+    assert exactly(number, "least", 0.001) == "0.001"
+        && exactly(number, "most", 1.125) == "1.125"
+        && exactly(number, "average", 33.3333) == "33.33"
+        && exactly(shared, "average", 33.333) == "33.33"
     assert exactly(chance, "most", 0.1234) == "0.1234"
     number.shown = .Some(std.json.decode("{\"decimals\":3}") ?? .Null)
     assert exactly(number, "average", 1.12345) == "1.123"
     assert a_list("/deal?view=all&words=switches&sums=${web.encoded("closes=least")}").has_attr("aria-label", "Below Closes: First")
     let p = a_list("/customers?sums=${web.encoded("name=count")}")
-    assert p.has_attr("aria-label", "Below Name: How many 3") && p.has_attr("aria-label", "Below Account owner") && !p.has_attr("aria-label", "Below Last in touch")
+    assert p.has_attr("aria-label", "Below Name: How many 3")
+        && p.has_attr("aria-label", "Below Account owner")
+        && !p.has_attr("aria-label", "Below Last in touch")
 }
 
 test "a list that is saved without anything below its columns stays so" {
-    let p = a_list("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"owner\":{\"id\":\"$A\"},\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"sum\"}],\"groups\":null}]")
+    let p = a_list(
+        "/deal?view=$K",
+        "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"owner\":{\"id\":\"$A\"},\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"sum\"}],\"groups\":null}]",
+    )
     assert p.shows("304,000\u{a0}kr")
     p.press("Display")
     p.press("Sums below")
     p.shuts()
     p.press("Save")
-    assert p.last().contains("\"set\":{\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"\"}]}") && p.address() == "/deal?view=$K" && !p.shows("304,000")
+    assert p.last().contains("\"set\":{\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\",\"total\":\"\"}]}")
+        && p.address() == "/deal?view=$K"
+        && !p.shows("304,000")
     p.press("Display")
     p.press("Sums below")
     assert p.shows("304,000\u{a0}kr")
-    let old = a_list("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\"}],\"groups\":null}]")
+    let old = a_list(
+        "/deal?view=$K",
+        "[{\"id\":\"$K\",\"name\":\"Large\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"},\"columns\":[{\"field\":\"name\"},{\"field\":\"amount\"}],\"groups\":null}]",
+    )
     assert old.shows("304,000\u{a0}kr")
 }

@@ -3,10 +3,22 @@ namespace scope.sorting
 priv fn month(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault } fails { scope.Refusal } {
     let own = "Only the colleague's own Gmail, limited to contacts they can see."
     let connected = "It needs a colleague who has turned on automatic mail."
-    b.asks_twice("mail.month", "Preview the last 30 days of customer mail. If retry is true, discard the preview and try again. Otherwise follow next until empty before offering to keep the pages.",
-        past, try_headers, check_preview, preview_bodies, counted, open: .Granted, knows: own.clone(), keeps: true, untried: connected.clone())?
+    b.asks_twice(
+        "mail.month",
+        "Preview the last 30 days of customer mail. If retry is true, discard the preview and try again. Otherwise follow next until empty before offering to keep the pages.",
+        past,
+        try_headers,
+        check_preview,
+        preview_bodies,
+        counted,
+        open: .Granted,
+        knows: own.clone(),
+        keeps: true,
+        untried: connected.clone()
+    )?
     b.asks_twice("mail.import", "Keep a page of customer mail you looked at, rechecking it first.",
-        selected, try_selected, release_import, import_ready, keep_selected, open: .Granted, knows: own, keeps: true, untried: connected)?
+        selected, try_selected, release_import, import_ready, keep_selected, open: .Granted, knows: own, keeps: true, untried: connected,
+    )?
 }
 
 @derive(std.Json, scope.Ts)
@@ -77,7 +89,9 @@ priv fn set_free(r: scope.mail.Reader) needs { scope.Records } fails { scope.Ref
 priv struct Held { plan: Option<Collect> = .None }
 
 pub fn not_read(taken: str) needs { scope.Records } {
-    if (try std.json.decode<Held>(taken)).ok() is .Some(one) && one.plan is .Some(plan) && (plan.reader.stands() ?? false) { let _ = try set_free(plan.reader) }
+    if (try std.json.decode<Held>(taken)).ok() is .Some(one) && one.plan is .Some(plan) && (plan.reader.stands() ?? false) {
+        let _ = try set_free(plan.reader)
+    }
 }
 
 priv fn bound_to(r: scope.mail.Reader, what: str) -> str { "mail.$what ${r.id} ${r.choice} ${r.account}" }
@@ -127,7 +141,13 @@ priv fn check_preview(look: LookingBack, headers: Option<PastHeaders>) -> scope.
     let .Some(got) = headers else { release_month(r)?; return .Out(.None) }
     if !r.current()? { fail scope.Refusal.new(.Forbidden, "Automatic mail has stopped.") }
     let matched = matches_for(r.member, got.found)?
-    .Out(.Some(MonthPreview { plan: look.plan.clone(), until: look.period.until.clone(), next: got.next.clone(), matched, own: got.found.own.clone() }))
+    .Out(.Some(MonthPreview {
+        plan: look.plan.clone(),
+        until: look.period.until.clone(),
+        next: got.next.clone(),
+        matched,
+        own: got.found.own.clone(),
+    }))
 }
 
 priv fn preview_bodies(what: Option<MonthPreview>) -> Option<CheckedMail> needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
@@ -142,7 +162,10 @@ priv fn after_release(reader: scope.mail.Reader) -> scope.mail.Reader needs { sc
     r
 }
 
-priv fn counted(what: Option<MonthPreview>, checked: Option<CheckedMail>) -> PastPage needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn counted(
+    what: Option<MonthPreview>,
+    checked: Option<CheckedMail>,
+) -> PastPage needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let look = what.clone() ?? fail scope.Refusal.broken()
     let r = look.plan.reader.clone()
     release_month(r)?

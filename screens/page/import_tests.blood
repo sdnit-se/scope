@@ -32,7 +32,9 @@ test "a refused row uses the same separator as the list" {
     let file = refused_file("dot_comma")
     assert file.starts_with("\u{feff}Row number;Reason;Name;Amount;Phone;Code;Price;Note")
     assert file.contains("\r\n2;") && file.contains(";\"foo;=1+2;bar\";-12.50;› +46701234567;› -0007;\"› -4,25\";› -1+2")
-    assert scope.preview.text_sheet("refused.csv", std.bytes.of_str(file)) is .Some(s) && s.rows[1].at(2) == "foo;=1+2;bar" && s.rows[1].at(7) == "-1+2"
+    assert scope.preview.text_sheet("refused.csv", std.bytes.of_str(file)) is .Some(s)
+        && s.rows[1].at(2) == "foo;=1+2;bar"
+        && s.rows[1].at(7) == "-1+2"
 }
 
 test "only negative numbers mapped to a number or an amount stay numeric in refused rows" {
@@ -49,7 +51,8 @@ test "only negative numbers mapped to a number or an amount stay numeric in refu
     }
     let d = web.Data { turn: 1, kinds: [k] }
     s.accept("deal", .Unsaved { decimal_comma: true }, mut d)
-    assert d.now_here.local_files[0] is .Download { body, .. } && body.ends_with("\r\n2;Stopped;› -0007;› +00123;› -0008;-42;\"-4,25\";› -77")
+    assert d.now_here.local_files[0] is .Download { body, .. }
+        && body.ends_with("\r\n2;Stopped;› -0007;› +00123;› -0008;-42;\"-4,25\";› -77")
 }
 
 test "template headings use the list separator for the language and number choice" {
@@ -72,7 +75,10 @@ test "a dropped spreadsheet is a preview and an unanswered part is retried with 
     assert !p.sent.any({ sent => sent.contains("Kiruna") })
     p.press("Import 2 deals")
     let first = p.last()
-    assert first.contains("\"through\":\"import\"") && first.contains("\"part_of\":") && first.contains("125000") && first.contains("2027-01-08")
+    assert first.contains("\"through\":\"import\"")
+        && first.contains("\"part_of\":")
+        && first.contains("125000")
+        && first.contains("2027-01-08")
     p.loses()
     p.waits(400)
     assert p.last() == first
@@ -89,7 +95,10 @@ test "stopping while the server is away does not mark uncertain rows as refused"
     p.press("Import 1 deal")
     p.loses()
     p.press("Stop")
-    assert p.shows("The answer was lost.") && p.shows("Download unsaved rows") && SHEET_WRONG.css.contains("pre-wrap") && !SHEET_WRONG.css.contains("nowrap")
+    assert p.shows("The answer was lost.")
+        && p.shows("Download unsaved rows")
+        && SHEET_WRONG.css.contains("pre-wrap")
+        && !SHEET_WRONG.css.contains("nowrap")
     p.waits(1_000)
     assert !p.app.d.flights.any({ f => !f.part_of.is_empty() })
 }
@@ -138,10 +147,14 @@ test "the preview and the planned write survive a new version of the screens" {
 test "a missing name stops a new company but leaves an existing name untouched" {
     let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let fields: Vec<str> = [field("id", "Id", "id"), field("name", "Name", "text"), field("city", "City", "text")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let p = web.trial(site, "/import/company", [("company", companies())], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
-    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,City,Quarter bonus\n$A,,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C")
+    p.happens(
+        web.Happened { what: "read", text: "file-1", status: 200 },
+        "Id,Name,City,Quarter bonus\n$A,,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C",
+    )
     p.settles()
     assert p.shows("Quarter bonus") && !p.shows("From ")
     assert in_order(p, ["To fix 1", "Fill in Name.", "Updated 1", "Lund", "New 1", "Björksund Verkstad"])
@@ -254,13 +267,22 @@ test "undo after importing a sheet never takes back the change before it" {
 }
 
 test "Name and Namn give a person a first and a last name and a blank name needs attention" {
-    let fields: Vec<str> = [field("given", "First name", "text"), field("family", "Last name", "text"), field("name", "Name", "text", ",\"sets\":false,\"formula\":\"name\",\"reads\":[\"given\",\"family\"]"), field("email", "E-mail", "email")]
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let fields: Vec<str> = [
+        field("given", "First name", "text"),
+        field("family", "Last name", "text"),
+        field("name", "Name", "text", ",\"sets\":false,\"formula\":\"name\",\"reads\":[\"given\",\"family\"]"),
+        field("email", "E-mail", "email"),
+    ]
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     for word in ["Name", "Namn"] {
         let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
         let p = web.trial(site, "/import/person", [], kinds: kinds.clone())
         p.drops_files(r#"[{"key":"file-1","name":"people.csv","size":100}]"#)
-        p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "$word,E-mail\nÅsa  de  la Cruz,a@example.test\n,b@example.test\nKim,c@example.test")
+        p.happens(
+            web.Happened { what: "read", text: "file-1", status: 200 },
+            "$word,E-mail\nÅsa  de  la Cruz,a@example.test\n,b@example.test\nKim,c@example.test",
+        )
         p.settles()
         assert p.shows("Fill in Name.") && p.shows("Import 2 people")
         assert p.shows("Åsa  de  la Cruz") && p.shows("Kim")
@@ -274,10 +296,16 @@ test "Name and Namn give a person a first and a last name and a blank name needs
 test "a company in a sheet is found by its web address as stored" {
     let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let fields: Vec<str> = [field("name", "Name", "text"), field("domain", "Domain", "web").replace("\"one\":false", "\"one\":true")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
-    let p = web.trial(site, "/import/company", [("company", "[{\"id\":\"$A\",\"name\":\"Stenvik\",\"domain\":\"stenvik.se\"}]")], kinds: kinds)
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let p = web.trial(site, "/import/company", [
+        ("company", "[{\"id\":\"$A\",\"name\":\"Stenvik\",\"domain\":\"stenvik.se\"}]")
+    ], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
-    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Domain\nStenvik AB,https://www.Stenvik.se/contact\nAgain,www.stenvik.se")
+    p.happens(
+        web.Happened { what: "read", text: "file-1", status: 200 },
+        "Name,Domain\nStenvik AB,https://www.Stenvik.se/contact\nAgain,www.stenvik.se",
+    )
     p.settles()
     assert p.shows("Updated 1") && p.shows("Duplicate row.")
     p.press("Import 1 company")
@@ -286,15 +314,24 @@ test "a company in a sheet is found by its web address as stored" {
 }
 
 test "forty tonnes in a sheet are not forty thousand" {
-    assert sheet_sum("40 t") is .None && sheet_sum("40 t.") is .None && sheet_sum("40 tkr") == .Some(("40000", "KR")) && sheet_sum("kr. 500") == .Some(("500", "SEK"))
+    assert sheet_sum("40 t") is .None
+        && sheet_sum("40 t.") is .None
+        && sheet_sum("40 tkr") == .Some(("40000", "KR"))
+        && sheet_sum("kr. 500") == .Some(("500", "SEK"))
 }
 
 test "a currency beside one amount is mapped and a scale never becomes a currency" {
-    let p = dropped_sheet("Name;Amount;Valuta\nVästerås;150;EUR\nStockholm;850 tkr;SEK\nKarlstad;1,25 mkr;SEK\nÖrebro;500 EUR;SEK\nFalun;950 000:-;SEK")
+    let p = dropped_sheet(
+        "Name;Amount;Valuta\nVästerås;150;EUR\nStockholm;850 tkr;SEK\nKarlstad;1,25 mkr;SEK\nÖrebro;500 EUR;SEK\nFalun;950 000:-;SEK",
+    )
     assert p.shows("Import 4 deals") && p.shows("To fix 1")
     p.press("Import 4 deals")
     let write = p.last()
-    assert write.contains("\"currency\":\"EUR\"") && write.contains("850000") && write.contains("1250000") && write.contains("950000") && !write.contains("Örebro")
+    assert write.contains("\"currency\":\"EUR\"")
+        && write.contains("850000")
+        && write.contains("1250000")
+        && write.contains("950000")
+        && !write.contains("Örebro")
     let q = dropped_sheet("Name,Amount,Code\nMora,10,USD")
     q.press("Import 1 deal")
     assert q.last().contains("\"currency\":\"USD\"")
@@ -304,7 +341,9 @@ test "a currency beside one amount is mapped and a scale never becomes a currenc
 }
 
 test "a sheet needs a full year and accepts a day also where it expects a time" {
-    let p = dropped_sheet("Name;Closes;Starts\nBoden;20270131;31/1 2027\nÖn;2027-1-5;24.12.2026 kl 8.30\nNorr;2026-12-24 08:30:00;2026-12-24 08:30:00\nSöder;261224;25:00")
+    let p = dropped_sheet(
+        "Name;Closes;Starts\nBoden;20270131;31/1 2027\nÖn;2027-1-5;24.12.2026 kl 8.30\nNorr;2026-12-24 08:30:00;2026-12-24 08:30:00\nSöder;261224;25:00",
+    )
     assert p.shows("Import 3 deals") && p.shows("To fix 1")
     p.press("Import 3 deals")
     let write = p.last()
@@ -312,8 +351,13 @@ test "a sheet needs a full year and accepts a day also where it expects a time" 
 }
 
 test "a further address stays further unless another identifier also names the person" {
-    let fields: Vec<str> = [field("id", "Id", "id"), field("name", "Name", "text"), field("email", "E-mail", "email").replace("\"one\":false", "\"one\":true"), field("more_emails", "More e-mail addresses", "emails")]
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let fields: Vec<str> = [
+        field("id", "Id", "id"), field("name", "Name", "text"),
+        field("email", "E-mail", "email").replace("\"one\":false", "\"one\":true"),
+        field("more_emails", "More e-mail addresses", "emails"),
+    ]
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let people = "[{\"id\":\"$A\",\"name\":\"Kim\",\"email\":\"first@example.test\",\"more_emails\":[\"further@example.test\"]}]"
     for id in ["", A] {
         let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
@@ -329,7 +373,8 @@ test "a further address stays further unless another identifier also names the p
 
 test "one currency beside two amounts never silently turns euros into kronor" {
     let fields: Vec<str> = [field("name", "Name", "text"), field("cost", "Cost", "money"), field("price", "Price", "money")]
-    let kinds = "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let kinds =
+        "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let p = web.trial(site, "/import/deal", [], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"prices.csv","size":100}]"#)
@@ -376,14 +421,24 @@ fn exported_people() -> web.Trial needs { std.test.Asserts } {
         field("about", "About", "any"), field("related", "Related", "links", ",\"links\":\"company\",\"sets\":false"),
         field("private", "Private", "secret"), field("details", "Details", "data"),
     ]
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("id", "Id", "id")}]}]"
-    let anna = "{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"title\":\"Writer\",\"budget\":{\"amount\":-124.375,\"currency\":\"EUR\"},\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"},\"office\":\"east\",\"regions\":[\"west\",\"east\"],\"started\":\"2025-03-26\",\"at\":\"2026-03-19T13:00:00Z\",\"phone\":\"+46701234567\",\"more\":[\"+46709876543\"],\"email\":\"a@example.test\",\"others\":[\"b@example.test\"],\"domain\":\"example.test\",\"agreed\":false,\"rate\":1.235,\"note\":\"=1, \\\"2\\\"\\n   a longer text  \\n\"}"
-    let berg = "{\"id\":\"$B\",\"name\":\"Berg\",\"given\":null,\"family\":\"Berg\",\"title\":null,\"regions\":[],\"more\":[],\"others\":[]}"
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("id", "Id", "id")}]}]"
+    let anna =
+        "{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"title\":\"Writer\",\"budget\":{\"amount\":-124.375,\"currency\":\"EUR\"},\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"},\"office\":\"east\",\"regions\":[\"west\",\"east\"],\"started\":\"2025-03-26\",\"at\":\"2026-03-19T13:00:00Z\",\"phone\":\"+46701234567\",\"more\":[\"+46709876543\"],\"email\":\"a@example.test\",\"others\":[\"b@example.test\"],\"domain\":\"example.test\",\"agreed\":false,\"rate\":1.235,\"note\":\"=1, \\\"2\\\"\\n   a longer text  \\n\"}"
+    let berg =
+        "{\"id\":\"$B\",\"name\":\"Berg\",\"given\":null,\"family\":\"Berg\",\"title\":null,\"regions\":[],\"more\":[],\"others\":[]}"
     let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Import, ImportAt, ImportSaid>("import")])
-    let p = web.trial(site, "/people?columns=name,title,budget,company,office,regions,started,at,phone,more,email,others,domain,agreed,rate,note,about,related,private,details", [("person", "[$anna,$berg]"), ("company", companies())], kinds: kinds)
+    let p = web.trial(
+        site,
+        "/people?columns=name,title,budget,company,office,regions,started,at,phone,more,email,others,domain,agreed,rate,note,about,related,private,details",
+        [("person", "[$anna,$berg]"), ("company", companies())],
+        kinds: kinds,
+    )
     p.press("Display")
     p.press("Export list as CSV")
-    assert p.downloaded.starts_with("\u{feff}Record Id,Name,Job title,Budget (Amount),Budget (Currency),Company (ID),Office,Regions,Started,At,Phone,More,E-mail,Others,Domain,Agreed,Rate,Note")
+    assert p.downloaded.starts_with(
+        "\u{feff}Record Id,Name,Job title,Budget (Amount),Budget (Currency),Company (ID),Office,Regions,Started,At,Phone,More,E-mail,Others,Domain,Agreed,Rate,Note",
+    )
     assert p.downloaded.contains("$A,Anna Karin Berg") && p.downloaded.contains("$B,Berg") && p.downloaded.contains("a longer text")
     assert !p.downloaded.contains("Private")
     p
@@ -461,7 +516,15 @@ test "a changed full name keeps the given or family names still there" {
     p.press("Import 2 people")
     let sent = p.last()
     assert sent.contains("\"set\":{\"family\":\"Ek\"}") && sent.contains("\"set\":{\"given\":\"Una Maj\"}")
-    assert p.sent.any({ s => s.contains("\"fields\"") && s.contains("\"given\"") && s.contains("\"family\"") && s.contains("\"name\"") && s.contains("\"field\":\"id\"") })
+    assert p.sent.any(
+        { s =>
+            s.contains("\"fields\"")
+                && s.contains("\"given\"")
+                && s.contains("\"family\"")
+                && s.contains("\"name\"")
+                && s.contains("\"field\":\"id\"")
+        },
+    )
 }
 
 test "the end of a word is no match and explicit parts still take precedence" {
@@ -476,7 +539,10 @@ test "the end of a word is no match and explicit parts still take precedence" {
 test "no omitted name part, blank cell or empty collection clears a value on import" {
     for name in ["Anna Karin", "Berg", ""] {
         let p = exported_people()
-        take_people_back(mut p, "Id,Name,First name,Last name,Job title,Company Id,Regions,More,Others,Started,Agreed,Rate,Phone,Note\n$A,$name,,,Editor,,[],[],[],,,,,")
+        take_people_back(
+            mut p,
+            "Id,Name,First name,Last name,Job title,Company Id,Regions,More,Others,Started,Agreed,Rate,Phone,Note\n$A,$name,,,Editor,,[],[],[],,,,,",
+        )
         p.press("Import 1 person")
         let sent = p.last()
         assert sent.contains("\"set\":{\"title\":\"Editor\"}")
@@ -514,7 +580,10 @@ test "on return the import checks links again and protects the new values it has
     p.goes("/people/$A")
     p.settles()
     p.becomes("company", "[{\"id\":\"$K\",\"name\":\"Kiruna\"}]")
-    p.becomes("person", "[{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"others\":[\"via@example.test\"],\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"}}]")
+    p.becomes(
+        "person",
+        "[{\"id\":\"$A\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"others\":[\"via@example.test\"],\"company\":{\"id\":\"$C\",\"name\":\"Alnö Bygg\"}}]",
+    )
     let before = p.sent.len()
     p.happens(web.Happened { what: "back", text: to })
     p.settles()
@@ -526,8 +595,13 @@ test "on return the import checks links again and protects the new values it has
 }
 
 test "a sheet in Swedish is read by whoever has Scope in English, its headings and its choices" {
-    let fields: Vec<str> = [field("name", "Name", "text"), field("note", "Contact person", "text"), field("sort", "Type", "choices", ",\"choices\":[{\"is\":\"c\",\"words\":\"Customer\"},{\"is\":\"p\",\"words\":\"Partner\"}]")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let fields: Vec<str> = [
+        field("name", "Name", "text"),
+        field("note", "Contact person", "text"),
+        field("sort", "Type", "choices", ",\"choices\":[{\"is\":\"c\",\"words\":\"Customer\"},{\"is\":\"p\",\"words\":\"Partner\"}]"),
+    ]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
     let p = web.trial(site, "/import/company", [], kinds: kinds)
     p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
@@ -540,14 +614,17 @@ test "a sheet in Swedish is read by whoever has Scope in English, its headings a
 
 test "the id of a link is found under its name in either language" {
     let place = Destination { field: "contact", key: "contact.id", words: "Contact person Id", local: "Contact person Id" }
-    assert place.matches(heading("Kontaktperson Id")) && place.matches(heading("Contact person Id")) && !place.matches(heading("Kontaktperson"))
+    assert place.matches(heading("Kontaktperson Id"))
+        && place.matches(heading("Contact person Id"))
+        && !place.matches(heading("Kontaktperson"))
 }
 
 test "an amount is found under the bare name of its field in either language, and its currency is not" {
     let amount = Destination { field: "amount", key: "amount.amount", words: "Amount / Amount", local: "Belopp / Belopp" }
     let english = Destination { local: "Amount / Amount", ..amount.clone() }
     for one in [amount, english] { for name in ["Belopp", "Amount", "Belopp / Belopp"] { assert one.matches(heading(name)) } }
-    assert !(Destination { field: "amount", key: "amount.currency", words: "Amount / Currency", local: "Belopp / Valuta" }).matches(heading("Belopp"))
+    assert !(Destination { field: "amount", key: "amount.currency", words: "Amount / Currency", local: "Belopp / Valuta" })
+        .matches(heading("Belopp"))
 }
 
 test "how far an import had come is kept when somebody else has signed in meanwhile" {
@@ -633,7 +710,10 @@ test "the earlier headings of every importable field still find it in English an
                         _ => [(label.clone(), f.name.clone())],
                     }
                     for (title, key) in titles {
-                        s.sheets = [scope.preview.Sheet { name: k.name.clone(), rows: [scope.preview.SheetRow { nr: 1, cells: [title.clone()] }] }]
+                        s.sheets = [scope.preview.Sheet {
+                            name: k.name.clone(),
+                            rows: [scope.preview.SheetRow { nr: 1, cells: [title.clone()] }],
+                        }]
                         s.match_columns(0)
                         if s.goes != [key.clone()] { missing.push("${k.name}.$key ($title)") }
                     }
@@ -645,21 +725,37 @@ test "the earlier headings of every importable field still find it in English an
 }
 
 test "changing the account owner in a customer export or an older Owner Id column updates the same link" {
-    let fields: Vec<str> = [field("id", "Id", "id"), field("name", "Name", "text"), field("owner", "Account owner", "link", ",\"links\":\"member\"")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("id", "Id", "id")},${field("name", "Name", "text")}]}]"
+    let fields: Vec<str> = [
+        field("id", "Id", "id"), field("name", "Name", "text"),
+        field("owner", "Account owner", "link", ",\"links\":\"member\""),
+    ]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("id", "Id", "id")},${field("name", "Name", "text")}]}]"
     let members = "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Bo Ek\"}]"
     let rows = "[${company(C, "Alnö Bygg", "Sundsvall", "2026-11-02T09:00:00Z")}]"
     for format in ["current", "Swedish", "older"] {
         let site = a_site([web.page<Customers, ListAt, ListSaid>("customers"), web.page<Import, ImportAt, ImportSaid>("import")])
-        let begins = if format == "Swedish" { web.Begins { language: .Swedish, words: "Account owner = Kundansvarig\nOwner = Ansvarig" } } else { web.Begins {} }
-        let p = web.trial(site, "/customers?view=all&columns=name,owner", [("company", rows.clone()), ("member", members.clone())], kinds: kinds.clone(), begins: begins)
+        let begins = if format == "Swedish" {
+            web.Begins { language: .Swedish, words: "Account owner = Kundansvarig\nOwner = Ansvarig" }
+        } else {
+            web.Begins {}
+        }
+        let p = web.trial(
+            site,
+            "/customers?view=all&columns=name,owner",
+            [("company", rows.clone()), ("member", members.clone())],
+            kinds: kinds.clone(), begins: begins,
+        )
         let file = "Id,Name,Owner Id\r\n$C,Alnö Bygg,$A\r\n"
         if format != "older" {
             p.press("Display")
             p.press("Export list as CSV")
             file = p.downloaded.clone()
             let title = if format == "Swedish" { "Kundansvarig (ID)" } else { "Account owner (ID)" }
-            std.test.assert_msg(file.starts_with("\u{feff}Record Id,Name,$title\r\n") || file.starts_with("\u{feff}Record Id;Name;$title\r\n"), file)
+            std.test.assert_msg(
+                file.starts_with("\u{feff}Record Id,Name,$title\r\n") || file.starts_with("\u{feff}Record Id;Name;$title\r\n"),
+                file,
+            )
         }
         p.drops_files(r#"[{"key":"return","name":"customers.csv","size":100}]"#)
         p.happens(web.Happened { what: "read", text: "return", status: 200 }, file.replace(A, B))
@@ -671,12 +767,16 @@ test "changing the account owner in a customer export or an older Owner Id colum
 }
 
 fn candidate_field() -> str {
-    field("candidate", "Candidate status", "choice", ",\"choices\":[{\"is\":\"hot_lead\",\"words\":\"Hot lead\"},{\"is\":\"not_ready\",\"words\":\"Not ready\"}]")
+    field(
+        "candidate", "Candidate status", "choice",
+        ",\"choices\":[{\"is\":\"hot_lead\",\"words\":\"Hot lead\"},{\"is\":\"not_ready\",\"words\":\"Not ready\"}]",
+    )
 }
 
 test "Status in a contact list is left out even when its values are candidate choices" {
     let site = a_site([web.page<Import, ImportAt, ImportSaid>("import")])
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${field("name", "Name", "text")},${candidate_field()}]}]"
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${field("name", "Name", "text")},${candidate_field()}]}]"
     let p = web.trial(site, "/import/person", [], kinds: kinds)
     take_people_back(mut p, "Name,Status\r\nKim,Customer\r\nBo,Hot lead\r\nÅsa,Not ready")
     assert p.shows("Import 3 people") && !p.shows("To fix")
@@ -688,8 +788,13 @@ test "Status in a contact list is left out even when its values are candidate ch
 
 test "the talent pool exports Candidate status even though its column says Status" {
     let site = a_site([web.page<Recruitment, ListAt, ListSaid>("application")])
-    let fields: Vec<str> = [field("name", "Name", "text"), candidate_field(), field("pool", "Talent pool", "text"), field("pool_until", "Talent pool consent expires", "date")]
-    let kinds = "[{\"name\":\"application\",\"words\":\"Applications\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let fields: Vec<str> = [
+        field("name", "Name", "text"), candidate_field(),
+        field("pool", "Talent pool", "text"),
+        field("pool_until", "Talent pool consent expires", "date"),
+    ]
+    let kinds =
+        "[{\"name\":\"application\",\"words\":\"Applications\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
     let rows = "[{\"id\":\"$A\",\"name\":\"Kim\",\"pool\":\"in\",\"candidate\":\"hot_lead\"}]"
     let p = web.trial(site, "/application?view=pool&columns=name,candidate", [("person", rows)], kinds: kinds)
     p.press("Display")
@@ -711,7 +816,11 @@ test "the key in brackets is exact even when field names differ only by punctuat
 }
 
 test "any selection and order of fields with unusual or equal labels comes back unchanged" (seed: u64, mut t: std.Tape) {
-    let words = ["Town", "Town", "Town [home_town]", "Town (ID)", "Town Id", "Record Id", "()", "A,B", "=1", "Job title", "Title", "A;B", "home_town", "hometown", "Åre", " [title]", "—", ""]
+    let words = [
+        "Town", "Town", "Town [home_town]", "Town (ID)", "Town Id", "Record Id", "()", "A,B", "=1", "Job title", "Title",
+        "A;B",
+        "home_town", "hometown", "Åre", " [title]", "—", "",
+    ]
     let keys: Vec<str> = ["home_town", "hometown", "town", "town_id", "townid", "title", "custom", "unusual"]
     let k = scope.Kind { name: "person", label: "name", words: "People", may: ["see", "make", "change"], fields: [
         scope.Field.plain("id", "Id", .Id), scope.Field.plain("name", "Name", .Text),

@@ -18,10 +18,14 @@ priv struct TellQueue { queue: str, body: str }
 priv struct TellMany { may: bool }
 
 pub fn World.told(mut w: World, asked: Asked, now: i64) -> Answer {
-    if asked.path == "/in" { return sends_to(asked.said("to")).with("Set-Cookie", "twenty-session=${asked.said("pass")}; Path=/; HttpOnly; SameSite=Lax") }
+    if asked.path == "/in" {
+        return sends_to(asked.said("to")).with("Set-Cookie", "twenty-session=${asked.said("pass")}; Path=/; HttpOnly; SameSite=Lax")
+    }
     w.does(asked, now) catch {
         Wrong { why } => json(400, object([("stand", text(why))])),
-        std.json.Bad { at, expected, .. } => json(400, object([("stand", text("The body cannot be read at $at, where $expected should stand."))])),
+        std.json.Bad { at, expected, .. } => json(400, object([
+            ("stand", text("The body cannot be read at $at, where $expected should stand."))
+        ])),
     }
 }
 
@@ -62,7 +66,9 @@ pub fn World.does(mut w: World, asked: Asked, now: i64) -> Answer fails { Wrong,
         "POST /gmail/change" => {
             let ask: TellChange = std.json.decode(body)?
             let i = w.account_of(ask.account)?
-            let j = w.google.accounts[i].mails.find_index({ one => one.id == ask.id }) ?? fail Wrong { why: "${ask.account} has no message ${ask.id}." }
+            let j = w.google.accounts[i].mails.find_index({ one => one.id == ask.id }) ?? fail Wrong {
+                why: "${ask.account} has no message ${ask.id}.",
+            }
             w.google.accounts[i].relabels(j, ask.add, ask.remove)
             shown(w.google.accounts[i].mails[j].labels)
         },

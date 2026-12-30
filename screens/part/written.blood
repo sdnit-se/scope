@@ -1,9 +1,22 @@
 namespace part
 
-pub struct Text { pub title: str = "", pub from: str = "", pub to: str = "", pub copy: str = "", pub files: str = "", pub box: str = "", pub lines: Vec<prose.Line> = [], pub is_cut: bool = false }
+pub struct Text {
+    pub title: str = "",
+    pub from: str = "",
+    pub to: str = "",
+    pub copy: str = "",
+    pub files: str = "",
+    pub box: str = "",
+    pub lines: Vec<prose.Line> = [],
+    pub is_cut: bool = false,
+}
 
 pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
-    let some = if whole || k.body.len() <= 1_200 || !k.blocks.is_empty() { k.body.clone() } else { k.body[..k.body.floor_char_boundary(1_200)].clone() }
+    let some = if whole || k.body.len() <= 1_200 || !k.blocks.is_empty() {
+        k.body.clone()
+    } else {
+        k.body[..k.body.floor_char_boundary(1_200)].clone()
+    }
     if some.len() < k.body.len() && prose.last_of(some, "\n") is .Some(at) && at > 600 { some = some[..at].clone() }
     let t = Text { title: plain(title), is_cut: some.len() < k.body.len() }
     let rows: u64 = 0
@@ -11,7 +24,9 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
         let line = one.clone()
         if prose.has_letters(line.is) {
             line.runs = tidy(if k.blocks.is_empty() || line.is == "codeBlock" { line.runs.clone() } else { prose.linked(line.runs) })
-            if line.runs.is_empty() && !line.within.any({ one => one.is is "tableCell" | "tableHeader" | "listItem" | "taskItem" }) { continue }
+            if line.runs.is_empty() && !line.within.any({ one => one.is is "tableCell" | "tableHeader" | "listItem" | "taskItem" }) {
+                continue
+            }
         }
         let text = said_in(line)
         rows += 1 + text.len() / 48 + text.split("\n").len()
@@ -19,11 +34,19 @@ pub fn read_text(title: str, k: prose.Kept, whole: bool = false) -> Text {
         t.lines.push(line)
     }
     if t.lines.is_empty() || t.lines[0].is == "codeBlock" { return t }
-    if t.lines[0].is is "image" | "file" { if prose.held_text(t.lines[0].set, if t.lines[0].is == "image" { "alt" } else { "name" }) == t.title { t.title = "" }; return t }
+    if t.lines[0].is is "image" | "file" {
+        if prose.held_text(t.lines[0].set, if t.lines[0].is == "image" { "alt" } else { "name" }) == t.title { t.title = "" }
+        return t
+    }
     let first = prose.trimmed(said_in(t.lines[0]).split("\n")[0])
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     if !first.is_empty() && (first == t.title || first == title || !short.is_empty() && first.starts_with(short)) {
-        if t.lines[0].within.is_empty() && t.lines[0].runs.all({ r => r.marks.is_empty() && r.thing.is_empty() }) { t.title = first.clone(); without_first(mut t.lines) } else { t.title = "" }
+        if t.lines[0].within.is_empty() && t.lines[0].runs.all({ r => r.marks.is_empty() && r.thing.is_empty() }) {
+            t.title = first.clone()
+            without_first(mut t.lines)
+        } else {
+            t.title = ""
+        }
     }
     t
 }
@@ -34,10 +57,12 @@ pub fn plain(name: str) -> str {
     said
 }
 pub fn first_words(text: str) -> str {
-    for line in prose.read(prose.Kept { body: text.clone() }).lines { for row in said_in(line).split("\n") {
-        let said = plain(row)
-        if !(said.replace(":", "").trim().lower() is "" | "anteckning" | "anteckningar" | "notering" | "note" | "notes") { return said }
-    } }
+    for line in prose.read(prose.Kept { body: text.clone() }).lines {
+        for row in said_in(line).split("\n") {
+            let said = plain(row)
+            if !(said.replace(":", "").trim().lower() is "" | "anteckning" | "anteckningar" | "notering" | "note" | "notes") { return said }
+        }
+    }
     ""
 }
 pub fn first_row(lines: Vec<prose.Line>) -> (str, Vec<prose.Line>) {
@@ -45,7 +70,9 @@ pub fn first_row(lines: Vec<prose.Line>) -> (str, Vec<prose.Line>) {
         let first = prose.trimmed(said_in(lines[i]).split("\n")[0])
         if first.is_empty() { continue }
         let rest = lines.clone()
-        if i == 0 && lines[i].within.is_empty() && lines[i].runs.all({ r => r.marks.is_empty() && r.thing.is_empty() }) { without_first(mut rest) }
+        if i == 0 && lines[i].within.is_empty() && lines[i].runs.all({ r => r.marks.is_empty() && r.thing.is_empty() }) {
+            without_first(mut rest)
+        }
         return (first, rest)
     }
     ("", lines.clone())
@@ -98,7 +125,9 @@ fn last_word(text: str) -> str {
 fn is_marked(word: str) -> bool { ["[", "]", "(", ")", "*", "_", "`", "~", "<", ">", "\\", "@", "://"].any({ one => word.contains(one) }) }
 fn is_picture(inner: str) -> bool {
     let low = inner.lower()
-    low.starts_with("cid:") || low.starts_with("image:") || !low.contains(" ") && [".png", ".jpg", ".jpeg", ".gif"].any({ ends => low.ends_with(ends) })
+    low.starts_with("cid:")
+        || low.starts_with("image:")
+        || !low.contains(" ") && [".png", ".jpg", ".jpeg", ".gif"].any({ ends => low.ends_with(ends) })
 }
 /// Mail programs write a link as its words with the address after them in angle brackets, and a picture as a sign or a name in brackets.
 fn addresses_once(body: str) -> str {
@@ -142,17 +171,26 @@ fn addresses_once(body: str) -> str {
 }
 pub fn read_letter(title: str, all: prose.Kept, whole: bool = false) -> Text {
     let some = if whole { all.body.len() } else { all.body.floor_char_boundary(std.num.min(all.body.len(), 8_000)) }
-    let k = prose.Kept { body: if all.blocks.is_empty() { addresses_once(all.body[..some].clone()) } else { all.body.clone() }, blocks: all.blocks.clone() }
+    let k = prose.Kept {
+        body: if all.blocks.is_empty() { addresses_once(all.body[..some].clone()) } else { all.body.clone() },
+        blocks: all.blocks.clone(),
+    }
     let t = read_text(title, k, whole)
     if all.blocks.is_empty() && some < all.body.len() { t.is_cut = true }
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     let (lines, rows, last): (Vec<prose.Line>, u64, str) = (t.lines.clone(), 0, "")
     let (from, to, goes_on): (str, str, bool) = ("", "", false)
-    let logged = k.body.starts_with("**From:** ") && (try k.body.split_once("\n\n---\n\n")).ok() is .Some(two) && two.before.contains("\n**Logged from:** ")
+    let logged = k.body.starts_with("**From:** ")
+        && (try k.body.split_once("\n\n---\n\n")).ok() is .Some(two)
+        && two.before.contains("\n**Logged from:** ")
     let (copy, files, box): (str, str, str) = ("", "", "")
     while !lines.is_empty() && lines[0].within.is_empty() && prose.has_letters(lines[0].is) {
         let row = said_in(lines[0]).split("\n")[0].trim().clone()
-        let (key, rest): (str, str) = if (try row.split_once(":")).ok() is .Some(two) { (two.before.trim().lower(), two.after.trim().clone()) } else { ("", "") }
+        let (key, rest): (str, str) = if (try row.split_once(":")).ok() is .Some(two) {
+            (two.before.trim().lower(), two.after.trim().clone())
+        } else {
+            ("", "")
+        }
         match key {
             "from" | "från" if from.is_empty() => { from = who_of(rest); last = "from" },
             "to" | "till" if to.is_empty() => { to = who_of(rest); last = "to" },
@@ -161,7 +199,12 @@ pub fn read_letter(title: str, all: prose.Kept, whole: bool = false) -> Text {
             "logged from" if logged => { box = rest.replace("\\", ""); last = "" },
             "sent" if logged => last = "",
             "subject" | "ämne" if rest.is_empty() || t.title.contains(rest) || !short.is_empty() && rest.starts_with(short) => last = "",
-            _ => if last.is_empty() || !goes_on || !row.contains("@") || row.contains(" ") { break } else { if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) }; last = "" },
+            _ => if last.is_empty() || !goes_on || !row.contains("@") || row.contains(" ") {
+                break
+            } else {
+                if last == "from" && from.is_empty() { from = who_of(row) } else if last == "to" && to.is_empty() { to = who_of(row) }
+                last = ""
+            },
         }
         rows += 1
         let many = lines.len()
@@ -192,8 +235,16 @@ fn without_first(mut lines: Vec<prose.Line>) {
 }
 
 const READ: web.Look = web.look("text-read", [.Spaced(.S4), .Shrink])
-pub fn written_text(mut v: web.View, lines: Vec<prose.Line>) { if !lines.is_empty() { v.el("div", READ, []) { v => blocks(mut v, lines, 0, lines.len(), 0, Hand {}) } } }
+pub fn written_text(mut v: web.View, lines: Vec<prose.Line>) {
+    if !lines.is_empty() { v.el("div", READ, []) { v => blocks(mut v, lines, 0, lines.len(), 0, Hand {}) } }
+}
 
 fn written_text_shown(mut v: web.View) {
-    written_text(mut v, read_text("", prose.Kept { body: "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```" }).lines)
+    written_text(
+        mut v,
+        read_text("", prose.Kept {
+            body:
+            "**From:** Kim Lind \\\n<kim\\@example.test\\>\\\n**Subject:** Two more sites\n\n---\n\n\n\n# After New Year\n\nCould you be there at _weekends_ too?\n\n- Umeå\n- Luleå, ~~from May~~ from June\n\n1. A plan\n2. A price\n\n> We wrote this in March.\n\n[Our page](https://example.test) `ssh`\n\n```\nshow run\n```",
+        }).lines,
+    )
 }

@@ -2,17 +2,31 @@ namespace page
 
 fn automatic_mail(allowed: bool, on: bool, notes: str = "[]", letters: str = "", held: u64 = 0, former_mail: str = "[]") -> web.Trial {
     let site = a_site([web.page<Settings, SettingsAt, SettingsSaid>("settings")])
-    let kinds = "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email")])},${a_kind("person", "People", "Person", [field("name", "Name", "text")])},${a_kind("note", "Notes", "Note", [field("title", "Title", "text")], "title")}]"
+    let kinds =
+        "[${staff_kind("connection", "Gmail connections", "account", [field("account", "Account", "email")])},${a_kind("person", "People", "Person", [field("name", "Name", "text")])},${a_kind("note", "Notes", "Note", [field("title", "Title", "text")], "title")}]"
     let queries: Vec<(str, str)> = [
-        ("screens.sends", r#"{"sends":true,"letters":["mail.log"],"may":["mail.keeping","mail.automatic","mail.remove","mail.restore","mail.month","mail.import","person.erase"],"rests":["setting"]}"#),
+        (
+            "screens.sends",
+            r#"{"sends":true,"letters":["mail.log"],"may":["mail.keeping","mail.automatic","mail.remove","mail.restore","mail.month","mail.import","person.erase"],"rests":["setting"]}"#,
+        ),
         ("gmail.connect", "{\"url\":\"https://accounts.google.com/x\"}"),
-        ("mail.keeping", "{\"allowed\":$allowed,\"held\":$held,\"on\":$on,\"notes\":$notes,\"stale\":false,\"more\":false,\"former\":[],\"former_mail\":$former_mail,\"rests\":[\"note\"]}"),
+        (
+            "mail.keeping",
+            "{\"allowed\":$allowed,\"held\":$held,\"on\":$on,\"notes\":$notes,\"stale\":false,\"more\":false,\"former\":[],\"former_mail\":$former_mail,\"rests\":[\"note\"]}",
+        ),
         ("mail.month", "{\"count\":2,\"people\":[\"$P1\"],\"next\":\"\",\"approval\":\"reviewed only\"}"),
         ("mail.import", "{\"kept\":1}"),
     ]
     let rows: Vec<(str, str)> = [
         ("connection", "[{\"id\":\"$WAY\",\"account\":\"sara@aspvik.example\",\"purpose\":\"read\"}]"),
-        ("note", if letters.is_empty() { "[{\"id\":\"$N1\",\"title\":\"Our appointment\",\"sender\":\"kim@example.test\",\"at\":\"2026-12-24T10:00:00Z\"}]" } else { letters.clone() }),
+        (
+            "note",
+            if letters.is_empty() {
+                "[{\"id\":\"$N1\",\"title\":\"Our appointment\",\"sender\":\"kim@example.test\",\"at\":\"2026-12-24T10:00:00Z\"}]"
+            } else {
+                letters.clone()
+            },
+        ),
         ("person", "[{\"id\":\"$P1\",\"name\":\"Kim Lund\"}]"),
     ]
     web.trial(site, "/settings/mail", rows, kinds: kinds, says: queries)
@@ -24,7 +38,9 @@ test "only when the owner has allowed it does a colleague get to say yes" {
     let p = automatic_mail(true, false)
     assert p.shows("Keep automatically") && p.shows("Whoever reads the customer's notes can read it.") && !p.shows("Last 30 days")
     p.press("Keep customer mail automatically")
-    assert p.last().contains("\"do\":\"mail.automatic\"") && p.last().contains("\"connection\":\"$WAY\"") && p.last().contains("\"on\":true")
+    assert p.last().contains("\"do\":\"mail.automatic\"")
+        && p.last().contains("\"connection\":\"$WAY\"")
+        && p.last().contains("\"on\":true")
 }
 
 test "the names and the count come before the last thirty days can be kept" {
@@ -51,7 +67,10 @@ test "what was kept can be made private and undone even after automatic mail sto
 
 test "a hand logged message and one kept from Gmail are a single conversation on the customer" {
     let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}", [
-        ("note", "[{\"id\":\"$N1\",\"title\":\"Re: The mill\",\"body\":\"Monday works\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"first@mill.test\",\"automatic\":true},{\"id\":\"$T2\",\"title\":\"The mill\",\"body\":\"When can we come?\",\"at\":\"2026-12-23T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"first@mill.test\"}]"),
+        (
+            "note",
+            "[{\"id\":\"$N1\",\"title\":\"Re: The mill\",\"body\":\"Monday works\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"first@mill.test\",\"automatic\":true},{\"id\":\"$T2\",\"title\":\"The mill\",\"body\":\"When can we come?\",\"at\":\"2026-12-23T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"first@mill.test\"}]",
+        ),
     ])
     assert p.shows("Re: The mill") && !p.shows("Monday works") && !p.shows("One earlier message")
     p.unfolds("Re: The mill")
@@ -67,7 +86,8 @@ test "the colleague can stop without removing anything, or confirm and undo taki
     assert stop.last().contains("\"on\":false") && !std.text.join(stop.sent, "").contains("\"do\":\"mail.remove\"")
     let remove = automatic_mail(true, true, "[\"$N1\"]")
     remove.press("Remove all mine")
-    assert remove.shows("Mail kept by hand or by other colleagues stays.") && !std.text.join(remove.sent, "").contains("\"do\":\"mail.remove\"")
+    assert remove.shows("Mail kept by hand or by other colleagues stays.")
+        && !std.text.join(remove.sent, "").contains("\"do\":\"mail.remove\"")
     remove.press("Stop and remove my copies")
     assert remove.last().contains("\"do\":\"mail.remove\"") && remove.last().contains("\"all\":true")
     remove.settles()
@@ -87,7 +107,10 @@ test "leaving the preview alone never imports a page" {
 
 test "the first ten conversations have a subject each, and Show more reaches the next one" {
     let ids = ["00000000-0000-4000-8000-0000000000$n" for n in 10..22]
-    let notes = ["{\"id\":\"${ids[i]}\",\"title\":\"Appointment $i\",\"thread_id\":\"root-${if i == 1 { 0u64 } else { i }}\",\"sender\":\"kim@example.test\"}" for i in 0..ids.len()]
+    let notes = [
+        "{\"id\":\"${ids[i]}\",\"title\":\"Appointment $i\",\"thread_id\":\"root-${if i == 1 { 0u64 } else { i }}\",\"sender\":\"kim@example.test\"}"
+        for i in 0..ids.len()
+    ]
     let p = automatic_mail(true, true, std.json.encode(ids), "[${std.text.join(notes, ",")}]")
     assert p.shows("Appointment 0") && p.shows("Appointment 10") && !p.shows("Appointment 11")
     p.press("Show more")
@@ -144,9 +167,14 @@ test "leaving during a preview or a partial import never promises completion or 
 
 test "folding two messages does not draw an unfetched call below the first 24 notes" {
     let ids = ["00000000-0000-4000-8000-0000000000$n" for n in 10..34]
-    let notes = ["{\"id\":\"$id\",\"title\":\"Our visit\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"${if id == ids[1] { ids[0] } else { id }}\"}" for id in ids]
+    let notes = [
+        "{\"id\":\"$id\",\"title\":\"Our visit\",\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"thread_id\":\"${if id == ids[1] { ids[0] } else { id }}\"}"
+        for id in ids
+    ]
     let older = entry("2026-12-23T09:00:00Z", "linked", "note", N1, "Unfetched call", "Kim Lind", "", "", "\"call\"")
-    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[$older],\"more\":null,\"rests\":[\"note\"]}", [("note", "[${std.text.join(notes, ",")}]")])
+    let p = a_record("/customers/$B?full=yes&view=all", "{\"entries\":[$older],\"more\":null,\"rests\":[\"note\"]}", [
+        ("note", "[${std.text.join(notes, ",")}]")
+    ])
     assert p.shows("Our visit") && p.shows("Show older") && !p.shows("Unfetched call")
 }
 

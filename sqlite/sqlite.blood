@@ -63,7 +63,12 @@ priv fn opened(path: str, from: str) -> std.sync.Mutex<Connection> needs { Kept 
         let _ = Kept.timeout(db, 5000)
         if Kept.configure(db, policy) != 0 { fail refused }
         let _ = Kept.limit(db, LIMIT_FUNCTION_ARG, 32)
-        own(mut c, c"PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -32768; PRAGMA mmap_size = 268435456") catch { _ => fail refused }
+        own(
+            mut c,
+            c"PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -32768; PRAGMA mmap_size = 268435456",
+        ) catch {
+            _ => fail refused,
+        }
         as_object(mut c) catch { _ => fail refused }
         if !from.is_empty() { copied(mut c, like)? }
         std.sync.Mutex.new(move c)
@@ -117,7 +122,9 @@ priv fn size_of(c: Connection) -> u64 needs { Kept } {
     let _ = access(c.policy, .Own)
     defer { let _ = access(c.policy) }
     let (raw, used): (u64, u64) = (0, 0)
-    if Kept.prepare(c.db, "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size", 0, mut raw, mut used) != 0 || raw == 0 { return 0 }
+    if Kept.prepare(c.db, "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size", 0, mut raw, mut used) != 0 || raw == 0 {
+        return 0
+    }
     let stmt = Statement { raw }
     defer { let _ = Kept.finalize(stmt) }
     if Kept.step(stmt) == ROW { Kept.integer(stmt, 0).to_u64() } else { 0 }
@@ -138,7 +145,8 @@ pub layer Database.File(path: str, from: str): host.Database, Around needs { Kep
         at.with({ mut c => try {
             let i = made_ready(mut c, text)?
             c.ready.values_view()[i].reads.lines()
-        } })?
+        }
+        })?
     }
     fn begins() fails { host.Refused } { at.with({ mut c => try own(mut c, c"BEGIN IMMEDIATE", .Begin) })? }
     fn read() -> u64 { at.with { mut c => c.read.to_u64() } }
@@ -147,7 +155,9 @@ pub layer Database.File(path: str, from: str): host.Database, Around needs { Kep
     }
     fn saved(path: str) fails { host.Refused } {
         provide { std.mem.Arena } {
-            let text = std.ffi.CStr.from_str("VACUUM INTO '${path.replace("'", "''")}'") catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }
+            let text = std.ffi.CStr.from_str("VACUUM INTO '${path.replace("'", "''")}'") catch {
+                _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" },
+            }
             at.with({ mut c => try own(mut c, text) })?
         }
     }

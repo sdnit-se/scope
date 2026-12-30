@@ -28,7 +28,10 @@ priv fn indent_from(column: u64, text: str) -> u64 {
 priv fn is_blank(text: str) -> bool { text.trim().is_empty() }
 priv fn less(text: str, much: u64) -> str {
     let (n, at): (u64, u64) = (0, 0)
-    while at < text.len() && n < much && text.byte(at) is ' ' | '\t' { n = if text.byte(at) == '\t' { (n / 4 + 1) * 4 } else { n + 1 }; at += 1 }
+    while at < text.len() && n < much && text.byte(at) is ' ' | '\t' {
+        n = if text.byte(at) == '\t' { (n / 4 + 1) * 4 } else { n + 1 }
+        at += 1
+    }
     "${if n > much { " ".repeat(n - much) } else { "" }}${text[at..]}"
 }
 priv fn is_rule(text: str) -> bool {
@@ -58,17 +61,35 @@ priv fn point_of(text: str) -> Option<Point> {
     if !rest.is_empty() && !(rest.byte(0) is ' ' | '\t') { return .None }
     let gap = indent_from(in_ + n + 1, rest)
     let is_far = is_blank(rest) || gap > 4
-    .Some(Point { sign: low.byte(n), number: std.num.parse_u64(low[..n]) ?? 0, deep: in_ + n + 1 + (if is_far { 1 } else { gap }), skip: n + 1 + (if is_far { std.num.min(1, rest.len()) } else { rest.len() - rest.trim_start().len() }) })
+    .Some(Point {
+        sign: low.byte(n),
+        number: std.num.parse_u64(low[..n]) ?? 0,
+        deep: in_ + n + 1 + (if is_far { 1 } else { gap }),
+        skip: n + 1 + (if is_far { std.num.min(1, rest.len()) } else { rest.len() - rest.trim_start().len() }),
+    })
 }
-const BLOCK_TAGS: str = " address article aside blockquote body center details dialog dd div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu nav ol p pre section style summary table tbody td tfoot th thead title tr ul "
+const BLOCK_TAGS: str =
+    " address article aside blockquote body center details dialog dd div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hr html iframe legend li link main menu nav ol p pre section style summary table tbody td tfoot th thead title tr ul "
 priv fn is_html(text: str) -> bool {
     let low = text.trim_start()
     if indent_of(text) > 3 || !low.starts_with("<") { return false }
     low.starts_with("<!--") || !tag_of(low).0.is_empty() && BLOCK_TAGS.contains(" ${tag_of(low).0} ")
 }
 priv fn interrupts(text: str) -> bool {
-    if heading_of(text) > 0 || is_rule(text) || !fence_of(text).is_empty() || is_html(text) || indent_of(text) < 4 && text.trim_start().starts_with(">") { return true }
-    if point_of(text) is .Some(p) { p.sign is '-' | '*' | '+' && !is_blank(text.trim_start()[1..]) || p.number == 1 && p.sign is '.' | ')' && !is_blank(text.trim_start()[p.skip..]) } else { false }
+    if heading_of(text) > 0
+        || is_rule(text)
+        || !fence_of(text).is_empty()
+        || is_html(text)
+        || indent_of(text) < 4 && text.trim_start().starts_with(">")
+    {
+        return true
+    }
+    if point_of(text) is .Some(p) {
+        p.sign is '-' | '*' | '+' && !is_blank(text.trim_start()[1..])
+            || p.number == 1 && p.sign is '.' | ')' && !is_blank(text.trim_start()[p.skip..])
+    } else {
+        false
+    }
 }
 priv fn cells_of(text: str) -> Vec<str> {
     let (low, out, now, at): (str, Vec<str>, str, u64) = (text.trim(), [], "", 0)
@@ -89,7 +110,17 @@ priv fn columns_of(text: str) -> Vec<str> {
     for cell in cells_of(text) {
         let bare = cell.replace(":", "")
         if bare.is_empty() || !std.bytes.of_str(bare).all({ c => c == '-' }) { return [] }
-        out.push(if cell.starts_with(":") && cell.ends_with(":") { "\"center\"" } else if cell.ends_with(":") { "\"right\"" } else if cell.starts_with(":") { "\"left\"" } else { "null" })
+        out.push(
+            if cell.starts_with(":") && cell.ends_with(":") {
+                "\"center\""
+            } else if cell.ends_with(":") {
+                "\"right\""
+            } else if cell.starts_with(":") {
+                "\"left\""
+            } else {
+                "null"
+            },
+        )
     }
     out
 }
@@ -109,16 +140,31 @@ priv fn reads(mut r: Reads, rows: Vec<Row>, within: Vec<Around>, whole: str) {
         } else if !fence.is_empty() {
             let (code, in_): (Vec<str>, u64) = ([], indent_of(text))
             i += 1
-            while i < rows.len() && !(fence_of(rows[i].text).starts_with(fence) && rows[i].text.trim().len() == fence_of(rows[i].text).len()) { code.push(less(rows[i].text, in_)); i += 1 }
+            while i < rows.len()
+                && !(fence_of(rows[i].text).starts_with(fence) && rows[i].text.trim().len() == fence_of(rows[i].text).len())
+            {
+                code.push(less(rows[i].text, in_))
+                i += 1
+            }
             if i < rows.len() { i += 1 }
             r.code(std.text.join(code, "\n"), text.trim()[fence.len()..].trim().split(" ")[0], within)
         } else if level > 0 {
             i += 1
             let words = text.trim()[level..].trim()
             let bare = words.trim_matches("#")
-            let ends = if words.ends_with("#") && (bare.is_empty() || words.trim_end().len() > 0 && without_signs(words).ends_with(" ")) { without_signs(words).trim() } else { words }
+            let ends = if words.ends_with("#") && (bare.is_empty() || words.trim_end().len() > 0 && without_signs(words).ends_with(" ")) {
+                without_signs(words).trim()
+            } else {
+                words
+            }
             let id = r.id()
-            r.lines.push(Line { id, is: "heading", set: set_with("heading", "", "level", "$level"), runs: runs_in(ends), within: within.clone() })
+            r.lines.push(Line {
+                id,
+                is: "heading",
+                set: set_with("heading", "", "level", "$level"),
+                runs: runs_in(ends),
+                within: within.clone(),
+            })
         } else if is_rule(text) {
             i += 1
             let id = r.id()
@@ -127,7 +173,13 @@ priv fn reads(mut r: Reads, rows: Vec<Row>, within: Vec<Around>, whole: str) {
             let inner: Vec<Row> = []
             while i < rows.len() {
                 let low = rows[i].text.trim_start()
-                if low.starts_with(">") { inner.push(Row { text: if low.starts_with("> ") { low[2..].clone() } else { low[1..].clone() }, at: 0 }) } else if is_blank(low) || interrupts(rows[i].text) || is_blank(inner[inner.len() - 1].text) { break } else { inner.push(Row { text: low, at: 0 }) }
+                if low.starts_with(">") {
+                    inner.push(Row { text: if low.starts_with("> ") { low[2..].clone() } else { low[1..].clone() }, at: 0 })
+                } else if is_blank(low) || interrupts(rows[i].text) || is_blank(inner[inner.len() - 1].text) {
+                    break
+                } else {
+                    inner.push(Row { text: low, at: 0 })
+                }
                 i += 1
             }
             let around = within.clone()
@@ -141,15 +193,31 @@ priv fn reads(mut r: Reads, rows: Vec<Row>, within: Vec<Around>, whole: str) {
             around.push(Around { id: r.id(), is: "table" })
             r.row_of(cells_of(text), columns, "tableHeader", around)
             i += 2
-            while i < rows.len() && !is_blank(rows[i].text) && !interrupts(rows[i].text) { r.row_of(cells_of(rows[i].text), columns, "tableCell", around); i += 1 }
-        } else if is_html(text) || text.starts_with("[") && !text.starts_with("[[") && (try text.find("]: ")).ok() is .Some(end) && !text[1..end].contains("]") {
+            while i < rows.len() && !is_blank(rows[i].text) && !interrupts(rows[i].text) {
+                r.row_of(cells_of(rows[i].text), columns, "tableCell", around)
+                i += 1
+            }
+        } else if is_html(text)
+            || text.starts_with("[")
+            && !text.starts_with("[[")
+            && (try text.find("]: ")).ok() is .Some(end)
+            && !text[1..end].contains("]")
+        {
             while i < rows.len() && !is_blank(rows[i].text) { i += 1 }
             let id = r.id()
             r.lines.push(Line { id, is: "kept", set: std.text.join([rows[k].text.clone() for k in from..i], "\n"), within: within.clone() })
         } else {
             while i < rows.len() && !is_blank(rows[i].text) && (i == from || !interrupts(rows[i].text)) { i += 1 }
             let alone = within.is_empty()
-            paragraphs(mut r, if alone { whole[rows[from].at..rows[i - 1].at + rows[i - 1].text.len()].clone() } else { std.text.join([rows[k].text.clone() for k in from..i], "\n") }, rows[from].at, within)
+            paragraphs(
+                mut r,
+                if alone {
+                    whole[rows[from].at..rows[i - 1].at + rows[i - 1].text.len()].clone()
+                } else {
+                    std.text.join([rows[k].text.clone() for k in from..i], "\n")
+                },
+                rows[from].at, within,
+            )
             continue
         }
         if within.is_empty() { r.spans.push((rows[from].at, rows[i - 1].at + rows[i - 1].text.len())) }
@@ -162,7 +230,13 @@ priv fn without_signs(words: str) -> str {
 }
 priv fn Reads.code(mut r: Reads, text: str, language: str, within: Vec<Around>) {
     let id = r.id()
-    r.lines.push(Line { id, is: "codeBlock", set: if language.is_empty() { "" } else { set_with("codeBlock", "", "language", std.json.encode(language)) }, runs: if text.is_empty() { [] } else { [Run { text: text.clone() }] }, within: within.clone() })
+    r.lines.push(Line {
+        id,
+        is: "codeBlock",
+        set: if language.is_empty() { "" } else { set_with("codeBlock", "", "language", std.json.encode(language)) },
+        runs: if text.is_empty() { [] } else { [Run { text: text.clone() }] },
+        within: within.clone(),
+    })
 }
 priv fn Reads.row_of(mut r: Reads, cells: Vec<str>, columns: Vec<str>, is: str, within: Vec<Around>) {
     let around = within.clone()
@@ -199,7 +273,13 @@ priv fn listed(mut r: Reads, rows: Vec<Row>, from: u64, first: Point, within: Ve
                 if i == start + 1 && is_blank(inner[0].text) { break }
                 inner.push(Row { text: "", at: 0 }); i += 1; continue
             }
-            if indent_of(text) >= p.deep { inner.push(Row { text: less(text, p.deep), at: 0 }) } else if after || point_of(text).is_some() || interrupts(text) { break } else { inner.push(Row { text: text.trim_start(), at: 0 }) }
+            if indent_of(text) >= p.deep {
+                inner.push(Row { text: less(text, p.deep), at: 0 })
+            } else if after || point_of(text).is_some() || interrupts(text) {
+                break
+            } else {
+                inner.push(Row { text: text.trim_start(), at: 0 })
+            }
             i += 1
             end = i
         }
@@ -208,11 +288,21 @@ priv fn listed(mut r: Reads, rows: Vec<Row>, from: u64, first: Point, within: Ve
         if task { inner[0].text = box[3..].trim_start() }
         let is = if task { "taskList" } else if p.sign is '.' | ')' { "orderedList" } else { "bulletList" }
         let same = list is .Some(l) && l.is == is
-        if !same { list = .Some(Around { id: r.id(), is: is.clone(), set: if is == "orderedList" { set_with(is, "", "start", "$number") } else { "" } }) }
+        if !same {
+            list = .Some(Around {
+                id: r.id(),
+                is: is.clone(),
+                set: if is == "orderedList" { set_with(is, "", "start", "$number") } else { "" },
+            })
+        }
         let .Some(around) = list else { break }
         let deep = within.clone()
         deep.push(around.clone())
-        deep.push(Around { id: r.id(), is: if task { "taskItem" } else { "listItem" }, set: if task && !box.starts_with("[ ]") { "{\"checked\":true}" } else { "" } })
+        deep.push(Around {
+            id: r.id(),
+            is: if task { "taskItem" } else { "listItem" },
+            set: if task && !box.starts_with("[ ]") { "{\"checked\":true}" } else { "" },
+        })
         let n = r.lines.len()
         reads(mut r, inner, deep, "")
         if r.lines.len() == n || r.lines[n].is != "paragraph" || r.lines[n].within.len() != deep.len() {
@@ -230,7 +320,9 @@ priv fn listed(mut r: Reads, rows: Vec<Row>, from: u64, first: Point, within: Ve
         i = end
         let next = i
         while next < rows.len() && is_blank(rows[next].text) { next += 1 }
-        if next > i && next < rows.len() && point_of(rows[next].text) is .Some(p) && p.sign == first.sign && !is_rule(rows[next].text) { i = next }
+        if next > i && next < rows.len() && point_of(rows[next].text) is .Some(p) && p.sign == first.sign && !is_rule(rows[next].text) {
+            i = next
+        }
     }
     i
 }
@@ -275,7 +367,14 @@ priv fn picture_in(text: str, from: u64) -> Option<Picture> {
             let set = set_with("image", "", "src", std.json.encode(one.to))
             set = held_with(set, "alt", std.json.encode(unescaped(text[start + 2..one.words_to])))
             if !one.title.is_empty() { set = held_with(set, "title", std.json.encode(one.title)) }
-            if start > from && text.byte(start - 1) == '[' && linked_at(text, start - 1) is .Some(around) && around.words_to == one.end && is_safe(around.to) { return .Some(Picture { from: start - 1, to: around.end, set: held_with(set, "href", std.json.encode(around.to)) }) }
+            if start > from
+                && text.byte(start - 1) == '['
+                && linked_at(text, start - 1) is .Some(around)
+                && around.words_to == one.end
+                && is_safe(around.to)
+            {
+                return .Some(Picture { from: start - 1, to: around.end, set: held_with(set, "href", std.json.encode(around.to)) })
+            }
             return .Some(Picture { from: start, to: one.end, set })
         }
     }

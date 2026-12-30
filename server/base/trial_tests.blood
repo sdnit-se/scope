@@ -71,15 +71,23 @@ priv fn trial() -> str needs { std.sys.Host, std.Log, host.Crypto, sqlite.Kept }
     std.sys.Fs.make_dir_all(dir)?
     provide { sqlite.Database.File("", ""), Db.Tried, Vault.Live(WORD), Outside.Nobody } {
         let book = whole_book() catch { e => { let _ = dbg(said_no(e)); fail e.clone() } }
-        let place = "$dir/${std.sys.Env.var_non_empty("SCOPE_TRIAL_BASE") ?? "${std.hash.fnv1a(std.sys.Process.self_path() ?? "")}"}-${brought_by(book)}.db"
+        let place =
+            "$dir/${std.sys.Env.var_non_empty("SCOPE_TRIAL_BASE") ?? "${std.hash.fnv1a(std.sys.Process.self_path() ?? "")}"}-${brought_by(book)}.db"
         if std.sys.Fs.exists(place)? { return place }
         settled(book) catch { e => { let _ = dbg("the company cannot be made: ${said_no(e)}"); fail e.clone() } }
         as_a_call({ => try {
             let w = Work { rule: .Some("trial"), acted: true, ..worked(book, Actor.scope(), .None) }
             let first = new_id()
-            provide { Working.Live(w.clone()) } { let _ = written(w, [Change.to("setting", id_of("setting:country"), [to("value", "SE")]), Change.make("member", first, [to("given", "Olga"), to("email", "olga@example.test"), to("zone", "Europe/Stockholm")]), Change.make("holds", new_id(), [to("member", first), to("role", "owner")])])? }
+            provide { Working.Live(w.clone()) } {
+                let _ = written(w, [
+                    Change.to("setting", id_of("setting:country"), [to("value", "SE")]),
+                    Change.make("member", first, [to("given", "Olga"), to("email", "olga@example.test"), to("zone", "Europe/Stockholm")]),
+                    Change.make("holds", new_id(), [to("member", first), to("role", "owner")]),
+                ])?
+            }
             let _ = Db.ask(sql"UPDATE job SET due = '2099' || substr(due, 5) WHERE every IS NOT NULL")?
-        } }) catch { e => { let _ = dbg("nobody can be hired: ${said_no(e)}"); fail e.clone() } }
+        }
+        }) catch { e => { let _ = dbg("nobody can be hired: ${said_no(e)}"); fail e.clone() } }
         let _ = Db.ask(sql"INSERT INTO self (name, value) VALUES ('trial', ${std.json.encode(book.shape)})")?
         let making = "$place.${std.hash.fnv1a("${new_id()}")}"
         sqlite.Around.saved(making)?
@@ -94,13 +102,21 @@ pub layer Outside.Nobody: Outside {
 
 priv fn new_id() -> Id needs { Vault } { drawn_id() }
 
-priv fn olga() -> Actor needs { Db } fails { Refusal } { colleague(uuid(Db.ask(sql"SELECT uid FROM record WHERE kind = 'member' AND name = 'Olga'")?)?, "")?.with_own_hands() }
+priv fn olga() -> Actor needs { Db } fails { Refusal } {
+    colleague(uuid(Db.ask(sql"SELECT uid FROM record WHERE kind = 'member' AND name = 'Olga'")?)?, "")?.with_own_hands()
+}
 
 priv fn hired(name: str, roles: Vec<str>) -> Actor needs { Db, Vault, Outside } fails { Refusal } {
     let id = new_id()
-    let changes: Vec<Change> = [Change.make("member", id, [to("given", name), to("email", "${name.lower()}@example.test"), to("zone", "Europe/Stockholm")])]
+    let changes: Vec<Change> = [Change.make("member", id, [
+        to("given", name),
+        to("email", "${name.lower()}@example.test"),
+        to("zone", "Europe/Stockholm"),
+    ])]
     for role in roles {
-        if Db.ask(sql"SELECT 1 FROM role WHERE name = $role")?.is_empty() { changes.push(Change.make("role", new_id(), [to("name", role), to("words", role)])) }
+        if Db.ask(sql"SELECT 1 FROM role WHERE name = $role")?.is_empty() {
+            changes.push(Change.make("role", new_id(), [to("name", role), to("words", role)]))
+        }
         changes.push(Change.make("holds", new_id(), [to("member", id), to("role", role)]))
     }
     let _ = as_scope(changes)?
@@ -109,15 +125,23 @@ priv fn hired(name: str, roles: Vec<str>) -> Actor needs { Db, Vault, Outside } 
 
 pub fn Actor.with_own_hands(a: Actor) -> Actor { Actor { via: .None, ..a.clone() } }
 
-priv fn as_scope(changes: Vec<Change>) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { tried(Actor.scope(), "change", Changes { changes: changes.clone() })? }
+priv fn as_scope(changes: Vec<Change>) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    tried(Actor.scope(), "change", Changes { changes: changes.clone() })?
+}
 
-priv fn tried<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { value_at(called(by, does, input)?, "answers.0") }
+priv fn tried<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    value_at(called(by, does, input)?, "answers.0")
+}
 
-priv fn wrote(by: Actor, changes: Vec<Change>) needs { Db, Vault, Outside } fails { Refusal } { let _ = tried(by, "change", these_changes(changes))? }
+priv fn wrote(by: Actor, changes: Vec<Change>) needs { Db, Vault, Outside } fails { Refusal } {
+    let _ = tried(by, "change", these_changes(changes))?
+}
 
 priv fn binned(kind: str, id: Id) -> Change { Change { kind: kind.clone(), id: .Some(id), trash: .Some(true) } }
 
-priv fn finds(by: Actor, kind: str, more: str, path: str) -> str needs { Db, Vault, Outside } fails { Refusal } { at(tried(by, "find", asking(kind, more))?, path) }
+priv fn finds(by: Actor, kind: str, more: str, path: str) -> str needs { Db, Vault, Outside } fails { Refusal } {
+    at(tried(by, "find", asking(kind, more))?, path)
+}
 
 priv fn stands_where(text: str) -> str needs { Db } fails { Refusal } {
     let out: Vec<str> = []
@@ -133,7 +157,9 @@ priv fn stands_where(text: str) -> str needs { Db } fails { Refusal } {
     std.text.join(out, " ")
 }
 
-priv fn called<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } { calls(by, Call { steps: [step(does, input)] })? }
+priv fn called<I: std.Json>(by: Actor, does: str, input: I) -> std.json.Value needs { Db, Vault, Outside } fails { Refusal } {
+    calls(by, Call { steps: [step(does, input)] })?
+}
 
 priv fn step<I: std.Json>(does: str, input: I) -> Step { Step { name: does.clone(), input: std.json.encode(input) } }
 
@@ -161,7 +187,10 @@ priv fn due_one(book: Book) -> bool needs { Db, Vault, Outside, std.Log } {
         match answer.end {
             .Again(knows) => now.again = .Some(knows.clone()),
             .On(job) => { did = true; now = host.Errand { what: .Back { job: job.clone(), got: .Some([]) } } },
-            .Outside(job) | .Reading(job) => now = host.Errand { what: .Back { job: job.clone(), got: .Some(in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))) } },
+            .Outside(job)
+                | .Reading(job) => now = host.Errand {
+                    what: .Back { job: job.clone(), got: .Some(in_bytes(went_with(std.json.decode_bytes(job) ?? Between {}, book.reach))) },
+                },
             _ => return did,
         }
     }
@@ -202,13 +231,18 @@ priv fn refusal<I: std.Json>(by: Actor, does: str, input: I) -> str needs { Db, 
 
 priv fn said_no(e: Refusal) -> str { "${std.json.encode(e.code).replace("\"", "")}: ${e.sentence}" }
 
-priv fn asking(kind: str, more: str) -> std.json.Value { std.json.decode("{\"kind\":\"$kind\"${if more == "{}" { "" } else { "," }}${more[1..]}") ?? .Null }
+priv fn asking(kind: str, more: str) -> std.json.Value {
+    std.json.decode("{\"kind\":\"$kind\"${if more == "{}" { "" } else { "," }}${more[1..]}") ?? .Null
+}
 
 priv fn these_changes(changes: Vec<Change>) -> Changes { Changes { changes: changes.clone() } }
 
 priv fn deal_with_company(by: Actor, name: str) -> (Id, Id) needs { Db, Vault, Outside } fails { Refusal } {
     let (company, deal) = (new_id(), new_id())
-    let _ = tried(by, "change", these_changes([Change.make("company", company, [to("name", name), to("customer", "desired")]), Change.make("deal", deal, [to("name", "Deal with $name"), to("company", company), to("stage", "proposal")])]))?
+    let _ = tried(by, "change", these_changes([
+        Change.make("company", company, [to("name", name), to("customer", "desired")]),
+        Change.make("deal", deal, [to("name", "Deal with $name"), to("company", company), to("stage", "proposal")]),
+    ]))?
     (company, deal)
 }
 
@@ -216,8 +250,12 @@ priv fn count(query: sql.Query) -> str needs { Db } fails { Refusal } { Db.ask(s
 
 priv fn says_so(text: str) -> str needs { Db } fails { Refusal } {
     let out: Vec<str> = []
-    for one in rows<Column>(sql"SELECT m.name AS \"table\", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND m.name NOT LIKE 'word\\_%' ESCAPE '\\'")? {
-        if !Db.ask(sql"SELECT 1 FROM ${sql.ident(one.table)} WHERE instr(lower(${sql.ident(one.name)}), $text) > 0 LIMIT 1")?.is_empty() { out.push("${one.table}.${one.name}") }
+    for one in rows<Column>(
+        sql"SELECT m.name AS \"table\", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_' AND m.sql NOT LIKE 'CREATE VIRTUAL%' AND m.name NOT LIKE 'word\\_%' ESCAPE '\\'",
+    )? {
+        if !Db.ask(sql"SELECT 1 FROM ${sql.ident(one.table)} WHERE instr(lower(${sql.ident(one.name)}), $text) > 0 LIMIT 1")?.is_empty() {
+            out.push("${one.table}.${one.name}")
+        }
     }
     std.text.join(out, " ")
 }
@@ -253,21 +291,34 @@ pub service Posted {
 @derive(Copy)
 pub enum Luck { Taken, Refused, Unsure }
 
-priv fn trial_world() -> std.sync.Mutex<stand.World> needs { std.sys.Clock, std.sys.Fs } fails { stand.Wrong, std.sys.IoError, std.Malformed, std.json.Bad } {
+priv fn trial_world() -> std.sync.Mutex<stand.World> needs { std.sys.Clock, std.sys.Fs } fails {
+    stand.Wrong,
+    std.sys.IoError,
+    std.Malformed,
+    std.json.Bad,
+} {
     let there: stand.Setup = std.json.decode(std.sys.Fs.read_text("stand/world.json")?)?
     let senders = there.amazon.senders.clone()
     senders.append_cloned(["example.test", "other.example.test", "people.example.test", "boats.test"])
     let amazon = stand.AmazonSetup { senders, ..there.amazon.clone() }
     let google = there.google.clone()
     let returns = ["https://scope.example.test$one" for one in ["/auth/apps/callback", "/rest/metadata/mail-sorting/google"]]
-    google.clients.append_move([stand.Client { id: id.clone(), secret: "secret", returns: returns.clone() } for id in ["77-mail", "77-sign", "88-sign"]])
+    google.clients.append_move([
+        stand.Client { id: id.clone(), secret: "secret", returns: returns.clone() }
+        for id in ["77-mail", "77-sign", "88-sign"]
+    ])
     google.accounts.append_move([stand.AccountSetup { email: "$who@example.test" } for who in ["sven", "eva", "own"]])
     std.sync.Mutex.new(stand.World.new(stand.Setup { amazon, google, ..there }, stand_time())?)
 }
 
 priv fn stand_time() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1_000_000 }
 
-pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, std.Log } fails { stand.Wrong, std.sys.IoError, std.Malformed, std.json.Bad } {
+pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, std.Log } fails {
+    stand.Wrong,
+    std.sys.IoError,
+    std.Malformed,
+    std.json.Bad,
+} {
     let world: std.sync.Mutex<stand.World> = trial_world()?
     let bag: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new([])
     let luck: std.sync.Mutex<Luck> = std.sync.Mutex.new(Luck.Taken)
@@ -275,19 +326,25 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
 
     fn web(move ask: Ask) -> Got fails { Refusal } {
         let to = ask.url.strip_prefix("https://") ?? ask.url
-        let (now, asked) = (stand_time(), stand.Asked.new(http.method_name(ask.method), "/${to.strip_prefix("/") ?? to}", [stand.Line.new(one.name, one.value) for one in ask.head], ask.body, true))
+        let (now, asked) = (stand_time(), stand.Asked.new(http.method_name(ask.method), "/${to.strip_prefix("/") ?? to}", [
+            stand.Line.new(one.name, one.value)
+            for one in ask.head
+        ], ask.body, true))
         told_of_next(world, luck, asked.what())?
         let (turn, letter): (stand.Turn<stand.Answer>, Option<stand.Letter>) = world.with({ mut w => {
             let before = w.letters.len()
             let turn = w.web(asked, now)
             (turn, w.letters.get_cloned(before))
-        } })
+        }
+        })
         let said = "${http.method_name(ask.method)} ${ask.url} ${std.text.from_utf8_lossy(ask.body)}"
         if letter is .Some(one) { said = "mail to ${std.text.join(one.to, ",")}: ${one.raw.replace("\r\n", "\n")}" }
         bag.with({ mut all => all.push(said.clone()) })
         if !(turn.end is .Whole) { fail unreached(false, ask.harmless) }
         let headers = http.ClientHeaders.new()
-        for one in turn.answer.lines { headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Broken, "${one.name} is no header.") } }
+        for one in turn.answer.lines {
+            headers.append(one.name, one.value) catch { _ => fail Refusal.new(.Broken, "${one.name} is no header.") }
+        }
         Got { status: turn.answer.status, body: turn.answer.body.clone(), headers }
     }
     fn part(file: Id, n: u64) -> Vec<u8> fails { Refusal } {
@@ -301,11 +358,14 @@ pub layer Outside.Pretend: Outside, Posted needs { std.sys.Clock, std.sys.Fs, st
         files.with({ mut all => {
             let gone = [key.clone() for key in all.keys_view() if key.starts_with("$file/")]
             for key in gone { let _ = all.remove(key) }
-        } })
+        }
+        })
     }
     fn posted() -> Vec<str> { bag.with({ all => all.clone() }) }
     fn next(way: Luck) { luck.with({ mut l => l = way }) }
-    fn answers(part: str, status: u16, text: str) { world.with({ mut w => w.behaves(stand.Way { to: part.clone(), how: .Refuse, status, text: .Some(text.clone()), times: 0 }) }) }
+    fn answers(part: str, status: u16, text: str) {
+        world.with({ mut w => w.behaves(stand.Way { to: part.clone(), how: .Refuse, status, text: .Some(text.clone()), times: 0 }) })
+    }
     fn told(what: str, body: str) -> std.json.Value fails { Refusal } {
         let two = what.split_once(" ") catch { NotFound => fail Refusal.broken() }
         let (now, asked) = (stand_time(), stand.Asked.new(two.before, two.after, [], std.bytes.of_str(body)))

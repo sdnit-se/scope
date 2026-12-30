@@ -26,7 +26,9 @@ priv const WRITERS: str = """
 fn writers_book(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     b.once("works out new_writer", WRITERS)
     b.index("message", "at", "recent incoming shared mail", only: "direction = 'received'")
-    b.rule("who-wrote-to-us", ["message", "note"], ["sender", "answer_to", "direction", "machine", "mailed_at", "at"], writers_kept, checks: true, keeps: true)?
+    b.rule("who-wrote-to-us", ["message", "note"], [
+        "sender", "answer_to", "direction", "machine", "mailed_at", "at",
+    ], writers_kept, checks: true, keeps: true)?
     b.once("look for recent writers", "writers.recover", job: true)
     b.writes("writers.recover", "Finds possible contacts in recent mail.", recent, open: .Inside)?
 }
@@ -44,7 +46,9 @@ priv fn keep_writers(source: str, mail: Vec<Incoming>) needs { scope.Records, sc
         let .Some(email) = scope.mail_address(one.email ?? "") else { continue }
         let domain = scope.customers.work_domain(email)
         if domain.is_empty() || !personal(email) { continue }
-        let known: Vec<Position> = scope.known(sql"SELECT 1 AS n FROM person_email WHERE hash IN ${scope.listed(scope.address_keys(email))} LIMIT 1")?
+        let known: Vec<Position> = scope.known(
+            sql"SELECT 1 AS n FROM person_email WHERE hash IN ${scope.listed(scope.address_keys(email))} LIMIT 1",
+        )?
         if !known.is_empty() { continue }
         rows[index] = [sql.int(one.id), sql.text(source), sql.text(domain), sql.text(at)]
     }
@@ -145,7 +149,11 @@ priv fn employer(all: Vec<Employer>, linked: Vec<scope.Id>) -> Option<Employer> 
     if named.len() == 1 { named.get_cloned(0) } else { .None }
 }
 
-priv fn proposals(c: scope.Kind, owner: Option<scope.Id>, move writers: Vec<Writer>) -> Vec<Item> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
+priv fn proposals(
+    c: scope.Kind,
+    owner: Option<scope.Id>,
+    move writers: Vec<Writer>,
+) -> Vec<Item> needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     if writers.is_empty() { return [] }
     let names: Vec<str> = []
     for writer in writers {

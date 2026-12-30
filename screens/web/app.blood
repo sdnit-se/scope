@@ -38,12 +38,16 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json + std.Storable,
     PageOf {
         name: name.clone(),
         open: { state => std.hot.box_new(Place<S> { state: first<S>(state) }) },
-        asks: { at, address, mut d => std.hot.with_box_mut<Place<S>, ()>(at) { mut p => Page.asks<S>(mut p.state, first<A>(address), mut d) } },
-        on: { at, address, what, mut d => std.hot.with_box_mut<Place<S>, str>(at) { mut p =>
-            let a = first<A>(address)
-            if (try std.json.decode<M>(what)).ok() is .Some(said) { Page.on<S>(mut p.state, mut a, said, mut d) }
-            std.json.encode(a)
-        } },
+        asks: { at, address, mut d =>
+            std.hot.with_box_mut<Place<S>, ()>(at) { mut p => Page.asks<S>(mut p.state, first<A>(address), mut d) }
+        },
+        on: { at, address, what, mut d =>
+            std.hot.with_box_mut<Place<S>, str>(at) { mut p =>
+                let a = first<A>(address)
+                if (try std.json.decode<M>(what)).ok() is .Some(said) { Page.on<S>(mut p.state, mut a, said, mut d) }
+                std.json.encode(a)
+            }
+        },
         view: { at, address, mut v => std.hot.with_box<Place<S>, ()>(at) { p => Page.view<S>(p.state, first<A>(address), mut v) } },
         save: { at => std.hot.with_box<Place<S>, str>(at) { p => std.json.encode(p.state) } },
         close: { at => std.hot.box_drop<Place<S>>(at) },
@@ -51,10 +55,26 @@ pub fn page<S: Page<A, M> + std.Json + std.Storable, A: std.Json + std.Storable,
     }
 }
 
-pub struct Site { pub pages: Vec<PageOf>, pub aliases: Vec<(str, str)> = [], pub led: Option<fn(str) -> Option<str>> = .None, pub around: fn(Around, mut View) -> (), pub does: Option<fn(str, mut Data) -> ()> = .None, pub over: Option<PageOf> = .None, pub covers: str = "", pub door: str = "" }
+pub struct Site {
+    pub pages: Vec<PageOf>,
+    pub aliases: Vec<(str, str)> = [],
+    pub led: Option<fn(str) -> Option<str>> = .None,
+    pub around: fn(Around, mut View) -> (),
+    pub does: Option<fn(str, mut Data) -> ()> = .None,
+    pub over: Option<PageOf> = .None,
+    pub covers: str = "",
+    pub door: str = "",
+}
 @derive(std.Json)
 pub struct Over { pub open: str = "", pub address: str = "", pub cover: str = "", pub trashed: bool = false, pub under: str = "" }
-pub struct Around { pub page: str, pub address: str, pub notices: Vec<Notice>, pub covered: bool = false, pub is_up: bool, pub signed_out: Option<str> = .None }
+pub struct Around {
+    pub page: str,
+    pub address: str,
+    pub notices: Vec<Notice>,
+    pub covered: bool = false,
+    pub is_up: bool,
+    pub signed_out: Option<str> = .None,
+}
 
 @derive(std.Json)
 pub struct Happened {
@@ -74,7 +94,15 @@ pub struct Happened {
 @derive(std.Json)
 pub struct Begins {
     pub hidden: bool = false,
-    pub address: str = "/", pub mount: str = "", pub language: Language = .English, pub words: str = "", pub ahead: i64 = 0, pub zone: str = "", pub touch: bool = false, pub pdf: bool = false, pub wide: u64 = 1_440,
+    pub address: str = "/",
+    pub mount: str = "",
+    pub language: Language = .English,
+    pub words: str = "",
+    pub ahead: i64 = 0,
+    pub zone: str = "",
+    pub touch: bool = false,
+    pub pdf: bool = false,
+    pub wide: u64 = 1_440,
     pub dice: Dice = Dice {}, pub kept: Map<str, str> = Map.new(),
     pub checking: Vec<str> = [],
     pub first: str = "", pub high: f64 = 900.0,
@@ -87,7 +115,14 @@ pub struct Begins {
 
 @derive(std.Json)
 pub struct Saved {
-    pub address: str, pub state: str, pub data: Data, pub slots: Vec<SlotOf>, pub tree: Tree, pub made: u32, pub open: str = "", pub open_text: str = "",
+    pub address: str,
+    pub state: str,
+    pub data: Data,
+    pub slots: Vec<SlotOf>,
+    pub tree: Tree,
+    pub made: u32,
+    pub open: str = "",
+    pub open_text: str = "",
     @std.Json(omit_empty) pub from_menu: Option<MenuRow> = .None,
     @std.Json(omit_empty) pub sheet: str = "", @std.Json(omit_empty) pub under: str = "",
 }
@@ -127,19 +162,36 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
     a.v.builds = b.builds
     a.v.home = b.home.clone()
     a.v.programs = b.programs.clone()
-    a.v.tongue = Tongue { language: b.language, ahead: b.ahead, there: b.zone.clone(), other: lines_of(b.words), likes: (try std.json.decode<Likes>(b.kept.lookup("likes") ?? "{}")).ok() ?? Likes {} }
+    a.v.tongue = Tongue {
+        language: b.language,
+        ahead: b.ahead,
+        there: b.zone.clone(),
+        other: lines_of(b.words),
+        likes: (try std.json.decode<Likes>(b.kept.lookup("likes") ?? "{}")).ok() ?? Likes {},
+    }
     a.v.fits()
     a.d.likes = a.v.tongue.likes.clone()
     a.d.dice = b.dice
     a.v.dice = Dice { one: b.dice.two, two: b.dice.one }
     if b.was.is_none() { a.checking = b.checking.clone() }
     for name in b.kept.keys() { a.v.slots.insert(mixed(7, name), Slot.read(name, b.kept.lookup(name) ?? "")) }
-    for name in b.kept.keys() { if name.starts_with(UNSAVED) && !(b.kept.lookup(name) ?? "").is_empty() { a.d.unsaved.push(Pair { name: name[UNSAVED.len()..].clone(), value: b.kept.lookup(name) ?? "" }) } }
+    for name in b.kept.keys() {
+        if name.starts_with(UNSAVED) && !(b.kept.lookup(name) ?? "").is_empty() {
+            a.d.unsaved.push(Pair { name: name[UNSAVED.len()..].clone(), value: b.kept.lookup(name) ?? "" })
+        }
+    }
     a.v.css = GROUND
     if b.was is .Some(was) {
         a.d = was.data.clone()
         a.d.now = now.to_i64()
-        for one in was.slots { if b.fell < 3 || !one.slot.kept.is_empty() { a.v.slots.insert(std.num.parse_u64(one.id) ?? 0, Slot { turn: if one.slot.kept.is_empty() || b.address == was.address { WAITS } else { 0 }, ..one.slot.clone() }) } }
+        for one in was.slots {
+            if b.fell < 3 || !one.slot.kept.is_empty() {
+                a.v.slots.insert(std.num.parse_u64(one.id) ?? 0, Slot {
+                    turn: if one.slot.kept.is_empty() || b.address == was.address { WAITS } else { 0 },
+                    ..one.slot.clone()
+                })
+            }
+        }
         a.drawn = was.tree.clone()
         a.made = was.made
         a.returns = b.returns
@@ -174,11 +226,25 @@ pub fn App.begin(mut a: App, site: Site, move b: Begins, now: f64, body: [u8] = 
 
 pub fn App.save(mut a: App, site: Site, light: bool = false) -> str {
     let save = site.pages[a.page].save
-    let s = Saved { address: a.address.clone(), state: save(a.state), data: Data {}, slots: [], tree: Tree {}, made: a.made, open: a.v.open.clone(), open_text: a.v.open_text.clone(), from_menu: a.v.from_menu.clone() }
+    let s = Saved {
+        address: a.address.clone(),
+        state: save(a.state),
+        data: Data {},
+        slots: [],
+        tree: Tree {},
+        made: a.made,
+        open: a.v.open.clone(),
+        open_text: a.v.open_text.clone(),
+        from_menu: a.v.from_menu.clone(),
+    }
     if !a.cover.is_empty() { let address = site.pages[a.page].address; s.under = address(site.pages[a.page].name, a.at).clone() }
     if !light && a.behind is .Some(b) { let sheet = site.pages[b.page].save; s.sheet = sheet(b.state) }
     a.v.slots.for_each({ id, slot => s.slots.push(SlotOf { id: "$id", slot: slot.clone() }) })
-    let (known, kinds) = if light { (std.mem.take(mut a.d.known), std.mem.take(mut a.d.kinds)) } else { (Map<str, Known>.new(), Vec<scope.Kind>.new()) }
+    let (known, kinds) = if light {
+        (std.mem.take(mut a.d.known), std.mem.take(mut a.d.kinds))
+    } else {
+        (Map<str, Known>.new(), Vec<scope.Kind>.new())
+    }
     std.mem.swap(mut s.data, mut a.d)
     if !light { std.mem.swap(mut s.tree, mut a.drawn) }
     let text = std.json.encode(s)
@@ -245,12 +311,23 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
     if w.what is "press" | "type" | "go" | "back" | "keys" | "enter" | "writes" { a.returns = 0; a.again = 0 }
     if !w.marked.is_empty() && w.what != "writes" { a.marks(site, w) }
     match w.what {
-        "press" => a.meets(site, w, .Press), "type" => a.meets(site, w, .Type), "enter" => a.meets(site, w, .Enter), "leave" => a.meets(site, w, .Leave), "menu" => a.meets(site, w, .Menu), "near" => a.meets(site, w, .Near), "pick" => a.meets(site, w, .Pick), "reach" => a.meets(site, w, .Reach), "keys" => a.meets(site, w, .Keys),
+        "press" => a.meets(site, w, .Press),
+        "type" => a.meets(site, w, .Type),
+        "enter" => a.meets(site, w, .Enter),
+        "leave" => a.meets(site, w, .Leave),
+        "menu" => a.meets(site, w, .Menu),
+        "near" => a.meets(site, w, .Near),
+        "pick" => a.meets(site, w, .Pick),
+        "reach" => a.meets(site, w, .Reach),
+        "keys" => a.meets(site, w, .Keys),
         "shut" => {
             a.meets(site, w, .Shut)
             if w.key == "Tab" { a.focus = "" }
         },
-        "drop" => a.meets(site, w, .Drop), "widened" => a.meets(site, w, .Widened), "rest" => a.meets(site, w, .Rest), "writes" => a.meets(site, w, .Writes),
+        "drop" => a.meets(site, w, .Drop),
+        "widened" => a.meets(site, w, .Widened),
+        "rest" => a.meets(site, w, .Rest),
+        "writes" => a.meets(site, w, .Writes),
         "scroll" => { if !a.scrolled(w) { return "" } },
         "tick" => {
             if a.ask_at != 0 && a.ask_at <= a.d.now {
@@ -267,7 +344,13 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
             bytes.push_bytes(body)
             a.d.now_here.read = .Some(Read { key: w.text.clone(), status: w.status, bytes: bytes.into_vec() })
         },
-        "came" => { if w.took > 0 { a.d.hears_clock(w.clock, w.took) }; a.d.came(w.text, w.status, body) }, "poured" => a.d.poured(w.text, w.status, body), "pictured" => a.d.pictured(w.text, w.status, body), "files" => a.meets(site, w, .Files),
+        "came" => {
+            if w.took > 0 { a.d.hears_clock(w.clock, w.took) }
+            a.d.came(w.text, w.status, body)
+        },
+        "poured" => a.d.poured(w.text, w.status, body),
+        "pictured" => a.d.pictured(w.text, w.status, body),
+        "files" => a.meets(site, w, .Files),
         "do" => a.steps(site, Act { steps: [.Do(w.text.clone())] }),
         "up" => a.d.line_opened(), "down" => a.d.line_closed(),
         "said" => { if a.d.line_said(w.text) { a.out.push(.Hang) } },
@@ -276,15 +359,22 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
         "seen" => { if a.d.hidden { a.d.checking_changes = true }; a.d.hidden = false; a.d.again = a.d.now },
         "has" => { if !a.v.has(w.text) { a.v.programs.push(w.text.clone()) } },
         "newer" => a.d.newer = true,
-        "heard" => { a.d.heard.retain({ one => one.name != w.key }); a.d.heard.push(Heard { name: w.key.clone(), status: w.status, text: std.text.from_utf8_lossy(body) }) },
-        "chance" => { if !a.chances.is_empty() {
-            let act = a.chances[0].with(w.text)
-            let _ = a.chances.try_remove(0)
-            a.steps(site, act)
-        } },
+        "heard" => {
+            a.d.heard.retain({ one => one.name != w.key })
+            a.d.heard.push(Heard { name: w.key.clone(), status: w.status, text: std.text.from_utf8_lossy(body) })
+        },
+        "chance" => {
+            if !a.chances.is_empty() {
+                let act = a.chances[0].with(w.text)
+                let _ = a.chances.try_remove(0)
+                a.steps(site, act)
+            }
+        },
         "digest" => if a.digests.find_index({ one => one.of == w.key }) is .Some(i) {
             let act = if w.status == 200 { a.digests[i].act.with_digest(w.text) } else { a.digests[i].otherwise.clone() }
-            if w.status != 200 { a.d.tell(t"This cannot be made in this browser. Open Scope at an address that begins with https.".key, true) }
+            if w.status != 200 {
+                a.d.tell(t"This cannot be made in this browser. Open Scope at an address that begins with https.".key, true)
+            }
             let _ = a.digests.try_remove(i)
             a.steps(site, act)
         },
@@ -300,7 +390,14 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
             a.v.tongue.language = if w.key == "sv" { .Swedish } else { .English }
         },
         "away" => a.d.tell(AWAY),
-        "copied" => match w.status { 200 => { let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."; a.d.tells(says) }, 409 => a.d.tell(t"Couldn’t copy. Press Ctrl C.".key, true), _ => a.d.tell(t"Couldn’t copy.".key, true) },
+        "copied" => match w.status {
+            200 => {
+                let says = std.mem.take(mut a.d.now_here.copying) ?? t"Copied."
+                a.d.tells(says)
+            },
+            409 => a.d.tell(t"Couldn’t copy. Press Ctrl C.".key, true),
+            _ => a.d.tell(t"Couldn’t copy.".key, true),
+        },
         "taking" => a.v.taking = Taking { is: w.key.clone(), of: w.text.clone(), count: w.status },
         "packed" => {
             let name = w.text.clone()
@@ -322,13 +419,22 @@ pub fn App.happened(mut a: App, site: Site, w: Happened, body: [u8]) -> str {
 
 priv fn App.meets(mut a: App, site: Site, w: Happened, on: Hears) {
     let found: Option<Act> = .None
-    for one in a.v.deeds { if one.on == on && a.drawn.nodes[one.node].dom == w.node && (on != .Keys || one.keys.split(" ").contains(w.key)) { found = .Some(if on == .Writes { one.act.with_value(w.text, w.text) } else { one.act.with(w.text) }) } }
+    for one in a.v.deeds {
+        if one.on == on && a.drawn.nodes[one.node].dom == w.node && (on != .Keys || one.keys.split(" ").contains(w.key)) {
+            found = .Some(if on == .Writes { one.act.with_value(w.text, w.text) } else { one.act.with(w.text) })
+        }
+    }
     if found is .Some(act) { a.steps(site, act) }
 }
 
 priv fn App.marks(mut a: App, site: Site, w: Happened) {
     let found: Option<Act> = .None
-    for one in a.v.deeds { if one.on == .Writes && a.drawn.nodes[one.node].dom == w.focus && (a.drawn.attr(one.node, "marked") ?? "") != w.marked { let said = "{\"Marks\":{\"at\":\"${w.marked}\"}}"; found = .Some(one.act.with_value(said, said)) } }
+    for one in a.v.deeds {
+        if one.on == .Writes && a.drawn.nodes[one.node].dom == w.focus && (a.drawn.attr(one.node, "marked") ?? "") != w.marked {
+            let said = "{\"Marks\":{\"at\":\"${w.marked}\"}}"
+            found = .Some(one.act.with_value(said, said))
+        }
+    }
     if found is .Some(act) { a.steps(site, act) }
 }
 
@@ -336,11 +442,16 @@ priv fn App.scrolled(mut a: App, w: Happened) -> bool {
     for node in a.drawn.nodes {
         if node.dom != w.node { continue }
         let slot = scroll_slot(node.id)
-        let was = if a.v.slots.get_view(slot) is .Some(s) { std.json.decode<Scrolled>(s.value) ?? Scrolled {} } else { Scrolled { high: a.v.high } }
+        let was = if a.v.slots.get_view(slot) is .Some(s) {
+            std.json.decode<Scrolled>(s.value) ?? Scrolled {}
+        } else {
+            Scrolled { high: a.v.high }
+        }
         let now = Scrolled { top: w.top, high: w.high, ..was.clone() }
         a.v.slots.insert(slot, Slot { value: std.json.encode(now), turn: a.v.turn, stays: true })
         let spare = std.mem.replace(mut a.v.spare, SCROLLS)
-        return spare != SCROLLS || seen_rows(was, std.u32.MAX.to_u64(), a.v.row, SCROLLS) != seen_rows(now, std.u32.MAX.to_u64(), a.v.row, SCROLLS)
+        return spare != SCROLLS
+            || seen_rows(was, std.u32.MAX.to_u64(), a.v.row, SCROLLS) != seen_rows(now, std.u32.MAX.to_u64(), a.v.row, SCROLLS)
     }
     false
 }
@@ -373,10 +484,12 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             },
             .Own { slot, value } => a.puts(slot, value),
             .Swap { slot, value, sorry } => a.puts(slot, value, .Some(sorry.clone())),
-            .Tell { slot, what } => { if a.v.slots.lookup(slot) is .Some(s) {
-                s.heard.push(what.clone())
-                a.v.slots.insert(slot, s)
-            } },
+            .Tell { slot, what } => {
+                if a.v.slots.lookup(slot) is .Some(s) {
+                    s.heard.push(what.clone())
+                    a.v.slots.insert(slot, s)
+                }
+            },
             .Go(to) => { a.opens(site, to, "{}"); a.typed = false },
             .Focus(name) => a.focus = a.meant(name),
             .Insert { name, text } => {
@@ -385,12 +498,30 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
                 }
             },
             .Write { kind, id, field, value, shown, from, says } => a.d.writes(kind, id, field, value, shown, from, says),
-            .Saves { kind, id, set, from, slot, call, gone, back, files, by_itself } => a.d.saves(kind, id, set, from, slot, call, gone, back, files, by_itself),
+            .Saves {
+                kind,
+                id,
+                set,
+                from,
+                slot,
+                call,
+                gone,
+                back,
+                files,
+                by_itself,
+            } => a.d.saves(kind, id, set, from, slot, call, gone, back, files, by_itself),
             .Encloses { slot, picked, on } => {
                 let all = a.d.encloses(picked, on)
-                if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Files\":{\"all\":${std.json.encode(all)}}}"); a.v.slots.insert(slot, s) }
+                if a.v.slots.lookup(slot) is .Some(s) {
+                    s.heard.push("{\"Files\":{\"all\":${std.json.encode(all)}}}")
+                    a.v.slots.insert(slot, s)
+                }
             },
-            .Make { kind, id, field, from, to, name } => { std.mem.swap(mut a.d.kinds, mut a.v.kinds); a.d.makes(kind, id, field, from, to, name); std.mem.swap(mut a.d.kinds, mut a.v.kinds) },
+            .Make { kind, id, field, from, to, name } => {
+                std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+                a.d.makes(kind, id, field, from, to, name)
+                std.mem.swap(mut a.d.kinds, mut a.v.kinds)
+            },
             .Wrong { id, field, shown, sentence } => a.d.stands_wrong(id, field, shown, sentence),
             .Tells(said) => a.d.tell(said),
             .FromMenu(row) => a.v.from_menu = .Some(row.clone()),
@@ -408,7 +539,10 @@ priv fn App.steps(mut a: App, site: Site, act: Act) {
             .CopyPlace(to) => a.out.push(.Copy { text: to.clone(), is_place: true }),
             .Chance(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Chance) },
             .Code(steps) => { a.chances.push(Act { steps: steps.clone() }); a.out.push(.Code) },
-            .Digest { of, then, otherwise } => { a.digests.push(Digesting { of: of.clone(), act: Act { steps: then.clone() }, otherwise: Act { steps: otherwise.clone() } }); a.out.push(.Digest { of: of.clone() }) },
+            .Digest { of, then, otherwise } => {
+                a.digests.push(Digesting { of: of.clone(), act: Act { steps: then.clone() }, otherwise: Act { steps: otherwise.clone() } })
+                a.out.push(.Digest { of: of.clone() })
+            },
             .Speak(is) => a.out.push(.Language { is: is.clone() }),
             .Undo => { if a.d.latest() is .Some(call) { a.d.takes_back(call) } },
             .TakeBack(call) => a.d.takes_back(call),
@@ -424,12 +558,26 @@ priv fn App.meant(a: App, name: str) -> str {
     ""
 }
 priv fn App.follows(mut a: App, site: Site) {
-    for one in std.mem.take(mut a.d.steps) { match one {
-        .Go(to) => a.opens(site, to, "{}"), .Focus(name) => a.focus = a.meant(name), .Gently(name) => { a.focus = a.meant(name); a.gently = true }, .Copy(text) => a.out.push(.Copy { text: text.clone() }),
-        .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
-        .Take { kinds } => a.out.push(.Take { kinds: kinds.clone() }),
-        .Comes { form, to } => { if a.v.open == form { a.v.open = ""; a.typed = false; if !to.is_empty() { a.opens(site, to, "{}") } } },
-    } }
+    for one in std.mem.take(mut a.d.steps) {
+        match one {
+            .Go(to) => a.opens(site, to, "{}"),
+            .Focus(name) => a.focus = a.meant(name),
+            .Gently(name) => {
+                a.focus = a.meant(name)
+                a.gently = true
+            },
+            .Copy(text) => a.out.push(.Copy { text: text.clone() }),
+            .Pack { name, parts } => a.out.push(.Pack { name: name.clone(), parts: parts.clone() }),
+            .Take { kinds } => a.out.push(.Take { kinds: kinds.clone() }),
+            .Comes { form, to } => {
+                if a.v.open == form {
+                    a.v.open = ""
+                    a.typed = false
+                    if !to.is_empty() { a.opens(site, to, "{}") }
+                }
+            },
+        }
+    }
 }
 
 priv fn App.puts(mut a: App, slot: u64, value: str, sorry: Option<str> = .None) {
@@ -461,7 +609,9 @@ priv fn App.keeps(mut a: App, slot: u64, move s: Slot) {
 }
 priv fn App.lends_out(mut a: App, slot: u64, empty: str, along: bool, expected: str) {
     let call: str = ""
-    for f in a.d.flights { if f.turn == a.d.turn && !f.looks() && !f.own && (expected.is_empty() || f.id == expected) { call = f.id.clone() } }
+    for f in a.d.flights {
+        if f.turn == a.d.turn && !f.looks() && !f.own && (expected.is_empty() || f.id == expected) { call = f.id.clone() }
+    }
     let .Some(s) = a.v.slots.lookup(slot) else { return }
     assert !a.v.strict || !s.kept.is_empty() || !s.early.is_empty()
     if call.is_empty() { if s.kept.starts_with("form ") { s.value = empty.clone(); a.keeps(slot, s) }; return }
@@ -485,15 +635,19 @@ priv fn App.hears_ends(mut a: App, site: Site) {
         for slot in its { if a.v.slots.lookup(slot) is .Some(s) { s.heard.push("{\"Lost\":{\"id\":\"$id\"}}"); a.v.slots.insert(slot, s) } }
     }
     for end in std.mem.take(mut a.d.ends) {
-        for one in a.d.left_here { if one.call == end.call && end.refusal.is_empty() && a.d.member is .Some(me) {
-            let (name, value) = ("${one.name} $me", std.json.encode(one.value))
-            a.kept_elsewhere(name, value)
-            a.v.left_here.push(one.name.clone())
-            a.out.push(.Keep { name, value, checking: "" })
-        } }
+        for one in a.d.left_here {
+            if one.call == end.call && end.refusal.is_empty() && a.d.member is .Some(me) {
+                let (name, value) = ("${one.name} $me", std.json.encode(one.value))
+                a.kept_elsewhere(name, value)
+                a.v.left_here.push(one.name.clone())
+                a.out.push(.Keep { name, value, checking: "" })
+            }
+        }
         a.d.left_here.retain({ one => one.call != end.call })
         if end.slot != 0 && a.v.slots.lookup(end.slot) is .Some(s) {
-            s.heard.push("{\"Saved\":{\"call\":\"${end.call}\",\"sorry\":${std.json.encode(if end.code == "done" { "" } else { end.refusal })},\"moved\":${end.code == "moved"}}}")
+            s.heard.push(
+                "{\"Saved\":{\"call\":\"${end.call}\",\"sorry\":${std.json.encode(if end.code == "done" { "" } else { end.refusal })},\"moved\":${end.code == "moved"}}}",
+            )
             a.v.slots.insert(end.slot, s)
         }
         let slots: Vec<u64> = []
@@ -519,7 +673,13 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
     let ids = std.mem.take(mut a.checking)
     let slots: Vec<u64> = []
     a.v.slots.for_each({ slot, s =>
-        if s.kept.ends_with(" $me") && s.elsewhere is .Some(it) && ids.contains(it.checking) && it.step.name is "reply.write" | "mail.write" { slots.push(slot) }
+        if s.kept.ends_with(" $me")
+            && s.elsewhere is .Some(it)
+            && ids.contains(it.checking)
+            && it.step.name is "reply.write" | "mail.write"
+        {
+            slots.push(slot)
+        }
     })
     for slot in slots {
         let .Some(s) = a.v.slots.lookup(slot) else { continue }
@@ -530,7 +690,12 @@ priv fn App.check_receipts(mut a: App, me: scope.Id) {
 }
 
 priv fn App.knows(mut a: App, at_door: bool) {
-    let (kinds, me, sends, house) = (step("kinds", scope.WhichKinds { merge: true }), step("me", scope.Nothing {}), step("screens.sends", scope.Nothing {}), step("house", scope.Nothing {}))
+    let (kinds, me, sends, house) = (
+        step("kinds", scope.WhichKinds { merge: true }),
+        step("me", scope.Nothing {}),
+        step("screens.sends", scope.Nothing {}),
+        step("house", scope.Nothing {}),
+    )
     uses(mut a.d.known, me, a.d.turn)
     if !at_door { for one in [kinds.clone(), sends.clone(), house.clone()] { uses(mut a.d.known, one, a.d.turn) } }
     let now = answered(a.d.known, kinds) + answered(a.d.known, me) + answered(a.d.known, sends) + answered(a.d.known, house)
@@ -538,9 +703,23 @@ priv fn App.knows(mut a: App, at_door: bool) {
     a.v.knows = a.d.knows
     if now == a.kinds_of { a.likes(); return }
     a.kinds_of = now
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it) && a.d.member.is_some() && it.member.is_some() && it.member != a.d.member { a.d.gives_way(); return }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(it)
+        && a.d.member.is_some()
+        && it.member.is_some()
+        && it.member != a.d.member
+    {
+        a.d.gives_way()
+        return
+    }
     if looked<Kinds>(mut a.d.known, kinds, a.d.turn).1 is .Some(all) { a.v.kinds = move all.kinds }
-    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) { a.d.member = me.member; a.v.me = me.clone(); a.v.claims(); a.v.tongue.sits_in(me.zone); a.d.zone = me.zone.clone(); a.d.ahead = a.v.tongue.ahead_at(a.d.now) }
+    if looked<scope.Me>(mut a.d.known, me, a.d.turn).1 is .Some(me) {
+        a.d.member = me.member
+        a.v.me = me.clone()
+        a.v.claims()
+        a.v.tongue.sits_in(me.zone)
+        a.d.zone = me.zone.clone()
+        a.d.ahead = a.v.tongue.ahead_at(a.d.now)
+    }
     a.likes()
     let mail = looked<scope.ScreensSend>(mut a.d.known, sends, a.d.turn).1
     let writes_notes = a.v.kind("note") is .Some(notes) && notes.may.contains("make")
@@ -567,7 +746,11 @@ priv fn App.likes_it(mut a: App, likes: Likes) {
 }
 priv fn App.likes(mut a: App) {
     let .Some(me) = a.d.member else { return }
-    let fields: Vec<str> = if kind_of(a.v.kinds, "member") is .Some(k) { [f.name.clone() for f in k.fields if LIKES.any({ one => one == f.name })] } else { [] }
+    let fields: Vec<str> = if kind_of(a.v.kinds, "member") is .Some(k) {
+        [f.name.clone() for f in k.fields if LIKES.any({ one => one == f.name })]
+    } else {
+        []
+    }
     if fields.is_empty() { return }
     let ask = step("find", scope.Find { kind: "member", fields: .Some(fields), limit: .Some(1), fits: .Some(is("id", me)) })
     uses(mut a.d.known, ask, a.d.turn)
@@ -576,7 +759,13 @@ priv fn App.likes(mut a: App) {
     a.likes_of = version
     let .Some(all) = looked<Liked>(mut a.d.known, ask, a.d.turn).1 else { return }
     if all.rows.is_empty() { return }
-    let likes = Likes { dates: liked_in(all.rows[0], "dates"), times: liked_in(all.rows[0], "times"), numbers: liked_in(all.rows[0], "numbers"), week: liked_in(all.rows[0], "week"), size: liked_in(all.rows[0], "size") }
+    let likes = Likes {
+        dates: liked_in(all.rows[0], "dates"),
+        times: liked_in(all.rows[0], "times"),
+        numbers: liked_in(all.rows[0], "numbers"),
+        week: liked_in(all.rows[0], "week"),
+        size: liked_in(all.rows[0], "size"),
+    }
     if likes == a.v.tongue.likes { return }
     a.likes_it(likes)
     a.out.push(.Keep { name: "likes", value: std.json.encode(likes), checking: "" })
@@ -635,7 +824,7 @@ priv fn App.draws(mut a: App, site: Site) -> str {
             if (try std.json.decode<Counted>(a.d.kept("import"))).ok() is .Some(count) {
                 let (saved, total) = (count.saved, count.total)
                 let words = if count.stopped { t"Import stopped at $saved of $total rows." }
-                    else { t"An import broke off at $saved of $total rows. Check the list before trying again." }
+                else { t"An import broke off at $saved of $total rows. Check the list before trying again." }
                 a.d.tell(words.key, !count.stopped, "", words.holds)
             }
             a.d.keep("import", "")
@@ -673,7 +862,13 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     let replace = !a.d.resolved.is_empty() && a.address == address(site.pages[a.page].name, a.at)
     if !a.d.resolved.is_empty() { a.at = std.mem.take(mut a.d.resolved) }
     let under = address(site.pages[a.page].name, a.at).clone()
-    let lies = std.json.encode(Over { open: a.v.open.clone(), address: a.address.clone(), cover: a.cover.clone(), trashed: a.trashed_cover, under: under.clone() })
+    let lies = std.json.encode(Over {
+        open: a.v.open.clone(),
+        address: a.address.clone(),
+        cover: a.cover.clone(),
+        trashed: a.trashed_cover,
+        under: under.clone(),
+    })
     if site.over is .Some(over) {
         let (open, wants) = (over.open, over.asks)
         if a.over == 0 { a.over = open("{}") }
@@ -683,7 +878,13 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     a.lends()
     let last = std.mem.take(mut a.v.question)
     a.v.begin()
-    let now = if a.cover.is_empty() { under.clone() } else if a.trashed_cover { "/${site.covers}/${a.cover}?full=yes&trashed=yes" } else { "/${site.covers}/${a.cover}?full=yes" }
+    let now = if a.cover.is_empty() {
+        under.clone()
+    } else if a.trashed_cover {
+        "/${site.covers}/${a.cover}?full=yes&trashed=yes"
+    } else {
+        "/${site.covers}/${a.cover}?full=yes"
+    }
     let path = now.split("?")[0].clone()
     if path != a.path && a.opened != a.d.turn { a.v.open = "" }
     a.path = path
@@ -694,10 +895,19 @@ priv fn App.draws(mut a: App, site: Site) -> str {
         notices.push(Notice { id: std.u64.MAX, text: words.key, holds: words.holds, sheet: it.to.clone() })
     }
     if a.d.message() is .Some(words) { notices.push(Notice { id: 0, text: words.key.clone() }) }
-    around(Around { page: site.pages[a.page].name.clone(), address: under.clone(), notices, covered: !a.cover.is_empty(), is_up: a.d.line.up || a.d.line.heard == 0, signed_out: if shut { .Some("${a.d.mount}$now") } else { .None } }, mut a.v)
+    around(Around {
+        page: site.pages[a.page].name.clone(),
+        address: under.clone(),
+        notices,
+        covered: !a.cover.is_empty(),
+        is_up: a.d.line.up || a.d.line.heard == 0,
+        signed_out: if shut { .Some("${a.d.mount}$now") } else { .None },
+    }, mut a.v)
     if !shut && a.v.into_hole() { view(a.state, a.at, mut a.v); a.v.knows_foot() }
     if site.over is .Some(over) && !a.d.ended && a.v.into_over() { let draws = over.view; draws(a.over, lies, mut a.v) }
-    for slot in std.mem.take(mut a.v.changed) { if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored(), checking: "" }) } }
+    for slot in std.mem.take(mut a.v.changed) {
+        if a.v.slots.get_view(slot) is .Some(s) { a.out.push(.Keep { name: s.kept.clone(), value: s.stored(), checking: "" }) }
+    }
     a.lends()
     std.mem.swap(mut a.d.kinds, mut a.v.kinds)
     if !a.v.receipts.is_empty() && a.d.member is .Some(me) {
@@ -735,15 +945,27 @@ priv fn App.draws(mut a: App, site: Site) -> str {
     let many = a.v.slots.len() > 400
     if !a.d.ended { a.v.slots.retain({ _id, s => s.turn >= turn || !s.kept.is_empty() || !s.early.is_empty() || s.stays && !many }) }
     if now != a.address {
-        let alias = leads(site, a.address).is_some() || site.aliases.any({ pair => a.address == "/${pair.0}" || a.address.starts_with("/${pair.0}/") || a.address.starts_with("/${pair.0}?") })
-        a.out.push(.Go { to: now.clone(), push: !a.typed && !replace && !alias && (site.covers.is_empty() || !a.address.starts_with("/${site.covers}/")) })
+        let alias = leads(site, a.address).is_some()
+            || site.aliases.any(
+                { pair => a.address == "/${pair.0}" || a.address.starts_with("/${pair.0}/") || a.address.starts_with("/${pair.0}?") },
+            )
+        a.out.push(.Go {
+            to: now.clone(),
+            push: !a.typed && !replace && !alias && (site.covers.is_empty() || !a.address.starts_with("/${site.covers}/")),
+        })
         a.address = now
     }
     for act in std.mem.take(mut a.v.wants) { a.steps(site, act) }
     a.d.now_here.read = .None
     a.d.now_here.returned = false
     a.d.now_here.receipt = .None
-    if a.d.hears("out") is .Some(it) { if it.status == 200 { a.d.leave("/welcome", .Some(if a.d.member is .Some(me) { a.v.goes_with("$me") } else { [] })) } else { a.d.tell(AWAY, true) } }
+    if a.d.hears("out") is .Some(it) {
+        if it.status == 200 {
+            a.d.leave("/welcome", .Some(if a.d.member is .Some(me) { a.v.goes_with("$me") } else { [] }))
+        } else {
+            a.d.tell(AWAY, true)
+        }
+    }
     a.d.sends(mut a.out)
     let due = std.num.min(a.d.due(), a.v.wake)
     if a.v.waiting_here { due = std.num.min(due, a.v.expires) }

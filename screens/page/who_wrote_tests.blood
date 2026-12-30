@@ -1,7 +1,11 @@
 namespace page
 
 test "a website introduction uses the same fields as the automatic sorter, including split names" {
-    let r = web.Record { id: A, raw: r#"{"said":{"name":"Ignore this","firstname":"Eva Maria","lastname":"Berg","email":" eva@example.test ","phone":"+46 70 123 45 67","company":"Berg AB","jobtitle":"Buyer","question":"Can we meet?"}}"# }
+    let r = web.Record {
+        id: A,
+        raw:
+        r#"{"said":{"name":"Ignore this","firstname":"Eva Maria","lastname":"Berg","email":" eva@example.test ","phone":"+46 70 123 45 67","company":"Berg AB","jobtitle":"Buyer","question":"Can we meet?"}}"#,
+    }
     let who = visitor(r)
     assert who.name == "Eva Maria Berg" && who.email == "eva@example.test"
     assert who.company == "Berg AB" && who.phone == "+46 70 123 45 67" && who.title == "Buyer"
@@ -27,13 +31,19 @@ test "a secret that the server reports as false is empty" {
 
 test "the message comes first and the proposal names its fields, keeping other answers below" {
     let p = form_trial()
-    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"said\":{\"name\":\"Eva Berg\",\"email\":\"eva@lind.example\",\"company\":\"Lind AB\",\"message\":\"Can we meet?\",\"Interests\":\"Networks\"}}]")
+    p.becomes(
+        "submission",
+        "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Eva Berg\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"said\":{\"name\":\"Eva Berg\",\"email\":\"eva@lind.example\",\"company\":\"Lind AB\",\"message\":\"Can we meet?\",\"Interests\":\"Networks\"}}]",
+    )
     archive_of_forms(mut p)
     p.press("Eva Berg, Contact us")
     p.settles()
     p.press("New person")
     p.settles()
-    assert in_order(p, ["Can we meet?", "Person", "Name", "Eva Berg", "E-mail", "eva@lind.example", "Phone", "Add", "Company", "Lind AB", "Create person and company", "Cancel", "Networks"])
+    assert in_order(p, [
+        "Can we meet?", "Person", "Name", "Eva Berg", "E-mail", "eva@lind.example", "Phone", "Add", "Company", "Lind AB",
+        "Create person and company", "Cancel", "Networks",
+    ])
     p.press("Job title: Add")
     p.types("Job title", "Buyer")
     assert p.holds("Job title") == "Buyer"
@@ -42,14 +52,20 @@ test "the message comes first and the proposal names its fields, keeping other a
 }
 
 fn contact_kinds() -> str {
-    let contacts: Vec<str> = [field("name", "Name", "text"), field("email", "E-mail", "email"), field("more_emails", "Other addresses", "emails")]
+    let contacts: Vec<str> = [
+        field("name", "Name", "text"), field("email", "E-mail", "email"),
+        field("more_emails", "Other addresses", "emails"),
+    ]
     let company: Vec<str> = [field("name", "Name", "text"), field("domain", "Domain", "text")]
     "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(contacts, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\",\"make\"],\"fields\":[${std.text.join(company, ",")}]}"
 }
 
 fn wrote_in(said: str) -> web.Trial needs { std.test.Asserts } {
     let p = form_trial()
-    p.becomes("submission", "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Anna\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"said\":$said}]")
+    p.becomes(
+        "submission",
+        "[{\"id\":\"$A\",\"source\":\"contact\",\"sender\":\"Anna\",\"received\":\"2026-12-27T09:00:00Z\",\"form\":{\"id\":\"$C\",\"name\":\"Contact us\"},\"person\":null,\"state\":\"open\",\"said\":$said}]",
+    )
     archive_of_forms(mut p)
     p.press("Anna, Contact us")
     p.settles()
@@ -146,7 +162,11 @@ test "the first letter writes in each proposed value before a shortcut can take 
     let p = wrote_in(r#"{"firstname":"Anna","email":"anna@example.test"}"#)
     p.press("New person")
     p.settles()
-    for one in [("Name", "Anna", "J"), ("E-mail", "anna@example.test", "j"), ("Phone", "Add", "0"), ("Job title", "Add", "K"), ("Company", "Add", "j")] {
+    for one in [
+        ("Name", "Anna", "J"),
+        ("E-mail", "anna@example.test", "j"),
+        ("Phone", "Add", "0"), ("Job title", "Add", "K"), ("Company", "Add", "j"),
+    ] {
         p.keys("${one.0}: ${one.1}", "Letter", one.2)
         assert p.focus == "proposal ${one.0}" && p.holds(one.0) == one.2
         p.hits_in(one.0, "Enter")

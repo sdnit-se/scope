@@ -10,7 +10,12 @@ priv fn goes_as_far(errand: host.Errand) -> host.Answer needs { Db, Vault, Outsi
 
 priv fn asks_outside(does: str, input: str, head: str) -> host.Answer needs { Db, Vault, Outside, std.Log } fails { Refusal } {
     let body = std.bytes.of_str(std.json.encode(Call { steps: [Step { name: does.clone(), input: input.clone() }] }))
-    goes_as_far(host.Errand { what: .Asked { head: "POST /do HTTP/1.1\r\nHost: x\r\nOrigin: https://scope.example.test\r\nContent-Type: application/json\r\n$head\r\n\r\n", body } })?
+    goes_as_far(host.Errand {
+        what: .Asked {
+            head: "POST /do HTTP/1.1\r\nHost: x\r\nOrigin: https://scope.example.test\r\nContent-Type: application/json\r\n$head\r\n\r\n",
+            body,
+        },
+    })?
 }
 
 priv fn to_its_end(first: host.Answer) -> host.Answer needs { Db, Vault, Outside, std.Log } fails { Refusal } {
@@ -46,7 +51,9 @@ priv fn gmail_has(id: str) needs { Db, Posted } {
     arrived_mail(id, "$id@boats.test")
 }
 
-test "whoever is refused once the world has answered leaves nothing taken, and whoever signed in anew in that browser meanwhile is not refused" {
+test
+    "whoever is refused once the world has answered leaves nothing taken, and whoever signed in anew in that browser meanwhile is not refused"
+{
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let desk = at_a_desk()?
@@ -54,7 +61,8 @@ test "whoever is refused once the world has answered leaves nothing taken, and w
             prepared_box(desk)?
             let looks = std.json.encode(scope.sorting.Past {})
             let cases: Vec<(str, u16)> = [
-                ("still in", 200), ("signed in anew", 200), ("signed in anew twice", 200), ("signed out", 401), ("somebody else signed in", 401),
+                ("still in", 200), ("signed in anew", 200), ("signed in anew twice", 200), ("signed out", 401),
+                ("somebody else signed in", 401),
                 ("may not look back", 403), ("may not keep mail", 403), ("Gmail says no", 0),
             ]
             for (what, status) in cases {
@@ -67,17 +75,30 @@ test "whoever is refused once the world has answered leaves nothing taken, and w
                 wrote(who_comes(session)?, [Change.make("file", id, [to("name", "Visit.txt")])])?
                 let asks = [
                     ("mail.month", looks.clone(), "SELECT count(*) FROM mail_reading WHERE busy <> ''"),
-                    ("mail.import", std.json.encode(scope.sorting.Approved { approval: at(json_of(page.1), "answers.0.approval") }), "SELECT count(*) FROM mail_reading WHERE busy <> ''"),
-                    ("file.put", std.json.encode(scope.files.Put { id, text: .Some("Lake") }), "SELECT count(*) FROM file_used WHERE uses LIKE '%\"waiting\":0%'"),
+                    (
+                        "mail.import",
+                        std.json.encode(scope.sorting.Approved { approval: at(json_of(page.1), "answers.0.approval") }),
+                        "SELECT count(*) FROM mail_reading WHERE busy <> ''",
+                    ),
+                    (
+                        "file.put",
+                        std.json.encode(scope.files.Put { id, text: .Some("Lake") }),
+                        "SELECT count(*) FROM file_used WHERE uses LIKE '%\"waiting\":0%'",
+                    ),
                 ]
                 for (does, input, taken) in asks {
                     if does == "file.put" && what is "may not look back" | "may not keep mail" | "Gmail says no" { continue }
                     let now = in_still(session)?
                     let out = asks_outside(does, input, "Cookie: $now")?
-                    std.test.assert_msg(out.end is .Outside(_) | .Reading(_) && Db.ask(sql.frag(taken))? == "1", "$what $does ${out.status} ${std.text.from_utf8_lossy(out.body)}")
+                    std.test.assert_msg(
+                        out.end is .Outside(_) | .Reading(_) && Db.ask(sql.frag(taken))? == "1",
+                        "$what $does ${out.status} ${std.text.from_utf8_lossy(out.body)}",
+                    )
                     match what {
                         "signed in anew" => { let _ = signed_in("sven@example.test", "g-1", now)? },
-                        "signed in anew twice" => { let _ = signed_in("sven@example.test", "g-1", signed_in("sven@example.test", "g-1", now)?)? },
+                        "signed in anew twice" => {
+                            let _ = signed_in("sven@example.test", "g-1", signed_in("sven@example.test", "g-1", now)?)?
+                        },
                         "signed out" => { let _ = browsed("POST", "/auth/out", "", now)? },
                         "somebody else signed in" => { let _ = olga()?; let _ = signed_in("olga@example.test", "g-2", now)? },
                         "may not look back" => { may_do("seller", "mail.month", false)?; may_do("seller", "mail.import", false)? },
@@ -86,7 +107,10 @@ test "whoever is refused once the world has answered leaves nothing taken, and w
                         _ => (),
                     }
                     let (said, text) = comes_back_in(out)?
-                    std.test.assert_msg(if what == "Gmail says no" { said >= 400 || text.contains("retry") } else { said == status }, "$what $does $said $text")
+                    std.test.assert_msg(
+                        if what == "Gmail says no" { said >= 400 || text.contains("retry") } else { said == status },
+                        "$what $does $said $text",
+                    )
                     std.test.assert_msg(Db.ask(sql.frag(taken))? == "0", "$what $does is still taken")
                     for right in ["mail.month", "mail.import", "mail.log"] { may_do("seller", right, true)? }
                     gmail_has(mail)
@@ -106,13 +130,22 @@ test "an agent that may do less by the time the world has answered leaves nothin
             prepared_box(desk)?
             gmail_has("a")
             let key = agent_in(desk.sven)?
-            let ask = r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scope_do","arguments":{"steps":[{"do":"mail.month","with":{}}]}}}"#
+            let ask =
+                r#"{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"scope_do","arguments":{"steps":[{"do":"mail.month","with":{}}]}}}"#
             for right in ["mail.month", "mail.log"] {
-                let out = goes_as_far(host.Errand { what: .Asked { head: "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer $key\r\n\r\n", body: std.bytes.of_str(ask) } })?
+                let out = goes_as_far(host.Errand {
+                    what: .Asked {
+                        head: "POST /mcp HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\nAuthorization: Bearer $key\r\n\r\n",
+                        body: std.bytes.of_str(ask),
+                    },
+                })?
                 assert out.end is .Outside(_) && Db.ask(sql"SELECT count(*) FROM mail_reading WHERE busy <> ''")? == "1"
                 may_do("seller", right, false)?
                 let (status, said) = comes_back_in(out)?
-                std.test.assert_msg(status == 200 && said.contains("\"isError\":true") && said.contains("forbidden"), "$right $status $said")
+                std.test.assert_msg(
+                    status == 200 && said.contains("\"isError\":true") && said.contains("forbidden"),
+                    "$right $status $said",
+                )
                 std.test.assert_msg(Db.ask(sql"SELECT count(*) FROM mail_reading WHERE busy <> ''")? == "0", right)
                 may_do("seller", right, true)?
             }

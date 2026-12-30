@@ -60,7 +60,9 @@ priv struct Today { date: str, since: str }
 
 priv fn today_of(id: scope.Id) -> Today needs { scope.Records } fails { scope.Refusal } {
     let now = scope.moment()
-    let found: Vec<Visits> = scope.known_unseen("Only the colleague sees their own visits, also when a timer gets the morning ready.", sql"""
+    let found: Vec<Visits> = scope.known_unseen(
+        "Only the colleague sees their own visits, also when a timer gets the morning ready.",
+        sql"""
         SELECT coalesce(m.zone, (SELECT value ->> '$$' FROM setting WHERE lower(name) = 'zone'), 'UTC') AS zone, v.latest, v.previous, coalesce(e.ends, '[]') AS ends
         FROM member m LEFT JOIN visits v ON v.id = m.id LEFT JOIN visit_ends e ON e.id = m.id WHERE m.id = $id
         """)?
@@ -75,7 +77,11 @@ priv fn today_of(id: scope.Id) -> Today needs { scope.Records } fails { scope.Re
 @derive(Copy, std.Json)
 priv struct Count { count: u64 }
 
-priv fn count_for(member: scope.Id, kind: str, filters: Vec<scope.Where>) -> (u64, Option<scope.Find>) needs { scope.Records } fails { scope.Refusal } {
+priv fn count_for(
+    member: scope.Id,
+    kind: str,
+    filters: Vec<scope.Where>,
+) -> (u64, Option<scope.Find>) needs { scope.Records } fails { scope.Refusal } {
     let all = filters.clone()
     all.push(equal("owner", "me"))
     let list = scope.Find { kind: kind.clone(), fits: .Some(scope.Where { all: .Some(all) }) }
@@ -92,7 +98,8 @@ priv fn count_for(member: scope.Id, kind: str, filters: Vec<scope.Where>) -> (u6
 priv fn morning(member: scope.Id) -> Evidence needs { scope.Records } fails { scope.Refusal } {
     let start = today_of(member)?.since
     let (changed, touched) = count_for(member, "company", [equal("customer", "current"),
-        scope.Where { field: .Some("last_said"), from: .Some(.Str(start.clone())) }])?
+        scope.Where { field: .Some("last_said"), from: .Some(.Str(start.clone())) }
+    ])?
     let (waiting, replies) = count_for(member, "thread", [equal("state", "needs_reply")])?
     let (late, tasks) = count_for(member, "task", [scope.activity.overdue()])?
     let lists = Lists { changed: touched, waiting: replies, late: tasks }
@@ -112,7 +119,10 @@ priv fn overview(facts: Facts, words: str) -> Proposal {
     let .Ok(headings) = try std.json.decode<Headings>(words) else { return Proposal { state: "unavailable" } }
     let lines: Vec<Line> = []
     for (heading, count) in [(headings.changed, facts.changed), (headings.waiting, facts.waiting), (headings.late, facts.late)] {
-        if heading.trim().is_empty() || heading.len() > 90 || !std.bytes.of_str(heading).all({ c => c >= 128 || (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') || c == ' ' }) {
+        if heading.trim().is_empty()
+            || heading.len() > 90
+            || !std.bytes.of_str(heading).all({ c => c >= 128 || (c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z') || c == ' ' })
+        {
             return Proposal { state: "unavailable" }
         }
         lines.push(Line { text: "$heading · $count", sources: [] })

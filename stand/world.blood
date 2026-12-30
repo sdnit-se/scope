@@ -33,11 +33,24 @@ pub struct World {
 
 pub fn World.new(setup: Setup, now: i64, chance: str = "") -> World fails { Wrong } {
     let w = World {
-        setup: setup.clone(), seed: if setup.seed.is_empty() { chance.clone() } else { setup.seed.clone() }, made: 0, ways: [], heard: [], heard_before: 0, began: 0, google: Google.new(setup.google), kleer: setup.kleer.clone(), resend: Resend { mails: [], hooks: [] },
+        setup: setup.clone(),
+        seed: if setup.seed.is_empty() { chance.clone() } else { setup.seed.clone() },
+        made: 0,
+        ways: [],
+        heard: [],
+        heard_before: 0,
+        began: 0,
+        google: Google.new(setup.google),
+        kleer: setup.kleer.clone(),
+        resend: Resend { mails: [], hooks: [] },
         amazon: Amazon.new(setup.amazon, now), letters: [], clef: setup.cloudflare.clone(),
     }
     for one in setup.google.accounts { w.opens_account(one, now)? }
-    for one in setup.amazon.sets { if !one.queue.is_empty() && !w.amazon.queue.any({ told => told.queue == one.queue }) { w.puts_in_queue(one.queue, "Successfully validated SNS topic for Amazon SES event publishing.", now) } }
+    for one in setup.amazon.sets {
+        if !one.queue.is_empty() && !w.amazon.queue.any({ told => told.queue == one.queue }) {
+            w.puts_in_queue(one.queue, "Successfully validated SNS topic for Amazon SES event publishing.", now)
+        }
+    }
     w
 }
 
@@ -54,10 +67,23 @@ pub fn World.fresh(mut w: World, what: str) -> str {
     std.enc.hex_str(std.crypto.sha256("${w.seed} $what ${w.made}"))
 }
 
-pub struct Asked { pub method: str, pub host: str, pub path: str, pub query: str, pub lines: Vec<Line>, pub body: Vec<u8>, priv root: str, priv written: str }
+pub struct Asked {
+    pub method: str,
+    pub host: str,
+    pub path: str,
+    pub query: str,
+    pub lines: Vec<Line>,
+    pub body: Vec<u8>,
+    priv root: str,
+    priv written: str,
+}
 
 pub fn Asked.new(method: str, target: str, lines: Vec<Line>, body: Vec<u8>, sealed: bool = false) -> Asked {
-    let (path, query) = if (try target.split_once("?")) is .Ok(two) { (two.before.clone(), two.after.clone()) } else { (target.clone(), "") }
+    let (path, query) = if (try target.split_once("?")) is .Ok(two) {
+        (two.before.clone(), two.after.clone())
+    } else {
+        (target.clone(), "")
+    }
     let here = header(lines, "host")
     let bits = path.split("/")
     let first = bits.get(1) ?? ""
@@ -65,7 +91,16 @@ pub fn Asked.new(method: str, target: str, lines: Vec<Line>, body: Vec<u8>, seal
     let host = if named { first.clone() } else { here.split(":")[0].lower() }
     let rest = if named { path[first.len() + 1..].clone() } else { path.clone() }
     let root = if named { "${if sealed { "https" } else { "http" }}://$here/" } else { "https://" }
-    Asked { method: method.upper(), host, path: if rest.is_empty() { "/" } else { rest }, query, lines: lines.clone(), body: body.clone(), root, written: path }
+    Asked {
+        method: method.upper(),
+        host,
+        path: if rest.is_empty() { "/" } else { rest },
+        query,
+        lines: lines.clone(),
+        body: body.clone(),
+        root,
+        written: path,
+    }
 }
 
 pub fn Asked.link(a: Asked, rest: str) -> str { "${a.root}$rest" }
@@ -74,13 +109,17 @@ pub fn Asked.said(a: Asked, name: str) -> str { header(pairs(a.query), name) }
 pub fn Asked.all_said(a: Asked, name: str) -> Vec<str> { [one.value.clone() for one in pairs(a.query) if one.name == name] }
 pub fn Asked.text(a: Asked) -> str { std.text.from_utf8_lossy(a.body) }
 pub fn Asked.bearer(a: Asked) -> str { (a.line("authorization").strip_prefix("Bearer ") ?? "").trim() }
-pub fn Asked.what(a: Asked) -> str { "${a.method} ${a.host}${a.path}${if a.query.is_empty() { "" } else { "?${a.query}" }} ${a.line("x-amz-target")}".trim() }
+pub fn Asked.what(a: Asked) -> str {
+    "${a.method} ${a.host}${a.path}${if a.query.is_empty() { "" } else { "?${a.query}" }} ${a.line("x-amz-target")}".trim()
+}
 
 pub struct Answer { pub status: u16, pub kind: str, pub lines: Vec<Line>, pub body: Vec<u8>, priv later: bool }
 
 priv const JSON: str = "application/json; charset=UTF-8"
 
-priv fn answer(status: u16, kind: str, body: str) -> Answer { Answer { status, kind: kind.clone(), lines: [], body: std.bytes.of_str(body), later: false } }
+priv fn answer(status: u16, kind: str, body: str) -> Answer {
+    Answer { status, kind: kind.clone(), lines: [], body: std.bytes.of_str(body), later: false }
+}
 priv fn json(status: u16, value: std.json.Value) -> Answer { answer(status, JSON, std.json.encode(value)) }
 priv fn sends_to(address: str) -> Answer { answer(302, "text/html; charset=UTF-8", "").with("Location", address) }
 priv fn not_yet() -> Answer { Answer { later: true, ..answer(204, "", "") } }
@@ -115,7 +154,9 @@ pub struct Way {
     pub ms: u32 = 0,
 }
 
-priv fn undoing(way: Option<Way>) -> Option<Way> { if way is .Some(told) && told.how is .Refuse | .Drop { .Some(told.clone()) } else { .None } }
+priv fn undoing(way: Option<Way>) -> Option<Way> {
+    if way is .Some(told) && told.how is .Refuse | .Drop { .Some(told.clone()) } else { .None }
+}
 
 pub fn World.behaves(mut w: World, way: Way) { w.ways.push(way.clone()) }
 
@@ -152,7 +193,16 @@ pub fn World.hears_of(mut w: World, what: str, lines: Vec<Line>, body: [u8], now
     let n = w.heard_before + w.heard.len() + 1
     let plain = try std.bytes.to_str(body)
     let how: Option<How> = if way is .Some(told) { .Some(told.how) } else { .None }
-    w.heard.push(Heard { n, at: iso(now), what: what.clone(), lines: lines.clone(), body: if plain is .Ok(said) { said.clone() } else { std.enc.base64_str(body, .Standard) }, base64: plain.is_err(), status: 0, how })
+    w.heard.push(Heard {
+        n,
+        at: iso(now),
+        what: what.clone(),
+        lines: lines.clone(),
+        body: if plain is .Ok(said) { said.clone() } else { std.enc.base64_str(body, .Standard) },
+        base64: plain.is_err(),
+        status: 0,
+        how,
+    })
     (way, n)
 }
 
@@ -220,25 +270,84 @@ pub fn World.web(mut w: World, asked: Asked, now: i64) -> Turn<Answer> {
 pub fn World.reply(mut w: World, asked: Asked, since: i64, now: i64) -> Answer {
     let host = asked.host
     match host {
-        "accounts.google.com" | "oauth2.googleapis.com" | "www.googleapis.com" | "openidconnect.googleapis.com" => w.google_answers(asked, now),
+        "accounts.google.com"
+            | "oauth2.googleapis.com"
+            | "www.googleapis.com"
+            | "openidconnect.googleapis.com" => w.google_answers(asked, now),
         "gmail.googleapis.com" => w.gmail_answers(asked, now),
         "api.kleer.se" => w.kleer_answers(asked),
         "api.resend.com" | "inbound-cdn.resend.com" => w.resend_answers(asked, now),
         "api.cloudflare.com" => w.clef_answers(asked),
         "bedrock-runtime.eu-north-1.amazonaws.com" | "bedrock-runtime.eu-central-1.amazonaws.com" => w.converse(asked),
-        _ => if host.starts_with("email.") && host.ends_with(".amazonaws.com") { w.letter_answers(asked, now) } else if host.starts_with("sqs.") && host.ends_with(".amazonaws.com") { w.queue_answers(asked, since, now) } else { json(502, object([("stand", text("Nobody pretends to be $host here."))])) },
+        _ => if host.starts_with("email.") && host.ends_with(".amazonaws.com") {
+            w.letter_answers(asked, now)
+        } else if host.starts_with("sqs.") && host.ends_with(".amazonaws.com") {
+            w.queue_answers(asked, since, now)
+        } else {
+            json(502, object([("stand", text("Nobody pretends to be $host here."))]))
+        },
     }
 }
 
 priv fn refusal(host: str, way: Way) -> Answer {
     let status = if way.status == 0 { 503 } else { way.status }
-    if way.text is .Some(whole) { return answer(status, if whole.starts_with("{") || whole.starts_with("[") { JSON } else { "text/plain" }, whole) }
+    if way.text is .Some(whole) {
+        return answer(status, if whole.starts_with("{") || whole.starts_with("[") { JSON } else { "text/plain" }, whole)
+    }
     let why = way.reason
     match host {
-        "accounts.google.com" | "oauth2.googleapis.com" => oauth_no(status, if !why.is_empty() { why } else { match status { 400 => "invalid_grant", 401 => "invalid_client", _ => "internal_failure" } }, "The stand was told to refuse."),
-        "gmail.googleapis.com" | "www.googleapis.com" | "openidconnect.googleapis.com" => google_no(status, if !why.is_empty() { why } else { match status { 400 => "invalidArgument", 401 => "authError", 403 => "insufficientPermissions", 404 => "notFound", 429 => "rateLimitExceeded", _ => "backendError" } }, "The stand was told to refuse."),
-        "api.resend.com" => resend_no(status, if !why.is_empty() { why } else { match status { 401 => "missing_api_key", 403 => "invalid_api_key", 404 => "not_found", 429 => "rate_limit_exceeded", _ => "application_error" } }, "The stand was told to refuse."),
-        "api.cloudflare.com" => clef_no(status, std.num.parse_u64(why) ?? (match status { 401 => 10_000, 429 => 3_040, _ => 3_043 }), "The stand was told to refuse."),
-        _ => if host.starts_with("sqs.") { queue_no(status, if why.is_empty() { "InternalFailure" } else { why }, "The stand was told to refuse.") } else { json(status, object([])) },
+        "accounts.google.com"
+            | "oauth2.googleapis.com" => oauth_no(
+                status,
+                if !why.is_empty() {
+                    why
+                } else {
+                    match status { 400 => "invalid_grant", 401 => "invalid_client", _ => "internal_failure" }
+                },
+                "The stand was told to refuse.",
+            ),
+        "gmail.googleapis.com"
+            | "www.googleapis.com"
+            | "openidconnect.googleapis.com" => google_no(
+                status,
+                if !why.is_empty() {
+                    why
+                } else {
+                    match status {
+                        400 => "invalidArgument",
+                        401 => "authError",
+                        403 => "insufficientPermissions",
+                        404 => "notFound",
+                        429 => "rateLimitExceeded",
+                        _ => "backendError",
+                    }
+                },
+                "The stand was told to refuse.",
+            ),
+        "api.resend.com" => resend_no(
+            status,
+            if !why.is_empty() {
+                why
+            } else {
+                match status {
+                    401 => "missing_api_key",
+                    403 => "invalid_api_key",
+                    404 => "not_found",
+                    429 => "rate_limit_exceeded",
+                    _ => "application_error",
+                }
+            },
+            "The stand was told to refuse.",
+        ),
+        "api.cloudflare.com" => clef_no(
+            status,
+            std.num.parse_u64(why) ?? (match status { 401 => 10_000, 429 => 3_040, _ => 3_043 }),
+            "The stand was told to refuse.",
+        ),
+        _ => if host.starts_with("sqs.") {
+            queue_no(status, if why.is_empty() { "InternalFailure" } else { why }, "The stand was told to refuse.")
+        } else {
+            json(status, object([]))
+        },
     }
 }

@@ -37,7 +37,9 @@ test "a text saves itself when one rests, says so, and says what it goes on from
     assert p.holds("Text") == "Called Kim today" && saves(p) == 0 && p.shows("Saving ...")
     assert (p.kept.lookup(KEPT) ?? "").contains("Called Kim t")
     p.rests("Text")
-    assert saves(p) == 1 && last_saved(p).contains("\"set\":{\"body\":\"Called Kim today\",\"blocks\":null}") && last_saved(p).contains("\"from\":{\"body\":\"Called Kim\",\"blocks\":null}")
+    assert saves(p) == 1
+        && last_saved(p).contains("\"set\":{\"body\":\"Called Kim today\",\"blocks\":null}")
+        && last_saved(p).contains("\"from\":{\"body\":\"Called Kim\",\"blocks\":null}")
     p.settles()
     assert p.shows("Saved") && !p.shows("Saving ...") && p.kept.lookup(KEPT) == .Some("\"\"") && p.holds("Text") == "Called Kim today"
     p.rests("Text")
@@ -66,7 +68,9 @@ test "a colleague in the same text loses nothing and neither does whoever writes
     p.settles()
     assert p.holds("Text") == "one theirs\ntwo mine" && !p.shows("Somebody has changed this.")
     p.settles()
-    assert last_saved(p).contains("\"body\":\"one theirs\\n\\ntwo mine\"") && last_saved(p).contains("\"from\":{\"body\":\"one theirs\\n\\ntwo\"") && p.shows("Saved")
+    assert last_saved(p).contains("\"body\":\"one theirs\\n\\ntwo mine\"")
+        && last_saved(p).contains("\"from\":{\"body\":\"one theirs\\n\\ntwo\"")
+        && p.shows("Saved")
     let n = saves(p)
     p.becomes("note", in_note("one theirs\n\ntwo mine\n\nthree"))
     assert p.holds("Text") == "one theirs\ntwo mine\nthree" && saves(p) == n
@@ -82,7 +86,10 @@ test "without a line it waits in this browser, and is saved when the page is ope
     assert p.holds("Text") == "ab" && p.shows("Saving ...")
     let kept = p.kept.lookup(KEPT) ?? ""
     let again = a_text("a", kept)
-    assert again.holds("Text") == "ab" && again.shows("Saving ...") && again.app.v.wake > again.now.to_i64() && again.app.v.wake <= again.now.to_i64() + 5_001
+    assert again.holds("Text") == "ab"
+        && again.shows("Saving ...")
+        && again.app.v.wake > again.now.to_i64()
+        && again.app.v.wake <= again.now.to_i64() + 5_001
     again.waits(20_000)
     again.settles()
     assert again.holds("Text") == "ab" && saves(again) == 1 && last_saved(again).contains("\"body\":\"ab\"") && again.shows("Saved")
@@ -224,7 +231,9 @@ test "what stands there from before a save is not listened to while it is asked 
     p.settles()
     p.rests("Text")
     p.settles()
-    assert p.holds("Text") == "Called Kim toda" && last_saved(p).contains("\"body\":\"Called Kim toda\"") && last_saved(p).contains("\"from\":{\"body\":\"Called Kim tod\"")
+    assert p.holds("Text") == "Called Kim toda"
+        && last_saved(p).contains("\"body\":\"Called Kim toda\"")
+        && last_saved(p).contains("\"from\":{\"body\":\"Called Kim tod\"")
 }
 
 test "what a colleague writes in the line where a word is being put together comes in once the word is there" {
@@ -237,7 +246,8 @@ test "what a colleague writes in the line where a word is being put together com
     assert p.holds("Text") == "Nora: Called Kim today "
     p.rests("Text")
     p.settles()
-    assert last_saved(p).contains("\"body\":\"Nora: Called Kim today\"") && last_saved(p).contains("\"from\":{\"body\":\"Nora: Called Kim\"")
+    assert last_saved(p).contains("\"body\":\"Nora: Called Kim today\"")
+        && last_saved(p).contains("\"from\":{\"body\":\"Nora: Called Kim\"")
 }
 
 test "what was saved and is taken back again is gone here too, and one writes on from there" {
@@ -313,7 +323,11 @@ test "what one has left unsaved here is not saved for somebody else who signs in
     let kept = first.kept.lookup(KEPT) ?? ""
     let k: Map<str, str> = Map.new()
     k.insert(KEPT.replace("0000000000ff", "0000000000ee"), kept.clone())
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("one"))], kinds: MAY, begins: web.Begins { kept: k })
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/", [("note", in_note("one"))], kinds: MAY,
+        begins: web.Begins { kept: k },
+    )
     p.waits(20_000)
     p.settles()
     assert p.holds("Text") == "one" && saves(p) == 0
@@ -332,9 +346,13 @@ test "a text that another day's page left is saved from wherever one is" {
     assert saves(p) == 1 && last_saved(p).contains("\"body\":\"one more\"")
 }
 
-test "a picture whose tab was closed before the server had all of it is said when its text is gone on with, and one that had come is there" {
+test
+    "a picture whose tab was closed before the server had all of it is said when its text is gone on with, and one that had come is there"
+{
     for (refused, has) in [("Not all of Boat.png has come. Send it again.", false), ("", true)] {
-        let lines = prose.drafted("{\"id\":1,\"runs\":[{\"text\":\"Look\"}]}\n{\"id\":2,\"is\":\"image\",\"set\":\"{\\\"src\\\":\\\"/file/$A\\\",\\\"alt\\\":\\\"Boat.png\\\",\\\"title\\\":null,\\\"width\\\":null,\\\"height\\\":null,\\\"align\\\":\\\"left\\\",\\\"fileId\\\":null,\\\"href\\\":\\\"\\\",\\\"sent\\\":5}\"}")
+        let lines = prose.drafted(
+            "{\"id\":1,\"runs\":[{\"text\":\"Look\"}]}\n{\"id\":2,\"is\":\"image\",\"set\":\"{\\\"src\\\":\\\"/file/$A\\\",\\\"alt\\\":\\\"Boat.png\\\",\\\"title\\\":null,\\\"width\\\":null,\\\"height\\\":null,\\\"align\\\":\\\"left\\\",\\\"fileId\\\":null,\\\"href\\\":\\\"\\\",\\\"sent\\\":5}\"}",
+        )
         let p = a_text("Look", std.json.encode(prose.left(prose.Kept { body: "Look" }, lines, a_text("").now.to_i64())), "null", "closed")
         p.settles()
         assert saves(p) == 0
@@ -379,8 +397,13 @@ test "what the server refuses is said, stays in this browser and goes again with
 
 test "a picture in a text that is there is put on it once that is saved with it, and goes into the trash with its place" {
     let k: Map<str, str> = Map.new()
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds, begins: web.Begins { kept: k })
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/", [("note", in_note("Look"))], kinds: kinds,
+        begins: web.Begins { kept: k },
+    )
     p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.settles()
     p.poured()
@@ -388,7 +411,8 @@ test "a picture in a text that is there is put on it once that is saved with it,
     assert !p.sent.any({ one => one.contains("\"draft\":false") })
     p.rests("Text")
     p.settles()
-    assert last_saved(p).contains("![Boat.png](/file/") && p.sent.any({ one => one.contains("file.done") && one.contains("\"on\":\"$K\"") && one.contains("\"draft\":false") })
+    assert last_saved(p).contains("![Boat.png](/file/")
+        && p.sent.any({ one => one.contains("file.done") && one.contains("\"on\":\"$K\"") && one.contains("\"draft\":false") })
     let id = last_saved(p).split("/file/")[1][..36].clone()
     p.keys("Text", "Mod+z")
     p.rests("Text")
@@ -401,7 +425,9 @@ test "a picture in a text that is there is put on it once that is saved with it,
 }
 
 fn hears_in_text(p: web.Trial) -> str {
-    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "contenteditable") == .Some("true") { return p.app.drawn.attr(i.to_u32(), "on") ?? "" } }
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "contenteditable") == .Some("true") { return p.app.drawn.attr(i.to_u32(), "on") ?? "" }
+    }
     ""
 }
 test "a price or a date with a stroke in it asks for nothing, and Enter after it is a new line" {
@@ -413,9 +439,15 @@ test "a price or a date with a stroke in it asks for nothing, and Enter after it
 }
 
 test "a picture that is cut out stays on its note, for whoever puts it in elsewhere, and one that is taken away goes" {
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
     for (how, goes) in [("deleteByCut", false), ("deleteContentBackward", true)] {
-        let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("![Boat](/file/$A)\n\nLook"))], kinds: kinds.clone())
+        let p = web.trial(
+            web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+            "/text/",
+            [("note", in_note("![Boat](/file/$A)\n\nLook"))],
+            kinds: kinds.clone(),
+        )
         p.press_at("Text", "$A")
         p.asks("Text", how)
         p.rests("Text")
@@ -426,7 +458,8 @@ test "a picture that is cut out stays on its note, for whoever puts it in elsewh
 
 test "a picture out of a note that is still being written is put on the text that it is put into" {
     let p = a_text("Look")
-    let own = "{\"id\":1,\"is\":\"image\",\"set\":\"{\\\"src\\\":\\\"/file/$A\\\",\\\"alt\\\":null,\\\"title\\\":null,\\\"width\\\":null,\\\"height\\\":null,\\\"align\\\":\\\"left\\\",\\\"fileId\\\":null,\\\"href\\\":\\\"\\\",\\\"sent\\\":5}\"}"
+    let own =
+        "{\"id\":1,\"is\":\"image\",\"set\":\"{\\\"src\\\":\\\"/file/$A\\\",\\\"alt\\\":null,\\\"title\\\":null,\\\"width\\\":null,\\\"height\\\":null,\\\"align\\\":\\\"left\\\",\\\"fileId\\\":null,\\\"href\\\":\\\"\\\",\\\"sent\\\":5}\"}"
     p.asks("Text", "insertFromPaste", "x", own)
     p.rests("Text")
     p.settles()
@@ -435,8 +468,12 @@ test "a picture out of a note that is still being written is put on the text tha
 }
 
 test "a wrong picture that is taken out while it is on its way is put nowhere" {
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/", [("note", in_note("Look"))], kinds: kinds,
+    )
     p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.rests("Text")
     p.settles()
@@ -445,12 +482,17 @@ test "a wrong picture that is taken out while it is on its way is put nowhere" {
     p.settles()
     p.poured()
     p.settles()
-    assert last_saved(p).contains("\"body\":\"Look\"") && !p.sent.any({ one => one.contains("file.done") && one.contains("\"draft\":false") })
+    assert last_saved(p).contains("\"body\":\"Look\"")
+        && !p.sent.any({ one => one.contains("file.done") && one.contains("\"draft\":false") })
 }
 
 test "a picture that is taken away while it is on its way, and put back, is put on its note once it has come" {
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/", [("note", in_note("Look"))], kinds: kinds,
+    )
     p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     for key in ["Mod+z", "Mod+y"] {
         p.keys("Text", key)
@@ -478,9 +520,16 @@ test "Text style offers all six headings and saves their level" {
 }
 
 test "each of several pictures is put on the note as soon as it has come" {
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
-    p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"},{\"key\":\"b\",\"name\":\"Quay.png\",\"size\":5,\"type\":\"image/png\"}]")
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/", [("note", in_note("Look"))], kinds: kinds,
+    )
+    p.puts_files(
+        "Text",
+        "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"},{\"key\":\"b\",\"name\":\"Quay.png\",\"size\":5,\"type\":\"image/png\"}]",
+    )
     p.settles()
     p.rests("Text")
     p.settles()
@@ -496,12 +545,25 @@ test "each of several pictures is put on the note as soon as it has come" {
 }
 
 test "what somebody writes, pastes or names where a picture is marked comes into a line under it" {
-    for (body, wants) in [("![Boat](/file/$A)", "\nnew"), ("![Boat](/file/$A)\n\nLook", "\nnew\nLook"), ("- ![Boat](/file/$A)", "\n\nnew")] {
+    for (body, wants) in [
+        ("![Boat](/file/$A)", "\nnew"),
+        ("![Boat](/file/$A)\n\nLook", "\nnew\nLook"),
+        ("- ![Boat](/file/$A)", "\n\nnew"),
+    ] {
         for how in ["letters", "insertText", "insertFromPaste", "ours", "Enter"] {
             let p = a_text(body)
             p.press_at("Text", "$A")
             if how == "Enter" { p.keys("Text", "Enter") }
-            if how is "letters" | "Enter" { p.writes("Text", "new") } else { p.asks("Text", if how == "ours" { "insertFromPaste" } else { how }, "new", if how == "ours" { "{\"id\":1,\"runs\":[{\"text\":\"new\"}]}" } else { "" }) }
+            if how is "letters" | "Enter" {
+                p.writes("Text", "new")
+            } else {
+                p.asks(
+                    "Text",
+                    if how == "ours" { "insertFromPaste" } else { how },
+                    "new",
+                    if how == "ours" { "{\"id\":1,\"runs\":[{\"text\":\"new\"}]}" } else { "" },
+                )
+            }
             std.test.assert_eq_str("$how in $body", p.holds("Text"), wants)
             p.rests("Text")
             p.settles()
@@ -556,8 +618,15 @@ test "a picture that is marked is made small, moved and thrown away with a press
 }
 
 test "a text that is saved comes in after a stroke, with what is set on it, and an empty one is not offered" {
-    let kinds = "${MAY[..MAY.len() - 1]},${a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("text", "Text", "prose")])}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("")), ("phrase", "[{\"id\":\"$A\",\"name\":\"Our visit\",\"text\":\"We come on **Tuesday**\\n\\n- a map\\n- a key\"},{\"id\":\"$B\",\"name\":\"Ourselves\",\"text\":null}]")], kinds: kinds)
+    let kinds =
+        "${MAY[..MAY.len() - 1]},${a_kind("phrase", "Saved texts", "Saved text", [field("name", "Name", "text"), field("text", "Text", "prose")])}]"
+    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [
+        ("note", in_note("")),
+        (
+            "phrase",
+            "[{\"id\":\"$A\",\"name\":\"Our visit\",\"text\":\"We come on **Tuesday**\\n\\n- a map\\n- a key\"},{\"id\":\"$B\",\"name\":\"Ourselves\",\"text\":null}]",
+        ),
+    ], kinds: kinds)
     p.writes("Text", "/")
     p.settles()
     assert p.shows("Our visit")
@@ -583,8 +652,12 @@ test "Escape after a sign is for good, and what was found for other letters is n
 }
 
 test "a text is saved without a picture that is still on its way, once more with it, and both go in one call" {
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("Look"))], kinds: kinds)
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/", [("note", in_note("Look"))], kinds: kinds,
+    )
     p.puts_files("Text", "[{\"key\":\"a\",\"name\":\"Boat.png\",\"size\":5,\"type\":\"image/png\"}]")
     p.writes("Text", "here")
     p.rests("Text")
@@ -593,7 +666,10 @@ test "a text is saved without a picture that is still on its way, once more with
     p.poured()
     p.settles()
     let last = last_saved(p)
-    assert last.contains("![Boat.png](/file/") && last.contains("\"do\":\"file.done\"") && last.contains("\"on\":\"$K\"") && p.shows("Saved")
+    assert last.contains("![Boat.png](/file/")
+        && last.contains("\"do\":\"file.done\"")
+        && last.contains("\"on\":\"$K\"")
+        && p.shows("Saved")
     p.puts_files("Text", "[{\"key\":\"b\",\"name\":\"Plan.png\",\"size\":7,\"type\":\"image/png\"}]")
     p.poured()
     p.settles()
@@ -614,8 +690,14 @@ test "one can look for somebody again where one has hit Escape" {
 }
 
 test "a cut that is taken back is none, so what is taken away after that goes" {
-    let kinds = "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
-    let p = web.trial(web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }, "/text/", [("note", in_note("![Boat](/file/$A)\n\nLook"))], kinds: kinds)
+    let kinds =
+        "${MAY[..MAY.len() - 1]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[]}]"
+    let p = web.trial(
+        web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] },
+        "/text/",
+        [("note", in_note("![Boat](/file/$A)\n\nLook"))],
+        kinds: kinds,
+    )
     p.press_at("Text", "$A")
     p.asks("Text", "deleteByCut")
     p.keys("Text", "Mod+z")
@@ -640,7 +722,12 @@ test "Tab moves a point in, and leaves the text after Escape" {
 
 test "whom or what one names after @ is found and stands there, and what a line can be comes after /" {
     let site = web.Site { around: part.site, pages: [web.page<TextPage, TextAt, str>("text")] }
-    let p = web.trial(site, "/text", [("note", in_note("Ask")), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")], kinds: "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]", says: [("search", "{\"hits\":[{\"id\":\"$C\",\"kind\":\"person\",\"name\":\"Kimberly Ek\"}]}")])
+    let p = web.trial(
+        site, "/text",
+        [("note", in_note("Ask")), ("member", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"}]")],
+        kinds: "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[]}]",
+        says: [("search", "{\"hits\":[{\"id\":\"$C\",\"kind\":\"person\",\"name\":\"Kimberly Ek\"}]}")],
+    )
     p.writes("Text", " @")
     p.settles()
     assert p.shows("Kim Lind") && p.shows("Åsa Ek")

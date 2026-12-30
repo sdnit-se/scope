@@ -10,7 +10,15 @@ pub fn header(lines: [Line], name: str) -> str {
     ""
 }
 
-pub struct Part { pub id: str, pub kind: str, pub lines: Vec<Line>, pub file: str, pub charset: str, pub body: Vec<u8>, pub parts: Vec<Part> }
+pub struct Part {
+    pub id: str,
+    pub kind: str,
+    pub lines: Vec<Line>,
+    pub file: str,
+    pub charset: str,
+    pub body: Vec<u8>,
+    pub parts: Vec<Part>,
+}
 
 pub fn message(raw: [u8]) -> Part { part_of(raw, "") }
 
@@ -22,7 +30,9 @@ priv fn part_of(raw: [u8], id: str) -> Part {
     let edge = header(more, "boundary")
     let parts: Vec<Part> = []
     if kind.starts_with("multipart/") && !edge.is_empty() && id.len() < 100 {
-        for (start, end) in pieces(raw, from, "--$edge") { parts.push(part_of(raw[start..end], if id.is_empty() { "${parts.len()}" } else { "$id.${parts.len()}" })) }
+        for (start, end) in pieces(raw, from, "--$edge") {
+            parts.push(part_of(raw[start..end], if id.is_empty() { "${parts.len()}" } else { "$id.${parts.len()}" }))
+        }
     }
     let body: Vec<u8> = if parts.is_empty() { undone(raw[from..], header(lines, "content-transfer-encoding").trim().lower()) } else { [] }
     Part { id: id.clone(), kind, lines, file, charset: header(more, "charset").lower(), body, parts }
@@ -32,7 +42,11 @@ pub fn head_of(raw: [u8]) -> (Vec<Line>, u64) {
     let (lines, at) = lines_of(raw)
     for one in mut lines {
         if !one.value.contains("=?") { continue }
-        one.value = if one.name.lower() is "from" | "sender" | "reply-to" | "to" | "cc" | "bcc" { std.text.join([who.written() for who in people(one.value)], ", ") } else { plain_words(one.value) }
+        one.value = if one.name.lower() is "from" | "sender" | "reply-to" | "to" | "cc" | "bcc" {
+            std.text.join([who.written() for who in people(one.value)], ", ")
+        } else {
+            plain_words(one.value)
+        }
     }
     (lines, at)
 }
@@ -121,7 +135,15 @@ priv fn unquoted(body: [u8], in_header: bool) -> Vec<u8> {
     while at < body.len() {
         let c = body[at]
         at += 1
-        if c == '_' && in_header { out.push(' ') } else if c != '=' { out.push(c) } else if at < body.len() && body[at] == '\n' { at += 1 } else if at + 1 < body.len() && body[at] == '\r' { at += 2 } else if at + 1 < body.len() {
+        if c == '_' && in_header {
+            out.push(' ')
+        } else if c != '=' {
+            out.push(c)
+        } else if at < body.len() && body[at] == '\n' {
+            at += 1
+        } else if at + 1 < body.len() && body[at] == '\r' {
+            at += 2
+        } else if at + 1 < body.len() {
             if std.enc.hex_nibble(body[at]) is .Some(high) && std.enc.hex_nibble(body[at + 1]) is .Some(low) {
                 out.push(high * 16 + low)
                 at += 2
@@ -176,14 +198,22 @@ pub fn people(value: str) -> Vec<Person> {
         let bits = outside_quotes(part, ':')
         let one = std.text.trim_matches(bits[bits.len() - 1].trim(), ";").trim()
         if one.is_empty() { continue }
-        if (try one.rsplit_once("<")) is .Ok(two) { out.push(Person { name: bare(two.before), email: std.text.trim_matches(two.after.trim(), ">").trim() }) } else { out.push(Person { name: "", email: one }) }
+        if (try one.rsplit_once("<")) is .Ok(two) {
+            out.push(Person { name: bare(two.before), email: std.text.trim_matches(two.after.trim(), ">").trim() })
+        } else {
+            out.push(Person { name: "", email: one })
+        }
     }
     out
 }
 
 pub fn is_address(value: str) -> bool {
     let two = value.split_once("@") catch { NotFound => return false }
-    !two.before.is_empty() && two.after.len() > 2 && two.after.contains(".") && !two.after.contains("@") && !std.bytes.of_str(value).any({ c => c <= ' ' || c is '<' | '>' | ',' | ';' || c == 127 })
+    !two.before.is_empty()
+        && two.after.len() > 2
+        && two.after.contains(".")
+        && !two.after.contains("@")
+        && !std.bytes.of_str(value).any({ c => c <= ' ' || c is '<' | '>' | ',' | ';' || c == 127 })
 }
 
 pub fn words_in(part: Part) -> str {
@@ -206,7 +236,11 @@ priv fn without_tags(page: str) -> str {
     for one in page.split("<") {
         let two = one.split_once(">") catch { NotFound => { if out.is_empty() { out.push(one) }; continue } }
         let tag = two.before.lower()
-        if hidden.is_empty() && (tag.starts_with("style") || tag.starts_with("script")) { hidden = "/${tag[..5]}" } else if !hidden.is_empty() && tag.starts_with(hidden) { hidden = "" }
+        if hidden.is_empty() && (tag.starts_with("style") || tag.starts_with("script")) {
+            hidden = "/${tag[..5]}"
+        } else if !hidden.is_empty() && tag.starts_with(hidden) {
+            hidden = ""
+        }
         if hidden.is_empty() { out.push(" ${two.after}") }
     }
     out.replace("&nbsp;", " ").replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
@@ -231,7 +265,11 @@ pub fn from_mail_date(value: str) -> Option<i64> {
     if words.len() < 5 { return .None }
     let months: Vec<str> = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
     let month = months.find_index({ one => one == words[1] })? + 1
-    let zone = if words[4].len() == 5 && (words[4].starts_with("+") || words[4].starts_with("-")) { "${words[4][..3]}:${words[4][3..]}" } else { "Z" }
+    let zone = if words[4].len() == 5 && (words[4].starts_with("+") || words[4].starts_with("-")) {
+        "${words[4][..3]}:${words[4][3..]}"
+    } else {
+        "Z"
+    }
     let clock = if words[3].len() == 5 { "${words[3]}:00" } else { words[3].clone() }
     from_iso("${words[2]}-${padded(month, 2)}-${padded(std.num.parse_u64(words[0]) ?? 0, 2)}T$clock$zone")
 }

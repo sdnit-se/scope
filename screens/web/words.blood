@@ -17,7 +17,9 @@ impl Told for scope.Money { fn told(x: Self) -> Hold { .Sum { amount: std.json.e
 
 @derive(Copy, Eq)
 pub struct Moment { pub ms: i64 }
-pub fn moment(text: str) -> Option<Moment> { .Some(Moment { ms: (std.time.parse_rfc3339(text) catch { std.Malformed { .. } => return .None }).ns / 1_000_000 }) }
+pub fn moment(text: str) -> Option<Moment> {
+    .Some(Moment { ms: (std.time.parse_rfc3339(text) catch { std.Malformed { .. } => return .None }).ns / 1_000_000 })
+}
 pub fn day(text: str) -> Option<std.time.Date> { (try std.time.parse_date(text)).ok() }
 
 @derive(Copy, Eq, std.Json)
@@ -29,7 +31,16 @@ pub const LIKES: [str; 5] = ["dates", "times", "numbers", "week", "size"]
 pub fn Likes.scale(l: Likes) -> i64 { match l.size { "smaller" => 90, "large" => 112, "larger" => 125, _ => 100 } }
 pub fn Likes.week_begins(l: Likes) -> i64 { match l.week { "saturday" => 5, "sunday" => 6, _ => 0 } }
 
-pub struct Tongue { pub likes: Likes = Likes {}, pub language: Language = .English, pub now: i64 = 0, pub ahead: i64 = 0, pub other: Map<str, str> = Map.new(), pub zone: str = "", pub clocks: Vec<(i64, i64)> = [], pub there: str = "" }
+pub struct Tongue {
+    pub likes: Likes = Likes {},
+    pub language: Language = .English,
+    pub now: i64 = 0,
+    pub ahead: i64 = 0,
+    pub other: Map<str, str> = Map.new(),
+    pub zone: str = "",
+    pub clocks: Vec<(i64, i64)> = [],
+    pub there: str = "",
+}
 pub fn Tongue.sits_in(mut t: Tongue, zone: str) {
     if zone.is_empty() || zone == t.zone { return }
     let year = local(t.now, 0).date.year.to_i64()
@@ -53,7 +64,13 @@ pub fn lines_of(text: str) -> Map<str, str> {
 }
 
 pub fn Tongue.says(t: Tongue, w: Words) -> str {
-    let pattern = if t.other.get_view(w.key) is .Some(known) { known.to_owned() } else if w.holds.is_empty() && t.heard(w.key) is .Some(said) { return said } else { w.key.clone() }
+    let pattern = if t.other.get_view(w.key) is .Some(known) {
+        known.to_owned()
+    } else if w.holds.is_empty() && t.heard(w.key) is .Some(said) {
+        return said
+    } else {
+        w.key.clone()
+    }
     if w.holds.is_empty() && !pattern.contains("[") { return pattern }
     let (out, next, last): (str, u64, i64) = ("", 0, 2)
     let i: u64 = 0
@@ -81,7 +98,11 @@ priv fn Tongue.heard(t: Tongue, sentence: str) -> Option<str> {
     if t.other.is_empty() || !sentence.contains(" ") || !is_sentence(sentence) { return .None }
     let (line, most, holds): (str, u64, Vec<str>) = ("", 0, [])
     t.other.for_each({ key, known =>
-        if key.len() > most && key.contains("{}") && !key.contains("[") && is_sentence(key) && put_into(key, sentence) is .Some(found) { line = known.clone(); most = key.len(); holds = found.clone() }
+        if key.len() > most && key.contains("{}") && !key.contains("[") && is_sentence(key) && put_into(key, sentence) is .Some(found) {
+            line = known.clone()
+            most = key.len()
+            holds = found.clone()
+        }
     })
     if most == 0 { return .None }
     let parts: Vec<str> = line.split("{}")
@@ -107,7 +128,12 @@ priv fn put_into(line: str, sentence: str) -> Option<Vec<str>> {
     for i in 1..parts.len() {
         let rest = sentence[at..].clone()
         let part = parts[i].clone()
-        let size: u64 = if i == parts.len() - 1 { if !rest.ends_with(part) { return .None }; rest.len() - part.len() } else { (try rest.find(part)).ok() ?? return .None }
+        let size: u64 = if i == parts.len() - 1 {
+            if !rest.ends_with(part) { return .None }
+            rest.len() - part.len()
+        } else {
+            (try rest.find(part)).ok() ?? return .None
+        }
         if size == 0 { return .None }
         out.push(rest[..size].clone())
         at += size + part.len()
@@ -126,7 +152,13 @@ priv fn Tongue.shown(t: Tongue, h: Hold) -> str {
 }
 
 pub fn Tongue.signs(t: Tongue) -> (str, str) {
-    match t.likes.numbers { "comma_dot" => (",", "."), "space_comma" => ("\u{a0}", ","), "dot_comma" => (".", ","), "apostrophe_dot" => ("'", "."), _ => if t.language == .Swedish { ("\u{a0}", ",") } else { (",", ".") } }
+    match t.likes.numbers {
+        "comma_dot" => (",", "."),
+        "space_comma" => ("\u{a0}", ","),
+        "dot_comma" => (".", ","),
+        "apostrophe_dot" => ("'", "."),
+        _ => if t.language == .Swedish { ("\u{a0}", ",") } else { (",", ".") },
+    }
 }
 pub fn Tongue.bare_number(t: Tongue, number: str) -> str { number.replace(".", t.signs().1) }
 priv fn Tongue.grouped(t: Tongue, n: i64) -> str {
@@ -145,11 +177,18 @@ pub fn Tongue.number(t: Tongue, number: str) -> str {
     let out = if number.starts_with("-") && !whole.starts_with("-") { "-$whole" } else { whole }
     if two.len() < 2 { out } else { "$out${t.signs().1}${two[1]}" }
 }
-pub fn Tongue.sum(t: Tongue, amount: str, currency: str) -> str { "${t.number(amount)}\u{a0}${if currency == "SEK" { "kr" } else { currency.clone() }}" }
-pub fn Tongue.whole(t: Tongue, amount: str, currency: str) -> str { let much = std.num.parse_f64(amount) ?? return t.sum(amount, currency); t.sum("${(much + (if much < 0.0 { -0.5 } else { 0.5 })).to_i64()}", currency) }
+pub fn Tongue.sum(t: Tongue, amount: str, currency: str) -> str {
+    "${t.number(amount)}\u{a0}${if currency == "SEK" { "kr" } else { currency.clone() }}"
+}
+pub fn Tongue.whole(t: Tongue, amount: str, currency: str) -> str {
+    let much = std.num.parse_f64(amount) ?? return t.sum(amount, currency)
+    t.sum("${(much + (if much < 0.0 { -0.5 } else { 0.5 })).to_i64()}", currency)
+}
 
 pub fn Tongue.at(t: Tongue, day: std.time.Date, minutes: i64) -> str {
-    if !t.zone.is_empty() && minutes >= 0 && minutes < 1_440 { return scope.moment_in(t.zone, std.time.format_date(day), "${two((minutes / 60).to_u64())}:${two((minutes % 60).to_u64())}") }
+    if !t.zone.is_empty() && minutes >= 0 && minutes < 1_440 {
+        return scope.moment_in(t.zone, std.time.format_date(day), "${two((minutes / 60).to_u64())}:${two((minutes % 60).to_u64())}")
+    }
     std.time.format_rfc3339(std.time.Timestamp { ns: (std.time.days_from_civil(day) * 86_400 + minutes * 60 - t.ahead) * 1_000_000_000 })
 }
 pub fn Tongue.time(t: Tongue, of: Moment) -> str { t.time_of(t.clock(of).1) }
@@ -168,14 +207,22 @@ pub fn Tongue.today(t: Tongue) -> std.time.Date { local(t.now, t.ahead_at(t.now)
 priv fn local(ms: i64, ahead: i64) -> std.time.DateTime { std.time.at_offset(std.time.Timestamp { ns: ms * 1_000_000 }, ahead) }
 
 priv const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-priv const LONG_MONTHS: [str; 12] = ["January", "February", "March", "April", "May (month)", "June", "July", "August", "September", "October", "November", "December"]
+priv const LONG_MONTHS: [str; 12] = [
+    "January", "February", "March", "April", "May (month)", "June", "July", "August", "September", "October", "November", "December",
+]
 pub const WEEKDAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 
 pub fn Tongue.word(t: Tongue, english: str) -> str { t.says(Words { key: english.clone() }) }
-pub fn Tongue.month(t: Tongue, of: std.time.Date) -> str { "${t.word(LONG_MONTHS[of.month.to_u64() - 1]).replace(" (month)", "")} ${of.year}" }
+pub fn Tongue.month(t: Tongue, of: std.time.Date) -> str {
+    "${t.word(LONG_MONTHS[of.month.to_u64() - 1]).replace(" (month)", "")} ${of.year}"
+}
 
 pub fn Tongue.full_day(t: Tongue, date: std.time.Date) -> str {
-    match t.likes.dates { "year_first" => std.time.format_date(date), "month_first" => "${t.date(date)}, ${date.year}", _ => "${t.date(date)} ${date.year}" }
+    match t.likes.dates {
+        "year_first" => std.time.format_date(date),
+        "month_first" => "${t.date(date)}, ${date.year}",
+        _ => "${t.date(date)} ${date.year}",
+    }
 }
 
 pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
@@ -183,7 +230,11 @@ pub fn Tongue.day(t: Tongue, date: std.time.Date) -> str {
 }
 pub fn Tongue.dated(t: Tongue, date: std.time.Date) -> str {
     let (one, today) = (std.time.days_from_civil(date), std.time.days_from_civil(t.today()))
-    if one - today > 183 || today - one > 183 { t.day_alone(date) } else { "${t.word(WEEKDAYS[std.i64.rem_floor(one + 3, 7).to_u64()])} ${t.date(date)}" }
+    if one - today > 183 || today - one > 183 {
+        t.day_alone(date)
+    } else {
+        "${t.word(WEEKDAYS[std.i64.rem_floor(one + 3, 7).to_u64()])} ${t.date(date)}"
+    }
 }
 pub fn Tongue.day_alone(t: Tongue, date: std.time.Date) -> str {
     let (one, today) = (std.time.days_from_civil(date), std.time.days_from_civil(t.today()))
@@ -198,7 +249,10 @@ pub fn Tongue.date(t: Tongue, date: std.time.Date) -> str {
 
 pub fn Tongue.month_of(t: Tongue, date: std.time.Date) -> str { "${t.word(MONTHS[date.month.to_u64() - 1])} ${date.year}" }
 
-pub fn Tongue.short(t: Tongue, of: Moment) -> str { let (day, clock) = t.clock(of); if day == t.today() { t.time_of(clock) } else { t.short_day(day) } }
+pub fn Tongue.short(t: Tongue, of: Moment) -> str {
+    let (day, clock) = t.clock(of)
+    if day == t.today() { t.time_of(clock) } else { t.short_day(day) }
+}
 pub fn Tongue.short_day(t: Tongue, date: std.time.Date) -> str {
     let one = std.time.days_from_civil(date)
     let ago = std.time.days_from_civil(t.today()) - one

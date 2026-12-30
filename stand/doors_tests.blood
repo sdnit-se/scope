@@ -1,10 +1,18 @@
 namespace stand
 
-priv fn against(script: str, tells: str = "") -> str needs { std.sys.Host, tls.Tls, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, Wrong } {
+priv fn against(script: str, tells: str = "") -> str needs {
+    std.sys.Host,
+    tls.Tls,
+    std.tasks.Tasks,
+    std.test.Asserts,
+} fails { std.sys.IoError, std.Malformed, std.json.Bad, Wrong } {
     let dir = std.r#test.TempDir.with_prefix("stand")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let cert = dir.join("cert.pem")?
-    let made = shell("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=localhost -addext basicConstraints=critical,CA:FALSE -addext subjectAltName=DNS:localhost -out $cert -keyout $cert.key", dir.path())?
+    let made = shell(
+        "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=localhost -addext basicConstraints=critical,CA:FALSE -addext subjectAltName=DNS:localhost -out $cert -keyout $cert.key",
+        dir.path(),
+    )?
     std.test.assert_msg(made.status is .Code(0), made.stderr)
     let w = example()?
     w.amazon.queue = []
@@ -12,7 +20,8 @@ priv fn against(script: str, tells: str = "") -> str needs { std.sys.Host, tls.T
     defer doors.close()
     let p = doors.ports
     w.setup.resend.tells = if tells.is_empty() { "http://localhost:${p.http}/scope.example.test/hook" } else { tells.clone() }
-    let head = "HTTP=http://localhost:${p.http} HTTPS=https://localhost:${p.https} SMTP=smtp://localhost:${p.smtp} SMTPS=smtps://localhost:${p.smtps} CONTROL=http://localhost:${p.control}; ask() { curl -sS --cacert $cert -m 20 \"$$@\"; }"
+    let head =
+        "HTTP=http://localhost:${p.http} HTTPS=https://localhost:${p.https} SMTP=smtp://localhost:${p.smtp} SMTPS=smtps://localhost:${p.smtps} CONTROL=http://localhost:${p.control}; ask() { curl -sS --cacert $cert -m 20 \"$$@\"; }"
     let over: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
     let (all, place) = ("$head\n$script", dir.path())
     scope {
@@ -51,7 +60,8 @@ test "HTTP is spoken in the open and sealed, one question after the other on one
             # Somebody who leaves in the middle harms nobody.
             printf 'POST / HTTP/1.1\r\ncontent-length: 9\r\n\r\nx' | ask -m 1 -T - "telnet://${HTTP#http://}" 2>/dev/null
             ask "$CONTROL/letters"
-        "#)? == "200 1\n200 0\n200 1\n200 0\n502\n3000000\n501\nHTTP/1.1 400 Bad Request\r\nto be a\nto be b\n[]"
+        "#
+        )? == "200 1\n200 0\n200 1\n200 0\n502\n3000000\n501\nHTTP/1.1 400 Bad Request\r\nto be a\nto be b\n[]"
     }
 }
 
@@ -70,7 +80,8 @@ test "mail comes in sealed from the first word or once it is asked, and arrives 
             python3 -I -c 'import socket, ssl, sys; line = socket.create_connection(("localhost", int(sys.argv[1]))); line.sendall(b"EHLO a\r\nSTARTTLS\r\nNOOP\r\n"); [*iter(line.makefile("rb").readline, b"220 Ready to start TLS\r\n")]; line = ssl._create_unverified_context().wrap_socket(line); line.sendall(b"EHLO b\r\n"); print(line.recv(999).split()[0].decode())' ${SMTP##*:}
             # Whoever is in the middle of a dialog when the stand begins again is hung up on, so no letter gets from one world into the next.
             python3 -I -c 'import socket, subprocess, sys; line = socket.create_connection(("localhost", int(sys.argv[1]))); line.recv(999); subprocess.run(["curl", "-sSd", "", sys.argv[2]], stdout=subprocess.DEVNULL); line.sendall(b"NOOP\r\n"); print(line.recv(999))' ${SMTP##*:} "$CONTROL/over"
-        "#)? == "0\n67\n67\n[]\n[]\n2\n250-stand\nb''"
+        "#
+        )? == "0\n67\n67\n[]\n[]\n2\n250-stand\nb''"
     }
 }
 
@@ -88,7 +99,8 @@ test "a line goes dead, an answer is cut, and one that is slow keeps nobody else
             for _ in 1 2 3; do ask -o /dev/null "$HTTPS/quick.example.com/"; done
             quick=$(( ($(date +%s%N) - began) / 1000000 )); wait; slow=$(( ($(date +%s%N) - began) / 1000000 ))
             [ $quick -lt 1200 ] && [ $slow -ge 1500 ] && [ $slow -lt 4000 ] && echo in time || echo "$quick $slow"
-        "#)? == "0\ncut 18\ncut 56\ndrop 52\ndrop 56\nlose 52\nlose 56\nin time"
+        "#
+        )? == "0\ncut 18\ncut 56\ndrop 52\ndrop 56\nlose 52\nlose 56\nin time"
     }
 }
 
@@ -108,7 +120,8 @@ test "Amazon's queue takes a signature that curl made, and answers as soon as th
             queue queue-secret ReceiveMessage > waited 2>&1 & sleep 0.5
             ask -d '' "$CONTROL/over" > /dev/null; wait; grep -c '^curl' waited
             queue queue-secret ReceiveMessage | jq '.Messages | length'; ask "$CONTROL/asked" | jq '.[0].n > 5'
-        "#)? == "com.amazon.coral.service#InvalidSignatureException\nSend\nat once\n{}Permanent\n1\n1\ntrue"
+        "#
+        )? == "com.amazon.coral.service#InvalidSignatureException\nSend\nat once\n{}Permanent\n1\n1\ntrue"
     }
 }
 
@@ -127,7 +140,9 @@ test "Resend tells what came, and goes on when nobody is there" {
 }
 
 priv fn reaches(at: std.sys.Ipv4Addr, port: u16) -> bool needs { std.sys.Net } {
-    let line = std.sys.Net.connect(std.sys.SocketAddr.v4(at, port), .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch { std.sys.IoError { .. } => return false }
+    let line = std.sys.Net.connect(std.sys.SocketAddr.v4(at, port), .Some(std.os.Timespec { sec: 1, nsec: 0 })) catch {
+        std.sys.IoError { .. } => return false,
+    }
     std.sys.Net.close_quiet(move line)
     true
 }
@@ -137,7 +152,9 @@ test "nobody but this machine can tell the stand what to do, wherever its other 
         let apart = std.sys.Ipv4Addr.parse("127.0.0.2")?
         let doors = opened_doors(apart, Ports { https: 9, smtps: 9 }, "")?
         assert doors.ports.https == 0 && doors.ports.smtps == 0
-        assert reaches(apart, doors.ports.http) && !reaches(apart, doors.ports.control) && reaches(std.sys.Ipv4Addr.LOCALHOST, doors.ports.control)
+        assert reaches(apart, doors.ports.http)
+            && !reaches(apart, doors.ports.control)
+            && reaches(std.sys.Ipv4Addr.LOCALHOST, doors.ports.control)
         doors.close()
     }
 }

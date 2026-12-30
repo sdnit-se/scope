@@ -38,7 +38,8 @@ test "how Scope stands is for whoever runs it, and says when the last backup was
             for bytes in ["7", "8"] { let _ = as_a_call({ => try backed_up(bytes) })? }
             let now = tried(boss, "production.look", Nothing {})?
             assert at(now, "backup").len() == 27 && at(now, "backup_bytes") == "8"
-            assert std.num.parse_u64(at(now, "records"))? == std.num.parse_u64(at(before, "records"))? + 2 && std.num.parse_u64(at(now, "bytes"))? > 100_000
+            assert std.num.parse_u64(at(now, "records"))? == std.num.parse_u64(at(before, "records"))? + 2
+                && std.num.parse_u64(at(now, "bytes"))? > 100_000
         }
     }
 }
@@ -125,12 +126,22 @@ test "whoever works here says that something is wrong, and only whoever runs Sco
             }
             let _ = tried(
                 sven, "wrong.tell",
-                scope.production.Tells { page: "/objects/companies", presses: "Open · Save", stopped: "wasm:17", version: "4bf1", lost: [lost.clone()], words: "The list is empty." }
+                scope.production.Tells {
+                    page: "/objects/companies",
+                    presses: "Open · Save",
+                    stopped: "wasm:17",
+                    version: "4bf1",
+                    lost: [lost.clone()],
+                    words: "The list is empty.",
+                }
             )?
             assert refusal(sven, "find", asking("wrong", r#"{"fields":["page"]}"#)).starts_with("unknown")
             let told = tried(
                 hired("Alex", ["admin"])?, "find",
-                asking("wrong", r#"{"fields":["page","made_by","lost","words","presses","stopped","answer"],"where":{"field":"looked_at","empty":true}}"#)
+                asking(
+                    "wrong",
+                    r#"{"fields":["page","made_by","lost","words","presses","stopped","answer"],"where":{"field":"looked_at","empty":true}}"#,
+                )
             )?
             assert at(told, "rows.0.presses") == "Open · Save" && at(told, "rows.0.stopped") == "wasm:17"
             assert at(told, "rows.0.words") == "The list is empty."
@@ -153,7 +164,10 @@ test "whoever works here says that something is wrong, and only whoever runs Sco
             assert refusal(sven, "change", finish) != "done" && refusal(olga()?, "change", finish) == "done"
             let marks = tried(sven, "find", asking("mark", r#"{"fields":["what"]}"#))?
             assert at(marks, "rows.0.what") == "wrong:$id"
-            let later = Change.make("task", new_id(), [to("title", "Call tomorrow"), to("owner", sven.member), to("due", moment_after(Db.now(), "1 day"))])
+            let later = Change.make("task", new_id(), [
+                to("title", "Call tomorrow"), to("owner", sven.member),
+                to("due", moment_after(Db.now(), "1 day")),
+            ])
             let _ = tried(sven, "change", these_changes([later]))?
             let reply = tried(sven, "inbox", today)?
             assert at(reply, "items.1.title") == "Call tomorrow"

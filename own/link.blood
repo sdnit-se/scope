@@ -19,7 +19,9 @@ priv fn link_for(who: str) -> str needs { host.Crypto, host.Settings, std.sys.Cl
     link.push("&")
     std.url.push_query(mut link, "until", until)
     link.push("&")
-    std.url.push_query(mut link, "proof", proof(who, until) ?? fail Stopped { why: "SCOPE_SECRET must be 32 characters or more, and without it no link is made." })
+    std.url.push_query(mut link, "proof", proof(who, until) ?? fail Stopped {
+        why: "SCOPE_SECRET must be 32 characters or more, and without it no link is made.",
+    })
     link
 }
 
@@ -33,11 +35,14 @@ priv fn comes_in(query: str) -> http.Response
 {
     let (who, until, given) = (said_in(query, "who"), said_in(query, "until"), said_in(query, "proof"))
     let good = proof(who, until) is .Some(ours) && host.Crypto.same(given, ours)
-    if !good || (std.num.parse_i64(until) ?? 0) <= now() { return http.Response.bytes(403, std.bytes.of_str(TOO_LATE)).with_content_type("application/json") }
+    if !good || (std.num.parse_i64(until) ?? 0) <= now() {
+        return http.Response.bytes(403, std.bytes.of_str(TOO_LATE)).with_content_type("application/json")
+    }
     let answer = carried_out(host.Errand { what: .Commanded { words: ["in", who], comes: "" } })
     if answer.status != 200 { return as_response(answer).with_content_type("application/json") }
     let (before, after) = if address().starts_with("https://") { ("__Host-", "; Secure") } else { ("", "") }
-    let session = "$before${scope.SESSION}=${std.text.from_utf8_lossy(answer.body)}; Path=/; Max-Age=${scope.SESSION_DAYS * 86_400}; HttpOnly; SameSite=Lax$after"
+    let session =
+        "$before${scope.SESSION}=${std.text.from_utf8_lossy(answer.body)}; Path=/; Max-Age=${scope.SESSION_DAYS * 86_400}; HttpOnly; SameSite=Lax$after"
     let page = http.Response.empty(303).with_added_header("location", "/").with_added_header("set-cookie", session)
     page.with_added_header("cache-control", "no-store").with_added_header("referrer-policy", "no-referrer")
 }

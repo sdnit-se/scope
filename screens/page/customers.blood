@@ -4,11 +4,20 @@ namespace page
 pub struct Customers { list: List = List {}, standing: web.Learnt<Standing> = web.Learnt.none() }
 @derive(std.Json)
 pub struct Stood { id: str, stands: str = "", heard: Option<Heard> = .None, placed: Vec<Placed> = [], months: Option<Vec<f64>> = .None,
-    late: Option<LateTask> = .None }
+    late: Option<LateTask> = .None
+}
 @derive(std.Json)
 pub struct LateTask { title: Option<str> = .None, due: Option<str> = .None }
-fn Stood.overdue(one: Stood, by: web.Tongue) -> Option<LateTask> { if one.late is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) && by.clock(due).0 < by.today() { .Some(task.clone()) } else { .None } }
-fn Stood.under(one: Stood, by: web.Tongue) -> str { if one.overdue(by).is_some() && !(one.stands is "" | "our_turn") { "late" } else { one.stands.clone() } }
+fn Stood.overdue(one: Stood, by: web.Tongue) -> Option<LateTask> {
+    if one.late is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) && by.clock(due).0 < by.today() {
+        .Some(task.clone())
+    } else {
+        .None
+    }
+}
+fn Stood.under(one: Stood, by: web.Tongue) -> str {
+    if one.overdue(by).is_some() && !(one.stands is "" | "our_turn") { "late" } else { one.stands.clone() }
+}
 fn Stood.says(one: Stood, by: web.Tongue) -> (str, str) {
     if one.under(by) == "late" && one.late is .Some(task) { return (web.or_empty(task.title), web.or_empty(task.due)) }
     if one.heard is .Some(heard) { (heard.line.clone(), heard.at.clone()) } else { ("", "") }
@@ -34,39 +43,92 @@ fn updated_standings(before: Option<Standing>, change: Standing) -> Option<Stand
 
 fn headings() -> Vec<Head> {
     [
-        Head { key: "our_turn", words: t"Our turn" }, Head { key: "late", words: t"Something is late" }, Head { key: "may_have_ended", words: t"Assignment may have ended" },
+        Head { key: "our_turn", words: t"Our turn" },
+        Head { key: "late", words: t"Something is late" },
+        Head { key: "may_have_ended", words: t"Assignment may have ended" },
         Head { key: "ending", words: t"Assignment ending" },
-        Head { key: "their_turn", words: t"Their turn" }, Head { key: "out_of_touch", words: t"Out of touch" }, Head { key: "in_touch", words: t"In touch" },
+        Head { key: "their_turn", words: t"Their turn" },
+        Head { key: "out_of_touch", words: t"Out of touch" },
+        Head { key: "in_touch", words: t"In touch" },
         Head { key: "nobody_there", words: t"No consultants now" }, Head { key: "not_invoiced", words: t"Not invoiced this year" },
         Head { key: "new", words: t"Recently added" }, Head { key: "quiet", words: t"Quiet" },
     ]
 }
 
-fn has_headings(at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) -> bool { (at.view == "active" || grouped && at.view.is_empty()) && at.trashed.is_empty() && !tests_of(at).any({ one => speaks_of(one, "customer") }) && (kinds.is_empty() || part.path_in(kinds, "company", "customer").is_some()) }
-fn briefly(by: web.Tongue, of: web.Moment) -> str { let (day, time) = by.day_and_time(of); if day == by.today() { time } else { by.day_alone(day) } }
+fn has_headings(at: ListAt, kinds: Vec<scope.Kind>, grouped: bool) -> bool {
+    (at.view == "active" || grouped && at.view.is_empty())
+        && at.trashed.is_empty()
+        && !tests_of(at).any({ one => speaks_of(one, "customer") })
+        && (kinds.is_empty() || part.path_in(kinds, "company", "customer").is_some())
+}
+fn briefly(by: web.Tongue, of: web.Moment) -> str {
+    let (day, time) = by.day_and_time(of)
+    if day == by.today() { time } else { by.day_alone(day) }
+}
 fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool, by: web.Tongue) -> Lay {
     let owner = part.Column { key: "owner", words: t"Owner", px: 54, spot: .Foot }
     if !grouped && !(at.view is "active" | "prospects" | "former") {
         return Lay { page: "customers", kind: "company", mine: "all", first: ["blocked_at", "sort", "customer"], new: .Some(t"New company"),
-            usual: ["name", "city", "domain", "last_said", "owner"], extra: [owner], tabs: [Tab { key: "all", words: t"All" }] }
+            usual: ["name", "city", "domain", "last_said", "owner"], extra: [owner], tabs: [Tab { key: "all", words: t"All" }]
+        }
     }
     let all: Vec<Stood> = if s.standing.now is .Some(it) { it.customers.clone() } else { [] }
     let headed = has_headings(at, kinds, grouped) && (all.is_empty() || all.any({ one => !one.stands.is_empty() }))
     let (heads, stands): (Vec<Head>, Map<str, Stand>) = (if headed { headings() } else { [] }, Map.new())
-    if headed { for one in all { stands.insert(one.id.clone(), Stand { head: heads.find_index({ head => head.key == one.under(by) }) ?? heads.len(), latest: one.says(by).1 }) } }
+    if headed {
+        for one in all {
+            stands.insert(one.id.clone(), Stand {
+                head: heads.find_index({ head => head.key == one.under(by) }) ?? heads.len(),
+                latest: one.says(by).1,
+            })
+        }
+    }
     let (widest, on_phone): (i64, i64) = (0, 0)
-    if headed { for one in all { if web.moment(one.says(by).1) is .Some(moment) {
-        widest = std.num.max(widest, part.letters_wide(by.says(t"$moment")) + 6)
-        on_phone = std.num.max(on_phone, part.letters_wide(briefly(by, moment)) + 6)
-    } } }
+    if headed {
+        for one in all {
+            if web.moment(one.says(by).1) is .Some(moment) {
+                widest = std.num.max(widest, part.letters_wide(by.says(t"$moment")) + 6)
+                on_phone = std.num.max(on_phone, part.letters_wide(briefly(by, moment)) + 6)
+            }
+        }
+    }
     let extra: Vec<part.Column> = [
-        part.Column { key: "placed", words: t"Consultants", px: if all.any({ one => one.stands == "ending" }) { 150 } else { 104 }, sorts: false, still: true, less: headed },
+        part.Column {
+            key: "placed",
+            words: t"Consultants",
+            px: if all.any({ one => one.stands == "ending" }) { 150 } else { 104 },
+            sorts: false,
+            still: true,
+            less: headed,
+        },
         owner,
-        part.Column { key: "last_said", words: if headed { t"When" } else { t"Last in touch" }, px: if headed { 90 } else { 110 }, needs: widest.to_u64(), fair: widest.to_u64(), widest: widest.to_u64(), whole: true, firm: headed, phone: on_phone.to_u64(), still: true, spot: .Corner },
+        part.Column {
+            key: "last_said",
+            words: if headed { t"When" } else { t"Last in touch" },
+            px: if headed { 90 } else { 110 },
+            needs: widest.to_u64(),
+            fair: widest.to_u64(),
+            widest: widest.to_u64(),
+            whole: true,
+            firm: headed,
+            phone: on_phone.to_u64(),
+            still: true,
+            spot: .Corner,
+        },
     ]
     let (with, fills): (Vec<str>, Vec<str>) = (["owner", "city", "domain", "logo"], ["placed"])
     if headed {
-        extra.push(part.Column { key: "heard", words: t"Latest", px: 200, grows: true, sentence: true, firm: true, sorts: false, still: true, spot: .Below })
+        extra.push(part.Column {
+            key: "heard",
+            words: t"Latest",
+            px: 200,
+            grows: true,
+            sentence: true,
+            firm: true,
+            sorts: false,
+            still: true,
+            spot: .Below,
+        })
         fills.append_move(["heard", "last_said"])
     } else { with.push("last_said") }
     let first: Vec<str> = if headed { ["name", "heard", "last_said"] } else { ["name", "city", "domain"] }
@@ -79,14 +141,35 @@ fn customers(s: Customers, at: ListAt, kinds: Vec<scope.Kind>, grouped: bool, by
     first.push("owner")
     let others: Vec<str> = ["name", "city", "domain", "last_said", "owner"]
     Lay {
-        page: "customers", kind: "company", mine: "all", first: ["blocked_at", "sort", "customer"], usual: others, extra, with, fills, heads, stands, new: .Some(t"New company"), stamp: "${s.standing.stamp()} ${std.time.format_date(by.today())}",
+        page: "customers",
+        kind: "company",
+        mine: "all",
+        first: ["blocked_at", "sort", "customer"],
+        usual: others,
+        extra,
+        with,
+        fills,
+        heads,
+        stands,
+        new: .Some(t"New company"),
+        stamp: "${s.standing.stamp()} ${std.time.format_date(by.today())}",
         tabs: [
-            Tab { key: "active", words: t"Active", fits: customer_is("current"), order: if headed { "-last_said" } else { "" }, columns: first }, Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-last_said" }, Tab { key: "former", words: t"Former", fits: customer_is("former") },
+            Tab {
+                key: "active",
+                words: t"Active",
+                fits: customer_is("current"),
+                order: if headed { "-last_said" } else { "" },
+                columns: first,
+            },
+            Tab { key: "prospects", words: t"Prospects", fits: customer_is("desired"), order: "-last_said" },
+            Tab { key: "former", words: t"Former", fits: customer_is("former") },
             Tab { key: "all", words: t"All", columns: ["name", "customer", "city", "last_said", "owner"] },
         ],
     }
 }
-fn customer_is(sort: str) -> Option<scope.Where> { .Some(scope.Where { field: .Some("customer"), equals: .Some(.Str { value: sort.clone() }) }) }
+fn customer_is(sort: str) -> Option<scope.Where> {
+    .Some(scope.Where { field: .Some("customer"), equals: .Some(.Str { value: sort.clone() }) })
+}
 
 fn Customers.of(s: Customers, id: str) -> Option<view Stood> {
     let .Some(all) = s.standing.now else { return .None }
@@ -97,27 +180,50 @@ fn Customers.of(s: Customers, id: str) -> Option<view Stood> {
 impl web.Page<ListAt, ListSaid> for Customers {
     fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
         if d.bars("company") { return }
-        if has_headings(at, d.kinds, d.first.groups()) { d.updates(mut s.standing, "customers.standing", updated_standings, { answer => answer.revision }) }
+        if has_headings(at, d.kinds, d.first.groups()) {
+            d.updates(mut s.standing, "customers.standing", updated_standings, { answer => answer.revision })
+        }
         let lay = customers(s, at, d.kinds, d.first.groups(), clock_of(d))
         s.list.asks(at, lay, mut d)
     }
     fn view(s: Self, at: ListAt, mut v: web.View) {
         let lay = customers(s, at, v.kinds, v.first.groups(), v.tongue)
         let filled = if has_headings(at, v.kinds, v.first.groups()) { lay.fills.clone() } else { [] }
-        s.list.draws(at, lay, mut v) { v, r, key => let one: Option<view Stood> = if filled.contains(key) { s.of(r.id) } else { .None }; cell_of(mut v, one, r, key) }
+        s.list.draws(at, lay, mut v) { v, r, key =>
+            let one: Option<view Stood> = if filled.contains(key) { s.of(r.id) } else { .None }
+            cell_of(mut v, one, r, key)
+        }
     }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
         let lay = customers(s, at, d.kinds, d.first.groups(), clock_of(d))
         let headed = has_headings(at, d.kinds, d.first.groups())
-        if match what { .Export { which, .. } => which != "one" && headed, .Copy { .. } => headed || s.standing.now.is_some(), _ => false } {
-            let .Some(all) = s.standing.now else { d.tell(if what is .Copy { .. } { "Wait for the customer columns to load before copying." } else { "Wait for the customer columns to load before exporting." }, true); return }
+        if match what {
+            .Export { which, .. } => which != "one" && headed,
+            .Copy { .. } => headed || s.standing.now.is_some(),
+            _ => false,
+        } {
+            let .Some(all) = s.standing.now else {
+                d.tell(
+                    if what is .Copy { .. } {
+                        "Wait for the customer columns to load before copying."
+                    } else {
+                        "Wait for the customer columns to load before exporting."
+                    },
+                    true,
+                )
+                return
+            }
             for one in all.customers {
                 let last = one.heard
                 lay.for_file.insert(one.id.clone(), ExtraCells {
                     heard: if last is .Some(h) { h.line.clone() } else { "" },
                     latest: if last is .Some(h) { h.at.clone() } else { "" },
                     placed: std.text.join([who.name.clone() for who in one.placed], ", "),
-                    months: if one.months is .Some(sums) { std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2) } else { "" },
+                    months: if one.months is .Some(sums) {
+                        std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2)
+                    } else {
+                        ""
+                    },
                 })
             }
         }
@@ -130,7 +236,9 @@ const OLD: web.Look = web.look("heard-line", [.OneLine, .Ink(.Soft), .Is("theirs
 const LATE_DAY: web.Look = web.look("late-day", [.Row(.S1), .Keep, .Ink(.Late), .Type(.Small)])
 const UNTIL: web.Look = web.look("until", [.Row(.S2), .Is("apart", [.PadSide(.Left, .S4)])])
 fn placed(mut v: web.View, one: Placed) { part.colleague(mut v, web.Link { id: one.id, name: .Some(one.name.clone()) }, named: false) }
-fn first_day(days: Vec<str>) -> str { days.fold("", { first, one => if first.is_empty() || !one.is_empty() && one < first { one.clone() } else { first.clone() } }) }
+fn first_day(days: Vec<str>) -> str {
+    days.fold("", { first, one => if first.is_empty() || !one.is_empty() && one < first { one.clone() } else { first.clone() } })
+}
 const WHOS: web.Look = web.look("whos", [.Row(.S1)])
 
 fn unheard(mut v: web.View, it: view Stood, r: web.Record) {
@@ -148,42 +256,78 @@ fn unheard(mut v: web.View, it: view Stood, r: web.Record) {
 }
 
 fn cell_of(mut v: web.View, one: Option<view Stood>, r: web.Record, key: str) {
-    if key == "owner" { if part.field_of(v, "company", "owner") is .Some(f) { part.value(mut v, "company", f, r, place: .Cell, short: true) }; return }
+    if key == "owner" {
+        if part.field_of(v, "company", "owner") is .Some(f) { part.value(mut v, "company", f, r, place: .Cell, short: true) }
+        return
+    }
     match key {
         "last_said" => {
             let when: str = if one is .Some(it) { it.says(v.tongue).1 } else { r.text("last_said") }
             if web.moment(when) is .Some(moment) {
-                v.el("span", OLD, [.IsIf("late", one is .Some(it) && it.under(v.tongue) == "late"), .Attr("title", v.tongue.says(t"$moment"))]) { v =>
+                v.el("span", OLD, [
+                    .IsIf("late", one is .Some(it) && it.under(v.tongue) == "late"),
+                    .Attr("title", v.tongue.says(t"$moment")),
+                ]) { v =>
                     if v.narrow { v.text(briefly(v.tongue, moment)) } else { v.say(t"$moment") }
                 }
             }
         },
-        "heard" => { if one is .Some(it) && it.under(v.tongue) == "late" { v.el("div", HEARD, []) { v =>
-            v.el("span", OLD, [.Is("theirs")]) { v => v.text(it.says(v.tongue).0) }
-        } } else if one is .Some(it) && it.heard.is_none() && v.narrow { unheard(mut v, it, r) } else if one is .Some(it) && it.heard is .Some(heard) { v.el("div", HEARD, []) { v =>
-            if heard.who is .Some(who) { if web.or_empty(who.kind) == "person" { part.contact(mut v, web.or_empty(who.name), named: false) } else { part.colleague(mut v, who, named: false) } } else { v.el("span", part.LEVEL, []) { v => part.sign(mut v, if heard.sort == .Some("email") { .Mail } else { .Note }) } }
-            v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(part.plain(heard.line)) }
-            if it.overdue(v.tongue) is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) {
-                let (title, (day, _)) = (web.or_empty(task.title), v.tongue.clock(due))
-                let hint = v.tongue.says(t"Late: $title")
-                if v.narrow {
-                    let said = "$hint · ${v.tongue.says(t"$day")}"
-                    v.el("span", LATE_DAY, [.Role("img"), .Called(said.clone()), .Attr("title", said), .Attr("data-hold-hint", "")]) { v => part.sign(mut v, .Time, same: true) }
-                } else { v.el("span", LATE_DAY, [.Attr("title", hint)]) { v => v.say(t"$day") } }
+        "heard" => {
+            if one is .Some(it) && it.under(v.tongue) == "late" {
+                v.el("div", HEARD, []) { v =>
+                    v.el("span", OLD, [.Is("theirs")]) { v => v.text(it.says(v.tongue).0) }
+                }
+            } else if one is .Some(it) && it.heard.is_none() && v.narrow {
+                unheard(mut v, it, r)
+            } else if one is .Some(it) && it.heard is .Some(heard) {
+                v.el("div", HEARD, []) { v =>
+                    if heard.who is .Some(who) {
+                        if web.or_empty(who.kind) == "person" {
+                            part.contact(mut v, web.or_empty(who.name), named: false)
+                        } else {
+                            part.colleague(mut v, who, named: false)
+                        }
+                    } else {
+                        v.el("span", part.LEVEL, []) { v => part.sign(mut v, if heard.sort == .Some("email") { .Mail } else { .Note }) }
+                    }
+                    v.el("span", OLD, [.IsIf("theirs", it.stands == "our_turn")]) { v => v.text(part.plain(heard.line)) }
+                    if it.overdue(v.tongue) is .Some(task) && web.moment(web.or_empty(task.due)) is .Some(due) {
+                        let (title, (day, _)) = (web.or_empty(task.title), v.tongue.clock(due))
+                        let hint = v.tongue.says(t"Late: $title")
+                        if v.narrow {
+                            let said = "$hint · ${v.tongue.says(t"$day")}"
+                            v.el("span", LATE_DAY, [
+                                .Role("img"), .Called(said.clone()), .Attr("title", said), .Attr("data-hold-hint", ""),
+                            ]) { v =>
+                                part.sign(mut v, .Time, same: true)
+                            }
+                        } else { v.el("span", LATE_DAY, [.Attr("title", hint)]) { v => v.say(t"$day") } }
+                    }
+                }
             }
-        } } },
-        "placed" => { if one is .Some(it) { v.el("div", WHOS, []) { v =>
-            let ends: str = if it.stands == "ending" { first_day([web.or_empty(one.until) for one in it.placed]) } else { "" }
-            let others = [one.clone() for one in it.placed if ends.is_empty() || web.or_empty(one.until) != ends]
-            let room: u64 = if ends.is_empty() { 4 } else { 2 }
-            let seen = if others.len() > room { room - 1 } else { others.len() }
-            for i in 0..seen { placed(mut v, others[i]) }
-            if others.len() > seen { v.el("span", part.QUIET, [.Attr("title", std.text.join([one.name.clone() for one in others], ", "))]) { v => v.text("+${others.len() - seen}") } }
-            if web.day(ends) is .Some(day) { v.el("span", UNTIL, [.IsIf("apart", !others.is_empty())]) { v =>
-                for one in it.placed { if web.or_empty(one.until) == ends { placed(mut v, one) } }
-                v.text(v.tongue.date(day))
-            } }
-        } } },
+        },
+        "placed" => {
+            if one is .Some(it) {
+                v.el("div", WHOS, []) { v =>
+                    let ends: str = if it.stands == "ending" { first_day([web.or_empty(one.until) for one in it.placed]) } else { "" }
+                    let others = [one.clone() for one in it.placed if ends.is_empty() || web.or_empty(one.until) != ends]
+                    let room: u64 = if ends.is_empty() { 4 } else { 2 }
+                    let seen = if others.len() > room { room - 1 } else { others.len() }
+                    for i in 0..seen { placed(mut v, others[i]) }
+                    if others.len() > seen {
+                        v.el("span", part.QUIET, [.Attr("title", std.text.join([one.name.clone() for one in others], ", "))]) { v =>
+                            v.text("+${others.len() - seen}")
+                        }
+                    }
+                    if web.day(ends) is .Some(day) {
+                        v.el("span", UNTIL, [.IsIf("apart", !others.is_empty())]) { v =>
+                            for one in it.placed { if web.or_empty(one.until) == ends { placed(mut v, one) } }
+                            v.text(v.tongue.date(day))
+                        }
+                    }
+                }
+            }
+        },
         "months" => { if one is .Some(it) && it.months is .Some(all) { part.months(mut v, t"Invoiced in twelve months", all) } },
         _ => (),
     }

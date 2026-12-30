@@ -30,13 +30,24 @@ fn sheet_sum(text: str) -> Option<(str, str)> {
     let word = text.trim().upper().replace("’", "").replace("'", "")
     if word.contains("%") || word.contains("$$") { return .None }
     word = word.strip_prefix("+") ?? word
-    for ending in [":-", ",-", ".-", ":–", ":—"] { if (try word.strip_suffix(ending)).ok() is .Some(rest) { word = rest.trim().clone(); break } }
+    for ending in [":-", ",-", ".-", ":–", ":—"] {
+        if (try word.strip_suffix(ending)).ok() is .Some(rest) {
+            word = rest.trim().clone()
+            break
+        }
+    }
     let code = ""
-    for (ending, is) in [("KRONOR", "KR"), ("KR", "KR"), ("SEK", "SEK"), ("EUR", "EUR"), ("EURO", "EUR"), ("€", "EUR"), ("USD", "USD"), ("NOK", "NOK"), ("DKK", "DKK"), ("GBP", "GBP")] {
+    for (ending, is) in [
+        ("KRONOR", "KR"), ("KR", "KR"), ("SEK", "SEK"), ("EUR", "EUR"), ("EURO", "EUR"), ("€", "EUR"), ("USD", "USD"), ("NOK", "NOK"),
+        ("DKK", "DKK"), ("GBP", "GBP"),
+    ] {
         if (try word.strip_suffix(ending)).ok() is .Some(rest) { word = rest.trim().clone(); code = is.clone(); break }
     }
     let times = 1.0
-    let scales: [(str, f64); 8] = [("TUSEN", 1_000.0), ("K", 1_000.0), ("MN", 1_000_000.0), ("MILJ", 1_000_000.0), ("MILJON", 1_000_000.0), ("MILJONER", 1_000_000.0), ("T", 1_000.0), ("M", 1_000_000.0)]
+    let scales: [(str, f64); 8] = [
+        ("TUSEN", 1_000.0), ("K", 1_000.0), ("MN", 1_000_000.0), ("MILJ", 1_000_000.0), ("MILJON", 1_000_000.0), ("MILJONER", 1_000_000.0),
+        ("T", 1_000.0), ("M", 1_000_000.0),
+    ]
     for (ending, scale) in scales {
         if code.is_empty() && (ending is "T" | "M") { continue }
         if (try word.strip_suffix(ending)).ok() is .Some(rest) { word = rest.trim().clone(); times = scale; break }
@@ -87,7 +98,14 @@ fn sheet_date(text: str, time: bool) -> Option<str> {
 }
 fn sheet_choice_value(f: scope.Field, text: str) -> Option<str> {
     if f.choices is .Some(all) {
-        for c in all { if c.retired != .Some(true) && (heading(c.value) == heading(text) || scope.names_of(web.or_empty(c.words)).any({ name => heading(name) == heading(text) })) { return .Some(c.value.clone()) } }
+        for c in all {
+            if c.retired != .Some(true)
+                && (heading(c.value) == heading(text) || scope.names_of(web.or_empty(c.words)).any(
+                    { name => heading(name) == heading(text) },
+                )) {
+                    return .Some(c.value.clone())
+                }
+        }
         return .None
     }
     .Some(text.clone())
@@ -113,10 +131,18 @@ fn sheet_value(f: scope.Field, text: str, before: str, currency: str) -> Option<
     match f.holds {
         .Money => {
             let old = (try std.json.decode<scope.Money>(before)).ok()
-            let default = if old is .Some(m) { m.currency.clone() } else if f.shown is .Some(look) && (try look.get("currency")).ok() is .Some(.Str { value }) { value.clone() } else { "SEK" }
+            let default = if old is .Some(m) {
+                m.currency.clone()
+            } else if f.shown is .Some(look) && (try look.get("currency")).ok() is .Some(.Str { value }) {
+                value.clone()
+            } else {
+                "SEK"
+            }
             let sum = sheet_sum(text) ?? return .None
             let code = currency_of(currency, currency_of(sum.1, default))
-            if code.len() != 3 || !std.bytes.of_str(code).all({ c => c >= 'A' && c <= 'Z' }) || currency_of(sum.1, code) != code { return .None }
+            if code.len() != 3 || !std.bytes.of_str(code).all({ c => c >= 'A' && c <= 'Z' }) || currency_of(sum.1, code) != code {
+                return .None
+            }
             let amount = (try std.json.decode<std.json.Number>(sum.0)).ok() ?? return .None
             .Some(as_value(scope.Money { amount, currency: code }))
         },
@@ -129,11 +155,15 @@ fn sheet_value(f: scope.Field, text: str, before: str, currency: str) -> Option<
         .Choices | .Emails | .Phones => {
             let many = (try std.json.decode<Vec<str>>(text)).ok() ?? text.replace(";", ",").replace("\n", ",").split(",")
             let values: Vec<str> = []
-            if !(f.holds is .Choices) && many.any({ one => !one.trim().is_empty() }) { values = (try std.json.decode<Vec<str>>(before)).ok() ?? [] }
-            for one in many { if !one.trim().is_empty() {
-                let value = sheet_text(f, one.trim()) ?? return .None
-                if !values.contains(value) { values.push(value) }
-            } }
+            if !(f.holds is .Choices) && many.any({ one => !one.trim().is_empty() }) {
+                values = (try std.json.decode<Vec<str>>(before)).ok() ?? []
+            }
+            for one in many {
+                if !one.trim().is_empty() {
+                    let value = sheet_text(f, one.trim()) ?? return .None
+                    if !values.contains(value) { values.push(value) }
+                }
+            }
             .Some(as_value(values))
         },
         _ => .Some(.Str { value: sheet_text(f, text) ?? return .None }),
@@ -153,7 +183,11 @@ fn Import.lookup(mut s: Import, k: scope.Kind, places: Vec<Mapped>, mut d: web.D
             let text = rows[i].at(p.column).trim()
             if !text.is_empty() && sheet_text(f, text) is .Some(value) { values.push(value.clone()) }
         }
-        let fields: Vec<str> = if p.by.is_some() { [f.name.clone()] } else { [one.field.name.clone() for one in places if !one.key.ends_with(".currency")] }
+        let fields: Vec<str> = if p.by.is_some() {
+            [f.name.clone()]
+        } else {
+            [one.field.name.clone() for one in places if !one.key.ends_with(".currency")]
+        }
         if p.by.is_none() && places.any({ one => !one.field.sets && one.field.name == k.label }) {
             for part in ["given", "family"] { if !fields.contains(part) { fields.push(part.clone()) } }
         }
@@ -164,27 +198,43 @@ fn Import.lookup(mut s: Import, k: scope.Kind, places: Vec<Mapped>, mut d: web.D
             let end = std.num.min(at + 500, values.len())
             let some = [values[i].clone() for i in at..end]
             at = end
-            for field in search { for trashed in [true, false] {
-                let ask_for = fields.clone()
-                if !ask_for.contains(field) { ask_for.push(field.clone()) }
-                let ask = scope.Find { kind: kind.clone(), fields: .Some(ask_for), fits: .Some(scope.Where { field: .Some(field.clone()), equals: .Some(as_value(some)) }), trashed, limit: .Some(2_000) }
-                let found = match move d.fresh_page(ask, fresh) {
-                    .Waits => { waiting = true; continue },
-                    .Sorry(_) => { s.error = "Couldn't check existing records. Try again."; return .None },
-                    .Here(records) => records,
-                }
-                for record in found {
-                    let raw = record.field(field)
-                    let names: Vec<str> = if field == "id" { [record.id.clone()] } else if field == f.name { [web.text_in(raw)] } else { (try std.json.decode<Vec<str>>(raw)).ok() ?? [] }
-                    for value in names {
-                        let key = "${p.key} ${value.lower()}"
-                        let was = matches.get_view(key)
-                        if was is .Some(old) && (!old.trashed && trashed || !old.further && field != f.name && old.trashed == trashed) { continue }
-                        let several = was is .Some(other) && other.trashed == trashed && (other.several || other.record.id != record.id)
-                        matches.insert(key, MatchRow { record: record.clone(), trashed, several, further: field != f.name })
+            for field in search {
+                for trashed in [true, false] {
+                    let ask_for = fields.clone()
+                    if !ask_for.contains(field) { ask_for.push(field.clone()) }
+                    let ask = scope.Find {
+                        kind: kind.clone(),
+                        fields: .Some(ask_for),
+                        fits: .Some(scope.Where { field: .Some(field.clone()), equals: .Some(as_value(some)) }),
+                        trashed,
+                        limit: .Some(2_000),
+                    }
+                    let found = match move d.fresh_page(ask, fresh) {
+                        .Waits => { waiting = true; continue },
+                        .Sorry(_) => { s.error = "Couldn't check existing records. Try again."; return .None },
+                        .Here(records) => records,
+                    }
+                    for record in found {
+                        let raw = record.field(field)
+                        let names: Vec<str> = if field == "id" {
+                            [record.id.clone()]
+                        } else if field == f.name {
+                            [web.text_in(raw)]
+                        } else {
+                            (try std.json.decode<Vec<str>>(raw)).ok() ?? []
+                        }
+                        for value in names {
+                            let key = "${p.key} ${value.lower()}"
+                            let was = matches.get_view(key)
+                            if was is .Some(old) && (!old.trashed && trashed || !old.further && field != f.name && old.trashed == trashed) {
+                                continue
+                            }
+                            let several = was is .Some(other) && other.trashed == trashed && (other.several || other.record.id != record.id)
+                            matches.insert(key, MatchRow { record: record.clone(), trashed, several, further: field != f.name })
+                        }
                     }
                 }
-            } }
+            }
         }
     }
     if waiting { .None } else { .Some(matches) }
@@ -197,7 +247,13 @@ fn as_exported(f: scope.Field, before: str, cell: str, currency: str) -> bool {
     if f.holds is .Number && before != "null" { return csv_number(before, cell.contains(",")) == cell }
     exported_cell(f, before) == cell
 }
-fn name_changes(full: str, previous: Option<web.Record>, places: Vec<Mapped>, row: scope.preview.SheetRow, mut puts: Vec<(str, std.json.Value)>) {
+fn name_changes(
+    full: str,
+    previous: Option<web.Record>,
+    places: Vec<Mapped>,
+    row: scope.preview.SheetRow,
+    mut puts: Vec<(str, std.json.Value)>,
+) {
     let (given, family) = if previous is .Some(one) { (one.text("given"), one.text("family")) } else { ("", "") }
     let (first, last) = if !given.is_empty() && (full == given || full.starts_with("$given ")) {
         (given.clone(), full[given.len()..].trim().clone())
@@ -211,7 +267,17 @@ fn name_changes(full: str, previous: Option<web.Record>, places: Vec<Mapped>, ro
         if !value.is_empty() { puts.push(scope.to(key, value)) }
     }
 }
-fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapped>, beside: Vec<u64>, found: Map<str, MatchRow>, mut seen: Map<str, u64>, restore: bool, mut d: web.Data) -> Planned {
+fn plan_row(
+    k: scope.Kind,
+    i: u64,
+    row: scope.preview.SheetRow,
+    places: Vec<Mapped>,
+    beside: Vec<u64>,
+    found: Map<str, MatchRow>,
+    mut seen: Map<str, u64>,
+    restore: bool,
+    mut d: web.Data,
+) -> Planned {
     let line = Planned { row: i }
     let previous: Option<web.Record> = .None
     let ids: Vec<str> = []
@@ -229,10 +295,16 @@ fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapp
         let mark = "${p.key} ${value.lower()}"
         if p.by.is_none() { ids.push(mark.clone()) }
         if found.get_view(mark) is .Some(one) {
-            if one.several || p.by.is_none() && !line.existing.is_empty() && line.existing != one.record.id { line.why = "Matches several records."; return line }
+            if one.several || p.by.is_none() && !line.existing.is_empty() && line.existing != one.record.id {
+                line.why = "Matches several records."
+                return line
+            }
             if p.by.is_some() {
                 if one.trashed { line.why = "The linked record is in the trash."; line.field = p.key.clone(); return line }
-                if links.lookup(p.field.name) is .Some(other) && other != one.record.id { line.why = "Matches several records."; return line }
+                if links.lookup(p.field.name) is .Some(other) && other != one.record.id {
+                    line.why = "Matches several records."
+                    return line
+                }
                 links.insert(p.field.name.clone(), one.record.id.clone())
             } else {
                 line.existing = one.record.id.clone()
@@ -254,7 +326,14 @@ fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapp
     for p in places {
         let text = row.at(p.column).trim()
         let f = p.field
-        if text.is_empty() || f.name == "id" || p.key.ends_with(".currency") || !sure && already.contains(p.key) || puts.any({ one => one.0 == f.name }) { continue }
+        if text.is_empty()
+            || f.name == "id"
+            || p.key.ends_with(".currency")
+            || !sure && already.contains(p.key)
+            || puts.any({ one => one.0 == f.name })
+        {
+            continue
+        }
         let before = if previous is .Some(one) { one.field(f.name) } else { "null" }
         let currency = currencies.lookup(f.name) ?? ""
         if !f.sets && f.name == k.label {
@@ -265,13 +344,16 @@ fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapp
             line.why = "Choose a currency."; line.field = p.key.clone(); return line
         }
         if previous.is_some() && as_exported(f, before, row.at(p.column), currency) { continue }
-        let value: Option<std.json.Value> = if links.lookup(f.name) is .Some(id) { .Some(.Str { value: id.clone() }) } else { sheet_value(f, text, before, currency) }
+        let value: Option<std.json.Value> = if links.lookup(f.name) is .Some(id) {
+            .Some(.Str { value: id.clone() })
+        } else {
+            sheet_value(f, text, before, currency)
+        }
         if value is .Some(v) {
             if v is .Null || v is .Str { value: word } && word.trim().is_empty() { continue }
             if f.holds is .Choices | .Emails | .Phones && (v.encode() == "[]" || v.encode() == before) { continue }
             puts.push((f.name.clone(), v.clone()))
-        }
-        else {
+        } else {
             line.why = match f.holds { .Choice => "Unknown choice", .Date | .Time => "Enter a full date.", _ => "Check this value." }
             line.field = p.key.clone()
             return line
@@ -280,10 +362,18 @@ fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapp
     if !full.is_empty() { name_changes(full, previous, places, row, mut puts) }
     if previous.is_none() {
         for f in k.fields {
-            if f.name == k.label && f.reads is .Some(parts) && k.fields.any({ one => one.sets && parts.contains(one.name) }) && !puts.any({ p => parts.contains(p.0) }) {
+            if f.name == k.label
+                && f.reads is .Some(parts)
+                && k.fields.any({ one => one.sets && parts.contains(one.name) })
+                && !puts.any({ p => parts.contains(p.0) })
+            {
                 line.why = "Required field"; line.field = f.name.clone(); return line
             }
-            if f.sets && (f.needed || f.name == k.label && !f.common && f.name != "id") && !(f.choices is .Some(all) && all.any({ c => c.usual == .Some(true) && c.retired != .Some(true) })) && !puts.any({ p => p.0 == f.name }) {
+            if f.sets
+                && (f.needed || f.name == k.label && !f.common && f.name != "id")
+                && !(f.choices is .Some(all) && all.any({ c => c.usual == .Some(true) && c.retired != .Some(true) }))
+                && !puts.any({ p => p.0 == f.name })
+            {
                 line.why = "Required field"; line.field = f.name.clone(); return line
             }
         }
@@ -305,7 +395,9 @@ fn plan_row(k: scope.Kind, i: u64, row: scope.preview.SheetRow, places: Vec<Mapp
 }
 fn Planned.differs(line: Planned, was: Planned) -> bool {
     if line.existing != was.existing || line.why != was.why || line.field != was.field || line.trashed != was.trashed { return true }
-    if line.change is .Some(now) && was.change is .Some(old) { return now.field("set") != old.field("set") || now.field("from") != old.field("from") }
+    if line.change is .Some(now) && was.change is .Some(old) {
+        return now.field("set") != old.field("set") || now.field("from") != old.field("from")
+    }
     line.change.is_some() != was.change.is_some()
 }
 fn Import.prepare(mut s: Import, mut d: web.Data) {
@@ -314,13 +406,19 @@ fn Import.prepare(mut s: Import, mut d: web.Data) {
     let .Some(kind) = d.kind(s.kind) else { return }
     let k = kind.to_owned()
     let places = s.columns(k, d.kinds)
-    for p in places { if p.field.holds is .Choice { for place in s.where_to { if place.key == p.key && !place.choices.is_empty() {
-        for i in s.head + 1..s.sheets[s.which].rows.len() {
-            if p.column >= s.sheets[s.which].rows[i].cells.len() { continue }
-            let word = heading(s.sheets[s.which].rows[i].cells[p.column])
-            for c in place.choices { if c.name == word { s.sheets[s.which].rows[i].cells[p.column] = c.value.clone(); break } }
+    for p in places {
+        if p.field.holds is .Choice {
+            for place in s.where_to {
+                if place.key == p.key && !place.choices.is_empty() {
+                    for i in s.head + 1..s.sheets[s.which].rows.len() {
+                        if p.column >= s.sheets[s.which].rows[i].cells.len() { continue }
+                        let word = heading(s.sheets[s.which].rows[i].cells[p.column])
+                        for c in place.choices { if c.name == word { s.sheets[s.which].rows[i].cells[p.column] = c.value.clone(); break } }
+                    }
+                }
+            }
         }
-    } } } }
+    }
     let .Some(found) = s.lookup(k, places, mut d) else { return }
     let rows = s.sheets[s.which].rows
     let beside: Vec<u64> = []
