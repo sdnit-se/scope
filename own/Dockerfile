@@ -1,6 +1,6 @@
 FROM docker.io/library/debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS program
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends binaryen brotli ca-certificates clang-19 curl git libc6-dev libssl-dev lld-19 \
+    && apt-get install -y --no-install-recommends binaryen brotli ca-certificates clang-19 curl git libc6-dev lld-19 \
     && rm -rf /var/lib/apt/lists/*
 ENV BLOOD_CC=clang-19
 ARG BLOOD_TOOLCHAIN=

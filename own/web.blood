@@ -1,11 +1,22 @@
 namespace own
 
+priv layer Roots: std.sys.TlsRoots needs { host.Settings, std.sys.Fs, std.sys.TlsRoots } {
+    fn system_roots() -> std.sys.RootSource fails { std.sys.IoError } {
+        let .Some(file) = host.Settings.setting("SSL_CERT_FILE") else { return std.sys.TlsRoots.system_roots()? }
+        .Pem { bytes: std.bytes.Bytes.from_vec(std.sys.Fs.read(file)?) }
+    }
+}
+
 pub layer Web.Direct: host.Web
-    needs { Ssl, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Fs, std.sys.Process, host.Settings, std.sys.Clock, std.Log }
+    needs { tls.Tls, std.sys.TlsRoots, std.sys.Random, http.HostLookup, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Fs, std.sys.Process, host.Settings, std.sys.Clock, std.Log }
 {
     fn ask(request: host.Request) -> host.Response fails { host.Lost } {
         if !request.url.starts_with("http://") && !request.url.starts_with("https://") { return near(request) }
-        provide { OpenSsl } { asked(request)? }
+        if request.url.starts_with("https://") {
+            let url = http.parse_url(request.url) catch { _ => fail .Before }
+            if http.parse_ip(url.host).is_some() { fail .Before }
+        }
+        provide { Roots, http.tls.Live } { asked(request)? }
     }
     fn rest(milliseconds: u64) { std.sys.Clock.sleep(std.time.millis(milliseconds.to_i64())) }
 }

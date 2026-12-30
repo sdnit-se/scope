@@ -1,9 +1,11 @@
 namespace scope
 
+priv bundle NativeCrypto = { crypto.awslc.Sys, crypto.awslc.Live, Crypto.Native }
+
 priv fn hex(bytes: Vec<u8>) -> str { std.enc.hex_str(bytes) }
 
 test "hashes and signatures are those of the standards" {
-    provide { Libcrypto, Crypto.OpenSsl } {
+    provide { NativeCrypto } {
         // https://csrc.nist.gov/pubs/fips/180-4/upd1/final
         assert hex(host.Crypto.digest(.Sha256, "abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
         assert hex(host.Crypto.digest(.Sha256, "")) == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
@@ -17,7 +19,7 @@ test "hashes and signatures are those of the standards" {
 }
 
 test "what is sealed opens where it was sealed and nowhere else, whole and not in part" {
-    provide { Libcrypto, Crypto.OpenSsl } {
+    provide { NativeCrypto } {
         // https://csrc.nist.gov/groups/ST/toolkit/BCM/documents/proposedmodes/gcm/gcm-spec.pdf
         let (key, nonce): (Vec<u8>, Vec<u8>) = (Vec.filled(32, 0), Vec.filled(12, 0))
         let zeros: Vec<u8> = Vec.filled(16, 0)
@@ -33,7 +35,7 @@ test "what is sealed opens where it was sealed and nowhere else, whole and not i
 }
 
 test "two are the same when every byte is, and one that is cut or goes on is another" {
-    provide { Libcrypto, Crypto.OpenSsl } {
+    provide { NativeCrypto } {
         let word = "3b1d5b785cd79575d19a5e78b1bb5474"
         assert host.Crypto.same(word, word.clone()) && host.Crypto.same("", "")
         for n in 0..word.len() {
@@ -42,5 +44,25 @@ test "two are the same when every byte is, and one that is cut or goes on is ano
             assert !host.Crypto.same(word, other) && !host.Crypto.same(word, word[..n]) && !host.Crypto.same(word[..n], word)
         }
         assert !host.Crypto.same(word, "${word}0") && !host.Crypto.same("", word)
+    }
+}
+
+test "the old and new seals open each other's letters" {
+    provide { NativeCrypto } {
+        let digits = "0123456789abcdef"
+        let key = digits.repeat(2)
+        let at = "mailbox/4711"
+        for (nonce, text, old) in [
+            ("first nonce!", "En hälsning från Åsa.", "597b4912378e72695676c407b16afb2ccd29c5755834a1a622c7d5dc057ed93d9126e0f612ee4ee2"),
+            ("next nonce!!", "", "14b65735fad1c65b59213170a5711b53"),
+        ] {
+            let sealed = std.enc.hex_decode_vec(old)?
+            assert host.Crypto.unseal(key, nonce, at, sealed) == .Some(std.bytes.of_str(text))
+            assert host.Crypto.seal(key, nonce, at, text) == sealed
+            assert host.Crypto.unseal(key, "wrong nonce!", at, sealed).is_none()
+            assert host.Crypto.unseal(key, "", at, sealed).is_none()
+            assert host.Crypto.unseal(key.upper(), nonce, at, sealed).is_none()
+            assert host.Crypto.unseal(key[..16], nonce, at, sealed).is_none()
+        }
     }
 }

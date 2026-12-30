@@ -3,9 +3,9 @@ import subprocess
 import sys
 
 BLOOD = [
-    (re.compile(r"\bstd\.crypto\b(?:\.\w+)*|\bstd\.hash\b(?!\.fnv1a)(?:\.\w+)*"), "it is not audited: take host.Crypto or scope.Vault"),
+    (re.compile(r"\bstd\.crypto\b(?:\.\w+)*|(?<![\w.\"])crypto\.\w+(?:\.\w+)*|\bstd\.hash\b(?!\.fnv1a)(?:\.\w+)*"), "it is not audited: take host.Crypto or scope.Vault"),
     (re.compile(r"\bstd\.rand\b(?:\.\w+)*"), "it can be foretold: take std.sys.Random or scope.Vault.random"),
-    (re.compile(r"\bhttp\.tls\b(?:\.\w+)*|\bhttp\.(?:Client\.(?:Live|Reactor)|ClientFetch)\b|(?<![\w.\"])tls\.\w+(?:\.\w+)*"), "it is not audited: take host.Web, or own.OpenSsl"),
+    (re.compile(r"\bhttp\.tls\b(?:\.\w+)*|\bhttp\.(?:Client\.(?:Live|Reactor)|ClientFetch)\b|(?<![\w.\"])tls\.\w+(?:\.\w+)*"), "it is not audited: take host.Web"),
     (re.compile(r'\bname: "(?:tls|tls\.io|jwt|quic|grpc|secp256k1|bls|kzg|merkle)"'), "this package is not audited"),
 ]
 PACKAGES = [(re.compile(r'"(?:crypto-js|js-sha\d*|js-md5|blueimp-md5|md5|sjcl|node-forge|tweetnacl|elliptic|jsrsasign|bcryptjs|hash\.js)"\s*:'), "node:crypto and crypto.subtle are there already")]
@@ -15,6 +15,27 @@ FUNCTION = re.compile(r"^(?:pub |priv )?fn (?:\w+\.)?(\w+)(?:<[^>]*>)?\(", re.M)
 GIVES = re.compile(r"\)\s*->\s*(?:view )?(?:str|Vec<u8>|\(str)")
 
 ALLOWED = {
+    ("server/base/client.blood", "crypto.randomUUID"): "the generated client uses Web Crypto to give a request an id",
+    ("own/main.blood", "crypto.awslc"): "the native server provides crypto.Crypto through AWS-LC",
+    ("server/base/crypto.blood", "crypto.Crypto"): "host.Crypto uses the native HMAC and AES-GCM operations",
+    ("server/base/crypto.blood", "crypto.aes_gcm.Nonce"): "only a 12-byte nonce is accepted",
+    ("server/base/crypto.blood", "std.crypto.sha1"): "crypto.Crypto has no plain digests",
+    ("server/base/crypto.blood", "std.crypto.sha256"): "crypto.Crypto has no plain digests",
+    ("server/base/crypto.blood", "std.crypto.hmac_sha1"): "one-time passwords need SHA-1, which crypto.Crypto lacks",
+    ("server/base/crypto.blood", "std.crypto.ct_eq"): "host.Crypto.same compares every byte in constant time",
+    ("own/main.blood", "tls.awslc"): "the native server provides TLS through AWS-LC",
+    ("own/web.blood", "tls.Tls"): "host.Web takes the TLS service from the native server",
+    ("own/web.blood", "http.tls.Live"): "the HTTP transport uses that service to check the peer",
+    ("own/package.blood", "http.tls"): "host.Web needs the HTTP transport",
+    ("own/package.blood", 'name: "tls"'): "host.Web takes tls.Tls from AWS-LC",
+    ("stand/main.blood", "tls.awslc"): "the stand serves HTTPS, SMTPS and STARTTLS through AWS-LC",
+    ("stand/", "tls.Tls"): "the stand uses its AWS-LC provider",
+    ("stand/", "tls.io"): "the stand drives nonblocking handshakes and streams",
+    ("stand/", "tls.Server"): "the stand keeps a server handle while listening",
+    ("stand/tls.blood", "tls.ServerConfig"): "the stand supplies a test certificate",
+    ("stand/tls.blood", "tls.ServerIdentity"): "the stand loads the test certificate and key",
+    ("stand/package.blood", 'name: "tls"'): "the stand serves TLS",
+    ("stand/package.blood", 'name: "tls.io"'): "the stand uses nonblocking TLS streams",
     ("stand/", "std.crypto"): "the pretended world is a program of its own, which checks what Scope signs by other means than Scope's",
     ("screens/web/trial.blood", "std.crypto.sha256"): "it stands in for crypto.subtle in a trial, and no program that people get has the file",
     ("screens/page/picked.blood", "std.crypto.siphash13"): "it names the place on the page where something half written belongs, with a key that all can read",
