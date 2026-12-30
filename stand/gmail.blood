@@ -13,7 +13,10 @@ pub struct Mail { id: str, thread: str, labels: Vec<str>, at: i64, turn: u64, ra
 pub enum Did { Came, Labelled, Unlabelled }
 pub struct Change { turn: u64, did: Did, id: str, thread: str, now: Vec<str>, labels: Vec<str> }
 
-priv const SYSTEM: Vec<str> = ["INBOX", "SENT", "DRAFT", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "CHAT", "CATEGORY_PERSONAL", "CATEGORY_SOCIAL", "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS"]
+priv const SYSTEM: Vec<str> = [
+    "INBOX", "SENT", "DRAFT", "SPAM", "TRASH", "UNREAD", "STARRED", "IMPORTANT", "CHAT", "CATEGORY_PERSONAL", "CATEGORY_SOCIAL",
+    "CATEGORY_PROMOTIONS", "CATEGORY_UPDATES", "CATEGORY_FORUMS",
+]
 priv const SCOPE: str = "https://www.googleapis.com/auth/gmail."
 priv const LARGEST: u64 = 36_700_160
 
@@ -21,18 +24,39 @@ pub fn Account.name(a: Account) -> str { "${a.given} ${a.family}".trim() }
 
 pub fn World.opens_account(mut w: World, one: AccountSetup, now: i64) fails { Wrong } {
     let email = one.email.lower()
-    if !is_address(email) || w.google.accounts.any({ other => other.email == email }) { fail Wrong { why: "${one.email} is not an address, or stands twice." } }
-    let own = Alias { email: email.clone(), name: "${one.given} ${one.family}".trim(), reply_to: one.reply_to.clone(), signature: one.signature.clone(), first: !one.aliases.any({ other => other.first }) }
+    if !is_address(email) || w.google.accounts.any({ other => other.email == email }) {
+        fail Wrong { why: "${one.email} is not an address, or stands twice." }
+    }
+    let own = Alias {
+        email: email.clone(),
+        name: "${one.given} ${one.family}".trim(),
+        reply_to: one.reply_to.clone(),
+        signature: one.signature.clone(),
+        first: !one.aliases.any({ other => other.first }),
+    }
     let began = now.to_u64() + 1_000 * w.google.accounts.len()
     let all: Vec<Alias> = [own]
     all.append_cloned(one.aliases)
     w.google.accounts.push(Account {
-        sub: "1${std.num.parse_u64(std.text.join(["${c % 10}" for c in std.crypto.sha256(email)[..19]], "")) ?? 0}", email, given: one.given.clone(), family: one.family.clone(), verified: one.verified,
-        sends_as: all, labels: [Label { id: name.clone(), name: name.clone(), own: false } for name in SYSTEM], mails: [], turn: began, forgotten: began, changes: [],
+        sub: "1${std.num.parse_u64(std.text.join(["${c % 10}" for c in std.crypto.sha256(email)[..19]], "")) ?? 0}",
+        email,
+        given: one.given.clone(),
+        family: one.family.clone(),
+        verified: one.verified,
+        sends_as: all,
+        labels: [Label { id: name.clone(), name: name.clone(), own: false } for name in SYSTEM],
+        mails: [],
+        turn: began,
+        forgotten: began,
+        changes: [],
     })
     let i = w.google.accounts.len() - 1
     for mail in one.mail {
-        for name in mail.labels { if !w.google.accounts[i].labels.any({ label => label.id == name }) { w.google.accounts[i].labels.push(Label { id: name.clone(), name: name.clone(), own: true }) } }
+        for name in mail.labels {
+            if !w.google.accounts[i].labels.any({ label => label.id == name }) {
+                w.google.accounts[i].labels.push(Label { id: name.clone(), name: name.clone(), own: true })
+            }
+        }
         let raw = std.bytes.of_str(mail.raw)
         let _ = w.arrives(i, raw, mail.labels, from_mail_date(header(head_of(raw).0, "date")) ?? now)
     }
@@ -41,7 +65,11 @@ pub fn World.opens_account(mut w: World, one: AccountSetup, now: i64) fails { Wr
 pub fn Account.thread_for(a: Account, lines: Vec<Line>) -> Option<str> {
     let answers = "${header(lines, "references")} ${header(lines, "in-reply-to")}"
     let subject = bare_subject(header(lines, "subject"))
-    for one in a.mails { if !one.of.is_empty() && answers.contains(one.of) && bare_subject(header(head_of(one.raw).0, "subject")) == subject { return .Some(one.thread.clone()) } }
+    for one in a.mails {
+        if !one.of.is_empty() && answers.contains(one.of) && bare_subject(header(head_of(one.raw).0, "subject")) == subject {
+            return .Some(one.thread.clone())
+        }
+    }
     .None
 }
 
@@ -51,8 +79,23 @@ pub fn World.arrives(mut w: World, i: u64, raw: [u8], labels: Vec<str>, at: i64)
     let place = w.google.accounts[i].thread_for(lines) ?? id.clone()
     w.google.accounts[i].turn += 1
     let turn = w.google.accounts[i].turn
-    w.google.accounts[i].mails.push(Mail { id: id.clone(), thread: place.clone(), labels: labels.clone(), at, turn, raw: std.slice.to_vec(raw), of: header(lines, "message-id") })
-    w.google.accounts[i].changes.push(Change { turn, did: .Came, id: id.clone(), thread: place, now: labels.clone(), labels: labels.clone() })
+    w.google.accounts[i].mails.push(Mail {
+        id: id.clone(),
+        thread: place.clone(),
+        labels: labels.clone(),
+        at,
+        turn,
+        raw: std.slice.to_vec(raw),
+        of: header(lines, "message-id"),
+    })
+    w.google.accounts[i].changes.push(Change {
+        turn,
+        did: .Came,
+        id: id.clone(),
+        thread: place,
+        now: labels.clone(),
+        labels: labels.clone(),
+    })
     id
 }
 
@@ -66,38 +109,72 @@ pub fn Account.relabels(mut a: Account, j: u64, add: Vec<str>, remove: Vec<str>)
     a.mails[j].labels.retain({ one => !less.contains(one) })
     a.mails[j].labels.append_cloned(more)
     let (id, thread, after) = (a.mails[j].id.clone(), a.mails[j].thread.clone(), a.mails[j].labels.clone())
-    if !more.is_empty() { a.changes.push(Change { turn: a.turn, did: .Labelled, id: id.clone(), thread: thread.clone(), now: after.clone(), labels: more }) }
+    if !more.is_empty() {
+        a.changes.push(Change { turn: a.turn, did: .Labelled, id: id.clone(), thread: thread.clone(), now: after.clone(), labels: more })
+    }
     if !less.is_empty() { a.changes.push(Change { turn: a.turn, did: .Unlabelled, id, thread, now: after, labels: less }) }
 }
 
 priv fn google_no(status: u16, reason: str, why: str) -> Answer {
-    let name = match status { 400 => "INVALID_ARGUMENT", 401 => "UNAUTHENTICATED", 403 => "PERMISSION_DENIED", 404 => "NOT_FOUND", 409 => "ABORTED", 429 => "RESOURCE_EXHAUSTED", 503 => "UNAVAILABLE", _ => "INTERNAL" }
+    let name = match status {
+        400 => "INVALID_ARGUMENT",
+        401 => "UNAUTHENTICATED",
+        403 => "PERMISSION_DENIED",
+        404 => "NOT_FOUND",
+        409 => "ABORTED",
+        429 => "RESOURCE_EXHAUSTED",
+        503 => "UNAVAILABLE",
+        _ => "INTERNAL",
+    }
     let domain = if reason.ends_with("LimitExceeded") { "usageLimits" } else { "global" }
-    json(status, object([("error", object([("code", number(status.to_u64())), ("message", text(why)), ("errors", listed([object([("message", text(why)), ("domain", text(domain)), ("reason", text(reason))])])), ("status", text(name))]))]))
+    json(status, object([
+        ("error", object([
+            ("code", number(status.to_u64())), ("message", text(why)),
+            ("errors", listed([object([("message", text(why)), ("domain", text(domain)), ("reason", text(reason))])])),
+            ("status", text(name)),
+        ]))
+    ]))
 }
 
 priv fn gone() -> Answer { google_no(404, "notFound", "Requested entity was not found.") }
 
-priv fn may(key: Key, any: Vec<str>) -> bool { key.scopes.any({ one => one == "https://mail.google.com/" || any.any({ name => one == "$SCOPE$name" }) }) }
+priv fn may(key: Key, any: Vec<str>) -> bool {
+    key.scopes.any({ one => one == "https://mail.google.com/" || any.any({ name => one == "$SCOPE$name" }) })
+}
 
 pub fn World.gmail_answers(mut w: World, asked: Asked, now: i64) -> Answer {
-    let .Some(key) = w.key_of(asked, now) else { return google_no(401, "authError", "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.") }
+    let .Some(key) = w.key_of(asked, now) else {
+        return google_no(
+            401, "authError",
+            "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential.",
+        )
+    }
     let path = asked.path.split("/")
     if path.len() < 5 || path[1] != "gmail" || path[2] != "v1" || path[3] != "users" { return beyond(asked.what()) }
     let i = key.account
     let who = opened(path[4])
-    if who != "me" && who.lower() != w.google.accounts[i].email { return google_no(403, "forbidden", "Delegation denied for ${w.google.accounts[i].email}") }
+    if who != "me" && who.lower() != w.google.accounts[i].email {
+        return google_no(403, "forbidden", "Delegation denied for ${w.google.accounts[i].email}")
+    }
     let rest = [opened(one) for one in path[5..]]
     let third = rest.get(2) ?? ""
     let what = "${asked.method} ${rest.get(0) ?? ""}${if third is "modify" | "attachments" { " $third" } else { "" }}"
     let needed: Vec<str> = match what {
-        "GET profile" | "GET labels" | "GET messages" | "GET threads" | "GET history" | "GET settings" | "GET messages attachments" => ["readonly", "modify"],
+        "GET profile"
+            | "GET labels"
+            | "GET messages"
+            | "GET threads"
+            | "GET history"
+            | "GET settings"
+            | "GET messages attachments" => ["readonly", "modify"],
         "POST labels" | "PATCH labels" => ["modify", "labels"],
         "POST messages modify" => ["modify"],
         "POST messages" => ["modify", "send", "compose"],
         _ => return beyond(asked.what()),
     }
-    if !may(key, needed) && !(what == "GET labels" && may(key, ["labels"])) && !(what == "GET profile" && may(key, ["compose"])) { return google_no(403, "insufficientPermissions", "Request had insufficient authentication scopes.") }
+    if !may(key, needed) && !(what == "GET labels" && may(key, ["labels"])) && !(what == "GET profile" && may(key, ["compose"])) {
+        return google_no(403, "insufficientPermissions", "Request had insufficient authentication scopes.")
+    }
     let one = rest.get(1) ?? ""
     let given: Answer = match what {
         "GET profile" => w.google.accounts[i].profile(),
@@ -114,25 +191,41 @@ pub fn World.gmail_answers(mut w: World, asked: Asked, now: i64) -> Answer {
         _ => beyond(asked.what()),
     }
     if given.status != 200 || asked.said("fields").is_empty() { return given }
-    let .Some(tree) = fields_of(asked.said("fields")) else { return google_no(400, "invalidParameter", "Invalid field selection ${asked.said("fields")}") }
+    let .Some(tree) = fields_of(asked.said("fields")) else {
+        return google_no(400, "invalidParameter", "Invalid field selection ${asked.said("fields")}")
+    }
     json(200, only(std.json.decode_bytes(given.body) ?? .Null, tree))
 }
 
 pub fn Account.profile(a: Account) -> Answer {
     let threads: Set<str> = Set.new()
     for one in a.mails { let _ = threads.insert(one.thread.clone()) }
-    json(200, object([("emailAddress", text(a.email)), ("messagesTotal", number(a.mails.len())), ("threadsTotal", number(threads.len())), ("historyId", text("${a.turn}"))]))
+    json(200, object([
+        ("emailAddress", text(a.email)),
+        ("messagesTotal", number(a.mails.len())),
+        ("threadsTotal", number(threads.len())),
+        ("historyId", text("${a.turn}")),
+    ]))
 }
 
 pub fn Label.shown(l: Label) -> std.json.Value {
-    let out: Vec<(str, std.json.Value)> = [("id", text(l.id)), ("name", text(l.name)), ("type", text(if l.own { "user" } else { "system" }))]
+    let out: Vec<(str, std.json.Value)> = [
+        ("id", text(l.id)), ("name", text(l.name)),
+        ("type", text(if l.own { "user" } else { "system" })),
+    ]
     if l.own { out.push(("messageListVisibility", text("show"))); out.push(("labelListVisibility", text("labelShow"))) }
     object(out)
 }
 
 pub fn Account.misnamed(a: Account, name: str, but: str) -> Option<Answer> {
-    if name.trim().is_empty() || name.len() > 225 || a.labels.any({ one => !one.own && one.name == name.upper() }) { return .Some(google_no(400, "invalidArgument", "Invalid label name")) }
-    if a.labels.any({ one => one.id != but && one.name.lower() == name.lower() }) { .Some(google_no(409, "aborted", "Label name exists or conflicts")) } else { .None }
+    if name.trim().is_empty() || name.len() > 225 || a.labels.any({ one => !one.own && one.name == name.upper() }) {
+        return .Some(google_no(400, "invalidArgument", "Invalid label name"))
+    }
+    if a.labels.any({ one => one.id != but && one.name.lower() == name.lower() }) {
+        .Some(google_no(409, "aborted", "Label name exists or conflicts"))
+    } else {
+        .None
+    }
 }
 
 pub fn World.makes_label(mut w: World, i: u64, asked: Asked) -> Answer {
@@ -160,12 +253,22 @@ pub fn Account.finds(a: Account, asked: Asked, now: i64) -> Answer {
     let want = wanted(asked.said("q")) catch { Unknown { what } => return beyond("the search \"$what\" in Gmail") }
     let labels = asked.all_said("labelIds")
     let deep = asked.said("includeSpamTrash") == "true" || want.looks_everywhere() || labels.contains("TRASH") || labels.contains("SPAM")
-    let found = [j for j in 0..a.mails.len() if labels.all({ one => a.mails[j].labels.contains(one) }) && (deep || !a.mails[j].labels.any({ one => one is "SPAM" | "TRASH" })) && want.fits(a, a.mails[j], now)]
+    let found = [
+        j
+        for j in 0..a.mails.len()
+        if labels.all({ one => a.mails[j].labels.contains(one) })
+            && (deep || !a.mails[j].labels.any({ one => one is "SPAM" | "TRASH" }))
+            && want.fits(a, a.mails[j], now)
+    ]
     found.sort_by({ x, y => a.mails[y].at.cmp(a.mails[x].at).then(y.cmp(x)) })
     let page = page_of([a.mails[j].id.clone() for j in found], asked)
     let .Some((from, to, next)) = page else { return google_no(400, "invalidArgument", "Invalid pageToken") }
     let out: Vec<(str, std.json.Value)> = [("resultSizeEstimate", number(found.len()))]
-    if to > from { out.push(("messages", listed([object([("id", text(a.mails[j].id)), ("threadId", text(a.mails[j].thread))]) for j in found[from..to]]))) }
+    if to > from {
+        out.push(
+            ("messages", listed([object([("id", text(a.mails[j].id)), ("threadId", text(a.mails[j].thread))]) for j in found[from..to]])),
+        )
+    }
     if !next.is_empty() { out.push(("nextPageToken", text(next))) }
     json(200, object(out))
 }
@@ -182,26 +285,42 @@ priv fn page_of(ids: Vec<str>, asked: Asked) -> Option<(u64, u64, str)> {
 }
 
 pub fn Account.mail_at(a: Account, id: str) -> Result<u64, Answer> {
-    if id.len() > 16 || id.is_empty() || std.bytes.of_str(id).any({ c => std.enc.hex_nibble(c).is_none() }) { return .Err(google_no(400, "invalidArgument", "Invalid id value")) }
+    if id.len() > 16 || id.is_empty() || std.bytes.of_str(id).any({ c => std.enc.hex_nibble(c).is_none() }) {
+        return .Err(google_no(400, "invalidArgument", "Invalid id value"))
+    }
     if a.mails.find_index({ one => one.id == id }) is .Some(j) { .Ok(j) } else { .Err(gone()) }
 }
 
 pub fn Account.opens(a: Account, id: str, asked: Asked) -> Answer {
     match a.mail_at(id) {
         .Err(no) => no.clone(),
-        .Ok(j) => if a.mails[j].shown(asked) is .Some(value) { json(200, value) } else { google_no(400, "invalidArgument", "Invalid value for format") },
+        .Ok(j) => if a.mails[j].shown(asked) is .Some(value) {
+            json(200, value)
+        } else {
+            google_no(400, "invalidArgument", "Invalid value for format")
+        },
     }
 }
 
 pub fn Mail.shown(m: Mail, asked: Asked) -> Option<std.json.Value> {
     let part = message(m.raw)
-    let out: Vec<(str, std.json.Value)> = [("id", text(m.id)), ("threadId", text(m.thread)), ("labelIds", texts(m.labels)), ("snippet", text(snippet(part))), ("sizeEstimate", number(m.raw.len())), ("historyId", text("${m.turn}")), ("internalDate", text("${m.at}"))]
+    let out: Vec<(str, std.json.Value)> = [
+        ("id", text(m.id)), ("threadId", text(m.thread)), ("labelIds", texts(m.labels)), ("snippet", text(snippet(part))),
+        ("sizeEstimate", number(m.raw.len())),
+        ("historyId", text("${m.turn}")),
+        ("internalDate", text("${m.at}")),
+    ]
     match asked.said("format") {
         "minimal" => (),
         "raw" => out.push(("raw", text(std.enc.base64_str(m.raw, .Url)))),
         "metadata" => {
             let names = [one.lower() for one in asked.all_said("metadataHeaders")]
-            out.push(("payload", object([("partId", text("")), ("mimeType", text(part.kind)), ("headers", shown([one.clone() for one in part.lines if names.is_empty() || names.contains(one.name.lower())]))])))
+            out.push(
+                ("payload", object([
+                    ("partId", text("")), ("mimeType", text(part.kind)),
+                    ("headers", shown([one.clone() for one in part.lines if names.is_empty() || names.contains(one.name.lower())])),
+                ])),
+            )
         },
         "" | "full" => out.push(("payload", drawn(part, m.id))),
         _ => return .None,
@@ -210,8 +329,17 @@ pub fn Mail.shown(m: Mail, asked: Asked) -> Option<std.json.Value> {
 }
 
 priv fn drawn(part: Part, mail: str) -> std.json.Value {
-    let body: Vec<(str, std.json.Value)> = if !part.file.is_empty() { [("attachmentId", text(file_id(mail, part.id))), ("size", number(part.body.len()))] } else if part.body.is_empty() { [("size", number(0))] } else { [("size", number(part.body.len())), ("data", text(std.enc.base64_str(part.body, .Url)))] }
-    let out: Vec<(str, std.json.Value)> = [("partId", text(part.id)), ("mimeType", text(part.kind)), ("filename", text(part.file)), ("headers", shown(part.lines)), ("body", object(body))]
+    let body: Vec<(str, std.json.Value)> = if !part.file.is_empty() {
+        [("attachmentId", text(file_id(mail, part.id))), ("size", number(part.body.len()))]
+    } else if part.body.is_empty() {
+        [("size", number(0))]
+    } else {
+        [("size", number(part.body.len())), ("data", text(std.enc.base64_str(part.body, .Url)))]
+    }
+    let out: Vec<(str, std.json.Value)> = [
+        ("partId", text(part.id)), ("mimeType", text(part.kind)), ("filename", text(part.file)), ("headers", shown(part.lines)),
+        ("body", object(body)),
+    ]
     if !part.parts.is_empty() { out.push(("parts", listed([drawn(one, mail) for one in part.parts]))) }
     object(out)
 }
@@ -222,7 +350,11 @@ pub fn Account.hands_file(a: Account, id: str, file: str) -> Answer {
     match a.mail_at(id) {
         .Err(no) => no.clone(),
         .Ok(j) => {
-            for one in files_in(message(a.mails[j].raw)) { if file_id(id, one.id) == file { return json(200, object([("size", number(one.body.len())), ("data", text(std.enc.base64_str(one.body, .Url)))])) } }
+            for one in files_in(message(a.mails[j].raw)) {
+                if file_id(id, one.id) == file {
+                    return json(200, object([("size", number(one.body.len())), ("data", text(std.enc.base64_str(one.body, .Url)))]))
+                }
+            }
             google_no(400, "invalidArgument", "Invalid attachment token")
         },
     }
@@ -248,7 +380,11 @@ pub fn Account.sorts(mut a: Account, id: str, asked: Asked) -> Answer {
     let (add, remove) = (texts_in(asked.sent(), "addLabelIds"), texts_in(asked.sent(), "removeLabelIds"))
     if add.is_empty() && remove.is_empty() { return google_no(400, "invalidArgument", "No label add or removes specified") }
     for names in [add.clone(), remove.clone()] {
-        for name in names { if name is "SENT" | "DRAFT" || !a.labels.any({ one => one.id == name }) { return google_no(400, "invalidArgument", "Invalid label: $name") } }
+        for name in names {
+            if name is "SENT" | "DRAFT" || !a.labels.any({ one => one.id == name }) {
+                return google_no(400, "invalidArgument", "Invalid label: $name")
+            }
+        }
     }
     if add.any({ one => remove.contains(one) }) { return google_no(400, "invalidArgument", "Cannot both add and remove the same label") }
     a.relabels(j, add, remove)
@@ -256,10 +392,18 @@ pub fn Account.sorts(mut a: Account, id: str, asked: Asked) -> Answer {
 }
 
 pub fn Account.tells_changes(a: Account, asked: Asked) -> Answer {
-    let .Some(since) = try_number(asked.said("startHistoryId")) else { return google_no(400, "invalidArgument", "Missing or invalid startHistoryId") }
+    let .Some(since) = try_number(asked.said("startHistoryId")) else {
+        return google_no(400, "invalidArgument", "Missing or invalid startHistoryId")
+    }
     if since < a.forgotten || since > a.turn { return gone() }
     let (kinds, label) = (asked.all_said("historyTypes"), asked.said("labelId"))
-    let found = [k for k in 0..a.changes.len() if a.changes[k].turn > since && (label.is_empty() || a.changes[k].now.contains(label)) && (kinds.is_empty() || kinds.contains(a.changes[k].kind()))]
+    let found = [
+        k
+        for k in 0..a.changes.len()
+        if a.changes[k].turn > since
+            && (label.is_empty() || a.changes[k].now.contains(label))
+            && (kinds.is_empty() || kinds.contains(a.changes[k].kind()))
+    ]
     let page = page_of(["$k" for k in found], asked)
     let .Some((from, to, next)) = page else { return google_no(400, "invalidArgument", "Invalid pageToken") }
     let out: Vec<(str, std.json.Value)> = [("historyId", text("${a.turn}"))]
@@ -273,7 +417,11 @@ pub fn Change.kind(c: Change) -> str { match c.did { .Came => "messageAdded", .L
 pub fn Change.shown(c: Change) -> std.json.Value {
     let short = object([("id", text(c.id)), ("threadId", text(c.thread))])
     let whole = object([("id", text(c.id)), ("threadId", text(c.thread)), ("labelIds", texts(c.now))])
-    let more = match c.did { .Came => ("messagesAdded", object([("message", whole)])), .Labelled => ("labelsAdded", object([("message", whole), ("labelIds", texts(c.labels))])), .Unlabelled => ("labelsRemoved", object([("message", whole), ("labelIds", texts(c.labels))])) }
+    let more = match c.did {
+        .Came => ("messagesAdded", object([("message", whole)])),
+        .Labelled => ("labelsAdded", object([("message", whole), ("labelIds", texts(c.labels))])),
+        .Unlabelled => ("labelsRemoved", object([("message", whole), ("labelIds", texts(c.labels))])),
+    }
     object([("id", text("${c.turn}")), ("messages", listed([short])), (more.0, listed([more.1]))])
 }
 
@@ -285,16 +433,35 @@ pub fn Account.tells_senders(a: Account, only_one: str) -> Answer {
 
 pub fn Alias.shown(one: Alias, main: str) -> std.json.Value {
     let own = one.email == main
-    let out: Vec<(str, std.json.Value)> = [("sendAsEmail", text(one.email)), ("displayName", text(one.name)), ("replyToAddress", text(one.reply_to)), ("signature", text(one.signature)), ("isDefault", flag(one.first))]
-    if own { out.push(("isPrimary", flag(true))) } else { out.push(("treatAsAlias", flag(true))); out.push(("verificationStatus", text(if one.proven { "accepted" } else { "pending" }))) }
+    let out: Vec<(str, std.json.Value)> = [
+        ("sendAsEmail", text(one.email)), ("displayName", text(one.name)),
+        ("replyToAddress", text(one.reply_to)),
+        ("signature", text(one.signature)),
+        ("isDefault", flag(one.first)),
+    ]
+    if own {
+        out.push(("isPrimary", flag(true)))
+    } else {
+        out.push(("treatAsAlias", flag(true)))
+        out.push(("verificationStatus", text(if one.proven { "accepted" } else { "pending" })))
+    }
     object(out)
 }
 
 pub fn World.sends(mut w: World, i: u64, asked: Asked, now: i64) -> Answer {
-    if !asked.line("content-type").starts_with("application/json") { return google_no(400, "badContent", "Media type '${asked.line("content-type")}' is not supported. Valid media types: [message/rfc822]") }
+    if !asked.line("content-type").starts_with("application/json") {
+        return google_no(
+            400, "badContent",
+            "Media type '${asked.line("content-type")}' is not supported. Valid media types: [message/rfc822]",
+        )
+    }
     let sent = asked.sent()
-    let .Some(raw) = from_base64(text_in(sent, "raw")) else { return google_no(400, "invalidArgument", "Invalid value at 'message.raw' (TYPE_BYTES), Base64 decoding failed") }
-    if raw.is_empty() { return google_no(400, "invalidArgument", "'raw' RFC822 payload message string or uploading message via /upload/* URL required") }
+    let .Some(raw) = from_base64(text_in(sent, "raw")) else {
+        return google_no(400, "invalidArgument", "Invalid value at 'message.raw' (TYPE_BYTES), Base64 decoding failed")
+    }
+    if raw.is_empty() {
+        return google_no(400, "invalidArgument", "'raw' RFC822 payload message string or uploading message via /upload/* URL required")
+    }
     if raw.len() > LARGEST { return google_no(413, "uploadTooLarge", "Message too large") }
     let (lines, _) = head_of(raw)
     let to: Vec<str> = []
@@ -309,7 +476,8 @@ pub fn World.sends(mut w: World, i: u64, asked: Asked, now: i64) -> Answer {
     if !thread.is_empty() && !w.google.accounts[i].mails.any({ one => one.thread == thread }) { return gone() }
     let mine = w.google.accounts[i].sends_as.clone()
     let from = people(header(lines, "from"))
-    let allowed = !from.is_empty() && mine.any({ one => one.email.lower() == from[0].email.lower() && (one.proven || one.email == w.google.accounts[i].email) })
+    let allowed = !from.is_empty()
+        && mine.any({ one => one.email.lower() == from[0].email.lower() && (one.proven || one.email == w.google.accounts[i].email) })
     let own_id = "<CA${w.fresh("message id")[..40]}@mail.gmail.com>"
     let changes: Vec<Line> = [Line.new("Message-ID", own_id)]
     if !allowed { changes.push(Line.new("From", w.google.accounts[i].email)) }
@@ -318,9 +486,17 @@ pub fn World.sends(mut w: World, i: u64, asked: Asked, now: i64) -> Answer {
     let to_self = mine.any({ one => to.contains(one.email.lower()) })
     let id = w.arrives(i, whole, if to_self { ["SENT", "INBOX", "UNREAD"] } else { ["SENT"] }, now)
     let outward = without_line(whole, "bcc")
-    for k in 0..w.google.accounts.len() { if k != i && w.google.accounts[k].sends_as.any({ one => one.proven && to.contains(one.email.lower()) }) { let _ = w.arrives(k, outward, ["INBOX", "UNREAD"], now) } }
+    for k in 0..w.google.accounts.len() {
+        if k != i && w.google.accounts[k].sends_as.any({ one => one.proven && to.contains(one.email.lower()) }) {
+            let _ = w.arrives(k, outward, ["INBOX", "UNREAD"], now)
+        }
+    }
     let j = w.google.accounts[i].mails.len() - 1
-    json(200, object([("id", text(id)), ("threadId", text(w.google.accounts[i].mails[j].thread)), ("labelIds", texts(w.google.accounts[i].mails[j].labels))]))
+    json(200, object([
+        ("id", text(id)),
+        ("threadId", text(w.google.accounts[i].mails[j].thread)),
+        ("labelIds", texts(w.google.accounts[i].mails[j].labels)),
+    ]))
 }
 
 priv fn bare_subject(subject: str) -> str {

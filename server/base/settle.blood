@@ -10,22 +10,44 @@ priv fn settle(book: Book, it: Itself) needs { Db, Vault, std.Log } fails { Refu
     if !newer.is_empty() { fail Refusal.new(.Invalid, "This database has been taken over by a newer Scope, which has done \"$newer\".") }
     for one in book.onces {
         if !one.floor { continue }
-        let _ = once(one, it.laid) catch { e => {
-            std.Log.error("The release was rolled back. The company is unchanged.", [.Str("step", one.name), .Str("why", e.sentence)])
-            fail e.clone()
-        } }
+        let _ = once(one, it.laid) catch {
+            e => {
+                std.Log.error("The release was rolled back. The company is unchanged.", [.Str("step", one.name), .Str("why", e.sentence)])
+                fail e.clone()
+            }
+        }
     }
-    if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() { still_kept_so(shape_there()?.fields, book.shape.fields)? }
+    if !Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = 'field_all'")?.is_empty() {
+        still_kept_so(shape_there()?.fields, book.shape.fields)?
+    }
     tables_made(book.shape.kinds, book.shape.fields)?
     for one in book.onces { if !one.floor && !one.job { let _ = once(one)? } }
     Db.keep({ mut k => k.goes_by(book.shape) })
     provide { Working.Live(Work { rule: .Some(RELEASED), acted: true, ..worked(book, Actor.scope(), .None) }) } {
         let w = Working.now()
         bring(w, "kind", [Brought { kind: "kind", path: one.name.clone(), set: kind_as_values(one) } for one in book.shape.kinds])?
-        bring(w, "field", [Brought { kind: "field", path: "${one.kind}.${one.name}", set: field_as_values(one) } for one in book.shape.fields])?
-        bring(w, "role", [Brought { kind: "role", path: one.name.clone(), set: Values.of([to("name", one.name), to("words", one.words), to("program", one.program)]) } for one in book.shape.roles])?
+        bring(w, "field", [
+            Brought { kind: "field", path: "${one.kind}.${one.name}", set: field_as_values(one) }
+            for one in book.shape.fields
+        ])?
+        bring(w, "role", [
+            Brought {
+                kind: "role",
+                path: one.name.clone(),
+                set: Values.of([to("name", one.name), to("words", one.words), to("program", one.program)]),
+            }
+            for one in book.shape.roles
+        ])?
         let roles: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM role_all")?)?
-        bring(w, "rights", [Brought { kind: "rights", path: "${one.role}.${one.kind}", set: Values.of([to("role", one.role), to("kind", one.kind), to("may", one.may), to("opens", one.opens)]) } for one in book.shape.rights if roles.contains(one.role)])?
+        bring(w, "rights", [
+            Brought {
+                kind: "rights",
+                path: "${one.role}.${one.kind}",
+                set: Values.of([to("role", one.role), to("kind", one.kind), to("may", one.may), to("opens", one.opens)]),
+            }
+            for one in book.shape.rights
+            if roles.contains(one.role)
+        ])?
         otherwise_kept()?
         Db.keep({ mut k => k.forgets() })
         let shape = whole_shape()?
@@ -49,16 +71,29 @@ priv fn settle(book: Book, it: Itself) needs { Db, Vault, std.Log } fails { Refu
     keep_of_itself("book", mark)?
 }
 
-priv fn optional(name: str, text: Option<str>) -> (str, std.json.Value) { (name.clone(), if text is .Some(one) { .Str { value: one.clone() } } else { .Null }) }
+priv fn optional(name: str, text: Option<str>) -> (str, std.json.Value) {
+    (name.clone(), if text is .Some(one) { .Str { value: one.clone() } } else { .Null })
+}
 
 priv fn kind_as_values(k: AKindHere) -> Values {
-    Values.of([to("name", k.name), to("words", k.words), optional("single", k.single), optional("label", .Some(k.label.clone())), optional("mine", k.mine), optional("on", k.seen_with), optional("whose", k.whose), optional("stays", k.stays), optional("icon", k.icon), optional("opens", k.opens)])
+    Values.of([
+        to("name", k.name), to("words", k.words), optional("single", k.single),
+        optional("label", .Some(k.label.clone())),
+        optional("mine", k.mine), optional("on", k.seen_with), optional("whose", k.whose), optional("stays", k.stays),
+        optional("icon", k.icon), optional("opens", k.opens),
+    ])
 }
 
 priv fn field_as_values(f: AFieldHere) -> Values {
     Values.of([
-        to("kind", f.kind), to("name", f.name), to("words", f.words), optional("description", f.description), to("type", f.holds), optional("links", f.links), to("choices", f.choices), ("goes_by", (f.goes_by ?? .Null).clone()), optional("formula", f.formula), to("reads", f.reads),
-        to("closed", f.closed), to("one", f.one), to("needed", f.needed), to("fixed", f.fixed), to("program", f.program), to("searched", f.searched), ("shown", (f.shown ?? .Null).clone()),
+        to("kind", f.kind), to("name", f.name), to("words", f.words),
+        optional("description", f.description),
+        to("type", f.holds), optional("links", f.links), to("choices", f.choices),
+        ("goes_by", (f.goes_by ?? .Null).clone()),
+        optional("formula", f.formula), to("reads", f.reads),
+        to("closed", f.closed), to("one", f.one), to("needed", f.needed), to("fixed", f.fixed), to("program", f.program),
+        to("searched", f.searched),
+        ("shown", (f.shown ?? .Null).clone()),
     ])
 }
 
@@ -101,7 +136,11 @@ priv fn floor_brought(one: Once) needs { Db } fails { Refusal } {
 }
 
 priv fn rows_there() -> Map<str, i64> needs { Db } fails { Refusal } {
-    let tables: Vec<str> = decoded(Db.ask(sql"SELECT json_group_array(name) FROM pragma_table_list WHERE type IN ('table', 'virtual') AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*'")?)?
+    let tables: Vec<str> = decoded(
+        Db.ask(
+            sql"SELECT json_group_array(name) FROM pragma_table_list WHERE type IN ('table', 'virtual') AND name NOT GLOB '_cf_*' AND name NOT GLOB 'sqlite_*'",
+        )?,
+    )?
     let rows = Map.new<str, i64>()
     for table in tables { rows.insert(table.clone(), decoded<i64>(Db.ask(sql"SELECT count(*) FROM ${sql.ident(table)}")?)?) }
     rows
@@ -116,22 +155,36 @@ priv struct Called { id: Id, path: str }
 priv fn bring(w: Work, kind: str, brings: Vec<Brought>) needs { Db, Vault, Working, std.Log } fails { Refusal } {
     let (better, own): (Vec<Change>, Map<str, Id>) = ([], Map.new())
     let shape = shape(Actor.scope(), kind)?
-    let path = match kind { "kind" | "role" | "setting" => "t.name", "field" => "t.kind || '.' || t.name", "rights" => "t.role || '.' || t.kind", _ => "" }
-    if !path.is_empty() { for one in rows<Called>(sql"SELECT t.id, ${sql.frag(path)} AS path FROM ${sql.ident("${kind}_all")} t")? { own.insert(one.path.clone(), one.id) } }
+    let path = match kind {
+        "kind" | "role" | "setting" => "t.name",
+        "field" => "t.kind || '.' || t.name",
+        "rights" => "t.role || '.' || t.kind",
+        _ => "",
+    }
+    if !path.is_empty() {
+        for one in rows<Called>(sql"SELECT t.id, ${sql.frag(path)} AS path FROM ${sql.ident("${kind}_all")} t")? {
+            own.insert(one.path.clone(), one.id)
+        }
+    }
     let ids = [own.lookup(one.path) ?? id_of("$kind:${one.path}") for one in brings]
     let met = met_there(shape, brings, ids)?
     for i in 0..brings.len() {
         let (one, id) = (brings[i].clone(), ids[i])
         let there = met.get_cloned("$id") ?? fail Refusal.broken()
         if there.erased { continue }
-        let .Some(now) = there.now else { better.push(Change.make(kind, id, [(name.clone(), value.clone()) for (name, value) in one.set.fields if !(value is .Null)])); continue }
+        let .Some(now) = there.now else {
+            better.push(Change.make(kind, id, [(name.clone(), value.clone()) for (name, value) in one.set.fields if !(value is .Null)]))
+            continue
+        }
         let set = improved(id, one, now)?
         if !set.is_empty() { better.push(Change.to(kind, id, set)) }
     }
     if better.is_empty() { return }
     std.Log.info("bringing", [.Str("kind", kind), .Uint("records", better.len())])
     let _ = written(w, better)?
-    if kind == "field" && better.any({ one => !one.make && (one.set ?? .Null).get_view("type").is_some() }) { left(w, "values.tidy", "{}", "types since ${w.call}", .None)? }
+    if kind == "field" && better.any({ one => !one.make && (one.set ?? .Null).get_view("type").is_some() }) {
+        left(w, "values.tidy", "{}", "types since ${w.call}", .None)?
+    }
 }
 
 @derive(std.Json, Row)
@@ -140,8 +193,13 @@ priv struct Met { uid: str, erased: bool, now: Option<std.json.Value> }
 priv fn met_there(shape: Kind, brings: Vec<Brought>, ids: Vec<Id>) -> Map<str, Met> needs { Db } fails { Refusal } {
     let names: Vec<str> = []
     for one in brings { for (name, _) in one.set.fields { if !names.contains(name) { names.push(name.clone()) } } }
-    let (out, now): (Map<str, Met>, sql.Query) = (Map.new(), sql"SELECT ${row_as_json(shape, names)?} FROM ${shape.rows()} WHERE r.uid = x.value")
-    let all: Vec<Met> = rows(sql"SELECT x.value AS uid, EXISTS (SELECT 1 FROM erased e WHERE e.uid = x.value) AS erased, ($now) AS now FROM json_each(${std.json.encode(ids)}) x")?
+    let (out, now): (Map<str, Met>, sql.Query) = (
+        Map.new(),
+        sql"SELECT ${row_as_json(shape, names)?} FROM ${shape.rows()} WHERE r.uid = x.value",
+    )
+    let all: Vec<Met> = rows(
+        sql"SELECT x.value AS uid, EXISTS (SELECT 1 FROM erased e WHERE e.uid = x.value) AS erased, ($now) AS now FROM json_each(${std.json.encode(ids)}) x",
+    )?
     for one in all { out.insert(one.uid.clone(), one.clone()) }
     out
 }
@@ -150,7 +208,9 @@ priv fn improved(id: Id, one: Brought, now: std.json.Value) -> Vec<(str, std.jso
     let (set, others): (Vec<(str, std.json.Value)>, Vec<(str, std.json.Value)>) = ([], [])
     for (name, value) in one.set.fields { if (now.get(name) ?? .Null) != value { others.push((name.clone(), value.clone())) } }
     if others.is_empty() { return set }
-    let history: Vec<Hand> = rows(sql"SELECT c.was, a.why IS NOT $RELEASED AS by_hand FROM (${written_in(Stretch { on: .Some([sql"SELECT $id"]) })}) c JOIN act a ON a.id = c.id / $ROOM ORDER BY c.id DESC")?
+    let history: Vec<Hand> = rows(
+        sql"SELECT c.was, a.why IS NOT $RELEASED AS by_hand FROM (${written_in(Stretch { on: .Some([sql"SELECT $id"]) })}) c JOIN act a ON a.id = c.id / $ROOM ORDER BY c.id DESC",
+    )?
     for (name, value) in others {
         let held = now.get(name) ?? .Null
         let turns = turned(history, name, held)
@@ -178,9 +238,15 @@ priv fn joined(there: Vec<Choice>, brings: Vec<Choice>, turns: Vec<(std.json.Val
     first.append_cloned(second)
     for value in once_each([one.value.clone() for one in first]) {
         let (old, new) = (picked(there, value), picked(brings, value))
-        let touched = turns.any { turn => std.json.encode(picked(choices_in(turn.0), value)) != std.json.encode(picked(choices_in(turn.1), value)) }
+        let touched = turns.any { turn =>
+            std.json.encode(picked(choices_in(turn.0), value)) != std.json.encode(picked(choices_in(turn.1), value))
+        }
         let usual: Option<bool> = if old is .Some(one) { one.usual } else { .None }
-        if new is .Some(one) && !touched { out.push(if by_hand { Choice { usual, ..one.clone() } } else { one.clone() }) } else if old is .Some(one) { out.push(one.clone()) }
+        if new is .Some(one) && !touched {
+            out.push(if by_hand { Choice { usual, ..one.clone() } } else { one.clone() })
+        } else if old is .Some(one) {
+            out.push(one.clone())
+        }
     }
     out
 }

@@ -19,7 +19,10 @@ pub fn ours(more: Vec<str> = []) -> Ours needs { scope.Records } fails { scope.R
     let all: Vec<Named> = scope.known_unseen("It only says who is one of us.", every)?
     let addresses = [one.name.clone() for one in all]
     let domains = scope.once_each([domain_of(one) for one in addresses if !is_public(one)])
-    let proven: Vec<Named> = scope.known_unseen("Only domains the company has proved.", sql"SELECT lower(name) AS name FROM domain WHERE proven_at IS NOT NULL")?
+    let proven: Vec<Named> = scope.known_unseen(
+        "Only domains the company has proved.",
+        sql"SELECT lower(name) AS name FROM domain WHERE proven_at IS NOT NULL",
+    )?
     for one in proven {
         for spelling in scope.mail_spellings("x@${one.name}") { if !is_public(spelling) { domains.push(domain_of(spelling)) } }
     }
@@ -151,7 +154,11 @@ priv fn recipients(about: scope.Id, more: bool) -> Vec<Called> needs { scope.Rec
 priv fn with_address(which: scope.Where, more: bool) -> Vec<Called> needs { scope.Records } {
     if more {
         let any = [scope.Where { field: .Some(field.clone()), empty: .Some(false) } for field in ["email", "more_emails"]]
-        let all = found("person", ["name", "email", "more_emails"], scope.Where { all: .Some([which.clone(), scope.Where { any: .Some(any) }]) }, ["name", "email"])
+        let all = found(
+            "person", ["name", "email", "more_emails"],
+            scope.Where { all: .Some([which.clone(), scope.Where { any: .Some(any) }]) },
+            ["name", "email"],
+        )
         let out: Vec<Called> = []
         for one in all {
             let addresses: Vec<str> = if one.email is .Some(first) { [first.clone()] } else { [] }
@@ -210,7 +217,9 @@ pub fn HasAnswer.said(b: HasAnswer) -> str needs { scope.Records } {
 }
 
 priv fn answered_by(note: scope.Id) -> Option<HasAnswer> needs { scope.Records } fails { scope.Refusal } {
-    let found: Vec<HasAnswer> = scope.known_unseen("Whoever would answer a mail hears that it has an answer, and nothing of what that says.", sql"""
+    let found: Vec<HasAnswer> = scope.known_unseen(
+        "Whoever would answer a mail hears that it has an answer, and nothing of what that says.",
+        sql"""
         SELECT x.id, iif(x.went IS NULL, coalesce(x.sender, ''), coalesce((SELECT name FROM record WHERE id = m.by), m.via, '')) AS who,
           iif(x.went IS NULL, EXISTS (SELECT 1 FROM member_all e WHERE e.id = ${me()} AND lower(e.email) = lower(x.sender)), coalesce(m.by = ${me()}, false)) AS mine,
           coalesce(x.mailed_at, m.at) AS at

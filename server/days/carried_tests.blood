@@ -47,7 +47,12 @@ pub layer Lent.Made(move given: Around): Lent, host.Alarm, host.Windows, host.Ke
     fn kept() -> u64 { it.with({ a => a.stands }) }
     fn keep(number: u64) { it.with({ mut a => a.stands = number }) }
     fn setting(name: str) -> Option<str> {
-        match name { "SCOPE_SECRET" => .Some(WORD.word.clone()), "SCOPE_OUTSIDE" => .Some(STAND.clone()), "SCOPE_ADDRESS" => .Some(HOME.clone()), _ => .None }
+        match name {
+            "SCOPE_SECRET" => .Some(WORD.word.clone()),
+            "SCOPE_OUTSIDE" => .Some(STAND.clone()),
+            "SCOPE_ADDRESS" => .Some(HOME.clone()),
+            _ => .None,
+        }
     }
     fn ask(request: host.Request) -> host.Response fails { host.Lost } {
         let came: Result<host.Response, host.Lost> = it.with({ mut a => a.asked(request) })
@@ -74,7 +79,12 @@ priv fn Around.asked(mut a: Around, request: host.Request) -> Result<host.Respon
     a.took += 40 + a.dice.below(400).to_i64() + turn.ms.to_i64()
     match turn.end {
         .Dead => .Err(host.Lost.Unsure),
-        end => .Ok(host.Response { status: turn.answer.status, head: [(one.name.clone(), one.value.clone()) for one in turn.answer.lines], body: turn.answer.body.clone(), whole: end is .Whole }),
+        end => .Ok(host.Response {
+            status: turn.answer.status,
+            head: [(one.name.clone(), one.value.clone()) for one in turn.answer.lines],
+            body: turn.answer.body.clone(),
+            whole: end is .Whole,
+        }),
     }
 }
 
@@ -87,7 +97,11 @@ priv fn comes_to_it(mut after: Option<u64>) -> bool {
 priv fn Around.lies(mut a: Around, method: str, key: str, body: Vec<u8>) -> host.Response {
     let (status, said): (u16, Vec<u8>) = match method {
         "PUT" => { a.files.insert(key.clone(), body.clone()); (200, []) },
-        "LIST" => (200, std.bytes.of_str(std.json.encode([Lies { key: one.clone() } for one in a.files.keys_view() if one.starts_with(key)]))),
+        "LIST" => (200, std.bytes.of_str(std.json.encode([
+            Lies { key: one.clone() }
+            for one in a.files.keys_view()
+            if one.starts_with(key)
+        ]))),
         "DELETE" => { for one in std.json.decode_bytes<Vec<str>>(body) ?? [] { let _ = a.files.remove(one) }; (200, []) },
         _ => if a.files.lookup(key) is .Some(there) { (200, there.clone()) } else { (404, []) },
     }
@@ -104,7 +118,20 @@ pub layer std.Log.Wrongs: std.Log needs { Lent, std.Log } {
     ..
 }
 
-priv bundle Carrying = { host.Database, sqlite.Around, host.Crypto, Lent, host.Alarm, host.Windows, host.Kept, host.Settings, host.Web, std.sys.Clock, std.sys.Random, std.Log }
+priv bundle Carrying = {
+    host.Database,
+    sqlite.Around,
+    host.Crypto,
+    Lent,
+    host.Alarm,
+    host.Windows,
+    host.Kept,
+    host.Settings,
+    host.Web,
+    std.sys.Clock,
+    std.sys.Random,
+    std.Log,
+}
 
 priv enum HowFar {
     Ended(host.Answer),
@@ -123,7 +150,16 @@ priv fn carried_on(errand: host.Errand) -> HowFar needs { Carrying } {
         let stays = !breaks && !(answer.end is .Goes | .Again(_))
         let _ = try sqlite.Around.ends(stays)
         if breaks { gone_away(); return .Broke }
-        if stays { Lent.around({ mut a => { if a.wants.alarm is .Some(moment) { a.alarm = moment }; dies = comes_to_it(mut a.ends_after) } }) }
+        if stays {
+            Lent.around(
+                { mut a =>
+                    {
+                        if a.wants.alarm is .Some(moment) { a.alarm = moment }
+                        dies = comes_to_it(mut a.ends_after)
+                    }
+                },
+            )
+        }
         let ends = answer.end is .Stays | .Goes
         if dies { return .Died(if ends { .Some(answer.clone()) } else { .None }) }
         match answer.end {
@@ -174,4 +210,7 @@ priv fn by_hand(words: Vec<str>, comes: str = "") -> str needs { Carrying } fail
     said
 }
 
-priv fn id_like(what: str) -> str { let h = std.enc.hex_str(std.crypto.sha256(what)); "${h[..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}" }
+priv fn id_like(what: str) -> str {
+    let h = std.enc.hex_str(std.crypto.sha256(what))
+    "${h[..8]}-${h[8..12]}-4${h[13..16]}-8${h[17..20]}-${h[20..32]}"
+}

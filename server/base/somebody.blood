@@ -260,10 +260,10 @@ priv fn addressed_in(mut who: Somebody, place: KeptIn, how: str) needs { Db } fa
         SELECT t.id, ${place.kind.name} AS kind, ${field.at()} AS text FROM ${place.kind.rows()}
           WHERE ${who.words.hint(field.at(), false)} AND t.id NOT IN ${these(there)}
         """)? {
-        if who.words.written_in(one.text) {
-            who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
+            if who.words.written_in(one.text) {
+                who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
+            }
         }
-    }
 }
 
 priv fn sealed_about(mut who: Somebody, place: KeptIn, how: str) needs { Db, Vault } fails { Refusal } {
@@ -273,13 +273,13 @@ priv fn sealed_about(mut who: Somebody, place: KeptIn, how: str) needs { Db, Vau
             SELECT t.id, ${place.kind.name} AS kind, ${field.at()} AS text FROM ${place.kind.rows()}
               WHERE ${field.at()} IS NOT NULL AND t.id NOT IN ${these(there)}
             """)? {
-            let text = Vault.open(Secret.found(one.text, "${one.kind}.${field.name}:${one.id}")) catch {
-                Refusal { .. } => continue
+                let text = Vault.open(Secret.found(one.text, "${one.kind}.${field.name}:${one.id}")) catch {
+                    Refusal { .. } => continue
+                }
+                if who.words.called_in(text) {
+                    who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
+                }
             }
-            if who.words.called_in(text) {
-                who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: how.clone() })
-            }
-        }
     }
 }
 
@@ -291,12 +291,12 @@ priv fn named_in(mut who: Somebody, place: KeptIn) needs { Db } fails { Refusal 
         SELECT t.id, ${place.kind.name} AS kind, $text AS text FROM ${place.kind.rows()}
           WHERE ${who.words.hint(text, true)} AND t.id NOT IN ${these(there)}
         """)? {
-        if who.words.called_in(one.text) {
-            who.found.push(
-                Trace { id: one.id, kind: one.kind.clone(), how: if place.private { "goes" } else { "named" } }
-            )
+            if who.words.called_in(one.text) {
+                who.found.push(
+                    Trace { id: one.id, kind: one.kind.clone(), how: if place.private { "goes" } else { "named" } }
+                )
+            }
         }
-    }
 }
 
 priv fn named_before(mut who: Somebody, kinds: Vec<str>) needs { Db } fails { Refusal } {
@@ -305,10 +305,10 @@ priv fn named_before(mut who: Somebody, kinds: Vec<str>) needs { Db } fails { Re
         SELECT c.record AS id, r.kind, c.was AS text FROM change c JOIN record r ON r.id = c.record
           WHERE ${who.words.hint(sql"c.was", true)} AND r.kind IN ${listed(kinds)} AND c.record NOT IN ${these(there)}
         """)? {
-        if who.words.called_in(one.text) && !who.found.any({ other => other.id == one.id }) {
-            who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: "named" })
+            if who.words.called_in(one.text) && !who.found.any({ other => other.id == one.id }) {
+                who.found.push(Trace { id: one.id, kind: one.kind.clone(), how: "named" })
+            }
         }
-    }
 }
 
 @derive(std.Json, Row)

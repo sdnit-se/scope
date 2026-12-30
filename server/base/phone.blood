@@ -31,7 +31,13 @@ priv struct Country { code: str, home: str, zero: bool, lengths: str, out: str }
 priv fn country_at(plus: u64) -> Country {
     let end = COUNTRIES.find_from(";", plus) ?? COUNTRIES.len()
     let words = COUNTRIES[plus + 1..end].split(" ")
-    Country { code: words[0].clone(), home: if words[1] is "-" | "=" { "" } else { words[1].clone() }, zero: words[1] == "=", lengths: words[2].clone(), out: words.get(3) ?? "00" }
+    Country {
+        code: words[0].clone(),
+        home: if words[1] is "-" | "=" { "" } else { words[1].clone() },
+        zero: words[1] == "=",
+        lengths: words[2].clone(),
+        out: words.get(3) ?? "00",
+    }
 }
 
 priv fn country_of(letters: str) -> Option<Country> {
@@ -60,7 +66,9 @@ priv fn with_code_of(digits: str) -> Vec<Country> {
     []
 }
 
-priv fn before_number(c: Country) -> Vec<(str, bool)> { [(way.clone(), way == "8" || way == "0" && c.zero) for way in once_each([c.home.clone(), "0"]) if !way.is_empty()] }
+priv fn before_number(c: Country) -> Vec<(str, bool)> {
+    [(way.clone(), way == "8" || way == "0" && c.zero) for way in once_each([c.home.clone(), "0"]) if !way.is_empty()]
+}
 
 priv fn from_abroad(c: Country, digits: str) -> Option<str> {
     let fits = allows(c, digits.len())
@@ -72,12 +80,20 @@ priv fn from_abroad(c: Country, digits: str) -> Option<str> {
 }
 
 priv fn digits_in(text: str, home: Option<Country>) -> Option<(str, bool)> {
-    let said = (text.trim().strip_prefix("tel:") ?? text.trim()).replace("\u{a0}", " ").replace("\u{202f}", " ").replace("–", "-").replace("\u{2011}", "-")
+    let said = (text.trim().strip_prefix("tel:") ?? text.trim())
+        .replace("\u{a0}", " ")
+        .replace("\u{202f}", " ")
+        .replace("–", "-")
+        .replace("\u{2011}", "-")
     let far = said.starts_with("+")
     let digits: str = ""
     for i in 0..said.len() {
         let c = said.byte(i)
-        if std.text.is_ascii_digit(c) { digits.push(said[i..i + 1]) } else if !(c is ' ' | '-' | '.' | '/' | '(' | ')') && !(c == '+' && i == 0) { return .None }
+        if std.text.is_ascii_digit(c) {
+            digits.push(said[i..i + 1])
+        } else if !(c is ' ' | '-' | '.' | '/' | '(' | ')') && !(c == '+' && i == 0) {
+            return .None
+        }
     }
     if digits.is_empty() { return .None }
     let out = if home is .Some(here) { here.out.clone() } else { "00" }
@@ -89,7 +105,9 @@ pub fn phone_number(text: str, country: str) -> Option<str> {
     let home = country_of(country)
     let (digits, far) = digits_in(text, home)?
     if far {
-        for there in with_code_of(digits) { if from_abroad(there, digits[there.code.len()..].clone()) is .Some(rest) { return .Some("+${there.code}$rest") } }
+        for there in with_code_of(digits) {
+            if from_abroad(there, digits[there.code.len()..].clone()) is .Some(rest) { return .Some("+${there.code}$rest") }
+        }
         return .None
     }
     let here = home?
@@ -106,10 +124,14 @@ priv fn part_of_number(text: str, country: str) -> Option<str> {
         let codes = with_code_of(digits)
         if codes.is_empty() { return .Some("+$digits") }
         let rest = digits[codes[0].code.len()..].clone()
-        for (way, own) in before_number(codes[0]) { if !own && rest.starts_with(way) { return .Some("+${codes[0].code}${rest[way.len()..]}") } }
+        for (way, own) in before_number(codes[0]) {
+            if !own && rest.starts_with(way) { return .Some("+${codes[0].code}${rest[way.len()..]}") }
+        }
         return .Some("+$digits")
     }
-    if home is .Some(here) && !here.home.is_empty() && digits.starts_with(here.home) { return .Some("+${here.code}${digits[here.home.len()..]}") }
+    if home is .Some(here) && !here.home.is_empty() && digits.starts_with(here.home) {
+        return .Some("+${here.code}${digits[here.home.len()..]}")
+    }
     .Some(digits)
 }
 

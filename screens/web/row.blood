@@ -8,7 +8,9 @@ pub trait Row {
 
 pub fn derive_row(s: std.meta.Schema) -> std.meta.DerivePlan fails { std.meta.Refused } {
     let b = std.meta.builder(s)
-    let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else { fail std.meta.Refused { field: "", reason: "a Row is a struct" } }
+    let std.meta.DefShape.Struct { fields, .. } = std.meta.def_info(s, s.target).shape else {
+        fail std.meta.Refused { field: "", reason: "a Row is a struct" }
+    }
     let names: Vec<std.meta.Expr> = [std.meta.str_lit(mut b, one.name) for one in fields if one.name != "id"]
     if names.len() == fields.len() { fail std.meta.Refused { field: "id", reason: "a Row has an id: scope.Id" } }
     let x = std.meta.param(mut b, 0)
@@ -41,7 +43,10 @@ pub fn Record.field(r: Record, name: str) -> str {
     std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => return "null" })
 }
 
-pub fn Record.has(r: Record, name: str) -> bool { let c = std.json.Cursor.new(r.raw); (c.get_field(name) catch { std.json.Bad { .. } => .None }).is_some() }
+pub fn Record.has(r: Record, name: str) -> bool {
+    let c = std.json.Cursor.new(r.raw)
+    (c.get_field(name) catch { std.json.Bad { .. } => .None }).is_some()
+}
 pub fn Record.text(r: Record, name: str) -> str { text_in(r.field(name)) }
 pub fn Record.link(r: Record, name: str) -> Option<Link> { link_in(r.field(name)) }
 pub fn text_in(raw: str) -> str { (try std.json.decode<str>(raw)).ok() ?? "" }
@@ -74,12 +79,17 @@ pub fn Asked.one<T>(move row: T) -> Asked<T> { Asked { rows: [row], ..Asked.none
 impl<T> std.Json for Asked<T> {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Asked.none() }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.json.skip_value_at(bytes, mut at, depth)?
+        Asked.none()
+    }
     fn absent() -> Self fails { std.json.Bad } { Asked.none() }
 }
 pub fn Asked.key<T: Row>(a: Asked<T>, i: u64) -> str { Row.key(a.rows[i]) }
 pub enum State { Waits, Sorry(str), Here }
-pub fn Asked.state<T>(a: Asked<T>) -> State { if !a.rows.is_empty() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else if a.waits { .Waits } else { .Here } }
+pub fn Asked.state<T>(a: Asked<T>) -> State {
+    if !a.rows.is_empty() { .Here } else if !a.sorry.is_empty() { .Sorry(a.sorry.clone()) } else if a.waits { .Waits } else { .Here }
+}
 pub fn Asked.answers<T>(a: Asked<T>) -> bool { !a.waits }
 pub fn Asked.len<T>(a: Asked<T>) -> u64 { a.rows.len() }
 pub fn Asked.row<T>(a: Asked<T>, i: u64) -> view T { a.rows[i] }

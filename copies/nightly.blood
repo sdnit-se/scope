@@ -69,7 +69,9 @@ pub layer host.Alarm.WithCopies: host.Alarm needs { host.Alarm, host.Database, s
 
 priv fn due() -> i64 needs { host.Database, std.sys.Clock, Copied } {
     if !Copied.anywhere() { return now() + 365 * DAY }
-    let last = host.Database.text("SELECT begun || ' ' || (ended IS NOT NULL) FROM copy ORDER BY id DESC LIMIT 1", []) catch { host.Refused { .. } => return now() }
+    let last = host.Database.text("SELECT begun || ' ' || (ended IS NOT NULL) FROM copy ORDER BY id DESC LIMIT 1", []) catch {
+        host.Refused { .. } => return now(),
+    }
     let .Some(line) = last else { return now() }
     let parts = line.split(" ")
     let begun = std.num.parse_i64(parts[0]) ?? 0
@@ -88,7 +90,9 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
         .Outside { job } => if round_of(job) is .Some((round, from)) { return outside(round, job[from..]) },
         .Back { job, got } => if round_of(job) is .Some((round, _)) {
             let answer = try went_on(round, got)
-            if round.what is .Whole && !round.asked && answer.is_ok() { let _ = rest(host.Errand { what: .Commanded { words: ["backup", "${round.bytes}"], comes: "" } })? }
+            if round.what is .Whole && !round.asked && answer.is_ok() {
+                let _ = rest(host.Errand { what: .Commanded { words: ["backup", "${round.bytes}"], comes: "" } })?
+            }
             match move answer {
                 .Ok(over) => return if over is .Some(answer) { answer } else { rest(host.Errand { what: .Woken })? },
                 .Err(e) => return troubled(round, e.said),
@@ -98,13 +102,24 @@ pub fn answered(errand: host.Errand, rest: host.Errand -> host.Answer from {} fa
             if words[0] == "put-back" && words.len() == 2 { return put_back(words[1]) catch { e => refused(e.said) } }
             if words[0] == "files-back" && words.len() == 1 {
                 let gone = erased(comes) catch { e => return refused(e.said) }
-                return host.Answer { end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, std.bytes.of_str(std.text.join(gone, "\n")))) }
+                return host.Answer {
+                    end: .Outside(job(Round { what: .Bring, copy: "", asked: true }, std.bytes.of_str(std.text.join(gone, "\n")))),
+                }
             }
             if words[0] == "look" && words.len() == 1 {
                 let (answer, made) = (rest(errand)?, host.Database.text(LAST, []) ?? .None)
-                return if answer.status == 200 { host.Answer { body: std.bytes.of_str("{\"scope\":${std.text.from_utf8_lossy(answer.body)},\"copy\":${made ?? "null"}}"), ..answer } } else { answer }
+                return if answer.status == 200 {
+                    host.Answer {
+                        body: std.bytes.of_str("{\"scope\":${std.text.from_utf8_lossy(answer.body)},\"copy\":${made ?? "null"}}"),
+                        ..answer
+                    }
+                } else {
+                    answer
+                }
             }
-            if words[0] == "sums" && words.len() == 1 { return host.Answer { body: std.bytes.of_str(std.json.encode(sums() catch { e => return refused(e.said) })) } }
+            if words[0] == "sums" && words.len() == 1 {
+                return host.Answer { body: std.bytes.of_str(std.json.encode(sums() catch { e => return refused(e.said) })) }
+            }
             if words[0] == "copy" && words.len() <= 2 { return begun(true, words.len() == 2) catch { e => refused(e.said) } }
         },
         _ => (),
@@ -130,7 +145,13 @@ priv fn troubled(round: Round, why: str) -> host.Answer needs { host.Database, h
     host.Answer {}
 }
 
-priv fn begun(asked: bool, only: bool) -> host.Answer needs { host.Database, host.Crypto, std.sys.Clock, std.sys.Random, host.Settings } fails { host.Refused } {
+priv fn begun(asked: bool, only: bool) -> host.Answer needs {
+    host.Database,
+    host.Crypto,
+    std.sys.Clock,
+    std.sys.Random,
+    host.Settings,
+} fails { host.Refused } {
     let _ = said(MADE, [])?
     let at = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y-%m-%dT%H-%M-%S")
     let _ = said("INSERT INTO copy (name, begun) VALUES (?, ?)", [sql.text(at), sql.int(now())])?
@@ -142,7 +163,17 @@ priv fn next_page(round: Round) -> host.Answer needs { host.Database, host.Crypt
     let (text, next) = page(place)?
     let n = round.n + 1
     let sealed = sealed(name_of(round.copy, n), text)?
-    host.Answer { end: .Alone(job(Round { what: .Page, copy: round.copy.clone(), n, bytes: round.bytes + sealed.len(), place: next, asked: round.asked, only: round.only }, sealed)) }
+    host.Answer {
+        end: .Alone(job(Round {
+            what: .Page,
+            copy: round.copy.clone(),
+            n,
+            bytes: round.bytes + sealed.len(),
+            place: next,
+            asked: round.asked,
+            only: round.only,
+        }, sealed)),
+    }
 }
 
 priv fn name_of(copy: str, n: u64) -> str {
@@ -164,12 +195,17 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
             (.Whole, "{\"pages\":${round.n},\"bytes\":${round.bytes}}")
         },
         .Whole => {
-            let _ = said("UPDATE copy SET ended = ?, pages = ?, bytes = ?, trouble = NULL WHERE name = ?", [sql.int(now()), sql.int(round.n.to_i64()), sql.int(round.bytes.to_i64()), sql.text(round.copy)])?
+            let _ = said("UPDATE copy SET ended = ?, pages = ?, bytes = ?, trouble = NULL WHERE name = ?", [
+                sql.int(now()), sql.int(round.n.to_i64()), sql.int(round.bytes.to_i64()), sql.text(round.copy),
+            ])?
             if round.only { return .Some(host.Answer { body: std.bytes.of_str(round.copy) }) }
             (.Files, "${now()}")
         },
         .Files => {
-            let _ = said("UPDATE copy SET files = ? WHERE name = ?", [sql.int(std.num.parse_i64(text[2..].trim()) ?? 0), sql.text(round.copy)])?
+            let _ = said("UPDATE copy SET files = ? WHERE name = ?", [
+                sql.int(std.num.parse_i64(text[2..].trim()) ?? 0),
+                sql.text(round.copy),
+            ])?
             let _ = said("DELETE FROM copy WHERE begun < ?", [sql.int(now() - LONGEST)])?
             if abroad().is_some() { (.Abroad, "${now()}") } else { (.Tidy, "${now()}") }
         },
@@ -195,7 +231,16 @@ priv fn went_on(round: Round, got: Option<Vec<u8>>) -> Option<host.Answer>
         .Bring => return .Some(host.Answer { body: std.slice.to_vec(bytes[3..]) }),
         .Fetch => return .None,
     }
-    .Some(host.Answer { end: .Outside(job(Round { what: next.0, copy: round.copy.clone(), n: round.n, bytes: round.bytes, asked: round.asked, only: round.only }, next.1)) })
+    .Some(host.Answer {
+        end: .Outside(job(Round {
+            what: next.0,
+            copy: round.copy.clone(),
+            n: round.n,
+            bytes: round.bytes,
+            asked: round.asked,
+            only: round.only,
+        }, next.1)),
+    })
 }
 
 pub fn gone(names: Vec<str>, now: i64) -> Vec<str> {
@@ -213,7 +258,9 @@ pub fn gone(names: Vec<str>, now: i64) -> Vec<str> {
 
 priv fn key() -> Vec<u8> needs { host.Crypto, host.Settings } fails { host.Refused } {
     let word = host.Settings.setting("SCOPE_SECRET") ?? ""
-    if word.len() < 32 { fail host.Refused { why: .Wrong, said: "SCOPE_SECRET must be 32 characters or more, and without it no copy is made or opened" } }
+    if word.len() < 32 {
+        fail host.Refused { why: .Wrong, said: "SCOPE_SECRET must be 32 characters or more, and without it no copy is made or opened" }
+    }
     host.Crypto.hmac(.Sha256, b"scope: copies", word)
 }
 
@@ -242,7 +289,15 @@ priv fn unsealed(at: str, bytes: [u8]) -> str needs { host.Crypto, host.Settings
 }
 
 priv fn asks(method: str, url: str, head: Vec<(str, str)>, body: Vec<u8>) -> host.Response needs { host.Web } fails { host.Refused } {
-    let got = host.Web.ask(host.Request { method: method.clone(), url: url.clone(), head: head.clone(), body: body.clone(), seconds: 800 }) catch { _ => fail host.Refused { why: .Wrong, said: "$method $url was not answered" } }
+    let got = host.Web.ask(host.Request {
+        method: method.clone(),
+        url: url.clone(),
+        head: head.clone(),
+        body: body.clone(),
+        seconds: 800,
+    }) catch {
+        _ => fail host.Refused { why: .Wrong, said: "$method $url was not answered" },
+    }
     if !got.whole { fail host.Refused { why: .TooMuch, said: "$method $url gave more than fits in memory" } }
     if got.status >= 300 { fail host.Refused { why: .Wrong, said: "$method $url: ${got.status} ${std.text.from_utf8_lossy(got.body)}" } }
     got
@@ -259,19 +314,29 @@ priv fn keys(place: str) -> Vec<str> needs { host.Web } fails { host.Refused } {
 priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.Crypto, host.Settings, std.sys.Clock, std.sys.Random } {
     let done: Result<Vec<u8>, host.Refused> = try {
         match round.what {
-            .Page => { let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
+            .Page => {
+                let _ = asks("PUT", "r2://COPIES/${name_of(round.copy, round.n)}", [], std.slice.to_vec(more))?
+                std.bytes.of_str("ok")
+            },
             .Whole => { let _ = asks("PUT", "r2://COPIES/db/${round.copy}/whole", [], std.slice.to_vec(more))?; std.bytes.of_str("ok") },
             .Files => std.bytes.of_str("ok ${files_copied(std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0)?}"),
             .Bring => std.bytes.of_str("ok ${files_back(std.text.from_utf8_lossy(more).split("\n"))?}"),
             .Abroad => match abroad() {
-                .Some(it) => std.bytes.of_str(match try sent_abroad(it, round.copy, std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) { .Ok(left) => "ok $left", .Err(e) => "ok no: ${e.said}" }),
+                .Some(it) => std.bytes.of_str(
+                    match try sent_abroad(it, round.copy, std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) {
+                        .Ok(left) => "ok $left",
+                        .Err(e) => "ok no: ${e.said}",
+                    },
+                ),
                 .None => std.bytes.of_str("ok 0"),
             },
             .Tidy => {
                 let here = Map.new<str, Vec<str>>()
                 for key in keys("r2://COPIES/db/")? { here.push_entry(key.split("/")[1].clone(), key.clone()) }
                 let old: Vec<str> = []
-                for copy in gone(here.keys(), std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) { old.append_cloned(here.get(copy) ?? []) }
+                for copy in gone(here.keys(), std.num.parse_i64(std.text.from_utf8_lossy(more)) ?? 0) {
+                    old.append_cloned(here.get(copy) ?? [])
+                }
                 if !old.is_empty() { let _ = asks("DELETE", "r2://COPIES/", [], std.bytes.of_str(std.json.encode(old)))? }
                 std.bytes.of_str("ok")
             },
@@ -325,7 +390,11 @@ priv fn all_copied(from: str, to: str, all: Vec<str>) needs { host.Web } fails {
 priv fn erased(since: str) -> Vec<str> needs { host.Database } fails { host.Refused } {
     let (all, after): (Vec<str>, i64) = ([line.trim().clone() for line in since.lines()], 0)
     while true {
-        let some = said("SELECT max(id) || char(10) || group_concat(uid, char(10)) FROM (SELECT id, uid FROM erased WHERE id > ? ORDER BY id LIMIT 30000)", [sql.int(after)])?.split("\n")
+        let some = said(
+            "SELECT max(id) || char(10) || group_concat(uid, char(10)) FROM (SELECT id, uid FROM erased WHERE id > ? ORDER BY id LIMIT 30000)",
+            [sql.int(after)],
+        )?
+            .split("\n")
         if some.len() < 2 { break }
         after = std.num.parse_i64(some[0]) ?? 0
         all.append_move(std.slice.to_vec(some[1..]))
@@ -372,20 +441,35 @@ pub fn due_to_files(here: Vec<str>, there: Vec<str>, marks: Vec<str>, now: i64) 
     out
 }
 
-priv fn is_empty() -> bool needs { host.Database } fails { host.Refused } { said("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema m WHERE $OURS) || ''", [])? == "1" }
+priv fn is_empty() -> bool needs { host.Database } fails { host.Refused } {
+    said("SELECT NOT EXISTS (SELECT 1 FROM sqlite_schema m WHERE $OURS) || ''", [])? == "1"
+}
 
 priv fn put_back(copy: str) -> host.Answer needs { host.Database } fails { host.Refused } {
-    if !is_empty()? { fail host.Refused { why: .Wrong, said: "There is something in this database already, and a copy is put into an empty one." } }
+    if !is_empty()? {
+        fail host.Refused { why: .Wrong, said: "There is something in this database already, and a copy is put into an empty one." }
+    }
     host.Answer { end: .Outside(job(Round { what: .Fetch, copy: copy.clone(), n: 1 }, [])) }
 }
 
 priv fn fetched(round: Round, bytes: Vec<u8>) -> host.Answer needs { host.Database, host.Crypto, host.Settings } fails { host.Refused } {
-    let text = unsealed(name_of(round.copy, round.n), bytes) catch { e => fail if std.text.from_utf8_lossy(bytes).starts_with("no: ") { host.Refused { why: .Wrong, said: std.text.from_utf8_lossy(bytes) } } else { e.clone() } }
-    if round.n == 1 { let _ = said("CREATE TABLE put_back (first TEXT NOT NULL) STRICT", [])?; let _ = said("INSERT INTO put_back VALUES (?)", [sql.text(text)])? }
+    let text = unsealed(name_of(round.copy, round.n), bytes) catch {
+        e => fail if std.text.from_utf8_lossy(bytes).starts_with("no: ") {
+            host.Refused { why: .Wrong, said: std.text.from_utf8_lossy(bytes) }
+        } else {
+            e.clone()
+        },
+    }
+    if round.n == 1 {
+        let _ = said("CREATE TABLE put_back (first TEXT NOT NULL) STRICT", [])?
+        let _ = said("INSERT INTO put_back VALUES (?)", [sql.text(text)])?
+    }
     let first = said("SELECT first FROM put_back", [])?
     if put(first, text)? is .Some(counts) {
         let _ = said("DROP TABLE put_back", [])?
-        if said("SELECT count(*) || '' FROM sqlite_schema WHERE name = 'self'", [])? == "1" { let _ = said("INSERT INTO self (name, value) VALUES ('unmade', '1') ON CONFLICT (name) DO NOTHING", [])? }
+        if said("SELECT count(*) || '' FROM sqlite_schema WHERE name = 'self'", [])? == "1" {
+            let _ = said("INSERT INTO self (name, value) VALUES ('unmade', '1') ON CONFLICT (name) DO NOTHING", [])?
+        }
         return host.Answer { body: std.bytes.of_str(std.json.encode(counts)) }
     }
     host.Answer { end: .Outside(job(Round { what: .Fetch, copy: round.copy.clone(), n: round.n + 1 }, [])) }

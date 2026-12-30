@@ -37,10 +37,17 @@ priv layer Lines: http.Exchange needs { Program, Turn, Later, Windows, Pours, sq
         let words = for one in answer.head { if one.0 == "x-scope-hears" { break one.1.clone() } } else { "" }
         Windows.lets_in(meta.request_id, std.text.from_utf8_lossy(answer.body), words)
         let head = http.ResponseHead.new(101)
-        for (name, value) in [("upgrade", "websocket"), ("connection", "Upgrade"), ("sec-websocket-accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? ""))] { head.headers.append(name, value) ?? () }
+        for (name, value) in [
+            ("upgrade", "websocket"), ("connection", "Upgrade"),
+            ("sec-websocket-accept", http.websocket_accept_key(req.header("sec-websocket-key") ?? "")),
+        ] {
+            head.headers.append(name, value) ?? ()
+        }
         .Upgrade { head }
     }
-    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep { Pours.next(meta.request_id, mut out) }
+    fn pull(meta: http.RequestMeta, _flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        Pours.next(meta.request_id, mut out)
+    }
     fn on_close(meta: http.RequestMeta, _reason: http.StreamCloseReason) { Pours.ends(meta.request_id) }
     fn on_upgrade(meta: http.RequestMeta, _flight: http.FlightId, move detached: http.DetachedConn) -> Option<http.DetachedConn> {
         Windows.add(meta.request_id, http.DetachedConn.into_raw(move detached).1)
@@ -74,9 +81,15 @@ priv layer Hands(front: str): http.WorkerHandler
             let found = http.Response.empty(404)
             let br = req.header("range").is_none() && (req.header("accept-encoding") ?? "").split(",").any({ e => e.trim() == "br" })
             let page = path.split("/")[2].clone()
-            let names: Vec<str> = if file == "index.html" { ["${if page.is_empty() { "index" } else { page }}.first", file.clone()] } else { [file.clone()] }
+            let names: Vec<str> = if file == "index.html" {
+                ["${if page.is_empty() { "index" } else { page }}.first", file.clone()]
+            } else {
+                [file.clone()]
+            }
             for name in names {
-                if found.status == 404 && br { found = http.serve_file(root, "/$name.br", req, options).with_added_header("content-encoding", "br") }
+                if found.status == 404 && br {
+                    found = http.serve_file(root, "/$name.br", req, options).with_added_header("content-encoding", "br")
+                }
                 if found.status == 404 { found = http.serve_file(root, "/$name", req, options) }
             }
             if found.status == 404 && scope.marked_screen(file) {
@@ -112,18 +125,31 @@ priv fn pack(mut answer: host.Answer, take: str) {
     }
 }
 
-priv fn scope_says(req: http.Request) -> host.Answer needs { Program, Turn, Later, Windows, sqlite.Around, std.sys.Fs, host.Settings, std.Log } {
+priv fn scope_says(req: http.Request) -> host.Answer needs {
+    Program,
+    Turn,
+    Later,
+    Windows,
+    sqlite.Around,
+    std.sys.Fs,
+    host.Settings,
+    std.Log,
+} {
     let (head, body) = (head_of(req), std.slice.to_vec(req.body_bytes()))
     let parts = std.text.from_utf8_lossy(req.path()).split("/")
-    if !(req.method() is .Post) || parts.len() != 4 || parts[1] != "file" { return carried_out(host.Errand { what: .Asked { head, body } }) }
+    if !(req.method() is .Post) || parts.len() != 4 || parts[1] != "file" {
+        return carried_out(host.Errand { what: .Asked { head, body } })
+    }
     let has = "$head\nx-scope-has: ${body.len()}"
     let may = carried_out(host.Errand { what: .Asked { head: has.clone(), body: [] } })
     let .Some(key) = line_in(may, "x-scope-takes") else { return may }
-    put(folder_of("FILES") ?? ".", key, body) catch { std.sys.IoError { kind, .. } => {
-        std.Log.error("a file cannot be kept", [.Str("why", kind.message())])
-        let _ = carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-cancel: yes", body: [] } })
-        return host.Answer { status: 503, body: std.bytes.of_str(LATE) }
-    } }
+    put(folder_of("FILES") ?? ".", key, body) catch {
+        std.sys.IoError { kind, .. } => {
+            std.Log.error("a file cannot be kept", [.Str("why", kind.message())])
+            let _ = carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-cancel: yes", body: [] } })
+            return host.Answer { status: 503, body: std.bytes.of_str(LATE) }
+        }
+    }
     let begins: Vec<u8> = if key.ends_with("/0") { std.slice.to_vec(body.view_of()[..std.num.min(body.len(), 1_024)]) } else { [] }
     carried_out(host.Errand { what: .Asked { head: "$has\nx-scope-takes: $key", body: begins } })
 }
@@ -134,7 +160,9 @@ priv fn told(answer: host.Answer) -> Vec<(str, str)> { [one.clone() for one in a
 
 priv fn as_response(answer: host.Answer) -> http.Response {
     let response = http.Response.bytes(answer.status, answer.body.clone())
-    for one in told(answer) { response = if one.0 == "content-type" { response.with_content_type(one.1) } else { response.with_added_header(one.0, one.1) } }
+    for one in told(answer) {
+        response = if one.0 == "content-type" { response.with_content_type(one.1) } else { response.with_added_header(one.0, one.1) }
+    }
     response
 }
 
@@ -155,13 +183,23 @@ priv fn page(front: str, req: http.Request) -> http.Response needs { std.sys.Fs 
     }
     if path.contains("%") { return http.Response.empty(404) }
     let built = path.starts_with("/assets/")
-    let (root, options) = (std.path.OsPath.from_str(front), http.FileOptions { cache_control: .Some(if built { "public, max-age=31536000, immutable" } else { "no-cache" }) })
+    let (root, options) = (std.path.OsPath.from_str(front), http.FileOptions {
+        cache_control: .Some(if built { "public, max-age=31536000, immutable" } else { "no-cache" }),
+    })
     let found = http.serve_file(root, if parts[parts.len() - 1].contains(".") { path } else { "/index.html" }, req, options)
     if built && req.header("range").is_none() && (req.header("accept-encoding") ?? "").contains("br") {
         let small = http.serve_file(root, "$path.br", req, options)
-        if small.status is 200 | 304 { found = small.with_content_type(std.mime.from_path(path) ?? "application/octet-stream").with_added_header("content-encoding", "br") }
+        if small.status is 200 | 304 {
+            found = small.with_content_type(std.mime.from_path(path) ?? "application/octet-stream")
+                .with_added_header("content-encoding", "br")
+        }
     }
-    found.with_added_header("vary", "accept-encoding").with_added_header("content-security-policy", "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'").with_added_header("x-content-type-options", "nosniff")
+    found.with_added_header("vary", "accept-encoding")
+        .with_added_header(
+            "content-security-policy",
+            "script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; frame-ancestors 'self'; object-src 'none'; base-uri 'self'",
+        )
+        .with_added_header("x-content-type-options", "nosniff")
 }
 
 priv shareable service Windows {
@@ -182,11 +220,17 @@ pub layer Windows.Open: Windows needs { std.sys.Net } {
             let mine = for one in f { if one.0 == request { break (one.1.clone(), one.2.clone()) } } else { ("", "") }
             f.retain({ one => one.0 != request })
             mine
-        } })
+        }
+        })
         if first.is_empty() || sent(line, a_word(first)) { all.with({ mut lines => lines.push((line, words)) }) }
     }
     fn say(what: str) { all.with({ mut lines => lines.retain({ line => hears_it(line, what) }) }) }
-    fn hang_up() { let frame = a_word("bye"); for (line, _) in all.with({ mut lines => std.mem.take(mut lines) }) { if sent(line, frame) { std.sys.Net.close_quiet(std.os.from_raw(line)) } } }
+    fn hang_up() {
+        let frame = a_word("bye")
+        for (line, _) in all.with({ mut lines => std.mem.take(mut lines) }) {
+            if sent(line, frame) { std.sys.Net.close_quiet(std.os.from_raw(line)) }
+        }
+    }
     fn look() { let frame = a_word(""); all.with({ mut lines => lines.retain({ line => still_there(line.0, frame) }) }) }
 }
 
@@ -206,7 +250,10 @@ priv fn sent(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
 
 priv fn still_there(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
     let (fd, got) = (std.os.from_raw(line), std.bytes.Bytes.new())
-    let here = match try std.sys.Net.recv_upto(fd, mut got, 4_096) { .Ok(n) => n > 0 && got.view_of()[0] & 15 != 8, .Err(e) => e.kind is .WouldBlock }
+    let here = match try std.sys.Net.recv_upto(fd, mut got, 4_096) {
+        .Ok(n) => n > 0 && got.view_of()[0] & 15 != 8,
+        .Err(e) => e.kind is .WouldBlock,
+    }
     if !here { std.sys.Net.close_quiet(move fd); return false }
     let _ = std.os.into_raw(move fd)
     sent(line, frame)
@@ -214,12 +261,26 @@ priv fn still_there(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.N
 
 priv fn looking() needs { Windows, Later, std.sys.Clock } { while Later.stands_after(20_000) { Windows.look() } }
 
-priv fn waking() needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } { while Later.moment() { let _ = carried_out(host.Errand { what: .Woken }) } }
+priv fn waking() needs { Program, Turn, Later, Windows, sqlite.Around, std.Log } {
+    while Later.moment() { let _ = carried_out(host.Errand { what: .Woken }) }
+}
 
 priv fn hands() -> http.WorkerConfig { http.WorkerConfig { workers: HANDS, offload: http.OffloadOptions { max_in_flight: 256 } } }
 
 priv fn listening(addr: u32, port: u16) -> http.ServerConfig {
-    http.ServerConfig { addr, port, max_conns: 256, drain_ms: 45_000, config: http.Config { max_body: LARGEST_INPUT, max_chunked_wire: LARGEST_INPUT, idle_ms: 120_000, read_progress_ms: 5_000, queue_at_cap: true } }
+    http.ServerConfig {
+        addr,
+        port,
+        max_conns: 256,
+        drain_ms: 45_000,
+        config: http.Config {
+            max_body: LARGEST_INPUT,
+            max_chunked_wire: LARGEST_INPUT,
+            idle_ms: 120_000,
+            read_progress_ms: 5_000,
+            queue_at_cap: true,
+        },
+    }
 }
 
 priv shareable extern service Room { fn option(which: i32, value: i32) -> i32 = "mallopt" }
@@ -227,10 +288,25 @@ priv shareable extern service Room { fn option(which: i32, value: i32) -> i32 = 
 priv const LARGE: i32 = 262_144
 priv const MMAP_THRESHOLD: i32 = -3
 
-priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Program, Turn, Later, Windows, sqlite.Around, host.Crypto, host.Settings, std.Log } fails { Stopped } {
+priv fn serve() needs {
+    Room,
+    std.sys.Host,
+    std.os.Libc,
+    std.tasks.Tasks,
+    Program,
+    Turn,
+    Later,
+    Windows,
+    sqlite.Around,
+    host.Crypto,
+    host.Settings,
+    std.Log,
+} fails { Stopped } {
     let listen = host.Settings.setting("SCOPE_LISTEN") ?? "127.0.0.1:8791"
     let file = "${host.Settings.setting("SCOPE_DATABASE") ?? "scope.db"}.lock"
-    let alone = std.os.lock_file(file) catch { std.os.Errno { .. } => fail Stopped { why: "$file is held by a server that has this database already, or it cannot be written" } }
+    let alone = std.os.lock_file(file) catch {
+        std.os.Errno { .. } => fail Stopped { why: "$file is held by a server that has this database already, or it cannot be written" },
+    }
     defer { let _ = try std.os.close(move alone) }
     let _ = carried_out(host.Errand { what: .Begun })
     let first = carried_out(host.Errand { what: .Woken })
@@ -248,7 +324,10 @@ priv fn serve() needs { Room, std.sys.Host, std.os.Libc, std.tasks.Tasks, Progra
         let signals = std.sys.Signals.open([.Term, .Int])?
         defer { let _ = try std.sys.Signals.close(move signals) }
         provide { http.SseHub.None, Pours.FromFolder, Lines, Hands(host.Settings.setting("SCOPE_FRONT") ?? "") } {
-            let (server, handle) = http.BoundServer.bind(listening(std.sys.Ipv4Addr.parse(at.before)?.bits(), std.num.parse_u16(at.after)?))?
+            let (server, handle) = http.BoundServer.bind(listening(
+                std.sys.Ipv4Addr.parse(at.before)?.bits(),
+                std.num.parse_u16(at.after)?,
+            ))?
             defer handle.release()
             std.Log.info("listening", [.Uint("port", server.port().to_u64())])
             scope {

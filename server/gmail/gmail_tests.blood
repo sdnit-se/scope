@@ -86,7 +86,10 @@ test "whoever has signed out while Google was asked is led back as when it fails
                     with_google()?
                     let session = session_from(through_google("sven@example.test", "g-1")?)
                     google_set_up()?
-                    Posted.answers("/token", 200, r#"{"access_token":"a","refresh_token":"r","scope":"openid https://www.googleapis.com/auth/gmail.readonly"}"#)
+                    Posted.answers(
+                        "/token", 200,
+                        r#"{"access_token":"a","refresh_token":"r","scope":"openid https://www.googleapis.com/auth/gmail.readonly"}"#,
+                    )
                     Posted.answers("userinfo", 200, r#"{"email":"sven@example.test"}"#)
                     Posted.answers("/profile", 200, r#"{"emailAddress":"sven@example.test","historyId":"7"}"#)
                     let url = at(tried(who_comes(session)?, "gmail.connect", scope.gmail.Connect { purpose: purpose.clone() })?, "url")
@@ -98,7 +101,10 @@ test "whoever has signed out while Google was asked is led back as when it fails
                     if signs_out { let _ = browsed("POST", "/auth/out", "", session)? }
                     let answer = to_its_end(out)?
                     let to = answer.head.find({ one => one.0 == "location" }) ?? ("", "")
-                    std.test.assert_msg(answer.status == 302 && to.1 == "https://scope.example.test/settings/$leads=$how", "$purpose $signs_out ${answer.status} ${to.1} ${std.text.from_utf8_lossy(answer.body)}")
+                    std.test.assert_msg(
+                        answer.status == 302 && to.1 == "https://scope.example.test/settings/$leads=$how",
+                        "$purpose $signs_out ${answer.status} ${to.1} ${std.text.from_utf8_lossy(answer.body)}",
+                    )
                     assert (Db.ask(sql"SELECT count(*) FROM connection WHERE purpose = $purpose")? == "0") == signs_out
                 }
             }
@@ -139,14 +145,21 @@ test "for reading and sending it has to be the address that the person signs in 
 }
 
 priv fn clients_are(mail: str, sign: str) needs { Db, Vault, Outside } fails { Refusal } {
-    let _ = as_scope([Change.to("setting", id_of("setting:$name"), [to("value", id.clone()), to("secret", "secret")]) for (name, id) in [("gmail.client", mail.clone()), ("google.client", sign.clone())]])?
+    let _ = as_scope([
+        Change.to("setting", id_of("setting:$name"), [to("value", id.clone()), to("secret", "secret")])
+        for (name, id) in [("gmail.client", mail.clone()), ("google.client", sign.clone())]
+    ])?
 }
 
 priv fn at_google(by: Actor, purpose: str, account: str, keeps: Vec<str> = []) -> str needs { Db, Vault, Outside } fails { Refusal } {
     let ask = scope.gmail.Connect { purpose: purpose.clone(), changes: true, back: .Some("/settings/mail") }
     let (book, call) = (whole_book("https://scope.example.test")?, Call { steps: [step("gmail.connect", ask)] })
     let page = decoded(as_a_call({ => try done(book, call, by) })?)?
-    let ticks = if keeps.is_empty() { "" } else { "&ticks=1&grant=openid&grant=https://www.googleapis.com/auth/userinfo.email${std.text.join(["&grant=https://www.googleapis.com/auth/gmail.$one" for one in keeps], "")}" }
+    let ticks = if keeps.is_empty() {
+        ""
+    } else {
+        "&ticks=1&grant=openid&grant=https://www.googleapis.com/auth/userinfo.email${std.text.join(["&grant=https://www.googleapis.com/auth/gmail.$one" for one in keeps], "")}"
+    }
     let led = Outside.web(Ask.get("${at(page, "answers.0.url").replace("/auth?", "/choose?")}&account=$account$ticks"))?
     let query = (led.headers.get("location") ?? "").split("?")
     if query.len() < 2 { fail Refusal.new(.Broken, std.text.from_utf8_lossy(led.body)) }
@@ -167,18 +180,26 @@ priv fn those_that_work(by: Actor) -> str needs { Db, Vault, Outside, std.Log } 
     let _ = worked_off()?
     let _ = tried(by, "gmail.check", Nothing {})?
     let _ = worked_off()?
-    Db.ask(sql"SELECT coalesce(group_concat(purpose || iif(ended_at IS NULL, '', ' ran out'), ', ' ORDER BY purpose), '') FROM connection WHERE member = ${it(by.member)} AND over_at IS NULL")?
+    Db.ask(
+        sql"SELECT coalesce(group_concat(purpose || iif(ended_at IS NULL, '', ' ran out'), ', ' ORDER BY purpose), '') FROM connection WHERE member = ${it(by.member)} AND over_at IS NULL",
+    )?
 }
 
 priv fn ends(by: Actor, purpose: str) needs { Db, Vault, Outside } fails { Refusal } {
-    let id = uuid(Db.ask(sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id WHERE c.member = ${it(by.member)} AND c.purpose = $purpose AND c.over_at IS NULL")?)?
+    let id = uuid(
+        Db.ask(
+            sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id WHERE c.member = ${it(by.member)} AND c.purpose = $purpose AND c.over_at IS NULL",
+        )?,
+    )?
     let _ = tried(by, "gmail.disconnect", scope.gmail.Disconnect { connection: id })?
 }
 
 priv fn google_heard() -> bool needs { Posted } { Posted.posted().any({ one => one.contains("/revoke") }) }
 
 priv fn those_that_are_over() -> str needs { Db } fails { Refusal } {
-    Db.ask(sql"SELECT coalesce(group_concat(purpose || iif(key IS NULL, '', ' WITH ITS KEY'), ', ' ORDER BY purpose), '') FROM connection_all WHERE over_at IS NOT NULL")?
+    Db.ask(
+        sql"SELECT coalesce(group_concat(purpose || iif(key IS NULL, '', ' WITH ITS KEY'), ', ' ORDER BY purpose), '') FROM connection_all WHERE over_at IS NOT NULL",
+    )?
 }
 
 test "a key is erased in the moment that its use is turned off, the others go on, and Google hears of nothing" {
@@ -189,15 +210,27 @@ test "a key is erased in the moment that its use is turned off, the others go on
                 clients_are("77-mail", "77-sign")?
                 let trips: Vec<str> = if together { ["read send sort"] } else { ["sort", "read", "send"] }
                 for purpose in trips { assert goes_to_google(sven, purpose, "sven@example.test")? == "connected" }
-                let other = Posted.told("POST /google/token", r#"{"account":"sven@example.test","scopes":["https://www.googleapis.com/auth/webmasters.readonly"],"client":"77-sign"}"#)?
+                let other = Posted.told(
+                    "POST /google/token",
+                    r#"{"account":"sven@example.test","scopes":["https://www.googleapis.com/auth/webmasters.readonly"],"client":"77-sign"}"#,
+                )?
                 assert those_that_work(sven)? == "read, send, sort"
-                for (one, left, over) in [("sort", "read, send", "sort"), ("read", "send", "read, sort"), ("send", "", "read, send, sort")] {
+                for (one, left, over) in [
+                    ("sort", "read, send", "sort"), ("read", "send", "read, sort"), ("send", "", "read, send, sort"),
+                ] {
                     ends(sven, one)?
                     assert those_that_are_over()? == over && those_that_work(sven)? == left
                 }
                 assert !google_heard() && Db.ask(sql"SELECT count(*) FROM job WHERE every IS NULL")? == "0"
-                let asked = scope.gmail.form([("client_id", "77-sign"), ("client_secret", "secret"), ("grant_type", "refresh_token"), ("refresh_token", at(other, "refresh_token"))])
-                assert Outside.web(Ask.post("https://oauth2.googleapis.com/token", "application/x-www-form-urlencoded", std.bytes.of_str(asked)))?.status == 200
+                let asked = scope.gmail.form([
+                    ("client_id", "77-sign"), ("client_secret", "secret"), ("grant_type", "refresh_token"),
+                    ("refresh_token", at(other, "refresh_token")),
+                ])
+                assert Outside.web(Ask.post(
+                    "https://oauth2.googleapis.com/token",
+                    "application/x-www-form-urlencoded",
+                    std.bytes.of_str(asked),
+                ))?.status == 200
                 let told = Db.ask(sql"SELECT group_concat(was, ' ') FROM change")?
                 assert told.contains("over_at") && !told.contains("1//0")
                 assert goes_to_google(sven, "send", "sven@example.test")? == "connected" && those_that_work(sven)? == "send"
@@ -211,15 +244,20 @@ test "another address and another project end by themselves, and leave the other
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             clients_are("77-mail", "77-sign")?
-            assert goes_to_google(sven, "sort", "own@example.test")? == "connected" && goes_to_google(sven, "read", "sven@example.test")? == "connected"
+            assert goes_to_google(sven, "sort", "own@example.test")? == "connected"
+                && goes_to_google(sven, "read", "sven@example.test")? == "connected"
             let ask = scope.gmail.Connect { purpose: "read send sort" }
-            assert at(tried(sven, "gmail.connect", ask)?, "asks.*") == "read|send" && at(tried(sven, "gmail.connect", ask)?, "apart.*") == "sort"
+            assert at(tried(sven, "gmail.connect", ask)?, "asks.*") == "read|send"
+                && at(tried(sven, "gmail.connect", ask)?, "apart.*") == "sort"
             assert goes_to_google(sven, "send", "own@example.test")? == "wrong"
-            assert those_that_work(sven)? == "read, sort" && those_that_are_over()? == "" && Db.ask(sql"SELECT count(*) FROM connection")? == "2"
+            assert those_that_work(sven)? == "read, sort"
+                && those_that_are_over()? == ""
+                && Db.ask(sql"SELECT count(*) FROM connection")? == "2"
             ends(sven, "sort")?
             assert those_that_work(sven)? == "read"
             clients_are("77-mail", "88-sign")?
-            assert at(tried(sven, "gmail.connect", ask)?, "apart.*") == "sort" && goes_to_google(sven, "sort", "sven@example.test")? == "connected"
+            assert at(tried(sven, "gmail.connect", ask)?, "apart.*") == "sort"
+                && goes_to_google(sven, "sort", "sven@example.test")? == "connected"
             let read = uuid(Db.ask(sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id WHERE c.purpose = 'read'")?)?
             let _ = tried(sven, "gmail.disconnect", scope.gmail.Disconnect { connection: read, whole: true })?
             assert those_that_work(sven)? == "" && those_that_are_over()? == "read, sort, sort" && !google_heard()
@@ -235,7 +273,9 @@ test "a key that the version before has left is erased at night, and nothing wai
             let read = uuid(Db.ask(sql"SELECT r.uid FROM connection c JOIN record r ON r.id = c.id WHERE c.purpose = 'read'")?)?
             ends(eva, "read")?
             let ended = last_call(read)?
-            let _ = Db.ask(sql"UPDATE connection_all SET key = (SELECT key FROM connection_all WHERE purpose = 'send') WHERE purpose = 'read'")?
+            let _ = Db.ask(
+                sql"UPDATE connection_all SET key = (SELECT key FROM connection_all WHERE purpose = 'send') WHERE purpose = 'read'",
+            )?
             let _ = Db.ask(sql"UPDATE change SET was = json_remove(was, '$$.key') WHERE json_extract(was, '$$.key') IS NOT NULL")?
             let _ = Db.ask(sql"UPDATE connection_all SET trashed = 1 WHERE purpose = 'sort'")?
             let _ = Db.ask(sql"INSERT INTO job (uid, does, input, due) VALUES (${"${new_id()}"}, 'gmail.end', '{}', :now)")?
@@ -247,7 +287,8 @@ test "a key that the version before has left is erased at night, and nothing wai
             settled(book)?
             assert Db.ask(sql"SELECT count(*) FROM job WHERE does = 'gmail.end'")? == "0" && those_that_are_over()? == "read WITH ITS KEY"
             let _ = tried_inside("sort.night")?
-            assert those_that_are_over()? == "read, sort" && Db.ask(sql"SELECT purpose FROM connection_all WHERE key IS NOT NULL")? == "send"
+            assert those_that_are_over()? == "read, sort"
+                && Db.ask(sql"SELECT purpose FROM connection_all WHERE key IS NOT NULL")? == "send"
             assert undone(eva, ended)?.contains("not connected for reading") && those_that_are_over()? == "read, sort"
         }
     }
@@ -283,7 +324,9 @@ test "one trip gives what is ticked at Google, each with a key of its own, and n
                 let off = [one.clone() for one in all if !on.contains(one)]
                 let keeps = [match one { "read" => "readonly", "send" => "send", _ => "modify" } for one in on]
                 if keeps.is_empty() { keeps.push("nothing") }
-                assert goes_to_google(sven, "read send sort", "sven@example.test", keeps)? == (if off.is_empty() { "connected" } else { "without_${std.text.join(off, "_")}" })
+                assert goes_to_google(sven, "read send sort", "sven@example.test", keeps)? == (
+                    if off.is_empty() { "connected" } else { "without_${std.text.join(off, "_")}" }
+                )
                 assert those_that_work(sven)? == std.text.join(on, ", ")
                 assert Db.ask(sql"SELECT count(DISTINCT key) FROM connection")? == "${on.len()}"
                 assert Db.ask(sql"SELECT count(*) FROM connection WHERE changes <> (purpose = 'sort') OR sorts")? == "0"
@@ -298,13 +341,21 @@ test "a trip asks for what it is for and no more, whatever the same person has g
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             clients_are("77-mail", "77-sign")?
-            let _ = Posted.told("POST /google/token", r#"{"account":"sven@example.test","scopes":["https://www.googleapis.com/auth/webmasters.readonly"],"client":"77-sign"}"#)?
+            let _ = Posted.told(
+                "POST /google/token",
+                r#"{"account":"sven@example.test","scopes":["https://www.googleapis.com/auth/webmasters.readonly"],"client":"77-sign"}"#,
+            )?
             assert goes_to_google(sven, "sort", "sven@example.test")? == "connected"
-            for (purpose, rights) in [("read send", "gmail.readonly gmail.send"), ("read", "gmail.readonly"), ("send", "gmail.send"), ("sort", "gmail.modify")] {
+            for (purpose, rights) in [
+                ("read send", "gmail.readonly gmail.send"),
+                ("read", "gmail.readonly"), ("send", "gmail.send"), ("sort", "gmail.modify"),
+            ] {
                 let ask = scope.gmail.Connect { purpose: purpose.clone(), changes: true }
                 let call = Call { steps: [step("gmail.connect", ask)] }
                 let (book, whole) = (whole_book("https://scope.example.test")?, "https://www.googleapis.com/auth/")
-                let shown = std.text.from_utf8_lossy(Outside.web(Ask.get(at(decoded(as_a_call({ => try done(book, call, sven) })?)?, "answers.0.url")))?.body)
+                let shown = std.text.from_utf8_lossy(
+                    Outside.web(Ask.get(at(decoded(as_a_call({ => try done(book, call, sven) })?)?, "answers.0.url")))?.body,
+                )
                 let home: Visit = std.json.decode(at_google(sven, purpose, "sven@example.test")?)?
                 let given = std.url.query_param(home.query, "scope") catch { _ => fail Refusal.broken() }
                 for one in ["gmail.readonly", "gmail.send", "gmail.modify", "webmasters.readonly"] {
@@ -324,14 +375,17 @@ test "one more is one more trip, and leaves the keys of the others and what some
             assert goes_to_google(sven, "read send", "sven@example.test")? == "connected"
             let keys = sql"SELECT group_concat(key, ' ' ORDER BY id) FROM connection WHERE purpose <> 'sort'"
             let before = Db.ask(keys)?
-            let _ = Db.ask(sql"INSERT INTO mail_reading (id, choice, account) SELECT id, 'yes', account FROM connection WHERE purpose = 'read'")?
+            let _ = Db.ask(
+                sql"INSERT INTO mail_reading (id, choice, account) SELECT id, 'yes', account FROM connection WHERE purpose = 'read'",
+            )?
             assert goes_to_google(sven, "sort", "sven@example.test")? == "connected" && Db.ask(keys)? == before
             assert those_that_work(sven)? == "read, send, sort"
             assert goes_to_google(sven, "read", "sven@example.test")? == "connected" && Db.ask(keys)? != before
             assert Db.ask(sql"SELECT group_concat(choice, ' ') FROM mail_reading")? == "yes"
             ends(sven, "read")?
             assert goes_to_google(sven, "send", "sven@example.test")? == "connected" && those_that_work(sven)? == "send, sort"
-            assert goes_to_google(sven, "read", "sven@example.test")? == "connected" && Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
+            assert goes_to_google(sven, "read", "sven@example.test")? == "connected"
+                && Db.ask(sql"SELECT count(*) FROM mail_reading")? == "0"
         }
     }
 }
@@ -341,8 +395,11 @@ test "where Google lets an older key go, its purpose says that it ran out, the o
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             clients_are("77-mail", "77-sign")?
-            assert goes_to_google(sven, "read", "sven@example.test")? == "connected" && goes_to_google(sven, "send", "sven@example.test")? == "connected"
-            for _ in 0..99 { let _ = Posted.told("POST /google/token", r#"{"account":"sven@example.test","scopes":["openid"],"client":"77-mail"}"#)? }
+            assert goes_to_google(sven, "read", "sven@example.test")? == "connected"
+                && goes_to_google(sven, "send", "sven@example.test")? == "connected"
+            for _ in 0..99 {
+                let _ = Posted.told("POST /google/token", r#"{"account":"sven@example.test","scopes":["openid"],"client":"77-mail"}"#)?
+            }
             assert those_that_work(sven)? == "read ran out, send"
             assert goes_to_google(sven, "read send", "sven@example.test")? == "connected"
             assert those_that_work(sven)? == "read, send"
@@ -360,11 +417,14 @@ test "whoever leaves takes their keys with them at once, and of somebody erased 
             for who in [sven.clone(), eva.clone()] {
                 for purpose in ["read", "send", "sort"] { let _ = connected_to_gmail(who, purpose, "sven@example.test")? }
             }
-            let _ = tried(olga, "change", these_changes([Change.to("member", sven.member ?? new_id(), [to("left_at", "2026-12-24T12:00:00Z")])]))?
+            let _ = tried(olga, "change", these_changes([Change.to("member", sven.member ?? new_id(), [
+                to("left_at", "2026-12-24T12:00:00Z")
+            ])]))?
             assert those_that_are_over()? == "read, send, sort" && those_that_work(eva)? != ""
             assert Db.ask(sql"SELECT count(*) FROM connection WHERE key IS NOT NULL")? == "3"
             let _ = tried(olga, "erase", Erase { id: eva.member ?? new_id() })?
-            assert Db.ask(sql"SELECT count(*) FROM connection_all WHERE key IS NOT NULL")? == "0" && Db.ask(sql"SELECT count(*) FROM connection_all")? == "3"
+            assert Db.ask(sql"SELECT count(*) FROM connection_all WHERE key IS NOT NULL")? == "0"
+                && Db.ask(sql"SELECT count(*) FROM connection_all")? == "3"
             assert !google_heard()
         }
     }
@@ -396,8 +456,11 @@ test "only what Google says about this person ends a connection, and not what it
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let box = a_sorted_mailbox()?
             let by_reason = [
-                ("dailyLimitExceeded", "busy"), ("userRateLimitExceeded", "busy"), ("quotaExceeded", "busy"), ("RATE_LIMIT_EXCEEDED", "busy"),
-                ("accessNotConfigured", "unset"), ("SERVICE_DISABLED", "unset"), ("insufficientPermissions", "forbidden"), ("domainPolicy", "forbidden"),
+                ("dailyLimitExceeded", "busy"), ("userRateLimitExceeded", "busy"), ("quotaExceeded", "busy"),
+                ("RATE_LIMIT_EXCEEDED", "busy"),
+                ("accessNotConfigured", "unset"), ("SERVICE_DISABLED", "unset"),
+                ("insufficientPermissions", "forbidden"),
+                ("domainPolicy", "forbidden"),
             ]
             let cases: Vec<(u16, str, str)> = []
             for (reason, code) in by_reason {
@@ -425,7 +488,8 @@ test "connecting in the writer returns there and keeps each permission actually 
             google_set_up()?
             let back = "/customers/${new_id()}?full=yes&write=mail.${new_id()}"
             let ask = scope.gmail.Connect { purpose: "mail", back: .Some(back.clone()) }
-            assert refusal(sven, "gmail.connect", scope.gmail.Connect { back: .Some("//outside.test/"), ..ask.clone() }).starts_with("invalid:")
+            assert refusal(sven, "gmail.connect", scope.gmail.Connect { back: .Some("//outside.test/"), ..ask.clone() })
+                .starts_with("invalid:")
             let url = at(tried(sven, "gmail.connect", ask)?, "url")
             assert url.contains("gmail.readonly") && url.contains("gmail.send") && !url.contains("customers")
             assert comes_back(sven, url, "error=denied")? == "https://scope.example.test$back&gmail=cancelled"

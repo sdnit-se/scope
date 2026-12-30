@@ -1,6 +1,8 @@
 import json
 import os
+import re
 import subprocess
+from pathlib import Path
 
 checks = [
     dict(part="cloud", keeps=True),
@@ -62,7 +64,34 @@ def plan(event, paths, refresh=False):
         return [dict(job, measure=True) if job["part"] == "cloud" else job for job in jobs]
     return jobs
 
+def single_string(line):
+    body = re.fullmatch(r'\s*(?:return )?\w*"(.*)",?', line)
+    if not body:
+        return re.fullmatch(r"\s*(?:return )?\0+\)?,?", line) is not None
+    stack = ['"']
+    for token in re.findall(r'\\.|\$\$|\$\{|["{}]', body[1]):
+        if token == stack[-1]:
+            stack.pop()
+            if not stack:
+                return False
+        elif token == '"':
+            stack.append('"')
+        elif token == '${' or token == '{' and stack[-1] == '}':
+            stack.append('}')
+    return stack == ['"']
+
+def long_lines(paths):
+    blocks = re.compile(r'"""\n.*?"""|(?<![\w"\\])r(#*)".*?"\1', re.S)
+    for path in paths:
+        text = blocks.sub(lambda m: re.sub(r"[^\n]", "\0", m[0]), Path(path).read_text())
+        for n, line in enumerate(text.splitlines(), 1):
+            if len(line) > 140 and not single_string(line):
+                yield f"{path}:{n}: {len(line)} characters (limit 140)"
+
 if __name__ == "__main__":
+    files = subprocess.check_output(["git", "ls-files", "-z", "*.blood"])
+    if errors := list(long_lines(os.fsdecode(files).split("\0")[:-1])):
+        raise SystemExit("\n".join(errors))
     event, base = os.environ["GITHUB_EVENT_NAME"], os.environ.get("BASE")
     changed = []
     if event == "merge_group" and base:

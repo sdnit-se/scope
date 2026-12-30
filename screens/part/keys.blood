@@ -6,7 +6,13 @@ pub enum Runs {
     Mailbox { address: str, domain: str, chance: str },
     FormKey { name: str, secret: str, hash: str },
     FormKeyAnew { id: str, secret: str, hash: str },
-    Again { job: str, once_more: bool = false }, Asking { job: str }, Leave { job: str }, Looked { wrong: str }, Fixed { wrong: str, answer: str }, Pause { starts: str, ends: str, link: str }, Wrong { words: str },
+    Again { job: str, once_more: bool = false },
+    Asking { job: str },
+    Leave { job: str },
+    Looked { wrong: str },
+    Fixed { wrong: str, answer: str },
+    Pause { starts: str, ends: str, link: str },
+    Wrong { words: str },
 }
 
 pub fn key_of(secret: str) -> str { "scope_$secret" }
@@ -18,23 +24,78 @@ pub fn signs_with(hash: str) -> str { "What this website signs its forms with ($
 
 pub fn does_runs(said: Runs, mut d: web.Data) {
     match said {
-        .Key { hash, name, role, ends } => { if (try scope.Id.parse(key_id(hash))).ok() is .Some(id) { d.does("key.make", scope.agents.KeyMake { id, name: name.trim(), role: role.clone(), hash: hash.clone(), ends_at: if ends.is_empty() { .None } else { .Some(ends.clone()) } }, t"The key is there now.", true) } },
-        .KeyRole { key, role } => { if (try scope.Id.parse(key)).ok() is .Some(id) { d.does("key.role", scope.agents.KeyRole { key: id, role: role.clone() }, t"The key has another role.", true) } },
-        .KeyEnd(key) => { if (try scope.Id.parse(key)).ok() is .Some(id) { d.does("key.end", scope.agents.KeyEnd { key: id }, t"The key has ended.", true) } },
+        .Key { hash, name, role, ends } => {
+            if (try scope.Id.parse(key_id(hash))).ok() is .Some(id) {
+                d.does(
+                    "key.make",
+                    scope.agents.KeyMake {
+                        id,
+                        name: name.trim(),
+                        role: role.clone(),
+                        hash: hash.clone(),
+                        ends_at: if ends.is_empty() { .None } else { .Some(ends.clone()) },
+                    },
+                    t"The key is there now.", true,
+                )
+            }
+        },
+        .KeyRole { key, role } => {
+            if (try scope.Id.parse(key)).ok() is .Some(id) {
+                d.does("key.role", scope.agents.KeyRole { key: id, role: role.clone() }, t"The key has another role.", true)
+            }
+        },
+        .KeyEnd(key) => {
+            if (try scope.Id.parse(key)).ok() is .Some(id) {
+                d.does("key.end", scope.agents.KeyEnd { key: id }, t"The key has ended.", true)
+            }
+        },
         .Mailbox { address, domain, chance } => {
             if chance.skip_bytes(0, std.text.is_ascii_alnum) < 26 { return }
             let forwards_to = "scope-${chance[..26].lower()}@${domain.trim().lower()}"
-            d.change([web.make("mailbox", d.fresh(), [web.put("address", address.trim().lower()), web.put("forwards_to", forwards_to)])], t"The mailbox is there now.")
+            d.change(
+                [web.make("mailbox", d.fresh(), [web.put("address", address.trim().lower()), web.put("forwards_to", forwards_to)])],
+                t"The mailbox is there now.",
+            )
         },
-        .FormKey { name, secret, hash } => d.change([web.make("setting", d.fresh(), [web.put("name", form_key(name)), web.put("words", signs_with(hash)), web.put("secret", secret)])], t"The website can sign its forms with it now."),
-        .FormKeyAnew { id, secret, hash } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("setting", it, [web.put("secret", secret), web.put("words", signs_with(hash))])], t"The website can sign its forms with it now."); d.stays() } },
-        .Again { job, once_more } => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.again", scope.TryAgain { job: id, once_more }, t"It is tried again.", true) } },
+        .FormKey { name, secret, hash } => d.change(
+            [web.make("setting", d.fresh(), [
+                web.put("name", form_key(name)),
+                web.put("words", signs_with(hash)),
+                web.put("secret", secret),
+            ])],
+            t"The website can sign its forms with it now.",
+        ),
+        .FormKeyAnew { id, secret, hash } => {
+            if (try scope.Id.parse(id)).ok() is .Some(it) {
+                d.change(
+                    [web.set("setting", it, [web.put("secret", secret), web.put("words", signs_with(hash))])],
+                    t"The website can sign its forms with it now.",
+                )
+                d.stays()
+            }
+        },
+        .Again { job, once_more } => {
+            if (try scope.Id.parse(job)).ok() is .Some(id) {
+                d.does("job.again", scope.TryAgain { job: id, once_more }, t"It is tried again.", true)
+            }
+        },
         .Asking(job) => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.forgets_before("job.again", scope.TryAgain { job: id }) } },
-        .Leave(job) => { if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.drop", scope.ThisJob { job: id }, t"It stays as it is.", true) } },
-        .Fixed { wrong, answer } => { if (try scope.Id.parse(wrong)).ok() is .Some(id) && !answer.trim().is_empty() {
-            d.change([web.set("wrong", id, [web.put("answer", answer.trim()).from(Option<str>.None), web.put("looked_at", d.moment())])], t"Your reply is in Today.")
-        } },
-        .Looked(wrong) => { if (try scope.Id.parse(wrong)).ok() is .Some(id) { d.change([web.set("wrong", id, [web.put("looked_at", d.moment())])], t"Thank you for looking.") } },
+        .Leave(job) => {
+            if (try scope.Id.parse(job)).ok() is .Some(id) { d.does("job.drop", scope.ThisJob { job: id }, t"It stays as it is.", true) }
+        },
+        .Fixed { wrong, answer } => {
+            if (try scope.Id.parse(wrong)).ok() is .Some(id) && !answer.trim().is_empty() {
+                d.change(
+                    [web.set("wrong", id, [web.put("answer", answer.trim()).from(Option<str>.None), web.put("looked_at", d.moment())])],
+                    t"Your reply is in Today.",
+                )
+            }
+        },
+        .Looked(wrong) => {
+            if (try scope.Id.parse(wrong)).ok() is .Some(id) {
+                d.change([web.set("wrong", id, [web.put("looked_at", d.moment())])], t"Thank you for looking.")
+            }
+        },
         .Pause { starts, ends, link } => {
             let puts: Vec<web.Put> = [web.put("starts_at", starts), web.put("ends_at", ends)]
             if !link.trim().is_empty() { puts.push(web.put("link", link.trim())) }

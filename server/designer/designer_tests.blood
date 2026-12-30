@@ -135,7 +135,9 @@ test "what somebody typed is never code, a field has a fallback, and the words s
     let nameless = scope.designer.drawn(
         design, mail, scope.designer.Brand { unsub: " ", prefs: "", ..brand.clone() }, values, .Leaves
     )
-    assert nameless.html.contains(">Avregistrera dig</a>") && nameless.html.contains(">Ändra vad du får</a>") && nameless.text.contains("Avregistrera dig: ")
+    assert nameless.html.contains(">Avregistrera dig</a>")
+        && nameless.html.contains(">Ändra vad du får</a>")
+        && nameless.text.contains("Avregistrera dig: ")
     let contacts = scope.designer.drawn(design, mail, brand.to_contacts(values.company), values, .Leaves)
     assert contacts.text.contains(
         "Du får det här mejlet eftersom du är en av Acmes kontakter på Å&Co \"x\"."
@@ -451,53 +453,81 @@ priv fn print_of(made: scope.designer.Drawn) -> str {
 test "a mail that says no language is drawn as before there was one, byte for byte" {
     let mail: scope.designer.Mail = std.json.decode(mail_of(ALL_OF_OURS))?
     let sorts = ["heading", "text", "button", "quote", "event", "consultant", "video", "image"]
-    let parts = std.text.join(["{\"id\":\"s$one\",\"type\":\"$one\"${if one == "heading" { ",\"level\":3" } else if one == "image" { ",\"width\":100" } else { "" }}}" for one in sorts], ",")
-    let design: scope.designer.Design = std.json.decode("{\"footer\":$FOOTER,\"starter\":[{\"id\":\"s\",\"cols\":[{\"id\":\"c\",\"share\":1,\"parts\":[$parts]}]}]}")?
-    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace("\"why\":\"\"", "\"why\":\"Du har bett om det.\""))?
+    let parts = std.text.join([
+        "{\"id\":\"s$one\",\"type\":\"$one\"${if one == "heading" { ",\"level\":3" } else if one == "image" { ",\"width\":100" } else { "" }}}"
+        for one in sorts
+    ], ",")
+    let design: scope.designer.Design = std.json.decode(
+        "{\"footer\":$FOOTER,\"starter\":[{\"id\":\"s\",\"cols\":[{\"id\":\"c\",\"share\":1,\"parts\":[$parts]}]}]}",
+    )?
+    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace(
+        "\"why\":\"\"", "\"why\":\"Du har bett om det.\"",
+    ))?
     let values = scope.designer.Values { month: .Some("mars"), company: .Some("Å&Co") }
     let prints: Vec<str> = [
-        print_of(scope.designer.drawn(design, mail, brand, values, .Leaves)), print_of(scope.designer.drawn(design, mail, brand, values, .Shown, true)),
-        print_of(scope.designer.drawn(design, mail, brand.to_contacts(values.company), values, .Leaves)), print_of(scope.designer.drawn(design, mail, brand.to_contacts(.None), values, .Leaves)),
+        print_of(scope.designer.drawn(design, mail, brand, values, .Leaves)),
+        print_of(scope.designer.drawn(design, mail, brand, values, .Shown, true)),
+        print_of(scope.designer.drawn(design, mail, brand.to_contacts(values.company), values, .Leaves)),
+        print_of(scope.designer.drawn(design, mail, brand.to_contacts(.None), values, .Leaves)),
         print_of(scope.designer.drawn(design, scope.designer.Mail {}, brand, values, .Sketch)),
         print_of(scope.designer.drawn(design, mail, scope.designer.Brand { unsub: "", prefs: " ", ..brand.clone() }, values, .Leaves)),
     ]
-    assert std.text.join(prints, " ") == "5a6a939818fdc3fd dfbc399b9b20fd5e a1687a567fffc658 318018bd3b932b7a 5553c124d901245d 5a6a939818fdc3fd"
+    assert std.text.join(
+        prints, " ",
+    ) == "5a6a939818fdc3fd dfbc399b9b20fd5e a1687a567fffc658 318018bd3b932b7a 5553c124d901245d 5a6a939818fdc3fd"
 }
 
 test "a mail in English has Scope's words in English, whatever language the brand's own are in" {
-    let mail: scope.designer.Mail = std.json.decode(mail_of(ALL_OF_OURS).replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"en\""))?
+    let mail: scope.designer.Mail = std.json.decode(mail_of(ALL_OF_OURS).replace(
+        "\"preheader\":\"\"",
+        "\"preheader\":\"\",\"lang\":\"en\"",
+    ))?
     let design: scope.designer.Design = std.json.decode("{\"footer\":$FOOTER,\"lang\":\"en\"}")?
-    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace("\"why\":\"\"", "\"why\":\"Du har bett om det.\"").replace("\"name\":\"Scope\"", "\"name\":\"Acme\""))?
+    let brand: scope.designer.Brand = std.json.decode(
+        scope.designer.PLAIN_BRAND.replace("\"why\":\"\"", "\"why\":\"Du har bett om det.\"")
+            .replace("\"name\":\"Scope\"", "\"name\":\"Acme\""),
+    )?
     let values = scope.designer.Values { month: .Some("mars"), company: .Some("Å&Co") }
     let swedish: Vec<str> = ["lang=\"sv\"", "När", "Platser", "Boka", "Se filmen", "Avregistrera", "Ändra", "Du ", "mars", "Bild"]
     for (made, why) in [
         (scope.designer.drawn(design, mail, brand, values, .Shown), "You get this email because you said yes to news from Acme."),
-        (scope.designer.drawn(design, mail, brand.to_contacts(values.company, true), values, .Leaves), "You get this email because you are one of Acme's contacts at Å&Co."),
+        (
+            scope.designer.drawn(design, mail, brand.to_contacts(values.company, true), values, .Leaves),
+            "You get this email because you are one of Acme's contacts at Å&Co.",
+        ),
     ] {
         for one in swedish { std.test.assert_msg(!made.html.contains(one) && !made.text.contains(one), one) }
-        for one in ["Where", "Seats", "Book a call", "Watch the film", "Unsubscribe", "March", why.clone()] { std.test.assert_msg(made.text.contains(one), "$one: ${made.text}") }
-        assert made.html.contains("<html lang=\"en\"") && made.html.contains("role=\"article\" lang=\"en\"") && made.html.contains("Choose what you get")
+        for one in ["Where", "Seats", "Book a call", "Watch the film", "Unsubscribe", "March", why.clone()] {
+            std.test.assert_msg(made.text.contains(one), "$one: ${made.text}")
+        }
+        assert made.html.contains("<html lang=\"en\"")
+            && made.html.contains("role=\"article\" lang=\"en\"")
+            && made.html.contains("Choose what you get")
     }
     let ours = scope.designer.Brand { lang: .Some("en"), why: "You asked for it.", unsub: "Stop these", ..brand.clone() }
     assert scope.designer.drawn(design, mail, ours, values, .Leaves).text.contains("You asked for it.\nStop these: ")
     let old = scope.designer.Mail { lang: .None, ..mail.clone() }
     let text = scope.designer.drawn(design, old, ours, values, .Leaves).text
     assert text.contains("Avregistrera dig: ") && text.contains("nyheter från Acme.") && !text.contains("Stop these")
-    assert faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"en\"")) == "fine" && faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"de\"")) != "fine"
+    assert faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"en\"")) == "fine"
+        && faulty(mail_of("").replace("\"preheader\":\"\"", "\"preheader\":\"\",\"lang\":\"de\"")) != "fine"
     assert faulty("{\"footer\":$FOOTER,\"lang\":\"en\"}", true) == "fine"
 }
 
 test "a brand has its own words in each language that somebody has written them in" {
     let mail: scope.designer.Mail = std.json.decode(mail_of(ALL_OF_OURS))?
     let design: scope.designer.Design = std.json.decode("{\"footer\":$FOOTER}")?
-    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace("\"why\":\"\"", "\"why\":\"Du har bett om det.\""))?
+    let brand: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND.replace(
+        "\"why\":\"\"", "\"why\":\"Du har bett om det.\"",
+    ))?
     let before = print_of(scope.designer.drawn(design, mail, brand, scope.designer.Values {}, .Leaves))
     let english = brand.turned(true)
     assert print_of(scope.designer.drawn(design, mail, english, scope.designer.Values {}, .Leaves)) == before
     assert english.unsub == "Unsubscribe" && english.turned(false).why == "Du har bett om det." && english.turned(true).why == english.why
     let own = scope.designer.Brand { why: "You asked for it.", ..english }.turned(false)
     let said = scope.designer.Mail { lang: .Some("en"), ..mail.clone() }
-    assert own.why == "Du har bett om det." && scope.designer.drawn(design, said, own, scope.designer.Values {}, .Leaves).text.contains("You asked for it.\nUnsubscribe: ")
+    assert own.why == "Du har bett om det."
+        && scope.designer.drawn(design, said, own, scope.designer.Values {}, .Leaves).text.contains("You asked for it.\nUnsubscribe: ")
     let without = scope.designer.Brand { why: "", ..brand.turned(true) }.turned(false)
     assert without.why == "Du har bett om det." && without.turned(true).why == "" && without.said_in(true).why == ""
     let away = scope.designer.Brand { why: "", ..brand.clone() }.turned(true)
@@ -506,7 +536,11 @@ test "a brand has its own words in each language that somebody has written them 
     assert both.why == "" && both.turned(true).why == "You asked for it."
     let plain: scope.designer.Brand = std.json.decode(scope.designer.PLAIN_BRAND)?
     let again = plain.turned(true).turned(false)
-    assert again.why == plain.why && again.unsub == plain.unsub && again.prefs == plain.prefs && again.lang.is_none() && again.said_in(true).unsub == "Unsubscribe"
+    assert again.why == plain.why
+        && again.unsub == plain.unsub
+        && again.prefs == plain.prefs
+        && again.lang.is_none()
+        && again.said_in(true).unsub == "Unsubscribe"
     let written = scope.designer.Brand { why: "Du har bett om det.", ..again }
     assert written.said_in(true).why.starts_with("You get this email because")
     let scopes = scope.designer.Brand { why: "Du får det här mejlet eftersom du har sagt ja till nyheter från Scope.", ..plain }

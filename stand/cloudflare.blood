@@ -17,17 +17,27 @@ pub struct Judgement {
 
 priv const MODELS: Vec<str> = ["clef", "clef-flash"]
 
-priv fn clef_no(status: u16, code: u64, why: str) -> Answer { json(status, object([("success", flag(false)), ("errors", listed([object([("code", number(code)), ("message", text(why))])])), ("messages", listed([])), ("result", .Null)])) }
+priv fn clef_no(status: u16, code: u64, why: str) -> Answer {
+    json(status, object([
+        ("success", flag(false)),
+        ("errors", listed([object([("code", number(code)), ("message", text(why))])])),
+        ("messages", listed([])), ("result", .Null),
+    ]))
+}
 
 pub fn World.clef_answers(w: World, asked: Asked) -> Answer {
     let s: view ClefSetup = w.clef
     if s.token.is_empty() || asked.bearer() != s.token { return clef_no(401, 10_000, "Authentication error") }
     if asked.path == "/client/v4/accounts/${s.account}/ai/v1/chat/completions" { return proposal(asked) }
-    let model = asked.path.strip_prefix("/client/v4/accounts/${s.account}/ai/run/@cf/cloudflare/") catch { NotFound => return clef_no(404, 7_003, "Could not route to ${asked.path}, perhaps your object identifier is invalid?") }
+    let model = asked.path.strip_prefix("/client/v4/accounts/${s.account}/ai/run/@cf/cloudflare/") catch {
+        NotFound => return clef_no(404, 7_003, "Could not route to ${asked.path}, perhaps your object identifier is invalid?"),
+    }
     if !MODELS.contains(model) { return clef_no(400, 5_007, "No such model @cf/cloudflare/$model or task") }
     if asked.method != "POST" { return clef_no(405, 10_405, "Method not allowed for this authentication scheme") }
     let sent = asked.sent()
-    let .Some(questions) = sent.get_view("questions") else { return clef_no(400, 5_006, "Error: required properties at '/' are 'questions'") }
+    let .Some(questions) = sent.get_view("questions") else {
+        return clef_no(400, 5_006, "Error: required properties at '/' are 'questions'")
+    }
     let .Some(state) = sent.get_view("state") else { return clef_no(400, 5_006, "Error: required properties at '/' are 'state'") }
     let judged = std.json.encode(state).lower()
     let answers: Vec<(str, std.json.Value)> = []
@@ -36,19 +46,40 @@ pub fn World.clef_answers(w: World, asked: Asked) -> Answer {
         let whole = std.json.encode(question)
         let offered: Vec<str> = if question.get_view("criteria") is .Some(all) { names_in(all) } else { [] }
         let sort = text_in(question, "type")
-        let found = s.judges.find_index({ one => judged.contains(one.has.lower()) && (one.question == name || whole.contains(one.question)) && (if sort == "noul" { one.noul.is_some() } else { offered.contains(one.choice.clone() ?? "") }) })
+        let found = s.judges.find_index(
+            { one =>
+                judged.contains(one.has.lower())
+                    && (one.question == name || whole.contains(one.question))
+                    && (if sort == "noul" { one.noul.is_some() } else { offered.contains(one.choice.clone() ?? "") })
+            },
+        )
         match sort {
-            "noul" => answers.push((name.clone(), object([("noul", std.json.Value.from_f64(if found is .Some(i) { s.judges[i].noul ?? 0.0 } else { s.otherwise }))]))),
+            "noul" => answers.push(
+                (name.clone(), object([
+                    ("noul", std.json.Value.from_f64(if found is .Some(i) { s.judges[i].noul ?? 0.0 } else { s.otherwise }))
+                ])),
+            ),
             "choice" if offered.len() > 1 => {
                 let choice = if found is .Some(i) { s.judges[i].choice.clone() ?? "" } else { offered[offered.len() - 1].clone() }
                 let sure = if found is .Some(i) { s.judges[i].sure } else { 1.0 - s.otherwise }
                 let rest = (1.0 - sure) / (offered.len() - 1).to_f64()
-                answers.push((name.clone(), object([("choice", text(choice)), ("probabilities", object([(one.clone(), std.json.Value.from_f64(if one == choice { sure } else { rest })) for one in offered]))])))
+                answers.push(
+                    (name.clone(), object([
+                        ("choice", text(choice)),
+                        ("probabilities", object([
+                            (one.clone(), std.json.Value.from_f64(if one == choice { sure } else { rest }))
+                            for one in offered
+                        ])),
+                    ])),
+                )
             },
             _ => return clef_no(400, 5_006, "Error: '/questions/$name' has no type that can be answered"),
         }
     }
-    json(200, object([("result", object([("answers", object(answers)), ("usage", object([("input_tokens", number(asked.body.len() / 4))]))])), ("success", flag(true)), ("errors", listed([])), ("messages", listed([]))]))
+    json(200, object([
+        ("result", object([("answers", object(answers)), ("usage", object([("input_tokens", number(asked.body.len() / 4))]))])),
+        ("success", flag(true)), ("errors", listed([])), ("messages", listed([])),
+    ]))
 }
 
 priv fn names_in(value: std.json.Value) -> Vec<str> {
@@ -81,13 +112,20 @@ priv fn proposed_words(data: str) -> Option<str> {
         let quote = if original.len() > 150 { original[..original.floor_char_boundary(150)].clone() } else { original.clone() }
         let words = original.replace("\n", " ").replace("\r", " ")
         let short = if words.len() > 150 { words[..words.floor_char_boundary(150)].clone() } else { words.clone() }
-        lines.push(object([("text", text(short)), ("sources", listed([object([("id", text(text_in(source, "id"))), ("quote", text(quote))])]))]))
+        lines.push(object([
+            ("text", text(short)),
+            ("sources", listed([object([("id", text(text_in(source, "id"))), ("quote", text(quote))])])),
+        ]))
     }
     let content = if text_in(evidence, "kind") == "day" {
         r#"{"changed":"Updated since your last visit","waiting":"Waiting for a reply","late":"Overdue tasks"}"#
     } else if text_in(evidence, "kind") == "thread" {
         let swedish = data.lower().contains("hej")
-        let draft = if swedish { "Hej! Tack för ditt mejl. Kan du berätta lite mer?" } else { "Hello! Thanks for writing. Could you tell us a little more?" }
+        let draft = if swedish {
+            "Hej! Tack för ditt mejl. Kan du berätta lite mer?"
+        } else {
+            "Hello! Thanks for writing. Could you tell us a little more?"
+        }
         std.json.encode(object([("draft", text(draft))]))
     } else { std.json.encode(object([("lines", listed(lines))])) }
     .Some(content)

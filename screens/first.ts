@@ -50,7 +50,7 @@ const buttons = new Set(["All", "More", "Today", "People", "Companies", "Tasks",
 for (const dir of ['page', 'part']) for (const name of readdirSync(dir)) {
   if (!name.endsWith('.blood') || name.endsWith('_tests.blood')) continue
   const lines = await Bun.file(`${dir}/${name}`).text()
-  for (const match of lines.matchAll(/(?:button\(mut v, |Tab \{ words: |Item \{ words: )t"([^"$\\\n]{1,60})"/g)) buttons.add(match[1]!)
+  for (const match of lines.matchAll(/(?:button\(\s*mut v,\s+|(?:Tab|Item) \{\s+words: )t"([^"$\\\n]{1,60})"/g)) buttons.add(match[1]!)
 }
 await Bun.$`bun build host/begin.ts --minify --target browser --define ${'BUTTONS=' + JSON.stringify([...buttons])} --define ${'PLACES=' + JSON.stringify(entries.map(one => one[1]))} --define ${'FIRST_SIGNS=' + JSON.stringify([...firstSigns])} --outfile dist/host.js`.quiet()
 

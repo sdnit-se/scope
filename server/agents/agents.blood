@@ -18,9 +18,11 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault, scope.Outside
     b.door("POST", "/oauth/register", "agent.register")
     b.reads("agent.register", "Gives an agent an id.", register, open: .Inside)?
     b.asks("agent.asks", "What an agent that asks to be let in calls itself, and where it is.", asked_where, read_there,
-        agent_says, open: .Oneself, untried: "It takes the id of an agent.", knows: OWN)?
+        agent_says, open: .Oneself, untried: "It takes the id of an agent.", knows: OWN,
+    )?
     b.reads("agent.let", "Lets an agent in, to do as you what you may do, or only to look.", agent_let,
-        open: .Oneself, in_person: true, untried: "It takes the id of an agent.", knows: OWN)?
+        open: .Oneself, in_person: true, untried: "It takes the id of an agent.", knows: OWN,
+    )?
     b.door("POST", "/oauth/token", "agent.token")
     b.writes("agent.token", "Gives an agent that was let in its token, once.", token, open: .Inside)?
     b.door("POST", "/oauth/revoke", "agent.revoke")
@@ -31,9 +33,11 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault, scope.Outside
     let stays = "The secret stays with whoever makes it, and only its hash is sent here."
     b.writes("key.make",
         "Makes a key with a role, for a program of the company's own. $stays",
-        key_make, open: .Granted, in_person: true, untried: "It takes a hash.", knows: KEYS)?
+        key_make, open: .Granted, in_person: true, untried: "It takes a hash.", knows: KEYS,
+    )?
     b.writes("key.role", "Gives a key another role.", key_role, open: .Granted, in_person: true,
-        untried: "It takes a key.", knows: KEYS)?
+        untried: "It takes a key.", knows: KEYS,
+    )?
     b.writes("key.end", "Ends a key.", key_end, open: .Granted, untried: "It takes a key.", knows: KEYS)?
 }
 
@@ -100,7 +104,8 @@ priv fn register(visit: scope.Visit) -> scope.Page needs { scope.Vault } {
         std.json.Bad { .. } => return wrong("invalid_client_metadata", "What was sent cannot be read."),
     }
     if asked.redirect_uris.is_empty() || asked.redirect_uris.len() > 10
-        || !asked.redirect_uris.all({ one => leads_back(one) }) {
+        || !asked.redirect_uris.all({ one => leads_back(one) })
+    {
         let which = "https, an address on the same machine, or one of a program's own"
         let why = "Give one to ten addresses to come back to: $which."
         return wrong("invalid_redirect_uri", why)
@@ -118,8 +123,10 @@ priv const NOWHERE: Vec<str> = [
     "javascript", "data", "vbscript", "file", "blob", "about", "view-source", "ws", "wss", "ftp",
 ]
 
-/// Whether a browser may be sent there with a code. An address is taken only when it is written the one plain way, so that what is read here, what somebody
-/// is shown and where a browser then goes are the same: a browser makes `https:///evil.test` and `https://EVIL.test` into `https://evil.test`, and drops an empty port.
+/// Whether a browser may be sent there with a code. An address is taken only when it is written the one plain way, so that what is read
+/// here, what somebody
+/// is shown and where a browser then goes are the same: a browser makes `https:///evil.test` and `https://EVIL.test` into
+/// `https://evil.test`, and drops an empty port.
 priv fn leads_back(address: str) -> bool {
     let kind = (address.split_once("://") catch { NotFound => return false }).before
     let odd = std.bytes.of_str(address).any({
@@ -147,7 +154,13 @@ priv fn is_plain_host(host: str) -> bool {
     let named = !last.is_empty() && std.text.is_ascii_lower(last.byte(0)) && !name.starts_with(".") && !name.starts_with("-")
         && std.bytes.of_str(name).all({ c => std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '.' || c == '-' })
     (named || name is "127.0.0.1" | "[::1]")
-        && (port.is_empty() || port.starts_with(":") && port.len() > 1 && port.len() < 7 && std.bytes.of_str(port[1..]).all({ c => std.text.is_ascii_digit(c) }))
+        && (
+            port.is_empty()
+                || port.starts_with(":")
+                && port.len() > 1
+                && port.len() < 7
+                && std.bytes.of_str(port[1..]).all({ c => std.text.is_ascii_digit(c) })
+        )
 }
 
 priv fn shown_host(address: str) -> str {
@@ -163,7 +176,8 @@ priv fn on_this_machine(address: str) -> bool {
 priv fn is_one_of(address: str, all: Vec<str>) -> bool {
     leads_back(address) && (all.contains(address)
         || on_this_machine(address)
-            && all.any { one => on_this_machine(one) && without_port(one) == without_port(address) })
+            && all.any { one => on_this_machine(one) && without_port(one) == without_port(address) }
+    )
 }
 
 priv fn without_port(address: str) -> str {
@@ -233,12 +247,19 @@ priv fn agent_says(asked: Asked, read: str) -> AgentSays needs { scope.Records, 
     }
     let name = scope.shortly((said.client_name ?? "").trim())
     if said.client_id != .Some(ask.client_id.clone()) || name.is_empty() || said.redirect_uris.len() > 10
-        || !said.redirect_uris.all({ one => leads_back(one) }) || (said.token_endpoint_auth_method ?? "").starts_with("client_secret") {
+        || !said.redirect_uris.all({ one => leads_back(one) }) || (said.token_endpoint_auth_method ?? "").starts_with("client_secret")
+    {
         fail scope.Refusal.new(
-            .Invalid, "What stands at the agent's address does not say who it is: its own address as client_id, a name, and where it wants its answer."
+            .Invalid,
+            "What stands at the agent's address does not say who it is: its own address as client_id, a name, and where it wants its answer."
         )
     }
-    let agent = Agent { client_name: .Some(name.clone()), redirect_uris: said.redirect_uris.clone(), client_id: said.client_id.clone(), until: .Some(now() + scope.AGENT_READ_MINUTES.to_i64() * 60) }
+    let agent = Agent {
+        client_name: .Some(name.clone()),
+        redirect_uris: said.redirect_uris.clone(),
+        client_id: said.client_id.clone(),
+        until: .Some(now() + scope.AGENT_READ_MINUTES.to_i64() * 60),
+    }
     let id = sealed(agent, "agent")
     let _ = known_agent(id, ask.redirect_uri)?
     AgentSays { name, host: shown_host(ask.redirect_uri), client_id: id }
@@ -281,7 +302,9 @@ priv fn agent_let(ask: AgentLet) -> GoThere needs { scope.Records, scope.Vault }
         fail scope.Refusal.on("code_challenge", "The agent has to ask with PKCE and S256.")
     }
     let code = sealed(Yes {
-        until: now() + scope.AGENT_CODE_SECONDS.to_i64(), member: scope.Records.by().member ?? fail scope.Refusal.broken(), name: agent.client_name ?? "",
+        until: now() + scope.AGENT_CODE_SECONDS.to_i64(),
+        member: scope.Records.by().member ?? fail scope.Refusal.broken(),
+        name: agent.client_name ?? "",
         looks: ask.looks, client: agent.client_id ?? ask.client_id.clone(), back: ask.redirect_uri.clone(),
         challenge: ask.code_challenge.clone(),
         chance: std.enc.hex_str(scope.Vault.random(16)), pass: scope.Records.by().pass,
@@ -311,10 +334,13 @@ priv fn token(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vau
     let used = if found is .Some(yes) { ended_if_used(gives(yes)?)? } else { false }
     if said.asked("grant_type") != .Some("authorization_code") {
         return wrong(
-            "unsupported_grant_type", "Ask with the code that you were given. The token lasts until somebody ends it, or nobody has used it for ${scope.AGENT_UNUSED_DAYS} days."
+            "unsupported_grant_type",
+            "Ask with the code that you were given. The token lasts until somebody ends it, or nobody has used it for ${scope.AGENT_UNUSED_DAYS} days."
         )
     }
-    if !is_here(said.asked("resource")) { return wrong("invalid_target", "A token from here is good for ${scope.Records.address()}/mcp and nothing else.") }
+    if !is_here(said.asked("resource")) {
+        return wrong("invalid_target", "A token from here is good for ${scope.Records.address()}/mcp and nothing else.")
+    }
     if used { return wrong("invalid_grant", "That code has been used.") }
     let .Some(yes) = found else { return wrong("invalid_grant", "That code is wrong or too old.") }
     if !answers_to(yes, said) || !still_in(yes)? { return wrong("invalid_grant", "That code is wrong or too old.") }
@@ -402,7 +428,8 @@ priv fn may_give(role: str) needs { scope.Records } fails { scope.Refusal } {
         fail scope.Refusal.on("role", "There is no role called $role.")
     }
     if scope.colleagues.opens_more(role)?
-        || role == "confidential" && !scope.Records.by().roles.contains("confidential") {
+        || role == "confidential" && !scope.Records.by().roles.contains("confidential")
+    {
         fail scope.Refusal.on("role", "A key cannot open more than you may open yourself.")
     }
 }

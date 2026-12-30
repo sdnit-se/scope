@@ -1,7 +1,9 @@
 namespace scope
 
 priv fn switched_on(calls: u64 = 10) -> Changes needs { Vault } {
-    let value = std.json.decode<std.json.Value>("{\"on\":true,\"account\":\"trial\",\"model\":\"trial\",\"calls\":$calls,\"price\":5000,\"budget\":${calls * 5000}}") ?? .Null
+    let value = std.json.decode<std.json.Value>(
+        "{\"on\":true,\"account\":\"trial\",\"model\":\"trial\",\"calls\":$calls,\"price\":5000,\"budget\":${calls * 5000}}",
+    ) ?? .Null
     Changes { changes: [Change.to("setting", id_of("setting:prepared"), [to("value", value), to("secret", "pretend")])] }
 }
 
@@ -29,8 +31,11 @@ test "only lines with sources that are still visible make it into a summary" {
             ])?
             assert at(tried(owner, "prepared.status", Nothing {})?, "on") == "false"
             let _ = tried(owner, "change", switched_on())?
-            proposes("{\"lines\":[{\"text\":\"Friday.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"quote on Friday\"}]},{\"text\":\"Invented.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"on Saturday\"}]},{\"text\":\"Monday.\",\"sources\":[]},{\"text\":\"Tuesday.\",\"sources\":[{\"id\":\"$company\",\"quote\":\"Friday.\"}]}]}")
-            let batch = "{\"steps\":[{\"do\":\"find\",\"with\":{\"kind\":\"company\",\"fields\":[\"name\"]}},{\"do\":\"prepared\",\"with\":${std.json.encode(target)}}]}"
+            proposes(
+                "{\"lines\":[{\"text\":\"Friday.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"quote on Friday\"}]},{\"text\":\"Invented.\",\"sources\":[{\"id\":\"$note\",\"quote\":\"on Saturday\"}]},{\"text\":\"Monday.\",\"sources\":[]},{\"text\":\"Tuesday.\",\"sources\":[{\"id\":\"$company\",\"quote\":\"Friday.\"}]}]}",
+            )
+            let batch =
+                "{\"steps\":[{\"do\":\"find\",\"with\":{\"kind\":\"company\",\"fields\":[\"name\"]}},{\"do\":\"prepared\",\"with\":${std.json.encode(target)}}]}"
             let (page, refused) = tool_gives(Actor { via: .Some("connector"), ..owner.clone() }, "scope_do", batch)?
             assert !refused && page.contains("Example") && page.contains("missing")
             assert asked_out("/ai/v1/chat/completions") == 0
@@ -78,7 +83,8 @@ test "a narrower role loses the proposal and cannot send the hidden note to be s
             let answer = tried(owner, "prepared", target)?
             assert std.json.encode(answer).contains("Only here.")
             let (same, refused) = tool_gives(Actor { via: .Some("connector"), ..owner.clone() }, "scope_do",
-                "{\"steps\":[{\"do\":\"prepared\",\"with\":${std.json.encode(target)}}]}")?
+                "{\"steps\":[{\"do\":\"prepared\",\"with\":${std.json.encode(target)}}]}"
+            )?
             assert !refused && same.contains("Only here.")
             let less = Actor { narrow: .Some("seller"), ..owner.clone() }
             assert !std.json.encode(tried(less, "prepared", target)?).contains("Only here.")
@@ -86,14 +92,18 @@ test "a narrower role loses the proposal and cannot send the hidden note to be s
             let _ = worked_off()?
             assert asked_out("/ai/v1/chat/completions") == 1
             assert Posted.posted().all({ row => !row.contains("\"tools\"") && !row.contains("mail to ") })
-            let wrong = decoded<std.json.Value>("{\"kind\":\"company\",\"record\":\"$company\",\"revision\":${std.json.encode(at(answer, "revision"))}}")?
+            let wrong = decoded<std.json.Value>(
+                "{\"kind\":\"company\",\"record\":\"$company\",\"revision\":${std.json.encode(at(answer, "revision"))}}",
+            )?
             assert refusal(less, "prepared.wrong", wrong) != "done"
             let _ = tried(owner, "prepared.wrong", wrong)?
             let hidden = tried(owner, "prepared", target)?
             assert at(hidden, "flagged") == "true" && at(hidden, "state") == "empty"
             assert !std.json.encode(hidden).contains("Only here.")
             assert at(tried(owner, "prepare", target)?, "state") == "empty"
-            let undo = decoded<std.json.Value>("{\"kind\":\"company\",\"record\":\"$company\",\"undo\":true,\"revision\":${std.json.encode(at(answer, "revision"))}}")?
+            let undo = decoded<std.json.Value>(
+                "{\"kind\":\"company\",\"record\":\"$company\",\"undo\":true,\"revision\":${std.json.encode(at(answer, "revision"))}}",
+            )?
             let _ = tried(owner, "prepared.wrong", undo)?
             assert std.json.encode(tried(owner, "prepared", target)?).contains("Only here.")
             assert at(tried(owner, "prepared.status", Nothing {})?, "used.wrong") == "1"
@@ -172,7 +182,10 @@ test "the ninth conversation changes what is current and the newest mail in an o
             let _ = worked_off()?
             assert at(tried(owner, "prepared", target)?, "lines.0.text") == "Early 7"
             let last = new_id()
-            let _ = as_scope([Change.make("thread", last, [to("mailbox", mailbox)]), about_it(last, company)?, for_summary(last, 8, "Newest")])?
+            let _ = as_scope([
+                Change.make("thread", last, [to("mailbox", mailbox)]),
+                about_it(last, company)?, for_summary(last, 8, "Newest"),
+            ])?
             assert at(tried(owner, "prepared", target)?, "state") == "missing"
             let _ = tried(owner, "prepare", target)?
             let _ = worked_off()?
@@ -247,7 +260,10 @@ test "eight recent completions cannot crowd out an overdue promise" {
             ]
             for n in 0u64..8 {
                 let task = if n == 7 { later } else { new_id() }
-                changes.push(Change.make("task", task, [to("title", "Other $n"), to("state", "done"), to("due", moment_after(Db.now(), "-1 day"))]))
+                changes.push(Change.make("task", task, [
+                    to("title", "Other $n"), to("state", "done"),
+                    to("due", moment_after(Db.now(), "-1 day")),
+                ]))
                 changes.push(about_it(task, company)?)
             }
             let _ = as_scope(changes)?

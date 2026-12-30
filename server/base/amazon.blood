@@ -9,9 +9,19 @@ pub fn signed(move ask: Ask, service: str, key: AmazonKey) -> Ask needs { Vault 
     let head = [(one.name.clone(), one.value.clone()) for one in ask.head]
     let by = amazon.Key { id: key.id.clone(), secret: key.secret.clone(), stamp: key.stamp.clone() }
     let lines = amazon.signed(
-        http.method_name(ask.method), ask.url, head, ask.body, zone, service, by, { text => Vault.hash(text) }, { word, text => Vault.hmac(.Sha256, word, text) },
+        http.method_name(ask.method),
+        ask.url,
+        head,
+        ask.body,
+        zone,
+        service,
+        by,
+        { text => Vault.hash(text) },
+        { word, text => Vault.hmac(.Sha256, word, text) },
     ) ?? []
-    if zone.is_empty() || lines.is_empty() || !ask.url.starts_with("https:") { fail Refusal.new(.Invalid, "${ask.url} is no address of Amazon's.") }
+    if zone.is_empty() || lines.is_empty() || !ask.url.starts_with("https:") {
+        fail Refusal.new(.Invalid, "${ask.url} is no address of Amazon's.")
+    }
     Ask { head: [Header { name: one.0.clone(), value: one.1.clone() } for one in lines], ..ask }
 }
 
@@ -114,7 +124,8 @@ priv fn refused_letter(got: Got) -> Refusal {
     let kind = kind_of_no(got)
     let said = "Amazon said no: ${shortly("$kind ${std.text.from_utf8_lossy(got.body)}".trim(), SERVERS_WORDS)}"
     if kind is "LimitExceededException" | "SendingPausedException" | "AccountSuspendedException"
-        || got.status is 429 | 503 {
+        || got.status is 429 | 503
+    {
         return Refusal.new(.Busy, said)
     }
     if got.status is 401 | 403 {

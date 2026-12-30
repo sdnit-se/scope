@@ -8,7 +8,11 @@ pub fn invoiced(mut v: web.View, company: str, open: web.Act = web.Act {}) {
     let ask = scope.Total { kind: "month", sum: .Some(["amount"]), fits: .Some(scope.Where { all: .Some(invoice_filters(id, first, 12)) }) }
     v.el("div", web.PLAIN, [.Key("invoiced $company ${iso(first)}")]) { v =>
         let age = web.Age {}
-        let by_month = v.refresh<scope.Total, Invoices>("total", scope.Total { by: .Some("month"), per: .Some(.Month), ..ask.clone() }, mut age)
+        let by_month = v.refresh<scope.Total, Invoices>("total", scope.Total {
+            by: .Some("month"),
+            per: .Some(.Month),
+            ..ask.clone()
+        }, mut age)
         let year = v.refresh<scope.Total, Invoices>("total", ask, mut age)
         if by_month is .Sorry(why) { sorry(mut v, why) }
         else if year is .Sorry(why) { sorry(mut v, why) }
@@ -24,7 +28,10 @@ pub fn invoiced(mut v: web.View, company: str, open: web.Act = web.Act {}) {
 
 fn invoice_filters(id: scope.Id, from: std.time.Date, months: i64) -> Vec<scope.Where> {
     let until = std.time.add_months(from, months)
-    [web.is("company", id), scope.Where { field: .Some("month"), from: .Some(.Str { value: iso(from) }), before: .Some(.Str { value: iso(until) }) }]
+    [
+        web.is("company", id),
+        scope.Where { field: .Some("month"), from: .Some(.Str { value: iso(from) }), before: .Some(.Str { value: iso(until) }) },
+    ]
 }
 
 @derive(std.Json)
@@ -43,7 +50,14 @@ fn twelve_months(tongue: web.Tongue, groups: Vec<Invoiced>, first: std.time.Date
         let tick = label[..std.text.decode_char(label, 0).len].clone()
         let key = iso(day)
         if groups.find_index({ g => g.key == .Some(key.clone()) }) is .Some(j) && groups[j].amount.get_view("SEK") is .Some(amount) {
-            points.push(Point { label, tick, value: amount.as_f64() ?? 0.0, shown: groups[j].shown(tongue), partial: i == 11, press: open.with(std.json.encode(invoice_filters(id, day, 1))) })
+            points.push(Point {
+                label,
+                tick,
+                value: amount.as_f64() ?? 0.0,
+                shown: groups[j].shown(tongue),
+                partial: i == 11,
+                press: open.with(std.json.encode(invoice_filters(id, day, 1))),
+            })
         } else {
             points.push(Point { label, tick, value: 0.0, shown: tongue.says(t"No invoices") })
         }

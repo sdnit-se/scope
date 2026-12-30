@@ -57,7 +57,11 @@ priv fn clock_lines(start: u64, end: u64, from: i64, to: i64, mut out: Vec<Clock
             let (first, last) = (FIRST_YEAR + one.to_i64(), FIRST_YEAR + numeral(at + 1).to_i64())
             let end_year = if last == LAST_YEAR || last > to { to } else { last }
             let when = numeral(at + 2) * 92 + numeral(at + 3)
-            let (month, day, weekday) = (std.time.Month((when / 248 + 1).to_u8()), std.time.Day((when / 8 % 31 + 1).to_u8()), (when % 8).to_i64())
+            let (month, day, weekday) = (
+                std.time.Month((when / 248 + 1).to_u8()),
+                std.time.Day((when / 8 % 31 + 1).to_u8()),
+                (when % 8).to_i64(),
+            )
             for year in std.num.max(first, std.num.min(from, end_year))..=end_year {
                 let since = std.time.days_from_civil(std.time.Date { year: year.to_i32(), month, day })
                 let wait = if weekday == 7 { 0 } else { (weekday - weekday_of(since) + 7) % 7 }
@@ -105,14 +109,25 @@ priv fn part_of(text: str, at: u64, len: u64) -> i64 {
 }
 
 priv fn micros_of(text: str) -> i64 {
-    let date = std.time.Date { year: part_of(text, 0, 4).to_i32(), month: std.time.Month(part_of(text, 5, 2).to_u8()), day: std.time.Day(part_of(text, 8, 2).to_u8()) }
-    std.time.days_from_civil(date) * A_DAY + ((part_of(text, 11, 2) * 60 + part_of(text, 14, 2)) * 60 + part_of(text, 17, 2)) * A_SECOND + part_of(text, 20, 6)
+    let date = std.time.Date {
+        year: part_of(text, 0, 4).to_i32(),
+        month: std.time.Month(part_of(text, 5, 2).to_u8()),
+        day: std.time.Day(part_of(text, 8, 2).to_u8()),
+    }
+    std.time.days_from_civil(date) * A_DAY + (
+        (part_of(text, 11, 2) * 60 + part_of(text, 14, 2)) * 60 + part_of(text, 17, 2)
+    ) * A_SECOND + part_of(text, 20, 6)
 }
 
 priv fn second_text(at: i64) -> str {
     let day = std.i64.div_floor(at, 86_400)
     let second = at - day * 86_400
-    let time = std.time.TimeOfDay { hour: std.time.Hour((second / 3_600).to_u8()), minute: std.time.Minute((second / 60 % 60).to_u8()), second: std.time.Second((second % 60).to_u8()), nano: std.time.Nano(0) }
+    let time = std.time.TimeOfDay {
+        hour: std.time.Hour((second / 3_600).to_u8()),
+        minute: std.time.Minute((second / 60 % 60).to_u8()),
+        second: std.time.Second((second % 60).to_u8()),
+        nano: std.time.Nano(0),
+    }
     let out = std.time.format_date(std.time.civil_from_days(day))
     out.push("T")
     out.push(std.time.format_time(time))
@@ -156,7 +171,11 @@ priv fn stretch_begins(shows: i64, what: str) -> i64 {
         "day" | "today" => day,
         "week" => day - weekday_of(day),
         "month" => std.time.days_from_civil(std.time.Date { day: first, ..date }),
-        "quarter" => std.time.days_from_civil(std.time.Date { year: date.year, month: std.time.Month((date.month - 1) / 3 * 3 + 1), day: first }),
+        "quarter" => std.time.days_from_civil(std.time.Date {
+            year: date.year,
+            month: std.time.Month((date.month - 1) / 3 * 3 + 1),
+            day: first,
+        }),
         _ => {
             assert what == "year"
             std.time.days_from_civil(std.time.Date { year: date.year, month: std.time.Month(1), day: first })
@@ -169,7 +188,9 @@ pub fn start_of(zone: str, now: str, what: str, after: str) -> str {
     let all = steps_near(zone, at)
     let shows = shown_at(all, at)
     let clock = stretch_begins(shows, what)
-    if months == 0 && days == 0 { return moment_text(micros + (if what is "now" | "hour" { at - (shows - clock) } else { moment_meant(all, clock) })) }
+    if months == 0 && days == 0 {
+        return moment_text(micros + (if what is "now" | "hour" { at - (shows - clock) } else { moment_meant(all, clock) }))
+    }
     let day = std.i64.div_floor(clock, A_DAY)
     let there = (std.time.days_from_civil(std.time.add_months(std.time.civil_from_days(day), months)) + days) * A_DAY + clock - day * A_DAY
     moment_text(moment_meant(steps_near(zone, there), there))
@@ -207,7 +228,9 @@ pub fn letter_date(at: str) -> str {
 
 pub fn amazon_stamp(at: str) -> str { "${at.replace("-", "").replace(":", "")[..15]}Z" }
 
-priv const MONTHS: [str; 12] = ["januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december"]
+priv const MONTHS: [str; 12] = [
+    "januari", "februari", "mars", "april", "maj", "juni", "juli", "augusti", "september", "oktober", "november", "december",
+]
 
 pub fn swedish_month(day: str) -> str { MONTHS[(part_of(day, 5, 2) - 1).to_u64()].clone() }
 
@@ -244,18 +267,22 @@ pub fn local_day(zone: str, at: sql.Query) -> sql.Query {
     if least == 0 && most == 0 { return sql"substr($at, 1, 10)" }
     let (from, to) = (100 + (3_599 - least) / 3_600, 123 - (3_599 + most) / 3_600)
     let ahead: str = if all.len() == 1 { steps[6..].clone() } else { "CASE$steps END" }
-    let text: str = "SELECT CASE WHEN substr(a, 12, 2) BETWEEN '${"$from"[1..]}' AND '${"$to"[1..]}' THEN substr(a, 1, 10) ELSE date(substr(a, 1, 19), $ahead || ' minutes') END"
+    let text: str =
+        "SELECT CASE WHEN substr(a, 12, 2) BETWEEN '${"$from"[1..]}' AND '${"$to"[1..]}' THEN substr(a, 1, 10) ELSE date(substr(a, 1, 19), $ahead || ' minutes') END"
     sql"(${sql.frag(text)} FROM (SELECT $at AS a))"
 }
 
-pub fn sql_after(at: sql.Query, by: sql.Query) -> sql.Query { sql"(SELECT strftime('%Y-%m-%dT%H:%M:%S', substr(a, 1, 19), $by, 'floor') || substr(a, 20) FROM (SELECT $at AS a))" }
+pub fn sql_after(at: sql.Query, by: sql.Query) -> sql.Query {
+    sql"(SELECT strftime('%Y-%m-%dT%H:%M:%S', substr(a, 1, 19), $by, 'floor') || substr(a, 20) FROM (SELECT $at AS a))"
+}
 
 pub fn sql_per(day: sql.Query, per: Per) -> sql.Query {
     match per {
         .Day => day.clone(),
         .Week => sql"date($day, 'weekday 0', '-6 days')",
         .Month => sql"(substr($day, 1, 8) || '01')",
-        .Quarter => sql"(SELECT substr(d, 1, 5) || substr('01-0101-0101-0104-0104-0104-0107-0107-0107-0110-0110-0110-01', substr(d, 6, 2) * 5 - 4, 5) FROM (SELECT $day AS d))",
+        .Quarter =>
+            sql"(SELECT substr(d, 1, 5) || substr('01-0101-0101-0104-0104-0104-0107-0107-0107-0110-0110-0110-01', substr(d, 6, 2) * 5 - 4, 5) FROM (SELECT $day AS d))",
         .Year => sql"(substr($day, 1, 5) || '01-01')",
         .Weekday => sql"CAST(strftime('%u', $day) AS INTEGER)",
         .MonthOfYear => sql"CAST(substr($day, 6, 2) AS INTEGER)",

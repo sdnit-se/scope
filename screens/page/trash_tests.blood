@@ -1,15 +1,32 @@
 namespace page
 
 fn trash_at(address: str, is_live: bool = true) -> web.Trial {
-    let site = a_site([web.page<Customers, ListAt, ListSaid>("customers"), web.page<Trash, TrashAt, str>("trash"), web.page<Any, ListAt, ListSaid>("*")])
-    let fields: Vec<str> = [field("name", "Name", "text"), field("city", "City", "text"), field("owner", "Owner", "link", ",\"links\":\"member\""), field("latest", "Latest activity", "time", ",\"sets\":false"), field("trashed_at", "Thrown away", "time", ",\"sets\":false")]
-    let kinds = "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}]"
-    web.trial(site, address, [("company", if is_live { companies() } else { "[]" }), ("company trashed", companies())], kinds: kinds, says: [("total", "{\"groups\":[{\"count\":3,\"least_trashed_at\":\"2026-11-02T09:00:00.000000Z\"}],\"rests\":[]}")])
+    let site = a_site([
+        web.page<Customers, ListAt, ListSaid>("customers"),
+        web.page<Trash, TrashAt, str>("trash"),
+        web.page<Any, ListAt, ListSaid>("*"),
+    ])
+    let fields: Vec<str> = [
+        field("name", "Name", "text"), field("city", "City", "text"),
+        field("owner", "Owner", "link", ",\"links\":\"member\""),
+        field("latest", "Latest activity", "time", ",\"sets\":false"),
+        field("trashed_at", "Thrown away", "time", ",\"sets\":false"),
+    ]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    web.trial(
+        site, address,
+        [("company", if is_live { companies() } else { "[]" }), ("company trashed", companies())],
+        kinds: kinds,
+        says: [("total", "{\"groups\":[{\"count\":3,\"least_trashed_at\":\"2026-11-02T09:00:00.000000Z\"}],\"rests\":[]}")],
+    )
 }
 
 fn last_called(p: web.Trial, name: str) -> u32 {
     let last: u32 = 0
-    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { last = p.app.drawn.nodes[i].dom } }
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { last = p.app.drawn.nodes[i].dom }
+    }
     last
 }
 fn press_last(mut p: web.Trial, name: str) { let node = last_called(p, name); p.happens(web.Happened { what: "press", node }) }
@@ -19,7 +36,12 @@ test "the trash says what lies there, and leads to a list of it" {
     assert p.shows("Companies 3 the oldest since Mon 2 Nov")
     p.press("Companies 3 the oldest since Mon 2 Nov")
     p.settles()
-    assert p.address() == "/customers?view=all&trashed=yes" && p.shows("Trash 3") && !p.shows("New company") && p.sent.any({ one => one.contains("\"do\":\"find\"") && one.contains("\"kind\":\"company\"") && one.contains("\"trashed\":true") })
+    assert p.address() == "/customers?view=all&trashed=yes"
+        && p.shows("Trash 3")
+        && !p.shows("New company")
+        && p.sent.any(
+            { one => one.contains("\"do\":\"find\"") && one.contains("\"kind\":\"company\"") && one.contains("\"trashed\":true") },
+        )
 }
 
 test "what lies there is put back, and that can be taken back" {
@@ -87,7 +109,8 @@ test "what the menu of an open record promises it does, also when it has to ask 
     press_last(mut p, "Erase for good")
     assert p.shows("Erase Stenvik Energi for good?") && !p.sent.any({ one => one.contains("\"do\":\"erase\"") })
     press_last(mut p, "Erase for good")
-    assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\"") }) && p.address() == "/customers?view=all&trashed=yes"
+    assert p.sent.any({ one => one.contains("{\"do\":\"erase\",\"with\":{\"id\":\"$B\"") })
+        && p.address() == "/customers?view=all&trashed=yes"
 }
 
 test "one that is taken back while it is open is a record like any other, and is not offered to be erased" {
@@ -105,11 +128,19 @@ test "each kind in the trash leads to its own rows and a way to restore them" {
         for kind in names {
             let .Some(one) = all.find({ f => f.kind == kind }) else { continue }
             let label = one.label.clone()
-            let k = scope.Kind { name: kind.clone(), words: kind.clone(), label: label.clone(), may: ["see", "trash"], fields: [scope.Field.plain(label, "Title", .Text), scope.Field.plain("trashed_at", "Thrown away", .Time)] }
+            let k = scope.Kind {
+                name: kind.clone(),
+                words: kind.clone(),
+                label: label.clone(),
+                may: ["see", "trash"],
+                fields: [scope.Field.plain(label, "Title", .Text), scope.Field.plain("trashed_at", "Thrown away", .Time)],
+            }
             let site = all_lists()
             site.pages.push(web.page<Trash, TrashAt, str>("trash"))
             let gone = "[{\"id\":\"$B\",\"$label\":\"Old $kind\",\"trashed_at\":\"2026-11-02T09:00:00.000000Z\"}]"
-            let p = web.trial(site, "/trash", [("$kind trashed", gone)], kinds: "[${std.json.encode(k)}]", says: [("total", "{\"groups\":[{\"count\":1}],\"rests\":[]}")])
+            let p = web.trial(site, "/trash", [("$kind trashed", gone)], kinds: "[${std.json.encode(k)}]", says: [
+                ("total", "{\"groups\":[{\"count\":1}],\"rests\":[]}")
+            ])
             p.press("$kind 1")
             p.settles()
             assert p.shows("Old $kind")

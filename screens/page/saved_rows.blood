@@ -18,7 +18,10 @@ fn Import.send(mut s: Import, mut d: web.Data) {
     let i = s.saving.next
     while i < s.plan.len() && chosen.len() < s.saving.cap {
         let line = s.plan[i]
-        if line.why.is_empty() && !line.saved && !line.unsure && line.change is .Some(change) { chosen.push(i); changes.changes.push(change.clone()) }
+        if line.why.is_empty() && !line.saved && !line.unsure && line.change is .Some(change) {
+            chosen.push(i)
+            changes.changes.push(change.clone())
+        }
         i += 1
     }
     if chosen.is_empty() { s.saving.done = true; return }
@@ -26,7 +29,14 @@ fn Import.send(mut s: Import, mut d: web.Data) {
     s.saving.pending = chosen
     s.saving.call = "${d.fresh()}"
     let steps: Vec<scope.Step> = [scope.Step { name: "change", input: std.json.encode(changes) }]
-    d.flights.push(web.Flight { id: s.saving.call.clone(), steps: std.json.encode(steps), part_of: s.saving.whole.clone(), report: true, turn: d.turn, back: true })
+    d.flights.push(web.Flight {
+        id: s.saving.call.clone(),
+        steps: std.json.encode(steps),
+        part_of: s.saving.whole.clone(),
+        report: true,
+        turn: d.turn,
+        back: true,
+    })
 }
 fn Import.stopped(mut s: Import) {
     for i in 0..s.plan.len() { if !s.plan[i].saved && s.plan[i].change.is_some() && s.plan[i].why.is_empty() { s.plan[i].why = "Stopped" } }
@@ -39,10 +49,12 @@ fn Import.stop(mut s: Import, mut d: web.Data) {
     if d.flights.any({ f => f.id == call && f.out && f.tries == 0 }) { return }
     let unsure = d.flights.any({ f => f.id == call && (f.tries > 0 || f.out) })
     d.flights.retain({ f => f.id != call })
-    if unsure { for i in s.saving.pending {
-        s.plan[i].unsure = true
-        s.plan[i].why = "The answer was lost. Look for this record before importing it again."
-    } }
+    if unsure {
+        for i in s.saving.pending {
+            s.plan[i].unsure = true
+            s.plan[i].why = "The answer was lost. Look for this record before importing it again."
+        }
+    }
     s.saving.call = ""
     s.stopped()
 }
@@ -114,12 +126,14 @@ fn Import.unsaved(s: Import, decimal_comma: bool, mut d: web.Data) {
     let headings: Vec<str> = ["Row number", "Reason"]
     for cell in rows[s.head].cells { headings.push(scope.preview.csv_cell(cell)) }
     let text = "\u{feff}${std.text.join(headings, sep)}"
-    for line in s.plan { if !line.saved && !line.unchanged() {
-        let row = rows[line.row]
-        let why = if line.why.is_empty() { "Stopped" } else { line.why.clone() }
-        let cells: Vec<str> = ["${row.nr}", scope.preview.csv_cell(why)]
-        for i in 0..row.cells.len() { cells.push(unsaved_cell(row.cells[i], numeric.contains(i))) }
-        text.push("\r\n${std.text.join(cells, sep)}")
-    } }
+    for line in s.plan {
+        if !line.saved && !line.unchanged() {
+            let row = rows[line.row]
+            let why = if line.why.is_empty() { "Stopped" } else { line.why.clone() }
+            let cells: Vec<str> = ["${row.nr}", scope.preview.csv_cell(why)]
+            for i in 0..row.cells.len() { cells.push(unsaved_cell(row.cells[i], numeric.contains(i))) }
+            text.push("\r\n${std.text.join(cells, sep)}")
+        }
+    }
     d.now_here.local_files.push(.Download { name: "${s.kind}-unsaved.csv", mime: "text/csv;charset=utf-8", body: text })
 }

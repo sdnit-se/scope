@@ -10,7 +10,10 @@ struct FileView {
 impl std.Json for FileView {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; FileView {} }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.json.skip_value_at(bytes, mut at, depth)?
+        FileView {}
+    }
     fn absent() -> Self fails { std.json.Bad } { FileView {} }
 }
 
@@ -49,7 +52,9 @@ fn FileView.reads(mut s: FileView, file: Filed, mut d: web.Data) {
     if file_read.bytes.len() > 8_000_000 { s.large = true; return }
     if word { s.passages = scope.preview.document_preview(file_read.bytes, mut s.partial) ?? [] }
     else if book { s.sheets = scope.preview.read_workbook(file_read.bytes, true, mut s.large) ?? [] }
-    else if scope.preview.read_sheet(name, file_read.bytes, true, mut s.large) is .Some(sheet) && !sheet.rows.is_empty() { s.sheets = [sheet.clone()] }
+    else if scope.preview.read_sheet(name, file_read.bytes, true, mut s.large) is .Some(sheet) && !sheet.rows.is_empty() {
+        s.sheets = [sheet.clone()]
+    }
     for sheet in s.sheets { s.widths.push(column_widths(sheet)) }
     s.failed = s.sheets.is_empty() && s.passages.is_empty()
     if s.failed && s.partial { s.large = true }
@@ -72,9 +77,17 @@ fn column_widths(sheet: scope.preview.Sheet) -> Vec<u64> {
     widths
 }
 
-const VIEW_FILE: web.Look = web.look("view-file", [.Over(.All), .Above, .Back(.Ground), .Stack(.None), .Pad(.S5, .S5), .Narrow([.Pad(.None, .None)]), .Ring(.None)])
-const FILE_WINDOW: web.Look = web.look("file-window", [.Grow, .Stack(.None), .Clips, .Round(.Large), .Back(.Sheet), .Narrow([.Round(.None)])])
-const FILE_TOP: web.Look = web.look("file-top", [.Row(.S3), .Keep, .Pad(.S3, .S4), .Narrow([.Pad(.S2, .S2), .PadSide(.Left, .Line), .Row(.None)]), .Back(.Sheet), .Edge(.Bottom, .Line)])
+const VIEW_FILE: web.Look = web.look("view-file", [
+    .Over(.All), .Above, .Back(.Ground), .Stack(.None), .Pad(.S5, .S5), .Narrow([.Pad(.None, .None)]), .Ring(.None),
+])
+const FILE_WINDOW: web.Look = web.look("file-window", [
+    .Grow, .Stack(.None), .Clips, .Round(.Large), .Back(.Sheet), .Narrow([.Round(.None)]),
+])
+const FILE_TOP: web.Look = web.look("file-top", [
+    .Row(.S3), .Keep, .Pad(.S3, .S4),
+    .Narrow([.Pad(.S2, .S2), .PadSide(.Left, .Line), .Row(.None)]),
+    .Back(.Sheet), .Edge(.Bottom, .Line),
+])
 const FILE_NAME: web.Look = web.look("file-name", [.Weight(.Firm), .OneLine, .Grow])
 const FILE_BODY: web.Look = web.look("file-body", [.Grow, .Stack(.None), .Holds, .Back(.Sheet), .Clips])
 const FILE_CENTER: web.Look = web.look("file-center", [.Grow, .Stack(.S4), .Across(.Middle), .Along(.Middle), .Back(.Well)])
@@ -85,25 +98,38 @@ const FILE_FLOWS: web.Look = web.look("file-flows", [.Keep, .Stack(.None), .Pad(
 const FILE_WORDS: web.Look = web.look("file-words", [.Keep, .Wide(.Whole), .AtMost(.Reading), .Stack(.S5), .Written, .Type(.Read)])
 const FILE_SECTION: web.Look = web.look("file-section", [.Weight(.Strong), .Type(.Large)])
 const FILE_LINE: web.Look = web.look("file-line", [.Over(.Top), .High(.Row), .Grid(.None), .Across(.Stretch)])
-const FILE_HEAD: web.Look = web.look("file-head", [.Sticks(.Top), .High(.Row), .Grid(.None), .Across(.Stretch), .Weight(.Firm), .Back(.Well)])
-const FILE_CELL: web.Look = web.look("file-cell", [.Cell, .Pad(.None, .S4), .OneLine, .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("number", [.AtEnd]), .Is("index", [.Back(.Well), .Ink(.Soft), .AtEnd])])
+const FILE_HEAD: web.Look = web.look("file-head", [
+    .Sticks(.Top), .High(.Row), .Grid(.None), .Across(.Stretch), .Weight(.Firm), .Back(.Well),
+])
+const FILE_CELL: web.Look = web.look("file-cell", [
+    .Cell, .Pad(.None, .S4), .OneLine, .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("number", [.AtEnd]),
+    .Is("index", [.Back(.Well), .Ink(.Soft), .AtEnd]),
+])
 const FILE_TABS: web.Look = web.look("file-tabs", [.Row(.S3), .Scrolls, .Keep, .Edge(.Bottom, .Line), .Pad(.S2, .S4)])
 const FILE_ROWS: web.Look = web.look("file-rows", [.Grow, .Scrolls, .Holds])
 const FILE_WORD_TABLE: web.Look = web.look("file-word-table", [.Wide(.Whole), .Edge(.Left, .Line), .Edge(.Top, .Line)])
-const FILE_WORD_CELL: web.Look = web.look("file-word-cell", [.Pad(.S3, .S4), .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("head", [.Weight(.Strong)])])
+const FILE_WORD_CELL: web.Look = web.look("file-word-cell", [
+    .Pad(.S3, .S4), .Edge(.Right, .Line), .Edge(.Bottom, .Line), .Is("head", [.Weight(.Strong)]),
+])
 
 fn FileView.draws(s: FileView, under: str, mut v: web.View) {
     let suffix = if s.trashed { "&trashed=yes" } else { "" }
     let i = v.gallery.find_index({ it => it == s.id })
     let back = if i is .Some(at) && at > 0 { web.go("${part.address_of("file", v.gallery[at - 1])}$suffix") } else { web.nothing() }
-    let next = if i is .Some(at) && at + 1 < v.gallery.len() { web.go("${part.address_of("file", v.gallery[at + 1])}$suffix") } else { web.nothing() }
+    let next = if i is .Some(at) && at + 1 < v.gallery.len() {
+        web.go("${part.address_of("file", v.gallery[at + 1])}$suffix")
+    } else {
+        web.nothing()
+    }
     let close = web.go(under)
     let file = s.info.at(s.id)
     let name = if file is .Some(f) { web.or_empty(f.name) } else { v.tongue.says(t"File") }
     let src = "/file/${s.id}"
     let details = v.own("details ${s.id}", false)
-    v.el("section", VIEW_FILE, [.Key(s.id.clone()), .Role("dialog"), .Aria("modal", "true"), .Called(name.clone()), .First, .Attr("tabindex", "-1"),
-        .Keys("Escape", close.clone()), .Keys("ArrowLeft", back.clone()), .Keys("ArrowRight", next.clone())]) { v =>
+    v.el("section", VIEW_FILE, [
+        .Key(s.id.clone()), .Role("dialog"), .Aria("modal", "true"), .Called(name.clone()), .First, .Attr("tabindex", "-1"),
+        .Keys("Escape", close.clone()), .Keys("ArrowLeft", back.clone()), .Keys("ArrowRight", next.clone()),
+    ]) { v =>
         v.el("div", FILE_WINDOW, []) { v =>
             v.el("div", FILE_TOP, [.Attr("data-swipe", "")]) { v =>
                 v.el("div", FILE_NAME, [.Attr("title", name.clone()), .Role("heading"), .Aria("level", "2")]) { v =>
@@ -118,7 +144,11 @@ fn FileView.draws(s: FileView, under: str, mut v: web.View) {
                 }
                 if file.is_some() {
                     if file is .Some(f) && (web.or_empty(f.type) is "application/pdf" | "text/plain") { open_tab(mut v, src, true) }
-                    v.el("a", part.BUTTON, [.Is("bare"), .Is("alone"), .Label(t"Download"), .To("$src?save=1"), .Attr("download", "")]) { v => part.sign(mut v, .Download) }
+                    v.el("a", part.BUTTON, [
+                        .Is("bare"), .Is("alone"), .Label(t"Download"), .To("$src?save=1"), .Attr("download", ""),
+                    ]) { v =>
+                        part.sign(mut v, .Download)
+                    }
                     part.menu(mut v, "file menu", t"More for $name", [
                         part.Item { words: t"Details", act: details.set(!details.now), sign: .Beside, on: details.now },
                         part.Item { words: t"Copy file name", act: web.copies(name), sign: .Files },
@@ -179,14 +209,19 @@ fn FileView.holds(s: FileView, mut v: web.View, one: Filed, name: str, within: b
             v.el("div", FILE_CENTER, []) { v => open_tab(mut v, src, false) }
             return
         }
-        v.leaf("iframe", FILE_FRAME, [.Attr("src", if within && holds == "application/pdf" { "$src#toolbar=0&navpanes=0&view=FitH" } else { src.clone() }), .Attr("title", name.clone())])
+        v.leaf("iframe", FILE_FRAME, [
+            .Attr("src", if within && holds == "application/pdf" { "$src#toolbar=0&navpanes=0&view=FitH" } else { src.clone() }),
+            .Attr("title", name.clone()),
+        ])
         return
     }
     v.el("div", FILE_CENTER, []) { v =>
         if is_drawn(holds) { v.leaf("img", FILE_FIT, [.Attr("src", src), .Called(name.clone())]) }
-        else if holds is "video/mp4" | "video/webm" { v.leaf("video", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name.clone())]) }
-        else if holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" { v.leaf("audio", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name.clone())]) }
-        else {
+        else if holds is "video/mp4" | "video/webm" {
+            v.leaf("video", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name.clone())])
+        } else if holds is "audio/mpeg" | "audio/wav" | "audio/ogg" | "audio/mp4" {
+            v.leaf("audio", FILE_FIT, [.Attr("src", src), .Attr("controls", ""), .Called(name.clone())])
+        } else {
             part.sign(mut v, .Files)
             v.text(what_and_how_large(v.tongue, one))
             if name.lower().ends_with(".pptx") || name.lower().ends_with(".ppt") { v.say(t"No preview") }
@@ -197,7 +232,13 @@ fn FileView.holds(s: FileView, mut v: web.View, one: Filed, name: str, within: b
 }
 
 fn open_tab(mut v: web.View, src: str, compact: bool) {
-    v.el("a", part.BUTTON, [.Is(if compact { "bare" } else { "edged" }), .IsIf("alone", compact), .Label(t"Open in a tab"), .Attr("title", v.tongue.says(t"Open in a tab")), .To(src.clone()), .Attr("target", "_blank"), .Attr("rel", "noopener noreferrer")]) { v =>
+    v.el("a", part.BUTTON, [
+        .Is(if compact { "bare" } else { "edged" }),
+        .IsIf("alone", compact), .Label(t"Open in a tab"),
+        .Attr("title", v.tongue.says(t"Open in a tab")),
+        .To(src.clone()), .Attr("target", "_blank"),
+        .Attr("rel", "noopener noreferrer"),
+    ]) { v =>
         part.sign(mut v, .Beside)
         if !compact { v.say(t"Open in a tab") }
     }
@@ -213,11 +254,13 @@ fn download_file(mut v: web.View, src: str) {
 fn FileView.table(s: FileView, mut v: web.View) {
     let page = v.own("sheet ${s.id}", 0u64)
     let which = if page.now < s.sheets.len() { page.now } else { 0 }
-    if s.sheets.len() > 1 { v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
-        for i in 0..s.sheets.len() {
-            part.button(mut v, t"${s.sheets[i].name}", page.set(i), kind: .Bare, on: which == i)
+    if s.sheets.len() > 1 {
+        v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
+            for i in 0..s.sheets.len() {
+                part.button(mut v, t"${s.sheets[i].name}", page.set(i), kind: .Bare, on: which == i)
+            }
         }
-    } }
+    }
     let sheet = s.sheets[which]
     if sheet.more_rows || sheet.more_columns || s.large {
         v.el("div", FILE_TABS, [.Attr("data-scroll-keys", "")]) { v =>
@@ -227,7 +270,10 @@ fn FileView.table(s: FileView, mut v: web.View) {
             download_file(mut v, "/file/${s.id}")
         }
     }
-    v.el("div", FILE_ROWS, [.Attr("data-scroll-keys", ""), .Role("table"), .Called(sheet.name.clone()), .Scroll { list: "file ${s.id}", words: "$which" }]) { v =>
+    v.el("div", FILE_ROWS, [
+        .Attr("data-scroll-keys", ""), .Role("table"), .Called(sheet.name.clone()),
+        .Scroll { list: "file ${s.id}", words: "$which" },
+    ]) { v =>
         let widths = s.widths[which]
         let frozen = sheet.frozen && !sheet.rows.is_empty() && sheet.rows[0].nr == 1
         let first = if frozen { 1u64 } else { 0u64 }
@@ -244,7 +290,9 @@ fn sheet_cells(mut v: web.View, row: scope.preview.SheetRow) {
     v.el("div", FILE_CELL, [.Role("rowheader"), .Is("index")]) { v => v.text("${row.nr}") }
     for i in 0..row.cells.len() {
         let value = row.cells[i]
-        v.el("div", FILE_CELL, [.Role("cell"), .IsIf("number", row.numbers.contains(i)), .Attr("title", value.clone())]) { v => v.text(value) }
+        v.el("div", FILE_CELL, [.Role("cell"), .IsIf("number", row.numbers.contains(i)), .Attr("title", value.clone())]) { v =>
+            v.text(value)
+        }
     }
 }
 
@@ -258,7 +306,10 @@ fn FileView.document(s: FileView, mut v: web.View, within: bool) {
             download_file(mut v, "/file/${s.id}")
         }
     }
-    v.el("div", if within { FILE_FLOWS } else { FILE_READ }, [if within { .None } else { .Attr("data-scroll-keys", "") }, .Attr("tabindex", "-1")]) { v =>
+    v.el("div", if within { FILE_FLOWS } else { FILE_READ }, [
+        if within { .None } else { .Attr("data-scroll-keys", "") },
+        .Attr("tabindex", "-1"),
+    ]) { v =>
         v.el("article", FILE_WORDS, []) { v =>
             let i = 0u64
             while i < s.passages.len() {
@@ -266,12 +317,18 @@ fn FileView.document(s: FileView, mut v: web.View, within: bool) {
                 if !line.cells.is_empty() {
                     let end = i + 1
                     while end < s.passages.len() && s.passages[end].table == line.table && !s.passages[end].cells.is_empty() { end += 1 }
-                    v.el("table", FILE_WORD_TABLE, []) { v => for j in i..end {
-                        let row = s.passages[j]
-                        v.el("tr", web.PLAIN, []) { v => for cell in row.cells {
-                            v.el(if row.heading { "th" } else { "td" }, FILE_WORD_CELL, [.IsIf("head", row.heading)]) { v => v.text(cell) }
-                        } }
-                    } }
+                    v.el("table", FILE_WORD_TABLE, []) { v =>
+                        for j in i..end {
+                            let row = s.passages[j]
+                            v.el("tr", web.PLAIN, []) { v =>
+                                for cell in row.cells {
+                                    v.el(if row.heading { "th" } else { "td" }, FILE_WORD_CELL, [.IsIf("head", row.heading)]) { v =>
+                                        v.text(cell)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     i = end
                     continue
                 }

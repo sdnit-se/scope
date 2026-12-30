@@ -55,7 +55,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
         open: .Inside
     )?
     b.writes(
-        "files.tidy", "Erases incomplete uploads after 36 hours, files of an unsent reply or an unsaved note after 30 days, and old logos.", tidy,
+        "files.tidy",
+        "Erases incomplete uploads after 36 hours, files of an unsent reply or an unsaved note after 30 days, and old logos.",
+        tidy,
         open: .Inside, every: "03:50"
     )?
     b.sends(
@@ -188,7 +190,8 @@ priv fn finish(ask: Finish) -> scope.Nothing needs { scope.Records } fails { sco
     let size: u64 = 0
     for one in parts { size += one }
     if size != ask.size || parts.len() != scope.parts_of(size)
-        || parts[..parts.len() - 1].any({ one => one != scope.PART_OF_FILE }) {
+        || parts[..parts.len() - 1].any({ one => one != scope.PART_OF_FILE })
+    {
         fail scope.Refusal.new(.Invalid, "Not all of ${file.name} has come. Send it again.")
     }
     let type = file.holds ?? fail scope.Refusal.new(
@@ -402,7 +405,9 @@ pub struct House {
 priv struct Outside_ { name: Option<str>, logo: Option<scope.Id>, books: bool }
 
 priv fn house(_ask: scope.Nothing) -> House needs { scope.Records } fails { scope.Refusal } {
-    let seen: Vec<Outside_> = scope.known_unseen("The name and logo are public. The menu needs only whether the books are connected, never the number or key.", sql"""
+    let seen: Vec<Outside_> = scope.known_unseen(
+        "The name and logo are public. The menu needs only whether the books are connected, never the number or key.",
+        sql"""
         SELECT (SELECT value ->> '$$' FROM setting WHERE lower(name) = 'company') AS name,
           (SELECT f.id FROM setting s JOIN record r ON r.uid = s.value ->> '$$' JOIN file f ON f.id = r.id
             WHERE lower(s.name) = 'logo' AND f.type IS NOT NULL) AS logo,
@@ -411,7 +416,13 @@ priv fn house(_ask: scope.Nothing) -> House needs { scope.Records } fails { scop
     let faces: Vec<Picture> = []
     let kinds = scope.Records.kinds()?
     for kind in kinds { if kind.name == "member" { faces = pictured(kind, [])? ?? [] } }
-    House { name: seen[0].name.clone(), logo: seen[0].logo, faces, first: scope.menu.first(kinds, seen[0].books)?, rests: ["setting", "member", "company", "opening", "application", "assignment"] }
+    House {
+        name: seen[0].name.clone(),
+        logo: seen[0].logo,
+        faces,
+        first: scope.menu.first(kinds, seen[0].books)?,
+        rests: ["setting", "member", "company", "opening", "application", "assignment"],
+    }
 }
 
 @derive(std.Json, scope.Row)
@@ -481,7 +492,12 @@ priv fn give_logo(visit: scope.Visit) -> scope.Page needs { scope.Records } fail
         """)?
     let hourly = one_line("cache-control", "public, max-age=3600, stale-while-revalidate=31536000")
     let .Some(logo) = found else {
-        return scope.Page { status: 200, kind: "image/svg+xml", content: MARK, head: [hourly, one_line("x-content-type-options", "nosniff"), one_line("content-security-policy", CLOSED)] }
+        return scope.Page {
+            status: 200,
+            kind: "image/svg+xml",
+            content: MARK,
+            head: [hourly, one_line("x-content-type-options", "nosniff"), one_line("content-security-policy", CLOSED)],
+        }
     }
     let by_name = visit.asked("v") == .Some("${logo.id}")
     let head: Vec<scope.Header> = [

@@ -163,7 +163,8 @@ priv fn part(personal: bool) -> str { if personal { "s/" } else { "" } }
 pub fn Marks.link(m: Marks, mail: scope.Id, personal: bool, url: str) -> str needs { scope.Vault } {
     let encoded = std.enc.base64_str(url, .UrlNoPad)
     if !leads_out(url) || encoded.len() > LONGEST || !m.home.is_empty() && url.starts_with(m.home)
-        || url.starts_with(scope.designer.WAY_OUT) {
+        || url.starts_with(scope.designer.WAY_OUT)
+    {
         return url.clone()
     }
     let mark = mark_of("$mail\n${if personal { "sales-link:" } else { "" }}$url")
@@ -209,7 +210,8 @@ priv fn click(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vau
     let url = std.text.from_utf8(bytes) ?? return gone
     let mail = visit.names[0].lower()
     if !leads_out(url)
-        || !["$mail\n$url", "$mail\nsales-link:$url"].any({ text => marks_fit(text, visit.names[2]) ?? false }) {
+        || !["$mail\n$url", "$mail\nsales-link:$url"].any({ text => marks_fit(text, visit.names[2]) ?? false })
+    {
         return gone
     }
     if visit.method == "GET" { count(mail, .Some(url.clone()), visit) ?? () }
@@ -250,7 +252,8 @@ priv fn dot() -> str {
 priv fn open(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
     let mail = visit.names[0].lower()
     if visit.method == "GET"
-        && ["$mail\nopen", "$mail\nsales-open"].any({ text => marks_fit(text, visit.names[1]) ?? false }) {
+        && ["$mail\nopen", "$mail\nsales-open"].any({ text => marks_fit(text, visit.names[1]) ?? false })
+    {
         count(mail, .None, visit) ?? ()
     }
     scope.Page { kind: "image/gif", content: dot(), packed: true, ..plain(200) }
@@ -317,7 +320,8 @@ priv fn measured_as(id: scope.Id) -> Option<Counts> needs { scope.Records, scope
         """)?
     let .Some(one) = found else { return .None }
     let keys = scope.listed(scope.audience.keys_of(one.address)?)
-    let asks = sql"SELECT x.id FROM measured_all x WHERE x.id = ${one.id} AND ${may(keys, if one.personal { "personal" } else { "measuring" })}"
+    let asks =
+        sql"SELECT x.id FROM measured_all x WHERE x.id = ${one.id} AND ${may(keys, if one.personal { "personal" } else { "measuring" })}"
     if scope.known<scope.One>(asks)?.is_empty() { .None } else { .Some(one.clone()) }
 }
 
@@ -358,22 +362,24 @@ priv fn counted(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Re
           WHERE x.id IN ${scope.these([one.record for one in lines])}
         """)?
     let news: Vec<scope.mailings.More> = []
-    for one in all { for line in lines {
-        if line.record != one.id { continue }
-        let (before, now) = (one.clicks.clone(), one.clicks.clone())
-        if line.touched("clicks") {
-            before = std.json.decode(line.before("clicks")) ?? []
-            now = std.json.decode(line.value("clicks")) ?? []
+    for one in all {
+        for line in lines {
+            if line.record != one.id { continue }
+            let (before, now) = (one.clicks.clone(), one.clicks.clone())
+            if line.touched("clicks") {
+                before = std.json.decode(line.before("clicks")) ?? []
+                now = std.json.decode(line.value("clicks")) ?? []
+            }
+            let open = if line.touched("opened_at") { !line.before("opened_at").is_empty() } else { one.opened }
+            let is_open = if line.touched("opened_at") { !line.value("opened_at").is_empty() } else { one.opened }
+            let new = line.is_new()
+            news.push(scope.mailings.More {
+                mailing: one.mailing, measured: if new { 1 } else { 0 },
+                opened: scope.mailings.turned(!new && (open || !before.is_empty()), is_open || !now.is_empty()),
+                clicked: scope.mailings.turned(!before.is_empty(), !now.is_empty()), links: links_turned(before, now),
+            })
         }
-        let open = if line.touched("opened_at") { !line.before("opened_at").is_empty() } else { one.opened }
-        let is_open = if line.touched("opened_at") { !line.value("opened_at").is_empty() } else { one.opened }
-        let new = line.is_new()
-        news.push(scope.mailings.More {
-            mailing: one.mailing, measured: if new { 1 } else { 0 },
-            opened: scope.mailings.turned(!new && (open || !before.is_empty()), is_open || !now.is_empty()),
-            clicked: scope.mailings.turned(!before.is_empty(), !now.is_empty()), links: links_turned(before, now),
-        })
-    } }
+    }
     scope.mailings.adds(news)?
 }
 

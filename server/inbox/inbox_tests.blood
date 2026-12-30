@@ -121,7 +121,9 @@ test "what is read, set aside or dismissed is so for me alone, and comes back wh
             let _ = tried(sven, "inbox.mark", scope.inbox.Mark { back: true, ..call.clone() })?
             assert whats(sven)? == "Call her" && Db.ask(sql"SELECT count(*) FROM mark")? == "1"
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("due", hours(2_000))])]))?
-            let _ = Db.ask(sql"UPDATE act SET at = ${moment_after(Db.now(), "-30 days")} WHERE id IN (SELECT changed FROM record WHERE kind = 'task')")?
+            let _ = Db.ask(
+                sql"UPDATE act SET at = ${moment_after(Db.now(), "-30 days")} WHERE id IN (SELECT changed FROM record WHERE kind = 'task')",
+            )?
             assert whats(sven)? == "Call her"
             let _ = tried(sven, "change", these_changes([Change.to("task", task, [to("owner", tove.member)])]))?
             assert inbox_of(tove)?.unread == 1 && inbox_of(sven)?.items.is_empty()
@@ -174,8 +176,18 @@ test "what I have dismissed is left out before anything is counted, so it never 
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let sven = hired("Sven", ["seller"])?
             let when = hours(1)
-            let changes = [Change.make("task", id_of("old $i"), [to("title", "Old $i"), to("owner", "me"), to("due", when)]) for i in 0..510]
-            changes.append_move([Change.make("mark", id_of("mark $i"), [to("member", "me"), to("what", "task:${id_of("old $i")}"), to("dismissed_as", "todo $when")]) for i in 0..505])
+            let changes = [
+                Change.make("task", id_of("old $i"), [to("title", "Old $i"), to("owner", "me"), to("due", when)])
+                for i in 0..510
+            ]
+            changes.append_move([
+                Change.make("mark", id_of("mark $i"), [
+                    to("member", "me"),
+                    to("what", "task:${id_of("old $i")}"),
+                    to("dismissed_as", "todo $when"),
+                ])
+                for i in 0..505
+            ])
             changes.push(Change.make(
                 "task", new_id(), [to("title", "The last one"), to("owner", "me"), to("due", hours(2))]
             ))
@@ -184,7 +196,11 @@ test "what I have dismissed is left out before anything is counted, so it never 
             let _ = tried(
                 sven,
                 "change",
-                these_changes([Change { kind: "mark", fits: .Some(Where { field: .Some("dismissed_as"), empty: .Some(false) }), set: .Some(std.json.decode<std.json.Value>("{\"dismissed_as\":${std.json.encode(facts)}}") ?? .Null) }])
+                these_changes([Change {
+                    kind: "mark",
+                    fits: .Some(Where { field: .Some("dismissed_as"), empty: .Some(false) }),
+                    set: .Some(std.json.decode<std.json.Value>("{\"dismissed_as\":${std.json.encode(facts)}}") ?? .Null),
+                }])
             )?
             let box = inbox_of(sven)?
             assert box.items.len() == 511 && box.unread == 6 && whats(sven)?.ends_with("|The last one")

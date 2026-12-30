@@ -10,16 +10,35 @@ pub struct Slot {
     @std.Json(omit_empty) early: str = "", @std.Json(omit_empty) nothing: str = "",
 }
 @derive(std.Json)
-pub struct Sent { pub check_after: i64 = 0, @std.Json(omit_empty) pub checked: Option<scope.Step> = .None, pub call: str, pub value: str, pub empty: str, pub along: bool = false }
+pub struct Sent {
+    pub check_after: i64 = 0,
+    @std.Json(omit_empty) pub checked: Option<scope.Step> = .None,
+    pub call: str,
+    pub value: str,
+    pub empty: str,
+    pub along: bool = false,
+}
 @derive(std.Json)
 pub struct InTransit { pub check_after: i64 = 0, pub checking: str, pub step: scope.Step, draft: str }
 fn Slot.stored(s: Slot) -> str {
     if s.elsewhere is .Some(it) { return std.json.encode(it) }
-    for one in s.sent { if one.checked is .Some(step) { return std.json.encode(InTransit { check_after: one.check_after, checking: one.call.clone(), step: step.clone(), draft: s.all() }) } }
+    for one in s.sent {
+        if one.checked is .Some(step) {
+            return std.json.encode(InTransit {
+                check_after: one.check_after,
+                checking: one.call.clone(),
+                step: step.clone(),
+                draft: s.all(),
+            })
+        }
+    }
     s.all()
 }
 fn Slot.read(name: str, value: str) -> Slot {
-    if (name.starts_with("reply ") || name.starts_with("mail ")) && value.starts_with("{") && (try std.json.decode<InTransit>(value)).ok() is .Some(it) {
+    if (name.starts_with("reply ") || name.starts_with("mail "))
+        && value.starts_with("{")
+        && (try std.json.decode<InTransit>(value)).ok() is .Some(it)
+    {
         return Slot { kept: name.clone(), value: it.draft.clone(), elsewhere: .Some(it) }
     }
     Slot { kept: name.clone(), value: value.clone() }
@@ -60,38 +79,68 @@ pub enum Keeping {
 }
 pub const KEPT: [(str, Keeping); 50] = [
     ("form", .Draft), ("form given", .Draft),
-    ("note", .Draft), ("reply", .Draft), ("mail", .Draft), ("mailing", .Draft), ("consent", .Draft), ("arrange", .Draft), ("other mail", .Draft), ("text", .Draft), ("brand", .Draft), ("letter", .Draft), ("letters left", .Draft), ("visitor", .Draft), ("sender", .Draft), ("wrong", .Draft), ("invites", .Draft),
-    ("new kind", .Draft), ("new field", .Draft), ("new label", .Draft), ("choices", .Draft), ("dashboard", .Draft), ("chart", .Draft), ("block", .Draft),
-    ("day", .Along), ("how", .Along), ("invites role", .Along), ("new kind one", .Along), ("new label says", .Along), ("first figures", .Along), ("before chart", .Along), ("queued mail", .Along), ("source", .Along), ("type", .Along),
-    ("places", .Look), ("opens", .Look), ("folder", .Look), ("shared", .Look), ("pause", .Look), ("import", .Look), ("read day", .Look), ("character keys", .Look),
-    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys), ("language", .Everybodys), ("panel", .Everybodys), ("likes", .Everybodys),
+    ("note", .Draft), ("reply", .Draft), ("mail", .Draft), ("mailing", .Draft), ("consent", .Draft), ("arrange", .Draft),
+    ("other mail", .Draft), ("text", .Draft), ("brand", .Draft), ("letter", .Draft), ("letters left", .Draft), ("visitor", .Draft),
+    ("sender", .Draft), ("wrong", .Draft), ("invites", .Draft),
+    ("new kind", .Draft), ("new field", .Draft), ("new label", .Draft), ("choices", .Draft), ("dashboard", .Draft), ("chart", .Draft),
+    ("block", .Draft),
+    ("day", .Along), ("how", .Along), ("invites role", .Along), ("new kind one", .Along), ("new label says", .Along),
+    ("first figures", .Along), ("before chart", .Along), ("queued mail", .Along), ("source", .Along), ("type", .Along),
+    ("places", .Look), ("opens", .Look), ("folder", .Look), ("shared", .Look), ("pause", .Look), ("import", .Look), ("read day", .Look),
+    ("character keys", .Look),
+    ("look", .Everybodys), ("lately", .Everybodys), ("folded", .Everybodys), ("columns", .Everybodys), ("drafts claimed", .Everybodys),
+    ("language", .Everybodys), ("panel", .Everybodys), ("likes", .Everybodys),
 ]
 pub fn keeping(name: str) -> Option<Keeping> {
     if name.ends_with(".columns") { return .Some(.Everybodys) }
-    let (bare, found, longest): (str, Option<Keeping>, u64) = (if name.starts_with(UNSAVED) { name[UNSAVED.len()..].clone() } else { name.clone() }, .None, 0)
-    for one in KEPT { if (bare == one.0 || bare.starts_with("${one.0} ")) && one.0.len() > longest { found = .Some(one.1); longest = one.0.len() } }
+    let (bare, found, longest): (str, Option<Keeping>, u64) = (
+        if name.starts_with(UNSAVED) { name[UNSAVED.len()..].clone() } else { name.clone() },
+        .None, 0,
+    )
+    for one in KEPT {
+        if (bare == one.0 || bare.starts_with("${one.0} ")) && one.0.len() > longest {
+            found = .Some(one.1)
+            longest = one.0.len()
+        }
+    }
     found
 }
 pub fn View.has_begun(v: View) -> bool {
     let .Some(me) = v.me.member else { return false }
     let found = v.imports
-    v.slots.for_each({ _id, s => if s.kept.ends_with(" $me") && keeping(s.kept) is .Some(.Draft) && !says_nothing((try std.json.decode<std.json.Value>(s.all())).ok() ?? .Null) { found = true } })
+    v.slots.for_each(
+        { _id, s =>
+            if s.kept.ends_with(" $me")
+                && keeping(s.kept) is .Some(.Draft)
+                && !says_nothing((try std.json.decode<std.json.Value>(s.all())).ok() ?? .Null)
+            {
+                found = true
+            }
+        },
+    )
     found
 }
 pub fn View.goes_with(v: View, me: str) -> Vec<str> {
     let out: Vec<str> = []
-    v.slots.for_each({ _id, s => if s.kept.ends_with(" $me") && !(keeping(s.kept) is .Some(.Look | .Everybodys)) { out.push(s.kept.clone()) } })
+    v.slots.for_each(
+        { _id, s => if s.kept.ends_with(" $me") && !(keeping(s.kept) is .Some(.Look | .Everybodys)) { out.push(s.kept.clone()) } },
+    )
     out
 }
 fn says_nothing(it: std.json.Value) -> bool {
     if it.get_view("text").is_some() {
         if it.get_view("follows") is .Some(.Bool { value }) && !value && it.get_view("to") is .Some(.Str { .. }) { return false }
-        for name in ["text", "subject", "files", "picked", "copies", "answers"] { if it.get_view(name) is .Some(one) && !says_nothing(one) { return false } }
+        for name in ["text", "subject", "files", "picked", "copies", "answers"] {
+            if it.get_view(name) is .Some(one) && !says_nothing(one) { return false }
+        }
         return true
     }
     match it {
         .Str { value } => value.trim().is_empty(),
-        .List { items } | .Object { values: items, .. } => { for i in 0..items.len() { if !says_nothing(items.get(i)) { return false } }; true },
+        .List { items } | .Object { values: items, .. } => {
+            for i in 0..items.len() { if !says_nothing(items.get(i)) { return false } }
+            true
+        },
         .Bool { value } => !value,
         _ => true,
     }
@@ -119,7 +168,11 @@ pub fn View.kept<T: std.Json>(mut v: View, name: str, move first: T) -> Own<T> {
     if key.is_empty() {
         let nothing = std.json.encode(first)
         let own = v.slot(mixed(11, name), "", first)
-        if v.slots.lookup(own.slot) is .Some(s) && s.early.is_empty() { s.early = name.clone(); s.nothing = nothing; v.slots.insert(own.slot, s) }
+        if v.slots.lookup(own.slot) is .Some(s) && s.early.is_empty() {
+            s.early = name.clone()
+            s.nothing = nothing
+            v.slots.insert(own.slot, s)
+        }
         return own
     }
     v.slot(mixed(7, key), key, first)
@@ -134,7 +187,11 @@ fn View.claims(mut v: View) {
         let slot = mixed(7, key)
         let value = was.value.clone()
         if v.slots.get_view(slot) is .Some(there) && there.value != was.nothing && there.value != was.value {
-            if (try std.json.decode<str>(there.value)).ok() is .Some(a) && (try std.json.decode<str>(was.value)).ok() is .Some(b) { if !a.is_empty() { value = std.json.encode("$a\n\n$b") } } else { continue }
+            if (try std.json.decode<str>(there.value)).ok() is .Some(a) && (try std.json.decode<str>(was.value)).ok() is .Some(b) {
+                if !a.is_empty() { value = std.json.encode("$a\n\n$b") }
+            } else {
+                continue
+            }
         }
         v.slots.insert(slot, Slot { value, kept: key.clone(), early: "", ..was })
         v.changed.push(slot)
@@ -185,7 +242,13 @@ pub fn View.stayed<T: std.Json>(v: View, name: str) -> Option<(T, bool)> {
 pub fn View.all_kept(v: View, begins: str) -> Vec<str> {
     let .Some(me) = v.me.member else { return [] }
     let (out, mine): (Vec<str>, str) = ([], " $me")
-    v.slots.for_each({ _id, s => if s.kept.starts_with(begins) && s.kept.ends_with(mine) && !(s.value is "" | "\"\"") { out.push(s.kept[..s.kept.len() - mine.len()].clone()) } })
+    v.slots.for_each(
+        { _id, s =>
+            if s.kept.starts_with(begins) && s.kept.ends_with(mine) && !(s.value is "" | "\"\"") {
+                out.push(s.kept[..s.kept.len() - mine.len()].clone())
+            }
+        },
+    )
     out
 }
 pub fn View.fresh(mut v: View) -> str { "${v.dice.throws()}" }

@@ -13,7 +13,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("owner", "Owner", .Link, to: "member")
     b.field("state", "Status", .Choice, choices: "draft=Draft, open=Open now, closed=Closed")
     b.field("applications", "Applications", .Links, to: "application", formula: scope.linking("application", "opening"),
-        reads: "application.opening")
+        reads: "application.opening",
+    )
     b.field("place", "Place", .Number, given: "first")
 
     b.kind("application", "Applications", single: "Application", whose: "person")
@@ -35,7 +36,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
         "kept_until", "Evidence kept until", .Date, formula: "substr(${ends("t")}, 1, 10)", reads: "closed_at setting.*"
     )
     b.field("keeping", "Retention", .Choice, choices: KEEPING, formula: keeping("t"),
-        reads: OF_A_CASE.replace("application.", ""))
+        reads: OF_A_CASE.replace("application.", ""),
+    )
 
     b.more("company")
     b.field(
@@ -45,16 +47,20 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
 
     b.more("person")
     b.field("applications", "Applications", .Links, to: "application", formula: scope.linking("application", "person"),
-        reads: "application.person")
+        reads: "application.person",
+    )
     b.field("candidate", "Candidate status", .Choice,
-        choices: "warm_up=To warm up, not_ready=Not ready, hot_lead=Hot lead, disqualified=Disqualified")
+        choices: "warm_up=To warm up, not_ready=Not ready, hot_lead=Hot lead, disqualified=Disqualified",
+    )
     b.field("came_from", "How did the candidate come in? (recruitment)", .Choice)
     b.field("pool_consent", "Talent pool consent given", .Date)
     b.field("pool_evidence", "Talent pool consent evidence", .Text)
     b.field("pool_until", "Talent pool consent expires", .Date, reads: "pool_consent setting.* clock.*",
-        formula: "CASE WHEN t.pool_consent <= :today THEN $A_YEAR_ON END")
+        formula: "CASE WHEN t.pool_consent <= :today THEN $A_YEAR_ON END",
+    )
     b.field("pool", "Talent pool", .Choice, choices: POOLS, formula: POOL,
-        reads: "pool_consent candidate came_from known_as application.person $OF_A_CASE")
+        reads: "pool_consent candidate came_from known_as application.person $OF_A_CASE",
+    )
     b.goes_by("person.known_as", "recruitment", "It is what makes somebody a candidate, whom no mailing is sold to.")
     b.view("candidate", CANDIDATE, "Who is a candidate, for everybody who has to know.")
     b.view("apart", APART, "The notes and tasks that concern recruitment, and so never stand on a customer.")
@@ -81,12 +87,15 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     }
     b.rule("a-note-fits-its-case", ["sealed"], ["about"], note_fits)?
     b.reads("sealed.read", "The confidential notes about an application or a person.", notes_read, open: .Granted,
-        knows: "It opens only notes that whoever asks was shown by `find`.")?
+        knows: "It opens only notes that whoever asks was shown by `find`.",
+    )?
     b.writes("sealed.erase", "Erases a confidential note for good.", note_erased, open: .Granted,
-        untried: "It takes the id of a confidential note.")?
+        untried: "It takes the id of a confidential note.",
+    )?
     b.writes("case.confirm", CONFIRMS, case_confirmed, open: .Granted)?
     b.reads("application.answers", "What an applicant wrote on the website.", answers, open: .Granted,
-        knows: "What an applicant wrote is given with it.")?
+        knows: "What an applicant wrote is given with it.",
+    )?
     b.writes("cases.over", OVER, cases_over, open: .Inside, every: "03:17")?
 }
 
@@ -468,7 +477,15 @@ priv fn answers(ask: ThisCase) -> Answers needs { scope.Records } fails { scope.
         let (said, withheld) = scope.intake.filled_in(one.body)
         let url = scope.text_of(one.body.get("pageUrl") ?? .Null)
         let page: Option<str> = if url.is_empty() { .None } else { .Some(url.split("?")[0].clone()) }
-        answers = .Some(Answered { received: one.received.clone(), form: one.form.clone(), page, said, withheld, answer_state: one.answer_state.clone(), unanswered: one.unanswered.clone() })
+        answers = .Some(Answered {
+            received: one.received.clone(),
+            form: one.form.clone(),
+            page,
+            said,
+            withheld,
+            answer_state: one.answer_state.clone(),
+            unanswered: one.unanswered.clone(),
+        })
     }
     let rests: Vec<str> = ["application", "submission"]
     if answers is .Some(it) && it.answer_state.is_some() { rests.push("letter") }

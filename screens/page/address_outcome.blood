@@ -65,17 +65,34 @@ fn address_outcome(mut v: web.View, person: web.Record) {
                     let stopped = r.text("stopped_at")
                     if !stopped.is_empty() {
                         let why = r.text("stopped_why")
-                        delivery_line(mut v, t"Mailings and replies from shared inboxes blocked", stopped, if why is "bounced" | "complained" { v.tongue.says(what_happened(why)) } else { why.clone() })
+                        delivery_line(
+                            mut v,
+                            t"Mailings and replies from shared inboxes blocked",
+                            stopped,
+                            if why is "bounced" | "complained" { v.tongue.says(what_happened(why)) } else { why.clone() },
+                        )
                         shown = true
                     }
-                    if r.field("blocked") == "true" && blocked.is_empty() { delivery_line(mut v, t"Mailings blocked", "", ""); shown = true }
-                    if part.field_of(v, "address", "newsletters").is_some() && part.has_declined(mut v, person.id) { delivery_line(mut v, t"Declined mailings", "", ""); shown = true }
+                    if r.field("blocked") == "true" && blocked.is_empty() {
+                        delivery_line(mut v, t"Mailings blocked", "", "")
+                        shown = true
+                    }
+                    if part.field_of(v, "address", "newsletters").is_some() && part.has_declined(mut v, person.id) {
+                        delivery_line(mut v, t"Declined mailings", "", "")
+                        shown = true
+                    }
                 }
             }
             if sees_reports(v) {
                 let fields = [name.clone() for name in ["what", "happened", "words"] if part.field_of(v, "report", name).is_some()]
                 let order: Option<Vec<str>> = if fields.contains("happened") { .Some(["-happened"]) } else { .None }
-                let ask = scope.Find { kind: "report", fields: .Some(fields), fits: .Some(web.is("address", link.id)), order, limit: .Some(6) }
+                let ask = scope.Find {
+                    kind: "report",
+                    fields: .Some(fields),
+                    fits: .Some(web.is("address", link.id)),
+                    order,
+                    limit: .Some(6),
+                }
                 for r in delivery_rows(mut v, ask, mut waiting) {
                     delivery_line(mut v, what_happened(r.text("what")), r.text("happened"), r.text("words"))
                     shown = true
@@ -85,7 +102,13 @@ fn address_outcome(mut v: web.View, person: web.Record) {
         if sees_delivery(v) {
             let to = is_text("recipient", email.trim().lower())
             let arrived = scope.Where { field: .Some("delivered_at"), empty: .Some(false) }
-            let ask = scope.Find { kind: "letter", fields: .Some(["delivered_at"]), fits: .Some(scope.Where { all: .Some([to, arrived]) }), order: .Some(["-delivered_at"]), limit: .Some(1) }
+            let ask = scope.Find {
+                kind: "letter",
+                fields: .Some(["delivered_at"]),
+                fits: .Some(scope.Where { all: .Some([to, arrived]) }),
+                order: .Some(["-delivered_at"]),
+                limit: .Some(1),
+            }
             for r in delivery_rows(mut v, ask, mut waiting) {
                 let at = r.text("delivered_at")
                 if !at.is_empty() { delivery_line(mut v, t"Last confirmed delivery", at, ""); shown = true }

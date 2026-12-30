@@ -9,7 +9,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("outside_id", "Id on the website", .Text, needed: true, fixed: true, program: true)
     b.field("source", "Form on the website", .Text, needed: true, fixed: true, program: true)
     b.field("body", "Everything that was sent", .Data, closed: true, needed: true, fixed: true, program: true,
-        beside: "said")
+        beside: "said",
+    )
     b.field("received", "Received", .Time, needed: true, fixed: true, program: true)
     b.field("state", "Status", .Choice, choices: "new=New, open=To handle, held=Needs review, done=Done, spam=Spam")
     b.goes_by("submission.state", "new open held done spam", "What is still to be done with a form goes by it.")
@@ -124,9 +125,15 @@ priv struct Gave { email: Option<str> }
 
 priv fn too_many(key: str, said: std.json.Value) -> bool needs { scope.Records } fails { scope.Refusal } {
     let now = scope.moment()
-    let many: Option<Many> = scope.known_one(sql"SELECT count(*) AS of_key FROM submission_all WHERE key = $key AND received > ${scope.moment_after(now, "-1 minute")}")?
+    let many: Option<Many> = scope.known_one(
+        sql"SELECT count(*) AS of_key FROM submission_all WHERE key = $key AND received > ${scope.moment_after(now, "-1 minute")}",
+    )?
     if many is .Some(one) && one.of_key >= 120 { return true }
-    let email = if said.get_view("fields") is .Some(fields) && fields.get_view("email") is .Some(.Str { value }) { value.trim().lower() } else { return false }
+    let email = if said.get_view("fields") is .Some(fields) && fields.get_view("email") is .Some(.Str { value }) {
+        value.trim().lower()
+    } else {
+        return false
+    }
     if email.is_empty() { return false }
     let mine = scope.one_mailbox(email)
     let (low, high) = scope.first_letters(mine)

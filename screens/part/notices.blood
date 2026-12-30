@@ -1,21 +1,46 @@
 namespace part
 
-const NOTICES: web.Look = web.look("notices", [.Over(.Bottom), .Above, .Stack(.S4), .Across(.Middle), .Pad(.S6, .S6), .PadSide(.Bottom, .S5), .Through])
+const NOTICES: web.Look = web.look("notices", [
+    .Over(.Bottom), .Above, .Stack(.S4), .Across(.Middle), .Pad(.S6, .S6), .PadSide(.Bottom, .S5), .Through,
+])
 const OVER_FOOT: web.Look = web.look("notices-over", [.Keep, .Is("foot", [.High(.Chart)])])
-const NOTICE: web.Look = web.look("notice", [.Row(.S4), .LowAtLeast(.Catch), .Pad(.S2, .S5), .Round(.Large), .Back(.Message), .Ink(.MessageInk), .Float, .AtMost(.Dialog), .Solid])
-const NOTICE_ACT: web.Look = web.look("notice-act", [.Row(.S3), .High(.Button), .Pad(.None, .S3), .Round(.Corner), .Ink(.MessageAct), .Weight(.Firm), .Hand, .Keep, .Catch])
+const NOTICE: web.Look = web.look("notice", [
+    .Row(.S4), .LowAtLeast(.Catch), .Pad(.S2, .S5), .Round(.Large), .Back(.Message), .Ink(.MessageInk), .Float, .AtMost(.Dialog), .Solid,
+])
+const NOTICE_ACT: web.Look = web.look("notice-act", [
+    .Row(.S3), .High(.Button), .Pad(.None, .S3), .Round(.Corner), .Ink(.MessageAct), .Weight(.Firm), .Hand, .Keep, .Catch,
+])
 
 pub fn notices(mut v: web.View, all: Vec<web.Notice>) {
-    v.el("div", NOTICES, [.Key("notices"), .Role("status"), .Aria("live", "polite")]) { v => for one in all {
-        v.el("div", NOTICE, [.Key("${one.id}")]) { v =>
-            if one.bad { sign(mut v, .Warning, same: true) }
-            v.el("span", web.PLAIN, []) { v => if one.holds.is_empty() { v.text(v.tongue.word(if one.bad { mail_warning(v.tongue, one.text) } else { one.text.clone() })) } else { v.say(web.Words { key: one.text.clone(), holds: one.holds.clone() }) } }
-            if !one.return_to.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.return_to))]) { v => v.say(if one.bad { t"Back to draft" } else { t"Look at it" }) } }
-            if !one.again.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.Act { steps: [.ChangeAnyway(one.id)] })]) { v => v.say(t"Change anyway") } }
-            if !one.undo.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.takes_back(one.undo))]) { v => v.say(t"Undo") } }
-            if !one.sheet.is_empty() { v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.sheet))]) { v => v.say(t"Show import") } }
-        }
-    }; v.over_foot(OVER_FOOT) }
+    v.el("div", NOTICES, [.Key("notices"), .Role("status"), .Aria("live", "polite")]) { v =>
+        for one in all {
+            v.el("div", NOTICE, [.Key("${one.id}")]) { v =>
+                if one.bad { sign(mut v, .Warning, same: true) }
+                v.el("span", web.PLAIN, []) { v =>
+                    if one.holds.is_empty() {
+                        v.text(v.tongue.word(if one.bad { mail_warning(v.tongue, one.text) } else { one.text.clone() }))
+                    } else {
+                        v.say(web.Words { key: one.text.clone(), holds: one.holds.clone() })
+                    }
+                }
+                if !one.return_to.is_empty() {
+                    v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.return_to))]) { v =>
+                        v.say(if one.bad { t"Back to draft" } else { t"Look at it" })
+                    }
+                }
+                if !one.again.is_empty() {
+                    v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.Act { steps: [.ChangeAnyway(one.id)] })]) { v =>
+                        v.say(t"Change anyway")
+                    }
+                }
+                if !one.undo.is_empty() {
+                    v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.takes_back(one.undo))]) { v => v.say(t"Undo") }
+                }
+                if !one.sheet.is_empty() {
+                    v.el("button", NOTICE_ACT, [.Attr("type", "button"), .Press(web.go(one.sheet))]) { v => v.say(t"Show import") }
+                }
+            }
+        }; v.over_foot(OVER_FOOT) }
 }
 pub fn mail_warning(tongue: web.Tongue, sentence: str) -> str {
     let rest = sentence.strip_prefix("You already asked to send this mail at ") ?? return answered_words(tongue, sentence)
@@ -27,7 +52,13 @@ fn answered_words(tongue: web.Tongue, sentence: str) -> str {
     let line = sentence.strip_suffix(".") ?? return sentence.clone()
     if (try line.strip_prefix("You sent the same text at ")).ok() is .Some(time) { return tongue.says(t"You sent the same text at $time.") }
     let parts = line.split_once(" answered this ") ?? return sentence.clone()
-    let who = if parts.before == "You" { tongue.says(t"You") } else if parts.before == "Somebody" { tongue.says(t"Somebody") } else { parts.before.clone() }
+    let who = if parts.before == "You" {
+        tongue.says(t"You")
+    } else if parts.before == "Somebody" {
+        tongue.says(t"Somebody")
+    } else {
+        parts.before.clone()
+    }
     if (try parts.after.strip_prefix("at ")).ok() is .Some(time) { return tongue.says(t"$who answered this at $time.") }
     let dated = parts.after.strip_prefix("on ") ?? return sentence.clone()
     let when = dated.split_once(" at ") ?? return sentence.clone()
@@ -35,7 +66,11 @@ fn answered_words(tongue: web.Tongue, sentence: str) -> str {
 }
 
 fn notices_shown(mut v: web.View) {
-    let all: Vec<web.Notice> = [web.Notice { id: 1, text: "Note saved.", undo: "x" }, web.Notice { id: 4, text: "{} [record|records] changed.", holds: [.Number(12)], undo: "x" }, web.Notice { id: 2, text: "Scope cannot be reached. Try again.", bad: true }]
+    let all: Vec<web.Notice> = [
+        web.Notice { id: 1, text: "Note saved.", undo: "x" },
+        web.Notice { id: 4, text: "{} [record|records] changed.", holds: [.Number(12)], undo: "x" },
+        web.Notice { id: 2, text: "Scope cannot be reached. Try again.", bad: true },
+    ]
     let after: u64 = 5
     for d in [web.Data { away: true }, web.Data { newer: true }] {
         if d.message() is .Some(words) { all.push(web.Notice { id: after, text: words.key.clone() }) }

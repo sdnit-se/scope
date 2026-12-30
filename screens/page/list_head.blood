@@ -8,8 +8,12 @@ fn looks_of(at: ListAt, tab: Tab, k: scope.Kind) -> Vec<(str, web.Words, part.Si
     if days_by(at, tab, k).is_some() { out.push(("calendar", t"Calendar", .Date)) }
     out
 }
-fn List.many(s: List, lay: Lay) -> Option<u64> { if lay.count is .Some(n) { .Some(n) } else if s.rows.state() is .Waits { .None } else { .Some(s.order.len()) } }
-fn new_said(v: web.View, lay: Lay, k: scope.Kind) -> web.Words { if lay.new is .Some(words) { words.clone() } else { t"New ${v.tongue.word(part.one_called(k)).lower()}" } }
+fn List.many(s: List, lay: Lay) -> Option<u64> {
+    if lay.count is .Some(n) { .Some(n) } else if s.rows.state() is .Waits { .None } else { .Some(s.order.len()) }
+}
+fn new_said(v: web.View, lay: Lay, k: scope.Kind) -> web.Words {
+    if lay.new is .Some(words) { words.clone() } else { t"New ${v.tongue.word(part.one_called(k)).lower()}" }
+}
 fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item> {
     let shapes: Vec<part.Item> = []
     let looks = looks_of(at, tab, k)
@@ -30,12 +34,20 @@ fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item
 const SHAPES: web.Look = web.look("shapes", [.Row(.S1), .Pad(.S4, .S4), .Edge(.Bottom, .Line)])
 fn view_buttons(mut v: web.View, shapes: Vec<part.Item>, named: bool = true) {
     if shapes.is_empty() { return }
-    v.el("div", if named { SHAPES } else { part.TABS }, [.Role("group"), .Label(t"Display"), .IsIf("signs", !named)]) { v => for one in shapes {
-        v.el("button", part.TAB, [.Key(one.words.key.clone()), .IsIf("sign", !named), .IsIf("on", one.on), .Attr("type", "button"), if named { .None } else { .Label(one.words.clone()) }, .Attr("title", v.tongue.says(one.words)), .Aria("pressed", "${one.on}"), .Press(web.shuts().and(one.act.clone()))]) { v =>
-            part.sign(mut v, one.sign, same: true)
-            if named { v.says("span", part.TAB_NAME, one.words) }
+    v.el("div", if named { SHAPES } else { part.TABS }, [.Role("group"), .Label(t"Display"), .IsIf("signs", !named)]) { v =>
+        for one in shapes {
+            v.el("button", part.TAB, [
+                .Key(one.words.key.clone()), .IsIf("sign", !named), .IsIf("on", one.on), .Attr("type", "button"),
+                if named { .None } else { .Label(one.words.clone()) },
+                .Attr("title", v.tongue.says(one.words)),
+                .Aria("pressed", "${one.on}"),
+                .Press(web.shuts().and(one.act.clone())),
+            ]) { v =>
+                part.sign(mut v, one.sign, same: true)
+                if named { v.says("span", part.TAB_NAME, one.words) }
+            }
         }
-    } }
+    }
 }
 const DISPLAY_FILES: web.Look = web.look("display-files", [.Row(.S4), .Wrap, .Edge(.Top, .Line), .Pad(.S4, .S4)])
 fn by_owner(at: ListAt, mine: bool) -> str {
@@ -64,15 +76,33 @@ fn mine_tab(mut v: web.View, at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> p
     link.to = lay.to(to)
     link
 }
-fn is_mine(v: web.View, at: ListAt, tab: Tab) -> bool { let me = if v.me.member is .Some(id) { "\"$id\"" } else { "" }; tests_in(at, tab).any({ one => is_on(one, "owner") && one.equals is .Some(it) && (std.json.encode(it) == "\"me\"" || std.json.encode(it) == me) }) }
+fn is_mine(v: web.View, at: ListAt, tab: Tab) -> bool {
+    let me = if v.me.member is .Some(id) { "\"$id\"" } else { "" }
+    tests_in(at, tab)
+        .any({ one => is_on(one, "owner") && one.equals is .Some(it) && (std.json.encode(it) == "\"me\"" || std.json.encode(it) == me) })
+}
 fn sorts_offered(at: ListAt, lay: Lay, tab: Tab, k: scope.Kind, columns: Vec<part.Column>) -> Vec<part.Item> {
     let now: str = if !at.sort.is_empty() { at.sort.clone() } else if !tab.order.is_empty() { tab.order.clone() } else { k.label.clone() }
     let out: Vec<part.Item> = []
-    for one in columns { if one.sorts { let (up, down) = (now == one.key, now == "-${one.key}"); out.push(part.Item { words: one.words.clone(), sign: if up { .Rises } else if down { .Falls } else { .None }, on: up || down, act: web.go(lay.to(ListAt { sort: if up { "-${one.key}" } else { one.key.clone() }, ..at.clone() })) }) } }
+    for one in columns {
+        if one.sorts {
+            let (up, down) = (now == one.key, now == "-${one.key}")
+            out.push(part.Item {
+                words: one.words.clone(),
+                sign: if up { .Rises } else if down { .Falls } else { .None },
+                on: up || down,
+                act: web.go(lay.to(ListAt { sort: if up { "-${one.key}" } else { one.key.clone() }, ..at.clone() })),
+            })
+        }
+    }
     out
 }
 const OWNERS: web.Look = web.look("owners", [.Row(.S1), .Keep])
-const OWNER: web.Look = web.look("owner", [.Row(.S2), .Pad(.S1, .S1), .Weight(.Firm), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Ring(.ActInk)]), .Is("mine", [.PadSide(.Right, .S3)])])
+const OWNER: web.Look = web.look("owner", [
+    .Row(.S2), .Pad(.S1, .S1), .Weight(.Firm), .Round(.Corner), .Hand, .Catch, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]),
+    .Is("on", [.Back(.Chosen), .Ring(.ActInk)]),
+    .Is("mine", [.PadSide(.Right, .S3)]),
+])
 
 fn columns_in_tab(at: ListAt, tab: Tab, k: scope.Kind, names: Vec<str>) -> Vec<str> {
     if !at.columns.is_empty() && at.implied.is_empty() { return names.clone() }
@@ -98,7 +128,9 @@ fn visible_columns(v: web.View, s: List, at: ListAt, tab: Tab, lay: Lay, k: scop
     names
 }
 
-fn is_inner(f: scope.Field) -> bool { f.name is "place" | "logo" | "picture" | "merged_into" || f.name == "address" && f.links == .Some("address") }
+fn is_inner(f: scope.Field) -> bool {
+    f.name is "place" | "logo" | "picture" | "merged_into" || f.name == "address" && f.links == .Some("address")
+}
 fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<str>, away: Vec<str>) -> Vec<part.Item> {
     let (out, now) = (Vec.new<part.Item>(), columns_in_tab(at, s_tab, k, names))
     let implied = [name.clone() for name in names if !now.contains(name) || away.contains(name)]
@@ -111,37 +143,98 @@ fn columns_offered(at: ListAt, lay: Lay, s_tab: Tab, k: scope.Kind, names: Vec<s
         let next: Vec<str> = [one.clone() for one in names if one != f.name]
         let hidden = std.text.join([one.clone() for one in implied if one != f.name], ",")
         if !on { next.push(f.name.clone()) }
-        let words = if lay.extra.find_index({ x => x.key == f.name }) is .Some(i) { lay.extra[i].words.clone() } else { web.Words { key: f.words.clone() } }
-        out.push(part.Item { words, act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), implied: hidden, ..at.clone() })), on, marks: .Any })
+        let words = if lay.extra.find_index({ x => x.key == f.name }) is .Some(i) {
+            lay.extra[i].words.clone()
+        } else {
+            web.Words { key: f.words.clone() }
+        }
+        out.push(part.Item {
+            words,
+            act: web.go(lay.to(ListAt { columns: std.text.join(next, ","), implied: hidden, ..at.clone() })),
+            on,
+            marks: .Any,
+        })
     }
-    out.push(part.Item { words: t"Sums below", act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })), on, marks: .Any, apart: !out.is_empty() })
+    out.push(part.Item {
+        words: t"Sums below",
+        act: web.go(lay.to(ListAt { sums: if on { "none" } else { first }, ..at.clone() })),
+        on,
+        marks: .Any,
+        apart: !out.is_empty(),
+    })
     out
 }
 fn groups_offered(s: List, at: ListAt, lay: Lay, tab: Tab, k: scope.Kind) -> Vec<part.Item> {
     let (out, now): (Vec<part.Item>, str) = ([], grouped_by(at, tab))
     if k.fields.any({ f => f.name == now && is_day(f) }) {
-        for (per, words) in [("day", t"By day"), ("week", t"By week"), ("month", t"By month"), ("quarter", t"By quarter"), ("year", t"By year")] { out.push(part.Item { words: words.clone(), act: web.go(lay.to(ListAt { per: per.clone(), ..at.clone() })), on: std.json.encode(per_of(at, tab)) == "\"$per\"", marks: .One }) }
+        for (per, words) in [
+            ("day", t"By day"), ("week", t"By week"), ("month", t"By month"), ("quarter", t"By quarter"), ("year", t"By year"),
+        ] {
+            out.push(part.Item {
+                words: words.clone(),
+                act: web.go(lay.to(ListAt { per: per.clone(), ..at.clone() })),
+                on: std.json.encode(per_of(at, tab)) == "\"$per\"",
+                marks: .One,
+            })
+        }
     }
-    for f in k.fields { if is_inner(f) { continue }; if f.holds is .Choice | .Flag || is_day(f) || f.holds is .Link && !f.common { let on = now == f.name; out.push(part.Item { words: web.Words { key: f.words.clone() }, act: web.go(lay.to(ListAt { by: if !on { f.name.clone() } else if tab.by.is_empty() { "" } else { "none" }, per: "", ..at.clone() })), on, marks: .One }) } }
+    for f in k.fields {
+        if is_inner(f) { continue }
+        if f.holds is .Choice | .Flag || is_day(f) || f.holds is .Link && !f.common {
+            let on = now == f.name
+            out.push(part.Item {
+                words: web.Words { key: f.words.clone() },
+                act: web.go(lay.to(ListAt {
+                    by: if !on { f.name.clone() } else if tab.by.is_empty() { "" } else { "none" },
+                    per: "",
+                    ..at.clone()
+                })),
+                on,
+                marks: .One,
+            })
+        }
+    }
     let board = as_board(at, tab, .Some(k.clone()))
     let of: Option<scope.Field> = if board is .Some(it) { .Some(it.clone()) } else { named_in(k.fields, now) }
     let f = of ?? return out
     let every: Vec<str> = if f.holds is .Flag { ["true", "false"] } else { [one.value.clone() for one in f.choices ?? []] }
     if every.is_empty() || !(f.holds is .Choice | .Flag) { return out }
-    let shown: Vec<str> = if f.name == now { [if one.starts_with("\"") { web.or_empty((try std.json.decode<str>(one)).ok()) } else { one.clone() } for one in those_shown(at, tab, k)] } else { [] }
+    let shown: Vec<str> = if f.name == now {
+        [
+            if one.starts_with("\"") { web.or_empty((try std.json.decode<str>(one)).ok()) } else { one.clone() }
+            for one in those_shown(at, tab, k)
+        ]
+    } else {
+        []
+    }
     every.push("null")
     let seen = if shown.is_empty() { every.clone() } else { shown.clone() }
     for i in 0..every.len() {
         let key = every[i].clone()
         let on = seen.contains(key)
         let raw = if f.holds is .Flag || key == "null" { key.clone() } else { std.json.encode(key) }
-        if (key == "null" || (f.choices ?? []).any({ one => one.value == key && one.retired == .Some(true) })) && on && !s.groups.any({ g => g.key == raw }) { continue }
+        if (key == "null" || (f.choices ?? []).any({ one => one.value == key && one.retired == .Some(true) }))
+            && on
+            && !s.groups.any({ g => g.key == raw })
+        {
+            continue
+        }
         let next: Vec<str> = [one.clone() for one in seen if one != key]
         if !on { next.push(key.clone()) }
         let name = part.said(web.Tongue {}, f, raw)
-        let by = if every.all({ one => next.contains(one) }) || next.is_empty() { f.name.clone() } else { "${f.name}:${std.text.join(next, ",")}" }
+        let by = if every.all({ one => next.contains(one) }) || next.is_empty() {
+            f.name.clone()
+        } else {
+            "${f.name}:${std.text.join(next, ",")}"
+        }
         let said: str = if by == tab.by || tab.by.is_empty() && board is .Some(_) && by == f.name { "" } else { by }
-        out.push(part.Item { words: if name.is_empty() { t"None" } else { web.Words { key: name.clone() } }, act: web.go(lay.to(ListAt { by: said, ..at.clone() })), on, marks: .Any, apart: i == 0 })
+        out.push(part.Item {
+            words: if name.is_empty() { t"None" } else { web.Words { key: name.clone() } },
+            act: web.go(lay.to(ListAt { by: said, ..at.clone() })),
+            on,
+            marks: .Any,
+            apart: i == 0,
+        })
     }
     out
 }

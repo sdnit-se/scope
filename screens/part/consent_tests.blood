@@ -7,14 +7,33 @@ struct Person_ { r: Option<web.Record> = .None }
 @derive(std.Json)
 struct Nowhere { open: str = "" }
 impl web.Page<Nowhere, str> for Person_ {
-    fn asks(mut s: Self, at: Nowhere, mut d: web.Data) { let _ = at; if d.look<scope.Find, Rows>("find", scope.Find { kind: "person" }).1 is .Some(all) { s.r = all.rows.get_cloned(0) } }
-    fn on(mut s: Self, mut at: Nowhere, what: str, mut d: web.Data) { let _ = (s.r.is_some(), at.open.is_empty(), what.is_empty(), d.now); at.open = "" }
+    fn asks(mut s: Self, at: Nowhere, mut d: web.Data) {
+        let _ = at
+        if d.look<scope.Find, Rows>("find", scope.Find { kind: "person" }).1 is .Some(all) { s.r = all.rows.get_cloned(0) }
+    }
+    fn on(mut s: Self, mut at: Nowhere, what: str, mut d: web.Data) {
+        let _ = (s.r.is_some(), at.open.is_empty(), what.is_empty(), d.now)
+        at.open = ""
+    }
     fn view(s: Self, at: Nowhere, mut v: web.View) { let _ = at; if s.r is .Some(r) { consents(mut v, r) } }
 }
 fn asked_of(person: str, address: str, may: str = "\"see\",\"change\"", holds: str = "\"newsletters\":\"yes\"") -> web.Trial {
-    let kinds = "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[$may],\"fields\":[{\"name\":\"address\",\"words\":\"Address\",\"type\":\"link\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":false},{\"name\":\"blocked_at\",\"words\":\"Mailings blocked\",\"type\":\"time\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":true}]},{\"name\":\"consent\",\"words\":\"Consent\",\"label\":\"source\",\"may\":[\"see\"],\"fields\":[]}]"
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[$may],\"fields\":[{\"name\":\"address\",\"words\":\"Address\",\"type\":\"link\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":false},{\"name\":\"blocked_at\",\"words\":\"Mailings blocked\",\"type\":\"time\",\"one\":false,\"needed\":false,\"fixed\":false,\"common\":false,\"sets\":true}]},{\"name\":\"consent\",\"words\":\"Consent\",\"label\":\"source\",\"may\":[\"see\"],\"fields\":[]}]"
     let site = web.Site { around: site, does: .Some(does), pages: [web.page<Person_, Nowhere, str>("one")] }
-    web.trial(site, "/one", [("person", "[{\"id\":\"$NORA\",\"name\":\"Nora\",$person}]"), ("address", "[{\"id\":\"$HERS\",$address}]"), ("consent", "[{\"id\":\"$NORA\",\"about\":\"newsletters\",\"said\":\"yes\",\"source\":\"Signed up at the breakfast\",\"told_by\":\"website:newsletter\",\"happened\":\"2026-03-01T10:00:00Z\"}]")], kinds: kinds, says: [("consent.holds", "{$holds,\"addresses\":[\"$HERS\"],\"rests\":[\"consent\"]}")])
+    web.trial(
+        site, "/one",
+        [
+            ("person", "[{\"id\":\"$NORA\",\"name\":\"Nora\",$person}]"),
+            ("address", "[{\"id\":\"$HERS\",$address}]"),
+            (
+                "consent",
+                "[{\"id\":\"$NORA\",\"about\":\"newsletters\",\"said\":\"yes\",\"source\":\"Signed up at the breakfast\",\"told_by\":\"website:newsletter\",\"happened\":\"2026-03-01T10:00:00Z\"}]",
+            ),
+        ],
+        kinds: kinds,
+        says: [("consent.holds", "{$holds,\"addresses\":[\"$HERS\"],\"rests\":[\"consent\"]}")],
+    )
 }
 const HAS: str = "\"email\":\"nora@stenvik.example\",\"address\":{\"id\":\"00000000-0000-4000-8000-00000000000b\"}"
 
@@ -22,7 +41,11 @@ fn recorded(p: web.Trial) -> u64 { p.sent.fold(0u64, { n, one => if one.contains
 
 test "what holds stands on one line, and how and when it was said is one press in" {
     let p = asked_of(HAS, "\"newsletters\":\"yes\",\"stopped_at\":null")
-    assert p.shows("Yes, 1 Mar") && !p.shows("Tracking in mail") && !p.shows("No mail") && !p.shows("Signed up at the breakfast") && !p.shows("They say no")
+    assert p.shows("Yes, 1 Mar")
+        && !p.shows("Tracking in mail")
+        && !p.shows("No mail")
+        && !p.shows("Signed up at the breakfast")
+        && !p.shows("They say no")
     p.press("Yes, 1 Mar")
     assert p.shows("Signed up at the breakfast") && p.shows("Written down by the website")
     assert p.has_attr("aria-disabled", "true")
@@ -36,7 +59,13 @@ test "what holds stands on one line, and how and when it was said is one press i
     p.press("Write it down")
     assert p.shows("No, 26 Dec") && !p.shows("They say no") && recorded(p) == 0
     p.waits(web.HELD_FOR.to_u64())
-    assert p.sent.any({ one => one.contains("\"do\":\"consent.record\"") && one.contains("\"person\":\"$NORA\",\"email\":\"nora@stenvik.example\"") && one.contains("\"yes\":false,\"source\":\"Called Kerstin\",\"happened\":\"2026-12-26T22:59:59") })
+    assert p.sent.any(
+        { one =>
+            one.contains("\"do\":\"consent.record\"")
+                && one.contains("\"person\":\"$NORA\",\"email\":\"nora@stenvik.example\"")
+                && one.contains("\"yes\":false,\"source\":\"Called Kerstin\",\"happened\":\"2026-12-26T22:59:59")
+        },
+    )
 }
 
 test "a yes at the fair is one press, which can be taken back until it is written down for good" {
@@ -53,7 +82,8 @@ test "a yes at the fair is one press, which can be taken back until it is writte
     assert recorded(p) == 0
     p.press("Yes")
     p.waits(web.HELD_FOR.to_u64())
-    assert recorded(p) == 1 && p.sent.any({ one => one.contains("\"about\":\"newsletters\",\"yes\":true,\"source\":\"Told us\",\"happened\":\"2026-12-27T") })
+    assert recorded(p) == 1
+        && p.sent.any({ one => one.contains("\"about\":\"newsletters\",\"yes\":true,\"source\":\"Told us\",\"happened\":\"2026-12-27T") })
     p.settles()
     assert p.shows("Yes, 27 Dec")
     assert !p.shows("Undo")

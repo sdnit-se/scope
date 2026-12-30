@@ -19,7 +19,11 @@ priv service Db {
 priv enum Ending { Stays, Goes, Again(Vec<Unput>) }
 
 pub struct Memory {
-    priv last: i64 = 0, priv shape: ShapeKnown = ShapeKnown {}, priv writes: u64 = 0, priv knows: Vec<Unput> = [], priv ending: Ending = .Stays,
+    priv last: i64 = 0,
+    priv shape: ShapeKnown = ShapeKnown {},
+    priv writes: u64 = 0,
+    priv knows: Vec<Unput> = [],
+    priv ending: Ending = .Stays,
     priv touched: Vec<str> = [], priv shuts: bool = false,
 }
 
@@ -40,11 +44,16 @@ pub layer Db.Hosted(memory: std.sync.Mutex<Memory>): Db needs { host.Database, s
     fn keep(more: (mut ShapeKnown) -> ()) { memory.with({ mut k => more(mut k.shape) }) }
 }
 
-priv fn in_words(memory: std.sync.Mutex<Memory>, query: sql.Query) -> (str, Vec<sql.Val>) needs { host.Database, std.Log } fails { Refusal } {
+priv fn in_words(
+    memory: std.sync.Mutex<Memory>,
+    query: sql.Query,
+) -> (str, Vec<sql.Val>) needs { host.Database, std.Log } fails { Refusal } {
     let (text, values) = query.build(.Sqlite) catch { e => fail logged("a question cannot be written", std.text.show(e)) }
     let (now, says): (str, Vec<(str, str)>) = (moment_text(memory.with({ k => k.last })), [])
     if text.contains(":now") { says.push((":now", now.clone())) }
-    if text.contains(":today") { says.push((":today", day_in(host.Database.text(ZONE_HERE, []) catch { e => fail not_done(e, ZONE_HERE) } ?? "", now))) }
+    if text.contains(":today") {
+        says.push((":today", day_in(host.Database.text(ZONE_HERE, []) catch { e => fail not_done(e, ZONE_HERE) } ?? "", now)))
+    }
     let numbers = if values.len() + says.len() > MOST_VALUES { said_once(mut values) } else { [] }
     if !says.is_empty() || !numbers.is_empty() { text = with_said(text, mut values, says, numbers) }
     (text, values)
@@ -57,7 +66,9 @@ priv fn read_by(memory: std.sync.Mutex<Memory>, query: sql.Query) -> Vec<str> ne
 
 priv fn asked(memory: std.sync.Mutex<Memory>, query: sql.Query) -> str needs { host.Database, std.Log } fails { Refusal } {
     let (text, values) = in_words(memory, query)?
-    if values.len() > MOST_VALUES || text.len() > LONGEST_ASKED { fail Refusal.new(.Invalid, "That is too much for one question. Ask for less at a time.") }
+    if values.len() > MOST_VALUES || text.len() > LONGEST_ASKED {
+        fail Refusal.new(.Invalid, "That is too much for one question. Ask for less at a time.")
+    }
     if !text.trim().starts_with("SELECT") { memory.with({ mut k => k.writes += 1 }) }
     host.Database.text(text, values) catch { e => fail not_done(e, text) } ?? ""
 }
@@ -70,7 +81,8 @@ priv fn call_begun(memory: std.sync.Mutex<Memory>, now: i64, knows: Vec<Unput>) 
         k.touched = []
         k.shuts = false
         k.shape.begins()
-    } })
+    }
+    })
 }
 
 priv fn touch(mut k: Memory, kinds: Vec<str>, shuts: bool) {
@@ -130,7 +142,11 @@ priv fn not_done(e: host.Refused, text: str) -> Refusal needs { std.Log } {
     let said = e.said.split(": ")
     let last = said[said.len() - 1].replace("index '", "").replace("'", "")
     match e.why {
-        .Alike => if last == "record.uid" { Refusal.new(.Taken, "There is a record with that id already.") } else { Refusal.new(.Taken, last) },
+        .Alike => if last == "record.uid" {
+            Refusal.new(.Taken, "There is a record with that id already.")
+        } else {
+            Refusal.new(.Taken, last)
+        },
         .Rule | .Told => Refusal.new(.Invalid, last),
         .Link => Refusal.new(.Invalid, "That does not fit with what is there: something that it leads to is gone."),
         .Empty => Refusal.on(last, "$last cannot be empty."),

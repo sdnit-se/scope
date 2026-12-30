@@ -26,7 +26,11 @@ priv fn key_in(text: str) -> Option<str> {
     if key.starts_with("/") || key.split("/").any({ part => part is "." | ".." }) { .None } else { .Some(key) }
 }
 
-priv fn kept_there(ask: host.Request, folder: str, key: str) -> host.Response needs { std.sys.Fs, host.Settings } fails { std.sys.IoError } {
+priv fn kept_there(
+    ask: host.Request,
+    folder: str,
+    key: str,
+) -> host.Response needs { std.sys.Fs, host.Settings } fails { std.sys.IoError } {
     match ask.method {
         "PUT" => { put(folder, key, ask.body)?; answers(204) },
         "DELETE" => {
@@ -63,7 +67,11 @@ priv fn listed(folder: str, at: str, mut all: Vec<Lies>) needs { std.sys.Fs } fa
     for one in std.sys.Fs.list("$folder/$at")? {
         let path = "$at${one.name}"
         let there = std.sys.Fs.stat("$folder/$path")?
-        if there.kind is .Dir { listed(folder, "$path/", mut all)? } else if !one.name.ends_with(COMING) { all.push(Lies { key: path, size: there.len }) }
+        if there.kind is .Dir {
+            listed(folder, "$path/", mut all)?
+        } else if !one.name.ends_with(COMING) {
+            all.push(Lies { key: path, size: there.len })
+        }
     }
 }
 
@@ -123,7 +131,8 @@ pub layer Pours.FromFolder: Pours needs { std.sys.Fs, host.Settings } {
             let .Ok(n) = went else { return .Abort }
             p[i].at += n
             if p[i].at >= p[i].to { .Done } else if n == 0 { .Abort } else { .More }
-        } })
+        }
+        })
     }
 }
 

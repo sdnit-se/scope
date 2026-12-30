@@ -6,11 +6,24 @@ priv bundle NativeTls = { tls.awslc.Sys, tls.awslc.Live }
 priv shareable service Program { fn answered(errand: host.Errand) -> host.Answer; }
 
 pub layer Program.Scope: Program
-    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+    needs {
+        host.Database,
+        host.Crypto,
+        host.Alarm,
+        host.Windows,
+        host.Web,
+        host.Kept,
+        host.Settings,
+        std.sys.Clock,
+        std.sys.Random,
+        std.Log,
+    }
 {
     fn answered(errand: host.Errand) -> host.Answer {
         let (address, somewhere) = (host.Settings.setting("SCOPE_ADDRESS") ?? "", host.Settings.setting("SCOPE_COPIES").is_some())
-        provide { copies.Copied.Here(address, somewhere), host.Alarm.WithCopies } { copies.answered(errand, { one => scope.answered(one) }) }
+        provide { copies.Copied.Here(address, somewhere), host.Alarm.WithCopies } {
+            copies.answered(errand, { one => scope.answered(one) })
+        }
     }
 }
 
@@ -23,7 +36,15 @@ pub layer Settings.Here(all: Vec<(str, str)>): host.Settings {
     }
 }
 
-priv fn settings() -> Vec<(str, str)> needs { std.sys.Env } { [(name.clone(), std.sys.Env.var(name) ?? "") for name in ["SCOPE_LISTEN", "SCOPE_DATABASE", "SCOPE_FRONT", "SCOPE_NEXT", "SCOPE_ADDRESS", "SCOPE_SECRET", "SCOPE_SECRET_BEFORE", "SCOPE_OUTSIDE", "SCOPE_FILES", "SCOPE_COPIES", "SCOPE_REVISION", "SSL_CERT_FILE"]] }
+priv fn settings() -> Vec<(str, str)> needs { std.sys.Env } {
+    [
+        (name.clone(), std.sys.Env.var(name) ?? "")
+        for name in [
+            "SCOPE_LISTEN", "SCOPE_DATABASE", "SCOPE_FRONT", "SCOPE_NEXT", "SCOPE_ADDRESS", "SCOPE_SECRET", "SCOPE_SECRET_BEFORE",
+            "SCOPE_OUTSIDE", "SCOPE_FILES", "SCOPE_COPIES", "SCOPE_REVISION", "SSL_CERT_FILE",
+        ]
+    ]
+}
 
 priv shareable service Turn { fn begins(); fn ends(); fn begins_reading(); fn ends_reading(); }
 
@@ -125,22 +146,46 @@ priv fn printed(said: str) needs { std.sys.Stdio } fails { Stopped } {
 }
 
 pub fn main() -> u8 {
-    provide { Room, std.os.Libc, std.sys.Host, std.tasks.PoolTasks, std.Log.Null, log.Stderr(log.Stderr.Config { format: .Json }), sqlite.Kept, NativeCrypto, NativeTls } {
+    provide {
+        Room,
+        std.os.Libc,
+        std.sys.Host,
+        std.tasks.PoolTasks,
+        std.Log.Null,
+        log.Stderr(log.Stderr.Config { format: .Json }),
+        sqlite.Kept,
+        NativeCrypto,
+        NativeTls,
+    } {
         let quiet = std.sys.ignore_sigpipe_scoped() catch { std.os.Errno { .. } => return 1 }
         defer std.sys.SigpipeGuard.restore(move quiet)
         let args = std.os.args()
         try {
             let what = args.get(0) ?? ""
             let file = if what == "types" { "" } else { std.sys.Env.var_non_empty("SCOPE_DATABASE") ?? "scope.db" }
-            provide { Windows.Open, sqlite.Database.File(file, ""), Turn.One, Settings.Here(settings()), http.DnsLookup, Web.Direct, Later.Kept, Kept.Here, Program.Scope } {
+            provide {
+                Windows.Open,
+                sqlite.Database.File(file, ""),
+                Turn.One,
+                Settings.Here(settings()),
+                http.DnsLookup,
+                Web.Direct,
+                Later.Kept,
+                Kept.Here,
+                Program.Scope,
+            } {
                 match what {
                     "serve" if args.len() == 1 => serve()?,
                     "link" if args.len() == 2 => printed(link_for(args[1])?)?,
                     "copy" if args.len() == 2 => sqlite.Around.saved(args[1]) catch { e => fail Stopped { why: e.said.clone() } },
                     _ => {
                         let comes = std.bytes.Bytes.new()
-                        if what == "restored" || what == "files-back" && !std.sys.Stdio.is_tty(0) { while (std.sys.Stdio.read_in(mut comes) ?? 0) > 0 {} }
-                        let answer = carried_out(host.Errand { what: .Commanded { words: args.clone(), comes: std.text.from_utf8_lossy(comes) } })
+                        if what == "restored" || what == "files-back" && !std.sys.Stdio.is_tty(0) {
+                            while (std.sys.Stdio.read_in(mut comes) ?? 0) > 0 {}
+                        }
+                        let answer = carried_out(host.Errand {
+                            what: .Commanded { words: args.clone(), comes: std.text.from_utf8_lossy(comes) },
+                        })
                         let said = std.text.from_utf8_lossy(answer.body)
                         if answer.status != 200 { fail Stopped { why: said } }
                         printed(said)?

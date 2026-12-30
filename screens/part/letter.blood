@@ -14,7 +14,11 @@ pub fn Bag.read(text: str) -> Bag {
     let out: Vec<(str, str)> = []
     let c = std.json.Cursor.new(std.bytes.of_str(text).view_of())
     while (c.next_field() catch { std.json.Bad { .. } => .None }) is .Some(f) {
-        out.push((f.key_str() catch { std.json.Bad { .. } => continue }, std.text.from_utf8_lossy(f.value.raw() catch { std.json.Bad { .. } => continue })))
+        out.push(
+            (f.key_str() catch { std.json.Bad { .. } => continue }, std.text.from_utf8_lossy(
+                f.value.raw() catch { std.json.Bad { .. } => continue },
+            )),
+        )
     }
     Bag { has: out }
 }
@@ -37,9 +41,15 @@ pub fn Bag.with(b: Bag, name: str, value: str) -> Bag {
     if !there && value != "null" { out.push((name.clone(), value.clone())) }
     Bag { has: out }
 }
-pub fn Bag.deep(b: Bag, path: str) -> str { if (try path.split_once(".")).ok() is .Some(two) { Bag.read(b.at(two.before)).at(two.after) } else { b.at(path) } }
+pub fn Bag.deep(b: Bag, path: str) -> str {
+    if (try path.split_once(".")).ok() is .Some(two) { Bag.read(b.at(two.before)).at(two.after) } else { b.at(path) }
+}
 pub fn Bag.with_deep(b: Bag, path: str, value: str) -> Bag {
-    if (try path.split_once(".")).ok() is .Some(two) { b.with(two.before, Bag.read(b.at(two.before)).with(two.after, value).raw()) } else { b.with(path, value) }
+    if (try path.split_once(".")).ok() is .Some(two) {
+        b.with(two.before, Bag.read(b.at(two.before)).with(two.after, value).raw())
+    } else {
+        b.with(path, value)
+    }
 }
 pub fn Bag.id(b: Bag) -> str { b.text("id") }
 pub fn Bag.sort(b: Bag) -> str { b.text("type") }
@@ -47,7 +57,9 @@ pub fn Bag.sort(b: Bag) -> str { b.text("type") }
 fn each_in(text: str) -> Vec<str> {
     let out: Vec<str> = []
     let c = std.json.Cursor.new(std.bytes.of_str(text).view_of())
-    while (c.next_elem() catch { std.json.Bad { .. } => .None }) is .Some(one) { out.push(std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => continue })) }
+    while (c.next_elem() catch { std.json.Bad { .. } => .None }) is .Some(one) {
+        out.push(std.text.from_utf8_lossy(one.raw() catch { std.json.Bad { .. } => continue }))
+    }
     out
 }
 fn list_of(all: Vec<str>) -> str { "[${std.text.join(all, ",")}]" }
@@ -75,14 +87,18 @@ pub fn Letter.read(is_design: bool, content: str, look: str) -> Letter {
     Letter {
         is_design, subject: own.text("subject"), preheader: own.text("preheader"), page: Bag.read(around.at("page")),
         body: [Section.read(one) for one in each_in(own.at(if is_design { "starter" } else { "sections" }))],
-        header: if header == "null" { .None } else { .Some(Section.read(header)) }, footer: Section.read(around.at("footer")), lang: lang_of(content),
+        header: if header == "null" { .None } else { .Some(Section.read(header)) },
+        footer: Section.read(around.at("footer")),
+        lang: lang_of(content),
     }
 }
 pub fn lang_of(content: str) -> str { if Bag.read(content).text("lang") == "en" { "en" } else { "" } }
 pub fn in_lang(content: str, lang: str) -> str { Bag.read(content).with("lang", if lang == "en" { "\"en\"" } else { "null" }).raw() }
 pub fn Letter.content(l: Letter) -> str {
     let lang = if l.lang == "en" { ",\"lang\":\"en\"" } else { "" }
-    if !l.is_design { return "{\"subject\":${std.json.encode(l.subject)},\"preheader\":${std.json.encode(l.preheader)},\"sections\":${sections_raw(l.body)}$lang}" }
+    if !l.is_design {
+        return "{\"subject\":${std.json.encode(l.subject)},\"preheader\":${std.json.encode(l.preheader)},\"sections\":${sections_raw(l.body)}$lang}"
+    }
     let header = if l.header is .Some(it) { "\"header\":${it.raw()}," } else { "" }
     "{\"page\":${l.page.raw()},$header\"footer\":${l.footer.raw()},\"starter\":${sections_raw(l.body)}$lang}"
 }
@@ -100,9 +116,15 @@ pub fn Letter.section(l: Letter, id: str) -> Option<Section> {
 }
 pub struct Found { pub section: Section, pub column: u64, pub at: u64, pub part: Bag }
 pub fn Letter.find(l: Letter, id: str) -> Option<Found> {
-    for s in l.sections() { for c in 0..s.cols.len() { for p in 0..s.cols[c].parts.len() {
-        if s.cols[c].parts[p].id() == id { return .Some(Found { section: s.clone(), column: c, at: p, part: s.cols[c].parts[p].clone() }) }
-    } } }
+    for s in l.sections() {
+        for c in 0..s.cols.len() {
+            for p in 0..s.cols[c].parts.len() {
+                if s.cols[c].parts[p].id() == id {
+                    return .Some(Found { section: s.clone(), column: c, at: p, part: s.cols[c].parts[p].clone() })
+                }
+            }
+        }
+    }
     .None
 }
 pub fn Letter.is_header(l: Letter, id: str) -> bool { l.header is .Some(it) && it.id == id }
@@ -155,7 +177,15 @@ pub fn Letter.removes(mut l: Letter, id: str) {
 pub fn Letter.beside(l: Letter, id: str) -> str {
     let .Some(f) = l.find(id) else { return "" }
     let parts = f.section.cols[f.column].parts.clone()
-    if f.at > 0 { parts[f.at - 1].id() } else if parts.len() > 1 { parts[1].id() } else if f.section.cols.len() > 1 { f.section.id.clone() } else { "" }
+    if f.at > 0 {
+        parts[f.at - 1].id()
+    } else if parts.len() > 1 {
+        parts[1].id()
+    } else if f.section.cols.len() > 1 {
+        f.section.id.clone()
+    } else {
+        ""
+    }
 }
 
 pub fn Letter.places(mut l: Letter, part: Bag, spot: Spot, mut ids: Ids) {
@@ -190,7 +220,10 @@ pub fn Letter.places(mut l: Letter, part: Bag, spot: Spot, mut ids: Ids) {
             l.puts(s)
         },
         .Own { before } => {
-            if from is .Some(f) && l.is_body(f.section.id) && f.section.cols.len() == 1 && f.section.cols[0].parts.len() == 1 { l.places_section(f.section, before); return }
+            if from is .Some(f) && l.is_body(f.section.id) && f.section.cols.len() == 1 && f.section.cols[0].parts.len() == 1 {
+                l.places_section(f.section, before)
+                return
+            }
             l.takes(id)
             l.places_section(Section { id: ids.next(), cols: [Column { id: ids.next(), parts: [part.clone()] }] }, before)
         },
@@ -268,13 +301,24 @@ pub fn Section.lined(s: Section, line: u64, now: u64) -> Section {
 pub fn Letter.heads(mut l: Letter, mut ids: Ids) {
     if !l.is_design || l.header.is_some() { return }
     let logo = begun("logo").with("id", std.json.encode(ids.next()))
-    l.header = .Some(Section { id: ids.next(), cols: [Column { id: ids.next(), parts: [logo] }], set: Bag { has: [("pt", "22"), ("pb", "18")] } })
+    l.header = .Some(Section {
+        id: ids.next(),
+        cols: [Column { id: ids.next(), parts: [logo] }],
+        set: Bag { has: [("pt", "22"), ("pb", "18")] },
+    })
 }
 
 pub fn begun(sort: str) -> Bag {
     let set = match sort {
-        "heading" => "\"level\":2", "image" => "\"width\":100,\"align\":\"center\"", "button" => "\"align\":\"left\"", "divider" => "\"thick\":1,\"width\":100,\"line\":\"solid\"", "spacer" => "\"h\":32",
-        "social" => "\"nets\":[\"linkedin\",\"youtube\",\"web\"],\"look\":\"dark\",\"size\":32,\"align\":\"center\"", "logo" => "\"size\":22,\"align\":\"left\"", "footer" => "\"align\":\"center\",\"size\":12", _ => "",
+        "heading" => "\"level\":2",
+        "image" => "\"width\":100,\"align\":\"center\"",
+        "button" => "\"align\":\"left\"",
+        "divider" => "\"thick\":1,\"width\":100,\"line\":\"solid\"",
+        "spacer" => "\"h\":32",
+        "social" => "\"nets\":[\"linkedin\",\"youtube\",\"web\"],\"look\":\"dark\",\"size\":32,\"align\":\"center\"",
+        "logo" => "\"size\":22,\"align\":\"left\"",
+        "footer" => "\"align\":\"center\",\"size\":12",
+        _ => "",
     }
     Bag.read("{\"id\":\"\",\"type\":\"$sort\"${if set.is_empty() { "" } else { ",$set" }}}")
 }
@@ -287,12 +331,18 @@ pub fn begun_as(what: str) -> Bag {
 pub fn Letter.splits(mut l: Letter, id: str, new: Bag, mut ids: Ids) -> bool {
     let .Some(f) = l.find(id) else { return false }
     let blocks = each_in(f.part.at("text"))
-    let i = blocks.find_index({ one => Bag.read(one).at("list") != "true" && !sign_in(std.text.join([r.text.clone() for r in all_runs("[$one]")], "")).is_empty() }) ?? return false
+    let i = blocks.find_index(
+        { one =>
+            Bag.read(one).at("list") != "true" && !sign_in(std.text.join([r.text.clone() for r in all_runs("[$one]")], "")).is_empty()
+        },
+    ) ?? return false
     let c = f.section.cols[f.column].clone()
     let next = if f.at + 1 < c.parts.len() { c.parts[f.at + 1].id() } else { "" }
     let (over, below) = (list_of([one.clone() for one in blocks[..i]]), list_of([one.clone() for one in blocks[i + 1..]]))
     l.places(new, .In { column: c.id.clone(), before: next.clone() }, mut ids)
-    if !is_unwritten(below) { l.places(f.part.with("text", below).with("id", std.json.encode(ids.next())), .In { column: c.id.clone(), before: next }, mut ids) }
+    if !is_unwritten(below) {
+        l.places(f.part.with("text", below).with("id", std.json.encode(ids.next())), .In { column: c.id.clone(), before: next }, mut ids)
+    }
     if is_unwritten(over) { l.removes(id) } else { l.puts_part(f.part.with("text", over)) }
     true
 }
@@ -300,7 +350,9 @@ const WORDS: Vec<str> = ["text", "label", "link", "src", "alt", "crop", "role", 
 fn wordless(s: Section, mut ids: Ids) -> Section {
     let out = fresh(s, mut ids)
     let cols: Vec<Column> = []
-    for c in out.cols { cols.push(Column { parts: [Bag { has: [one.clone() for one in p.has if !WORDS.contains(one.0)] } for p in c.parts], ..c.clone() }) }
+    for c in out.cols {
+        cols.push(Column { parts: [Bag { has: [one.clone() for one in p.has if !WORDS.contains(one.0)] } for p in c.parts], ..c.clone() })
+    }
     Section { cols, ..out }
 }
 pub fn Letter.as_design(l: Letter, mut ids: Ids) -> Letter {
@@ -314,7 +366,9 @@ pub struct No { pub part: str, pub phone: bool }
 pub fn Letter.crowds(l: Letter, was: Letter) -> Option<No> {
     let (before, after) = (was.misfits(), l.misfits())
     for one in after {
-        if before.filter({ it => it.part == one.part }).len() < after.filter({ it => it.part == one.part }).len() { return .Some(No { part: one.part.clone(), phone: one.phone }) }
+        if before.filter({ it => it.part == one.part }).len() < after.filter({ it => it.part == one.part }).len() {
+            return .Some(No { part: one.part.clone(), phone: one.phone })
+        }
     }
     .None
 }
@@ -323,13 +377,27 @@ pub fn Letter.misfits(l: Letter) -> Vec<scope.designer.Misfit> {
     scope.designer.misfits(scope.designer.Design { page: page_of(l), header, footer: measured(l.footer) }, [measured(s) for s in l.body])
 }
 fn measured(s: Section) -> scope.designer.Section {
-    scope.designer.Section { id: s.id.clone(), cols: [scope.designer.Column { id: c.id.clone(), share: c.share, parts: [measured_part(p) for p in c.parts] } for c in s.cols], px: s.set.said("px"), gap: s.set.said("gap"), hide_mobile: s.set.is("hideMobile"), keep_mobile: s.set.is("keepMobile") }
+    scope.designer.Section {
+        id: s.id.clone(),
+        cols: [scope.designer.Column { id: c.id.clone(), share: c.share, parts: [measured_part(p) for p in c.parts] } for c in s.cols],
+        px: s.set.said("px"),
+        gap: s.set.said("gap"),
+        hide_mobile: s.set.is("hideMobile"),
+        keep_mobile: s.set.is("keepMobile"),
+    }
 }
 fn measured_part(p: Bag) -> scope.designer.Part {
     let box = Bag.read(p.at("box"))
     scope.designer.Part {
-        id: p.id(), sort: p.sort(), size: p.at("size"), level: p.number("level", 1), spacing: p.said("spacing"), look: if p.at("look") == "null" { .None } else { .Some(p.text("look")) },
-        nets: (try std.json.decode<Vec<str>>(p.at("nets"))).ok() ?? [], badge: if p.at("badge") == "null" { "round" } else { p.text("badge") }, text: if p.sort() == "text" { p.at("text") } else { "[]" },
+        id: p.id(),
+        sort: p.sort(),
+        size: p.at("size"),
+        level: p.number("level", 1),
+        spacing: p.said("spacing"),
+        look: if p.at("look") == "null" { .None } else { .Some(p.text("look")) },
+        nets: (try std.json.decode<Vec<str>>(p.at("nets"))).ok() ?? [],
+        badge: if p.at("badge") == "null" { "round" } else { p.text("badge") },
+        text: if p.sort() == "text" { p.at("text") } else { "[]" },
         frame: scope.designer.Frame { px: box.number("px", 0), bw: box.number("bw", 0) },
     }
 }

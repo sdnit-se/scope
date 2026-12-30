@@ -38,7 +38,23 @@ fn World.begins(mut w: World, move was: Option<web.Saved>, fell: u64) {
     w.focus = 0
     w.made = 0
     w.up = false
-    let out = w.app.begin(w.site, web.Begins { address: w.past[w.at].clone(), wide: w.wide, touch: w.wide < 600, zone: "Europe/Stockholm", ahead: 3_600, home: "https://scope.example.test", kept: w.kept.clone(), checking: w.checks.values(), was, fell, dice: web.Dice { one: w.now.to_u64(), two: 77 } }, w.now.to_f64())
+    let out = w.app.begin(
+        w.site,
+        web.Begins {
+            address: w.past[w.at].clone(),
+            wide: w.wide,
+            touch: w.wide < 600,
+            zone: "Europe/Stockholm",
+            ahead: 3_600,
+            home: "https://scope.example.test",
+            kept: w.kept.clone(),
+            checking: w.checks.values(),
+            was,
+            fell,
+            dice: web.Dice { one: w.now.to_u64(), two: 77 },
+        },
+        w.now.to_f64(),
+    )
     w.does(out)
 }
 
@@ -56,31 +72,52 @@ fn World.does(mut w: World, out: str) {
     let all = std.json.decode<ToDo_>(out) catch { bad => { w.says("what the browser is to do cannot be read: ${bad.format()}"); return } }
     if w.focus != 0 && w.node(w.focus).is_none() { w.focus = 0; w.holds = "" }
     w.first_ones()
-    for one in all.then { match one {
-        .Fetch { id, body } => { w.reviewed(body); if !w.app.v.knows { w.early.append_move(steps_of(body)) }; w.waits.push((id.clone(), body.clone())) },
-        .Go { to, push } => {
-            w.typed.retain({ one => !to.contains(one.word) })
-            if push { w.past.truncate(w.at + 1); w.past.push(to.clone()); w.at += 1 } else { w.past[w.at] = to.clone() }
-        },
-        .Focus { node, .. } => { if w.node(node) is .Some(i) { w.focus = node; w.holds = w.app.drawn.attr(i, "value") ?? "" } else { w.says("the keyboard is sent to what is not there") } },
-        .Keep { name, value, checking } => {
-            w.kept.insert(name.clone(), value.clone())
-            if checking.is_empty() { let _ = w.checks.remove(name) } else { w.checks.insert(name.clone(), checking.clone()) }
-        },
-        .OnClose { name, value, .. } => { if !value.is_empty() { w.kept.insert(name.clone(), value.clone()) } },
-        .Aside { sheet } => w.sheet = sheet.clone(),
-        .Chance => w.tells(web.Happened { what: "chance", text: "x".repeat(43) }),
-        .Copy { .. } | .CopyLink => w.tells(web.Happened { what: "copied", status: 200 }),
-        .Read { key } => w.tells(web.Happened { what: "read", text: key.clone(), status: 200 }, "Name,Amount\nÅsa,12\nBo 🙂,7"),
-        .Picture { call, .. } => w.tells(web.Happened { what: "pictured", text: call.clone(), status: 200 }, "{\"src\":\"${"ab".repeat(32)}\"}"),
-        .Pour { id, .. } => w.tells(web.Happened { what: "poured", text: id.clone(), status: 200 }, "{}"),
-        .Pack { .. } => w.tells(web.Happened { what: "packed" }),
-        .Line { .. } => { w.up = true; w.tells(web.Happened { what: "up" }) },
-        .Hang => { w.up = false; w.tells(web.Happened { what: "down" }) },
-        .Insert { node, text } => { let now = "${w.holds}$text"; w.focus = node; w.holds = now.clone(); w.tells(web.Happened { what: "type", node, text: now }) },
-        .Anew => { w.out = false; w.begins(.None, 0); return },
-        _ => (),
-    } }
+    for one in all.then {
+        match one {
+            .Fetch { id, body } => {
+                w.reviewed(body)
+                if !w.app.v.knows { w.early.append_move(steps_of(body)) }
+                w.waits.push((id.clone(), body.clone()))
+            },
+            .Go { to, push } => {
+                w.typed.retain({ one => !to.contains(one.word) })
+                if push { w.past.truncate(w.at + 1); w.past.push(to.clone()); w.at += 1 } else { w.past[w.at] = to.clone() }
+            },
+            .Focus { node, .. } => {
+                if w.node(node) is .Some(i) {
+                    w.focus = node
+                    w.holds = w.app.drawn.attr(i, "value") ?? ""
+                } else {
+                    w.says("the keyboard is sent to what is not there")
+                }
+            },
+            .Keep { name, value, checking } => {
+                w.kept.insert(name.clone(), value.clone())
+                if checking.is_empty() { let _ = w.checks.remove(name) } else { w.checks.insert(name.clone(), checking.clone()) }
+            },
+            .OnClose { name, value, .. } => { if !value.is_empty() { w.kept.insert(name.clone(), value.clone()) } },
+            .Aside { sheet } => w.sheet = sheet.clone(),
+            .Chance => w.tells(web.Happened { what: "chance", text: "x".repeat(43) }),
+            .Copy { .. } | .CopyLink => w.tells(web.Happened { what: "copied", status: 200 }),
+            .Read { key } => w.tells(web.Happened { what: "read", text: key.clone(), status: 200 }, "Name,Amount\nÅsa,12\nBo 🙂,7"),
+            .Picture { call, .. } => w.tells(
+                web.Happened { what: "pictured", text: call.clone(), status: 200 },
+                "{\"src\":\"${"ab".repeat(32)}\"}",
+            ),
+            .Pour { id, .. } => w.tells(web.Happened { what: "poured", text: id.clone(), status: 200 }, "{}"),
+            .Pack { .. } => w.tells(web.Happened { what: "packed" }),
+            .Line { .. } => { w.up = true; w.tells(web.Happened { what: "up" }) },
+            .Hang => { w.up = false; w.tells(web.Happened { what: "down" }) },
+            .Insert { node, text } => {
+                let now = "${w.holds}$text"
+                w.focus = node
+                w.holds = now.clone()
+                w.tells(web.Happened { what: "type", node, text: now })
+            },
+            .Anew => { w.out = false; w.begins(.None, 0); return },
+            _ => (),
+        }
+    }
 }
 
 fn World.first_ones(mut w: World) {
@@ -97,14 +134,21 @@ fn World.first_ones(mut w: World) {
 const LETTERS: Vec<str> = ["mail.write", "reply.write", "mailing.write"]
 fn World.reviewed(mut w: World, body: str) {
     let call = std.json.decode<Call_>(body) catch { std.json.Bad { .. } => return }
-    if !call.preview && call.expect.is_empty() { for one in call.steps { if LETTERS.contains(one.name) { w.says("${one.name} leaves without its review") } } }
+    if !call.preview && call.expect.is_empty() {
+        for one in call.steps { if LETTERS.contains(one.name) { w.says("${one.name} leaves without its review") } }
+    }
 }
 
-fn World.node(w: World, dom: u32) -> Option<u32> { for i in 0..w.app.drawn.nodes.len() { if w.app.drawn.nodes[i].dom == dom { return .Some(i.to_u32()) } }; .None }
+fn World.node(w: World, dom: u32) -> Option<u32> {
+    for i in 0..w.app.drawn.nodes.len() { if w.app.drawn.nodes[i].dom == dom { return .Some(i.to_u32()) } }
+    .None
+}
 fn World.attr(w: World, at: u32, name: str) -> str { w.app.drawn.attr(at, name) ?? "" }
 fn World.has(w: World, at: u32, name: str) -> bool { w.app.drawn.attr(at, name).is_some() }
 fn World.hears(w: World, at: u32, what: str) -> bool { w.attr(at, "on").split(" ").contains(what) }
-fn World.letters(w: World, at: u32) -> str { std.text.join([one[0].clone() for one in std.json.decode<Vec<Vec<str>>>(w.attr(at, "letters")) ?? []], "") }
+fn World.letters(w: World, at: u32) -> str {
+    std.text.join([one[0].clone() for one in std.json.decode<Vec<Vec<str>>>(w.attr(at, "letters")) ?? []], "")
+}
 fn World.reads(w: World, at: u32, most: u64 = 60) -> str {
     if w.has(at, "aria-hidden") { return "" }
     let n = w.app.drawn.nodes[at]
@@ -154,7 +198,10 @@ fn World.turns_to(mut w: World, to: u32) {
         if w.node(w.focus) is .Some(still) {
             let around = w.near(still, "leave")
             let to_now = if to_dom == 0 { web.NONE } else { w.node(to_dom) ?? web.NONE }
-            if around != web.NONE && !(to_now != web.NONE && w.is_in(to_now, around)) { let (dom, text) = (w.app.drawn.nodes[around].dom, w.holds.clone()); w.tells(web.Happened { what: "leave", node: dom, text }) }
+            if around != web.NONE && !(to_now != web.NONE && w.is_in(to_now, around)) {
+                let (dom, text) = (w.app.drawn.nodes[around].dom, w.holds.clone())
+                w.tells(web.Happened { what: "leave", node: dom, text })
+            }
         }
     }
     let now: Option<u32> = if to_dom == 0 { .None } else { w.node(to_dom) }
@@ -162,12 +209,18 @@ fn World.turns_to(mut w: World, to: u32) {
         w.focus = to_dom
         w.holds = w.attr(at, "value")
         let around = w.near(at, "enter")
-        if around != web.NONE { let dom = w.app.drawn.nodes[around].dom; w.tells(web.Happened { what: "enter", node: dom, text: w.row_of(at) }) }
+        if around != web.NONE {
+            let dom = w.app.drawn.nodes[around].dom
+            w.tells(web.Happened { what: "enter", node: dom, text: w.row_of(at) })
+        }
     } else { w.focus = 0; w.holds = "" }
 }
 fn World.row_of(w: World, at: u32) -> str {
     let i = at
-    while i != web.NONE { if w.has(i, "data-at") { return "${w.attr(i, "data-at")} ${w.attr(i, "data-key")}" }; i = w.app.drawn.nodes[i].parent }
+    while i != web.NONE {
+        if w.has(i, "data-at") { return "${w.attr(i, "data-at")} ${w.attr(i, "data-key")}" }
+        i = w.app.drawn.nodes[i].parent
+    }
     ""
 }
 fn World.key_of(w: World, at: u32) -> str { let row = w.row_of(at); if row.is_empty() { "" } else { row.split(" ")[1].clone() } }
@@ -179,13 +232,24 @@ fn World.writes(mut w: World, dom: u32, letters: str) {
         if marked.len() < 4 { return }
         if c == 10 { w.asks_text(dom, "insertParagraph"); continue }
         let line = web.NONE
-        for i in at.to_u64()..w.app.drawn.nodes.len() { let one = i.to_u32(); if w.attr(one, "data-line") == "${marked[2]}" && w.is_in(one, at) { line = one; break } }
+        for i in at.to_u64()..w.app.drawn.nodes.len() {
+            let one = i.to_u32()
+            if w.attr(one, "data-line") == "${marked[2]}" && w.is_in(one, at) {
+                line = one
+                break
+            }
+        }
         if line == web.NONE { w.says("the caret stands in a line that is not there"); return }
         let (one, n, out): (str, u64, str) = (std.text.from_scalar(c), 0, "")
-        for d in w.letters(line).chars() { if n == marked[3] { out.push(one) }; n += if d > 0xffff { 2 } else { 1 }; out.push(std.text.from_scalar(d)) }
+        for d in w.letters(line).chars() {
+            if n == marked[3] { out.push(one) }
+            n += if d > 0xffff { 2 } else { 1 }
+            out.push(std.text.from_scalar(d))
+        }
         if marked[3] >= n { out.push(one) }
         let then = std.num.min(marked[3], n) + (if c > 0xffff { 2 } else { 1 })
-        let said = "{\"Said\":{\"it\":{\"text\":${std.json.encode(out)},\"to\":{\"line\":${marked[2]},\"at\":$then},\"was\":\"${marked[0]} ${marked[1]} ${marked[2]} ${marked[3]}\",\"composes\":false,\"when\":${w.now}}}}"
+        let said =
+            "{\"Said\":{\"it\":{\"text\":${std.json.encode(out)},\"to\":{\"line\":${marked[2]},\"at\":$then},\"was\":\"${marked[0]} ${marked[1]} ${marked[2]} ${marked[3]}\",\"composes\":false,\"when\":${w.now}}}}"
         w.tells(web.Happened { what: "writes", node: dom, focus: dom, marked: "${marked[2]} $then ${marked[2]} $then", text: said })
     }
 }
@@ -193,7 +257,13 @@ fn World.asks_text(mut w: World, dom: u32, how: str, text: str = "") {
     let .Some(node) = w.node(dom) else { return }
     let at = w.attr(node, "marked").split(" ")
     if at.len() < 4 { return }
-    w.tells(web.Happened { what: "writes", node: dom, focus: dom, text: "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":\"\",\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${w.now}}}}" })
+    w.tells(web.Happened {
+        what: "writes",
+        node: dom,
+        focus: dom,
+        text:
+        "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":\"\",\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${w.now}}}}",
+    })
 }
 
 fn steps_of(body: str) -> Vec<str> { let call = std.json.decode<Call_>(body) ?? return []; [std.json.encode(one) for one in call.steps] }
@@ -212,14 +282,31 @@ fn World.lets(mut w: World, i: u64, how: str) {
     let writes = w.app.d.flights.any({ f => f.id == id && f.asks.is_empty() })
     w.server.now = w.now
     if how == "late" && writes && !w.server.done.contains(id) { w.server.over.push(id.clone()) }
-    if w.out { w.tells(web.Happened { what: "came", text: id, status: 401 }, "{\"code\":\"signed-out\",\"sentence\":\"Sign in.\"}"); return }
+    if w.out {
+        w.tells(web.Happened { what: "came", text: id, status: 401 }, "{\"code\":\"signed-out\",\"sentence\":\"Sign in.\"}")
+        return
+    }
     match how {
         "" => { let r = w.replies(id, body, writes); w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body) },
         "lost" => { let _ = w.replies(id, body, writes); w.tells(web.Happened { what: "came", text: id, status: 0 }) },
         "never" => w.tells(web.Happened { what: "came", text: id, status: 0 }),
-        "broken" => w.tells(web.Happened { what: "came", text: id, status: 500 }, "{\"code\":\"broken\",\"sentence\":\"Something broke in Scope.\"}"),
-        "out" => { w.out = true; w.tells(web.Happened { what: "came", text: id, status: 401 }, "{\"code\":\"signed-out\",\"sentence\":\"Sign in.\"}") },
-        _ => if resume || !writes || w.server.done.contains(id) { let r = w.replies(id, body, writes); w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body) } else { w.tells(web.Happened { what: "came", text: id, status: if how == "invalid" { 400 } else { 409 } }, "{\"code\":\"$how\",\"sentence\":\"The server says no.\"}") },
+        "broken" => w.tells(
+            web.Happened { what: "came", text: id, status: 500 },
+            "{\"code\":\"broken\",\"sentence\":\"Something broke in Scope.\"}",
+        ),
+        "out" => {
+            w.out = true
+            w.tells(web.Happened { what: "came", text: id, status: 401 }, "{\"code\":\"signed-out\",\"sentence\":\"Sign in.\"}")
+        },
+        _ => if resume || !writes || w.server.done.contains(id) {
+            let r = w.replies(id, body, writes)
+            w.tells(web.Happened { what: "came", text: id, status: r.status }, r.body)
+        } else {
+            w.tells(
+                web.Happened { what: "came", text: id, status: if how == "invalid" { 400 } else { 409 } },
+                "{\"code\":\"$how\",\"sentence\":\"The server says no.\"}",
+            )
+        },
     }
 }
 pub fn World.settles(mut w: World) {
@@ -229,5 +316,7 @@ pub fn World.settles(mut w: World) {
         w.tells(web.Happened { what: "tick" })
         if w.waits.is_empty() && !w.app.d.flights.any({ f => !f.out || f.asks.is_empty() }) { return }
     }
-    w.says("it asks without an end: ${if w.waits.is_empty() { "nothing waits" } else { w.waits[0].1[..std.num.min(200, w.waits[0].1.len())].clone() }}")
+    w.says(
+        "it asks without an end: ${if w.waits.is_empty() { "nothing waits" } else { w.waits[0].1[..std.num.min(200, w.waits[0].1.len())].clone() }}",
+    )
 }

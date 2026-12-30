@@ -7,16 +7,20 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.rule("an-owner-chooses-what-leaves", ["setting"], [], chosen, checks: true)?
     b.works_out("proposal_marks", "revisions TEXT NOT NULL", "Dismissed revisions without their contents")
     b.works_out("proposals", "versions TEXT NOT NULL, expires TEXT NOT NULL", "Short-lived sealed proposals by visible evidence")
-    b.rule("proposals-follow-their-sources", ["setting", "person", "company", "deal", "note", "task", "about", "message", "thread"], [], discarded)?
+    b.rule("proposals-follow-their-sources", [
+        "setting", "person", "company", "deal", "note", "task", "about", "message", "thread",
+    ], [], discarded)?
     b.rule("prepare-an-answer", ["message"], ["direction"], arrived)?
     b.writes("prepared.inbox", "Prepares answers for waiting conversations.", catch_up, every: "15 minutes", open: .Inside)?
     b.reads("prepared.status", "Whether proposals are on, with today's limits and use for an owner.", status)?
     b.reads("prepared", "Prepared summary, morning overview or reply draft with visible sources.", read)?
     b.writes("prepare", "Prepares a proposal if the evidence has changed. Read it with prepared.", prepare)?
     b.writes("prepared.read", "Mark your morning overview read on every device.", seen,
-        untried: "It takes the revision of the morning overview.")?
+        untried: "It takes the revision of the morning overview.",
+    )?
     b.writes("prepared.wrong", "Hide this revision as wrong, or take it back with undo.", wrong,
-        untried: "It takes the revision of a proposal.")?
+        untried: "It takes the revision of a proposal.",
+    )?
     b.sends("prepared.make", "Prepares a proposal from the visible evidence.", take, send, keep, open: .Inside, harmless: true)?
     b.writes("prepared.expire", "Discards old proposals.", expire, every: "03:30", open: .Inside)?
 }
@@ -97,7 +101,10 @@ priv fn owner() -> bool needs { scope.Records } {
 priv fn ours(line: scope.Done) -> bool needs { scope.Records } fails { scope.Refusal } {
     if line.kind != "setting" { return false }
     if line.before("name").lower() == "prepared" { return true }
-    let found: Vec<Total> = scope.known_unseen("Only checks which setting was changed.", sql"SELECT lower(name) AS value FROM setting_all WHERE id = ${line.record}")?
+    let found: Vec<Total> = scope.known_unseen(
+        "Only checks which setting was changed.",
+        sql"SELECT lower(name) AS value FROM setting_all WHERE id = ${line.record}",
+    )?
     !found.is_empty() && found[0].value == "prepared"
 }
 
@@ -119,9 +126,17 @@ priv fn chosen(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
             continue
         }
         if !configured(choice) || (try scope.secret_of("prepared")).is_err() {
-            fail scope.Refusal.on("value", "Give a model, its secret key and either a Cloudflare account or a Bedrock region in Stockholm or Frankfurt.")
+            fail scope.Refusal.on(
+                "value",
+                "Give a model, its secret key and either a Cloudflare account or a Bedrock region in Stockholm or Frankfurt.",
+            )
         }
-        if choice.price == 0 || choice.budget < choice.price || choice.budget > 1_000_000_000 || choice.calls == 0 || choice.calls > 100_000 {
+        if choice.price == 0
+            || choice.budget < choice.price
+            || choice.budget > 1_000_000_000
+            || choice.calls == 0
+            || choice.calls > 100_000
+        {
             fail scope.Refusal.on("value", "Set positive daily limits for calls and cost and a price per request within the budget.")
         }
     }

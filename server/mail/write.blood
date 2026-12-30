@@ -41,7 +41,8 @@ pub struct Reviewed {
     /// `asks` when the recipient is asked about opens and clicks, `counts` when they have agreed and theirs are
     /// counted, and otherwise nothing.
     pub measuring: str = "",
-    /// Who has answered the same mail already and when, in a sentence, and which answer that is. It goes all the same when it is sent back with these in it.
+    /// Who has answered the same mail already and when, in a sentence, and which answer that is. It goes all the same when it is sent back
+    /// with these in it.
     @std.Json(omit_empty) pub answered: str = "",
     @std.Json(omit_empty) pub after: Option<scope.Id> = .None,
 }
@@ -153,7 +154,11 @@ priv fn begin(ask: Begin) -> Desk needs { scope.Records } fails { scope.Refusal 
     let contacts = [Addressee { id: who.id, address: (who.email ?? "").lower() } for who in found if more]
     let to: Vec<str> = if !found.is_empty() && found.all({ one => one.id == found[0].id }) { [(found[0].email ?? "").clone()] } else { [] }
     let people: Vec<Person> = if found.len() == 1 { [] } else { [named_person(who) for who in found] }
-    let rests: Vec<str> = if more { ["person", "company", "deal", "candidate", "note", "member", "connection", "setting", "role", "holds"] } else { [] }
+    let rests: Vec<str> = if more {
+        ["person", "company", "deal", "candidate", "note", "member", "connection", "setting", "role", "holds"]
+    } else {
+        []
+    }
     let (threads, unsure) = (earlier(ask.id)?, unsure()?)
     Desk { begun: Begun { rests, contacts, sends, no_sending, reads, no_reading, senders: [], to, people, threads, unsure }, read }
 }
@@ -535,17 +540,21 @@ priv struct Sent { @std.Json(omit_empty) id: str = "" }
 
 priv fn send(one: Going) -> Ended needs { scope.Outside, scope.Vault } {
     let .Some(plan) = one.plan else { return Ended { went: "not_sent", why: one.why.clone() } }
-    handed_over_to(plan, one.date) catch { e => {
-        let went = if e.code is .Unsure { "unsure" } else { "not_sent" }
-        Ended { went, why: e.sentence.clone(), shut: scope.gmail.is_shut(e) }
-    } }
+    handed_over_to(plan, one.date) catch {
+        e => {
+            let went = if e.code is .Unsure { "unsure" } else { "not_sent" }
+            Ended { went, why: e.sentence.clone(), shut: scope.gmail.is_shut(e) }
+        }
+    }
 }
 
 priv fn handed_over_to(plan: Plan, date: str) -> Ended needs { scope.Outside, scope.Vault } fails { scope.Refusal } {
-    let ready = made_ready(plan) catch { e => {
-        if !scope.gmail.is_shut(e) || plan.read.is_none() || plan.mail.from.is_empty() { fail e }
-        return Ended { went: "not_sent", why: e.sentence.clone(), shut: true, reading: true }
-    } }
+    let ready = made_ready(plan) catch {
+        e => {
+            if !scope.gmail.is_shut(e) || plan.read.is_none() || plan.mail.from.is_empty() { fail e }
+            return Ended { went: "not_sent", why: e.sentence.clone(), shut: true, reading: true }
+        }
+    }
     if ready.mail != plan.mail {
         if ready.signed.how == "unreadable" {
             fail scope.Refusal.new(.Busy, "Gmail does not answer right now. Try again in a moment.")
@@ -574,7 +583,11 @@ priv fn thread_of(gmail: scope.gmail.Gmail, id: str) -> str needs { scope.Outsid
 
 priv fn keep(one: Going, end: Ended) -> scope.Nothing needs { scope.Records } fails { scope.Refusal } {
     if end.shut && one.plan is .Some(plan) {
-        if end.reading { if plan.read is .Some(way) { scope.gmail.ended(way.connection)? } } else { scope.gmail.ended(plan.send.connection)? }
+        if end.reading {
+            if plan.read is .Some(way) { scope.gmail.ended(way.connection)? }
+        } else {
+            scope.gmail.ended(plan.send.connection)?
+        }
     }
     scope.Records.acting("mail-${end.went.replace("_", "-")}")?
     let found: Option<Named> = heading_of(one.note)?
@@ -604,7 +617,9 @@ priv fn thrown_away(lines: Vec<scope.Done>) needs { scope.Records } fails { scop
           AND NOT EXISTS (SELECT 1 FROM job j WHERE j.record = x.id AND j.began IS NOT NULL)
         """)?
     let _ = scope.Records.put([scope.Change.to("note", one.id, [
-        scope.to("went", "not_sent"), scope.to("went_why", "It was thrown away before it left."), scope.to("heading", not_sent(one.heading)),
+        scope.to("went", "not_sent"),
+        scope.to("went_why", "It was thrown away before it left."),
+        scope.to("heading", not_sent(one.heading)),
     ]) for one in waiting])?
 }
 

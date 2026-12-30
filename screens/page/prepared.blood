@@ -1,7 +1,14 @@
 namespace page
 
 @derive(std.Json)
-struct Prepared { state: str, revision: str = "", lines: Vec<scope.prepared.Line> = [], draft: str = "", facts: Option<scope.prepared.Facts> = .None, flagged: bool = false }
+struct Prepared {
+    state: str,
+    revision: str = "",
+    lines: Vec<scope.prepared.Line> = [],
+    draft: str = "",
+    facts: Option<scope.prepared.Facts> = .None,
+    flagged: bool = false,
+}
 pub struct Short {
     said: web.Learnt<Prepared> = web.Learnt.none(),
     about: str = "",
@@ -15,7 +22,10 @@ pub struct Short {
 impl std.Json for Short {
     fn to_json(x: Self, mut out: [u8], mut at: u64) { let _ = x; std.Json.to_json(false, mut out, mut at) }
     fn from_json(bytes: [u8], mut at: u64) -> Self fails { std.json.Bad } { std.Json.from_json_at<Self>(bytes, mut at, 0)? }
-    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } { std.json.skip_value_at(bytes, mut at, depth)?; Short {} }
+    fn from_json_at(bytes: [u8], mut at: u64, depth: u64) -> Self fails { std.json.Bad } {
+        std.json.skip_value_at(bytes, mut at, depth)?
+        Short {}
+    }
     fn absent() -> Self fails { std.json.Bad } { Short {} }
 }
 @derive(std.Json)
@@ -64,9 +74,16 @@ pub fn Short.is_wrong(mut s: Short, kind: str, id: scope.Id, mut d: web.Data) {
 
 const SHORT_PLACE: web.Look = web.look("in-short-place", [.Keep, .LowAtLeast(.DaySheet)])
 const SHORT_TOP: web.Look = web.look("in-short-top", [.Row(.S4), .Keep, .LowAtLeast(.Button)])
-const CALLS_WRONG: web.Look = web.look("calls-wrong", [.Hand, .Keep, .LowAtLeast(.Button), .Round(.Small), .Type(.Small), .Ink(.Soft), .Hover([.Ink(.Ink)])])
+const CALLS_WRONG: web.Look = web.look("calls-wrong", [
+    .Hand, .Keep, .LowAtLeast(.Button), .Round(.Small), .Type(.Small), .Ink(.Soft), .Hover([.Ink(.Ink)]),
+])
 const SHORT_ROW: web.Look = web.look("in-short-row", [.Holds, .Row(.None), .Keep])
-const SHORT_LINE: web.Look = web.look("in-short-line", [.Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .None), .Round(.Small), .Hand, .Hover([.Back(.Point)]), .Pressed([.Back(.Press)]), .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]), .Is("last", [.LowAtLeast(.Bar)])])
+const SHORT_LINE: web.Look = web.look("in-short-line", [
+    .Grow, .Row(.S5), .Across(.Start), .LowAtLeast(.Button), .Pad(.S2, .None), .Round(.Small), .Hand, .Hover([.Back(.Point)]),
+    .Pressed([.Back(.Press)]),
+    .Is("on", [.Back(.Chosen), .Hover([.Back(.Chosen)])]),
+    .Is("last", [.LowAtLeast(.Bar)]),
+])
 const SHORT_MORE: web.Look = web.look("in-short-more", [.Over(.Right), .Row(.None), .Across(.End)])
 const SHORT_SAYS: web.Look = web.look("in-short-says", [.Grow, .Shrink, .Lines])
 const SHORT_FROM: web.Look = web.look("in-short-from", [.Row(.S2), .Keep, .Ink(.Soft), .Type(.Small), .LowAtLeast(.SignPlace)])
@@ -78,15 +95,24 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
     if it.shown.is_none() { return }
     v.el("section", part.LINES, [.Key("short ${w.id}"), .Label(t"In short")]) { v =>
         let (opened, all) = (v.own("opened", false), v.own("all", false))
-        let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) { [one.clone() for one in has.lines if !part.plain(one.text).is_empty()] } else { [] }
+        let lines: Vec<scope.prepared.Line> = if it.shown is .Some(has) {
+            [one.clone() for one in has.lines if !part.plain(one.text).is_empty()]
+        } else {
+            []
+        }
         let shut = it.late && !opened.now
         v.el("div", SHORT_TOP, []) { v =>
             v.says("h2", web.PLAIN, t"In short")
             v.says("span", part.QUIET, t"Machine-written")
             v.leaf("span", part.GAP, [])
             if shut { let n = lines.len(); part.button(mut v, t"Show $n [line|lines]", opened.set(true), kind: .Bare) }
-            else if it.is_old() { if state == "ready" { part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare) } else { v.says("span", part.QUIET, t"Out of date") } }
-            else { v.el("button", CALLS_WRONG, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
+            else if it.is_old() {
+                if state == "ready" {
+                    part.button(mut v, t"Show newer lines", one(.Newer), kind: .Bare)
+                } else {
+                    v.says("span", part.QUIET, t"Out of date")
+                }
+            } else { v.el("button", CALLS_WRONG, [.Attr("type", "button"), .Press(one(.IsWrong))]) { v => v.say(t"This is wrong") } }
         }
         if shut { return }
         let few: u64 = if all.now { lines.len() } else { std.num.min(lines.len(), if v.narrow || !w.alone { 2 } else { 3 }) }
@@ -95,16 +121,34 @@ fn in_short(mut v: web.View, s: Open, w: Way) {
             v.el("div", SHORT_ROW, [.Key("$i")]) { v =>
                 let what = "short $i"
                 let open = v.open == what
-                v.el("button", SHORT_LINE, [.Attr("type", "button"), .IsIf("on", open), .IsIf("last", i == few - 1 && few < lines.len()), .Aria("haspopup", "dialog"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v =>
+                v.el("button", SHORT_LINE, [
+                    .Attr("type", "button"), .IsIf("on", open),
+                    .IsIf("last", i == few - 1 && few < lines.len()),
+                    .Aria("haspopup", "dialog"), .Aria("expanded", "$open"),
+                    .Press(if open { web.shuts() } else { web.opens(what) }),
+                ]) { v =>
                     v.texts("span", SHORT_SAYS, without_signs(part.plain(line.text)))
-                    if line.sources.len() > 0 { v.el("span", SHORT_FROM, []) { v =>
-                        part.sign(mut v, sign_of_source(line.sources[0]))
-                        if web.moment(line.sources[0].at) is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"$day") }
-                        if line.sources.len() > 1 { let more = line.sources.len() - 1; v.say(t"+$more") }
-                    } }
+                    if line.sources.len() > 0 {
+                        v.el("span", SHORT_FROM, []) { v =>
+                            part.sign(mut v, sign_of_source(line.sources[0]))
+                            if web.moment(line.sources[0].at) is .Some(when) { let (day, _) = v.tongue.clock(when); v.say(t"$day") }
+                            if line.sources.len() > 1 { let more = line.sources.len() - 1; v.say(t"+$more") }
+                        }
+                    }
                 }
-                if open { part.popup(mut v, t"Where it comes from", "dialog", web.shuts()) { v => v.el("div", SOURCES, [.Attr("tabindex", "0"), .Role("group"), .Label(t"Where it comes from")]) { v => for one in line.sources { comes_from(mut v, s, w, one) } } } }
-                if i == few - 1 && few < lines.len() { v.el("div", SHORT_MORE, []) { v => let more = lines.len() - few; part.button(mut v, t"$more more", all.set(true), kind: .Bare) } }
+                if open {
+                    part.popup(mut v, t"Where it comes from", "dialog", web.shuts()) { v =>
+                        v.el("div", SOURCES, [.Attr("tabindex", "0"), .Role("group"), .Label(t"Where it comes from")]) { v =>
+                            for one in line.sources { comes_from(mut v, s, w, one) }
+                        }
+                    }
+                }
+                if i == few - 1 && few < lines.len() {
+                    v.el("div", SHORT_MORE, []) { v =>
+                        let more = lines.len() - few
+                        part.button(mut v, t"$more more", all.set(true), kind: .Bare)
+                    }
+                }
             }
         }
     }
@@ -115,7 +159,9 @@ fn the_day(mut v: web.View, it: Short) {
     let lists = f.lists ?? scope.prepared.Lists {}
     v.el("section", SUGGESTED, [.Key("day"), .Label(t"Since you were here")]) { v =>
         v.el("div", SHORT_TOP, []) { v =>
-            v.el("h2", part.STRONG, []) { v => if web.moment(f.since) is .Some(when) { v.say(t"Since $when") } else { v.say(t"Since you were here") } }
+            v.el("h2", part.STRONG, []) { v =>
+                if web.moment(f.since) is .Some(when) { v.say(t"Since $when") } else { v.say(t"Since you were here") }
+            }
             v.leaf("span", part.GAP, [])
             part.button(mut v, t"Mark as read", web.say(TodaySaid.ReadDay), kind: .Bare)
         }
@@ -131,7 +177,9 @@ fn day_count(mut v: web.View, n: u64, says: web.Words, list: Option<scope.Find>)
     if n == 0 { return }
     if list is .Some(it) && it.fits is .Some(fits) {
         let tests: Vec<scope.Where> = if fits.all is .Some(all) { all.clone() } else { [fits.clone()] }
-        v.el("a", part.BUTTON, [.Is("edged"), .To("${part.list_of(it.kind)}&only=${web.encoded(std.json.encode(tests))}")]) { v => v.say(says) }
+        v.el("a", part.BUTTON, [.Is("edged"), .To("${part.list_of(it.kind)}&only=${web.encoded(std.json.encode(tests))}")]) { v =>
+            v.say(says)
+        }
     } else { v.says("span", part.QUIET, says) }
 }
 pub fn Short.asks_day(mut s: Short, is_drawn: bool, mut d: web.Data) {
@@ -174,7 +222,11 @@ fn suggested(mut v: web.View, it: Short, draft: web.Own<LetterDraft>, begins: Op
             v.says("h3", part.STRONG, t"Suggested answer")
             v.says("span", part.QUIET, t"Machine-written")
             v.leaf("span", part.GAP, [])
-            if begun && !seen.now { part.button(mut v, t"Show it", seen.set(true), kind: .Bare) } else { v.el("button", MET, [.Attr("type", "button"), .Press(wrong.clone())]) { v => v.say(t"This is wrong") } }
+            if begun && !seen.now {
+                part.button(mut v, t"Show it", seen.set(true), kind: .Bare)
+            } else {
+                v.el("button", MET, [.Attr("type", "button"), .Press(wrong.clone())]) { v => v.say(t"This is wrong") }
+            }
         }
         if begun && !seen.now { return }
         v.texts("p", part.PROSE, has.draft)
@@ -183,12 +235,26 @@ fn suggested(mut v: web.View, it: Short, draft: web.Own<LetterDraft>, begins: Op
 }
 const SUGGESTED: web.Look = web.look("suggested", [.Stack(.S3), .Keep, .Back(.Point), .Round(.Large), .Pad(.S4, .S5)])
 
-fn sign_of_source(c: scope.prepared.Citation) -> part.Sign { if c.kind == "note" { if c.sort == .Some("email") { .Mail } else { sign_of_sort(web.or_empty(c.sort)) } } else if c.kind == "task" { .Tasks } else { .Mail } }
+fn sign_of_source(c: scope.prepared.Citation) -> part.Sign {
+    if c.kind == "note" {
+        if c.sort == .Some("email") { .Mail } else { sign_of_sort(web.or_empty(c.sort)) }
+    } else if c.kind == "task" {
+        .Tasks
+    } else {
+        .Mail
+    }
+}
 
 @derive(std.Json)
 struct Sources { rows: Vec<Source> = [] }
 @derive(std.Json)
-struct Source { title: Option<str> = .None, subject: Option<str> = .None, body: Option<str> = .None, made_by: Option<web.Link> = .None, sender_name: Option<str> = .None }
+struct Source {
+    title: Option<str> = .None,
+    subject: Option<str> = .None,
+    body: Option<str> = .None,
+    made_by: Option<web.Link> = .None,
+    sender_name: Option<str> = .None,
+}
 const SOURCES: web.Look = web.look("comes-from-all", [.Stack(.None), .Scrolls, .LowAtMost(.Offers), .Focus([.Ring(.ActInk)])])
 const SOURCE: web.Look = web.look("comes-from", [.Stack(.S3), .Pad(.S5, .S5), .Wide(.Waits), .AtMost(.Whole)])
 fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
@@ -201,7 +267,20 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
             let who = if it.sender_name is .Some(name) { name.clone() } else { web.name_of(it.made_by) }
             if !who.is_empty() { v.texts("span", part.STRONG, who) }
             part.sign(mut v, sign_of_source(c))
-            v.says("span", part.QUIET, if c.kind == "task" { t"Task" } else if c.kind == "message" || c.sort == .Some("email") { t"Email" } else if c.sort == .Some("call") { t"Call" } else if c.sort == .Some("meeting") { t"Meeting" } else { t"Note" })
+            v.says(
+                "span", part.QUIET,
+                if c.kind == "task" {
+                    t"Task"
+                } else if c.kind == "message" || c.sort == .Some("email") {
+                    t"Email"
+                } else if c.sort == .Some("call") {
+                    t"Call"
+                } else if c.sort == .Some("meeting") {
+                    t"Meeting"
+                } else {
+                    t"Note"
+                },
+            )
             v.leaf("span", part.GAP, [])
             if web.moment(c.at) is .Some(when) { v.says("time", part.QUIET, t"$when") }
         }
@@ -212,7 +291,13 @@ fn comes_from(mut v: web.View, s: Open, w: Way, c: scope.prepared.Citation) {
             if !waits_ { v.text(after) }
         }
         if c.kind == "note" && w.told.is_empty() && s.is_drawn(w.id, c.id) {
-            v.el("div", web.PLAIN, []) { v => part.button(mut v, t"Show in history", web.shuts().and(one(.LeadsTo(.Some(c.id)))).and(web.focus("note ${c.id}")), kind: .Bare) }
+            v.el("div", web.PLAIN, []) { v =>
+                part.button(
+                    mut v, t"Show in history",
+                    web.shuts().and(one(.LeadsTo(.Some(c.id)))).and(web.focus("note ${c.id}")),
+                    kind: .Bare,
+                )
+            }
         } else { v.el("a", part.STRONG, [.To(part.address_of(c.kind, "${c.id}"))]) { v => v.say(t"Open") } }
     }
 }

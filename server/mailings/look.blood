@@ -189,7 +189,9 @@ priv fn found_for(draft: scope.Id, from: Option<str>, at: Option<str>, test_only
     found
 }
 
-priv const PARTS: Vec<str> = ["draft", "subject", "pictures", "template", "sender", "list", "recipients", "sending time", "mailing settings"]
+priv const PARTS: Vec<str> = [
+    "draft", "subject", "pictures", "template", "sender", "list", "recipients", "sending time", "mailing settings",
+]
 
 priv fn stamp<T: std.Json>(value: T) -> str needs { scope.Vault } {
     std.enc.base64_str(scope.Vault.sign("mailing part: ${std.json.encode(value)}"), .UrlNoPad)
@@ -442,9 +444,13 @@ priv fn first_of(mailing: scope.Id, month: str) -> First needs { scope.Records }
     }
     for part in waits(sql"m.id = $mailing")? {
         let people = scope.audience.people_of([id for one in part.to if one.person is .Some(id)])?
-        for one in part.to { for who in people { if one.person == .Some(who.id) {
-            return First { name: who.name.clone(), email: (who.email ?? "").clone(), values: values_of(who, month) }
-        } } }
+        for one in part.to {
+            for who in people {
+                if one.person == .Some(who.id) {
+                    return First { name: who.name.clone(), email: (who.email ?? "").clone(), values: values_of(who, month) }
+                }
+            }
+        }
     }
     First { name: .None, email: "", values: scope.designer.Values { month: .Some(month.clone()) } }
 }

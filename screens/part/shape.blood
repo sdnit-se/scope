@@ -4,7 +4,9 @@ namespace part
 pub enum Shape {
     Kind { many: str, one: str, like: Vec<Alike>, taken: Vec<str> },
     Field { kind: str, words: str, holds: str, links: str, taken: Vec<str> },
-    Choices { field: str, now: Vec<scope.Choice>, was: std.json.Value }, Add { field: str, words: str, was: std.json.Value }, Move { field: str, value: str, to: str, was: std.json.Value },
+    Choices { field: str, now: Vec<scope.Choice>, was: std.json.Value },
+    Add { field: str, words: str, was: std.json.Value },
+    Move { field: str, value: str, to: str, was: std.json.Value },
     Drop { kind: str, field: str, value: str, becomes: str },
     Dropping { kind: str, field: str, value: str, becomes: str },
     Off { kind: str, id: str }, On { kind: str, id: str }, Erase { id: str },
@@ -14,15 +16,40 @@ pub struct Alike { pub role: str, pub may: Vec<str> }
 
 pub fn sorts() -> Vec<(str, web.Words, web.Words)> {
     [
-        ("text", t"Text", t"A line"), ("prose", t"Long text", t"Several lines"), ("number", t"Number", t"1 250 or 0.5"), ("percent", t"Percentage", t"35 %"), ("money", t"Money", t"12 500 kr"), ("flag", t"Yes or no", t"On or off"),
-        ("date", t"Date", t"A day"), ("time", t"Date and time", t"A day and a time"), ("choice", t"One of several", t"A stage"), ("choices", t"Any of several", t"Interests"), ("link", t"Link", t"To a record"), ("file", t"File or picture", t"One file"),
-        ("email", t"Email", t"One address"), ("emails", t"Several emails", t"One on each line"), ("phone", t"Phone", t"One number"), ("web", t"Web address", t"example.com"),
+        ("text", t"Text", t"A line"),
+        ("prose", t"Long text", t"Several lines"),
+        ("number", t"Number", t"1 250 or 0.5"),
+        ("percent", t"Percentage", t"35 %"),
+        ("money", t"Money", t"12 500 kr"),
+        ("flag", t"Yes or no", t"On or off"),
+        ("date", t"Date", t"A day"),
+        ("time", t"Date and time", t"A day and a time"),
+        ("choice", t"One of several", t"A stage"),
+        ("choices", t"Any of several", t"Interests"),
+        ("link", t"Link", t"To a record"),
+        ("file", t"File or picture", t"One file"),
+        ("email", t"Email", t"One address"),
+        ("emails", t"Several emails", t"One on each line"),
+        ("phone", t"Phone", t"One number"),
+        ("web", t"Web address", t"example.com"),
     ]
 }
 pub fn sort_of(holds: str, links: str, shown: std.json.Value) -> web.Words {
-    let name: str = if holds == "number" && std.json.encode(shown).contains("percent") { "percent" } else if holds == "link" && links == "file" { "file" } else { holds.clone() }
+    let name: str = if holds == "number" && std.json.encode(shown).contains("percent") {
+        "percent"
+    } else if holds == "link" && links == "file" {
+        "file"
+    } else {
+        holds.clone()
+    }
     for one in sorts() { if one.0 == name { return one.1.clone() } }
-    match holds { "any" => t"Link to a record of any kind", "links" => t"What leads here", "secret" => t"Secret", "data" => t"Data", _ => t"$holds" }
+    match holds {
+        "any" => t"Link to a record of any kind",
+        "links" => t"What leads here",
+        "secret" => t"Secret",
+        "data" => t"Data",
+        _ => t"$holds",
+    }
 }
 
 pub fn does_shape(said: Shape, mut d: web.Data) {
@@ -30,16 +57,28 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
         .Kind { many, one, like, taken } => {
             let (name, id) = (permanent(many, taken), d.fresh())
             let all: Vec<web.Write> = [
-                web.make("kind", id, [web.put("name", name), web.put("words", many.trim()), web.put("single", one.trim()), web.put("label", "c_name")]),
-                web.make("field", d.fresh(), [web.put("kind", name), web.put("name", "c_name"), web.put("words", "Name"), web.put("type", "text"), web.put("closed", false), web.put("searched", true)]),
+                web.make("kind", id, [
+                    web.put("name", name), web.put("words", many.trim()), web.put("single", one.trim()), web.put("label", "c_name"),
+                ]),
+                web.make("field", d.fresh(), [
+                    web.put("kind", name), web.put("name", "c_name"), web.put("words", "Name"), web.put("type", "text"),
+                    web.put("closed", false), web.put("searched", true),
+                ]),
             ]
-            for it in like { all.push(web.make("rights", d.fresh(), [web.put("role", it.role), web.put("kind", name), web.put("may", it.may)])) }
+            for it in like {
+                all.push(web.make("rights", d.fresh(), [web.put("role", it.role), web.put("kind", name), web.put("may", it.may)]))
+            }
             d.change(all, t"${many.trim()} are there now.")
             d.go("/kinds/$id")
         },
         .Field { kind, words, holds, links, taken } => {
             let (id, type): (scope.Id, str) = (d.fresh(), match holds { "percent" => "number", "file" => "link", _ => holds.clone() })
-            let puts: Vec<web.Put> = [web.put("kind", kind), web.put("name", permanent(words, taken)), web.put("words", words.trim()), web.put("type", type), web.put("closed", false), web.put("searched", type is "text" | "prose" | "email" | "emails")]
+            let puts: Vec<web.Put> = [
+                web.put("kind", kind),
+                web.put("name", permanent(words, taken)),
+                web.put("words", words.trim()), web.put("type", type), web.put("closed", false),
+                web.put("searched", type is "text" | "prose" | "email" | "emails"),
+            ]
             if holds == "percent" { puts.push(web.put("shown", As { as: "percent" })) }
             if type == "link" { puts.push(web.put("links", if holds == "file" { "file" } else { links.clone() })) }
             if type is "choice" | "choices" { puts.push(web.put("choices", Vec.new<scope.Choice>())) }
@@ -65,12 +104,26 @@ pub fn does_shape(said: Shape, mut d: web.Data) {
         },
         .Drop { kind, field, value, becomes } => d.does("choice.drop", dropped(kind, field, value, becomes), t"The choice is removed."),
         .Dropping { kind, field, value, becomes } => d.forgets_before("choice.drop", dropped(kind, field, value, becomes)),
-        .Off { kind, id } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash(kind, it)], t"It is off. What is in it stays.") } },
+        .Off { kind, id } => {
+            if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash(kind, it)], t"It is off. What is in it stays.") }
+        },
         .On { kind, id } => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.restore(kind, it)], t"It is on again.") } },
-        .Erase(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.does("erase", scope.Erase { id: it }, t"It is erased for good.", true); d.go("/kinds") } },
+        .Erase(id) => {
+            if (try scope.Id.parse(id)).ok() is .Some(it) {
+                d.does("erase", scope.Erase { id: it }, t"It is erased for good.", true)
+                d.go("/kinds")
+            }
+        },
     }
 }
-pub fn dropped(kind: str, field: str, value: str, becomes: str) -> scope.shape.DropChoice { scope.shape.DropChoice { kind: kind.clone(), field: field.clone(), value: value.clone(), becomes: if becomes.is_empty() { .None } else { .Some(becomes.clone()) } } }
+pub fn dropped(kind: str, field: str, value: str, becomes: str) -> scope.shape.DropChoice {
+    scope.shape.DropChoice {
+        kind: kind.clone(),
+        field: field.clone(),
+        value: value.clone(),
+        becomes: if becomes.is_empty() { .None } else { .Some(becomes.clone()) },
+    }
+}
 @derive(std.Json)
 struct As { as: str }
 fn chooses(mut d: web.Data, field: str, now: Vec<scope.Choice>, was: std.json.Value) {

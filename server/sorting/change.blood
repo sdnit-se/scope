@@ -195,12 +195,14 @@ priv fn checked(work: Work, plan: Plan) -> scope.Then<Sending, scope.Nothing> ne
         return end
     }
     let changes: Vec<scope.Change> = []
-    if plan.how == "renamed" { changes = called_as_there(box.member, plan.labels)? } else { for label in work.labels {
-        for given in plan.labels {
-            if label.key != given.key || label.gmail == given.gmail && !label.called.is_empty() { continue }
-            changes.push(is_called(label, given))
+    if plan.how == "renamed" { changes = called_as_there(box.member, plan.labels)? } else {
+        for label in work.labels {
+            for given in plan.labels {
+                if label.key != given.key || label.gmail == given.gmail && !label.called.is_empty() { continue }
+                changes.push(is_called(label, given))
+            }
         }
-    } }
+    }
     if plan.how == "shut" || plan.how == "wait" || plan.how == "gone" {
         let _ = scope.Records.put(changes)?
         finish(box, step, plan.how, false)?
@@ -289,7 +291,9 @@ priv fn called_as_there(member: scope.Id, given: Vec<Given>) -> Vec<scope.Change
         let name = parts[parts.len() - 1].trim().clone()
         if name.is_empty() || name.char_count() > 32 || taken.contains(name.lower()) { continue }
         taken.push(name.lower())
-        for label in all { if label.key == one.key { out.push(scope.Change.to("label", label.id, [scope.to("name", name), scope.to("called", name)])) } }
+        for label in all {
+            if label.key == one.key { out.push(scope.Change.to("label", label.id, [scope.to("name", name), scope.to("called", name)])) }
+        }
     }
     out
 }
@@ -398,7 +402,10 @@ priv fn settle(ask: SettleSorted) -> scope.Nothing needs { scope.Records } fails
     scope.Records.acting("sorting-settled")?
     if !ask.undo { now_all([one.id], "kept")?; return scope.Nothing {} }
     if !one.checked {
-        fail scope.Refusal.new(.Invalid, "Scope cannot tell which labels were already there. They have been left in Gmail. Check the mail and choose to leave it as it is.")
+        fail scope.Refusal.new(
+            .Invalid,
+            "Scope cannot tell which labels were already there. They have been left in Gmail. Check the mail and choose to leave it as it is.",
+        )
     }
     now_all([one.id], "undoing")?
     apply_later(box.id)?

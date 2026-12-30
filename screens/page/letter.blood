@@ -1,7 +1,14 @@
 namespace page
 
 @derive(std.Json)
-pub struct LetterAt { pub open: str = "", pub what: str = "draft", pub seen: str = "", pub dark: str = "", pub by: str = "", pub preview: str = "" }
+pub struct LetterAt {
+    pub open: str = "",
+    pub what: str = "draft",
+    pub seen: str = "",
+    pub dark: str = "",
+    pub by: str = "",
+    pub preview: str = "",
+}
 
 @derive(std.Json)
 struct LetterStep {
@@ -20,7 +27,14 @@ struct Copying { call: str, new: scope.Id, more: bool = false }
 @derive(std.Json)
 pub struct Writes {
     id: str = "", what: str = "", here: bool = false, trashed: bool = false,
-    name: str = "", known_as: str = "", text: str = "", look: str = "{}", design: str = "", design_name: str = "", used_by: u64 = 0, brand: str = "",
+    name: str = "",
+    known_as: str = "",
+    text: str = "",
+    look: str = "{}",
+    design: str = "",
+    design_name: str = "",
+    used_by: u64 = 0,
+    brand: str = "",
     ground: str = "",
     base: u64 = 0, rebases: bool = false, turns: str = "", stood: str = "", stood_as: str = "",
     editor: str = "", sequence: u64 = 0, call: str = "", dirty: bool = false, first: i64 = 0,
@@ -56,15 +70,25 @@ pub enum LetterSaid {
 fn presses(what: Press, id: str = "") -> web.Act { web.say(LetterSaid.Do { what, id: id.clone() }) }
 
 fn Writes.letter(s: Writes) -> letter.Letter { letter.Letter.read(s.what == "design", s.text, s.look) }
-fn Writes.is_locked(s: Writes) -> bool { s.trashed || s.what == "draft" && s.sending.len() > 0 && s.sending.row(0).text("state") is "scheduled" | "going" | "sent" | "stopped" }
+fn Writes.is_locked(s: Writes) -> bool {
+    s.trashed || s.what == "draft" && s.sending.len() > 0 && s.sending.row(0).text("state") is "scheduled" | "going" | "sent" | "stopped"
+}
 fn plain_json(text: str) -> str { std.json.encode(std.json.decode<std.json.Value>(text) ?? .Null) }
 
 impl web.Page<LetterAt, LetterSaid> for Writes {
     fn asks(mut s: Self, at: LetterAt, mut d: web.Data) {
         if s.id != at.open || s.what != at.what { s = Writes { id: at.open.clone(), what: at.what.clone(), editor: "${d.fresh()}" } }
         let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-        if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, part.Rows>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() { s.brand = all.rows[0].field("kit") }
-        if s.what == "draft" { d.find(mut s.sending, scope.Find { kind: "draft", fields: .Some(["state", "list"]), fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }) }) }
+        if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, part.Rows>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() {
+            s.brand = all.rows[0].field("kit")
+        }
+        if s.what == "draft" {
+            d.find(mut s.sending, scope.Find {
+                kind: "draft",
+                fields: .Some(["state", "list"]),
+                fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }),
+            })
+        }
         s.hears_saved(mut d)
         s.hears_of_it(mut d)
         s.hears_copy(mut d)
@@ -85,9 +109,25 @@ impl web.Page<LetterAt, LetterSaid> for Writes {
         if what is .Do { what: press, id } {
             match press {
                 .On => { s.on = id.clone(); return },
-                .Theirs => { if s.copy.is_some() { return }; s = Writes { id: s.id.clone(), what: s.what.clone(), editor: "${d.fresh()}", asked: true, left: s.left.clone(), sending: std.mem.replace(mut s.sending, web.Asked.none()) }; d.keep("letter ${s.id}", ""); d.touched([s.what.clone()]); return },
+                .Theirs => {
+                    if s.copy.is_some() { return }
+                    s = Writes {
+                        id: s.id.clone(),
+                        what: s.what.clone(),
+                        editor: "${d.fresh()}",
+                        asked: true,
+                        left: s.left.clone(),
+                        sending: std.mem.replace(mut s.sending, web.Asked.none()),
+                    }
+                    d.keep("letter ${s.id}", "")
+                    d.touched([s.what.clone()])
+                    return
+                },
                 .Drop => { let _ = try s.left.pop(); s.keeps_left(mut d); return },
-                .Untrash => { if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.turned(mut d, [web.restore(s.what, it)], t"It is back.") }; return },
+                .Untrash => {
+                    if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.turned(mut d, [web.restore(s.what, it)], t"It is back.") }
+                    return
+                },
                 .Copy => { if s.here { s.copies(mut d) }; return },
                 _ => (),
             }
@@ -159,7 +199,14 @@ fn Writes.hears_of_it(mut s: Writes, mut d: web.Data) {
 fn Writes.finds(mut s: Writes, was: Unsaved, mut d: web.Data) {
     if !s.dirty { d.keep("letter ${s.id}", "") }
     if plain_json(was.text()) == plain_json(s.text) && was.name.trim() == s.called() { return }
-    if was.ask.revision == s.base && !s.dirty { s.name = was.name.clone(); s.text = was.text(); s.saves(0, mut d) } else { s.left.push(was.clone()); s.keeps_left(mut d) }
+    if was.ask.revision == s.base && !s.dirty {
+        s.name = was.name.clone()
+        s.text = was.text()
+        s.saves(0, mut d)
+    } else {
+        s.left.push(was.clone())
+        s.keeps_left(mut d)
+    }
 }
 fn Writes.uses(mut s: Writes, was: Unsaved, mut d: web.Data) {
     s.keeps_left(mut d)
@@ -200,7 +247,15 @@ fn Writes.saves(mut s: Writes, wait: i64, mut d: web.Data) {
     s.sorry = ""
     if !s.moved && !s.rebases { s.sequence += 1 }
     let ask = s.saving() ?? return
-    if !s.moved && !s.rebases { s.call = d.sends_own([scope.Step { name: "draft.save", input: std.json.encode(ask) }], std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)), s.call) } else { s.call = "" }
+    if !s.moved && !s.rebases {
+        s.call = d.sends_own(
+            [scope.Step { name: "draft.save", input: std.json.encode(ask) }],
+            std.num.max(0, std.num.min(wait, s.first + 2_000 - d.now)),
+            s.call,
+        )
+    } else {
+        s.call = ""
+    }
     d.keep("letter ${s.id}", std.json.encode(Unsaved { name: s.name.clone(), ask, call: s.call.clone() }))
 }
 fn Writes.turned(mut s: Writes, mut d: web.Data, move writes: Vec<web.Write>, says: web.Words) {
@@ -211,8 +266,19 @@ fn Writes.turned(mut s: Writes, mut d: web.Data, move writes: Vec<web.Write>, sa
     s.stood_as = s.called()
 }
 fn Writes.saving(s: Writes) -> Option<scope.designer.SaveMail> {
-    let (id, editor) = (scope.Id.parse(s.id) catch { std.Malformed { .. } => return .None }, scope.Id.parse(s.editor) catch { std.Malformed { .. } => return .None })
-    .Some(scope.designer.SaveMail { kind: if s.what == "design" { .Design } else { .Draft }, id, revision: s.base, editor, sequence: s.sequence, name: s.called(), content: content_of(s.text) })
+    let (id, editor) = (
+        scope.Id.parse(s.id) catch { std.Malformed { .. } => return .None },
+        scope.Id.parse(s.editor) catch { std.Malformed { .. } => return .None },
+    )
+    .Some(scope.designer.SaveMail {
+        kind: if s.what == "design" { .Design } else { .Draft },
+        id,
+        revision: s.base,
+        editor,
+        sequence: s.sequence,
+        name: s.called(),
+        content: content_of(s.text),
+    })
 }
 fn Writes.hears_saved(mut s: Writes, mut d: web.Data) {
     if s.call.is_empty() { return }
@@ -229,7 +295,11 @@ fn Writes.becomes(mut s: Writes, l: letter.Letter, key: str, mut d: web.Data) {
     let was = s.letter()
     let words = ["text", "label"].any({ one => key.ends_with(" $one") })
     if !words && l.crowds(was) is .Some(no) {
-        s.no = if no.phone { "Too narrow on phones. Widen the column or shrink the part." } else { "Too narrow. Widen the column or shrink the part." }
+        s.no = if no.phone {
+            "Too narrow on phones. Widen the column or shrink the part."
+        } else {
+            "Too narrow. Widen the column or shrink the part."
+        }
         d.tell(s.no, true)
         return
     }
@@ -239,13 +309,26 @@ fn Writes.stands(mut s: Writes, text: str, key: str, mut d: web.Data) -> Option<
     if text == s.text { return .None }
     let step = difference(s.text, text)
     let (last, joins) = (s.done.len(), false)
-    let (soon, from, to) = if s.worded is .Some(it) { (it.joins, it.from.clone(), it.to.clone()) } else { (last > 0 && d.now - s.done[last - 1].when < 1_000, "", "") }
+    let (soon, from, to) = if s.worded is .Some(it) {
+        (it.joins, it.from.clone(), it.to.clone())
+    } else {
+        (last > 0 && d.now - s.done[last - 1].when < 1_000, "", "")
+    }
     s.caret = ""
     if last > 0 && !key.is_empty() && s.done[last - 1].key == key && soon && s.undone.is_empty() {
         let one = s.done[last - 1].clone()
         let first = "${s.text[..one.at]}${one.was}${s.text[one.at + one.now.len()..]}"
         joins = true
-        s.done[last - 1] = LetterStep { key: key.clone(), when: d.now, on: s.on.clone(), name: one.name.clone(), named: one.named.clone(), from: one.from.clone(), to, ..difference(first, text) }
+        s.done[last - 1] = LetterStep {
+            key: key.clone(),
+            when: d.now,
+            on: s.on.clone(),
+            name: one.name.clone(),
+            named: one.named.clone(),
+            from: one.from.clone(),
+            to,
+            ..difference(first, text)
+        }
     } else {
         s.done.push(LetterStep { key: key.clone(), when: d.now, on: s.on.clone(), from, to, ..step })
         if s.done.len() > 100 { let _ = s.done.try_remove(0) }
@@ -303,10 +386,18 @@ fn Writes.puts(mut s: Writes, id: str, name: str, value: str, mut d: web.Data) {
     if id == "page" {
         l.page = l.page.with(name, value)
     } else if l.section(id) is .Some(one) {
-        if name.starts_with("line ") { l.puts_section(one.lined(std.num.parse_u64(name[5..]) ?? 0, std.num.parse_u64(value) ?? 6)); s.becomes(l, "", mut d); return }
+        if name.starts_with("line ") {
+            l.puts_section(one.lined(std.num.parse_u64(name[5..]) ?? 0, std.num.parse_u64(value) ?? 6))
+            s.becomes(l, "", mut d)
+            return
+        }
         l.puts_section(letter.Section { set: one.set.with(name, value), ..one.clone() })
     } else if l.find(id) is .Some(f) {
-        if name.starts_with("fallback ") { l.puts_part(f.part.with("text", letter.with_fallback(f.part.at("text"), name[9..].clone(), std.json.decode<str>(value) ?? ""))); s.becomes(l, "$id $name", mut d); return }
+        if name.starts_with("fallback ") {
+            l.puts_part(f.part.with("text", letter.with_fallback(f.part.at("text"), name[9..].clone(), std.json.decode<str>(value) ?? "")))
+            s.becomes(l, "$id $name", mut d)
+            return
+        }
         let part = match name { "level" => f.part.with("size", "null"), "src" => f.part.with("crop", "null"), _ => f.part.clone() }
         l.puts_part(part.with_deep(name, value))
     }
@@ -329,7 +420,9 @@ fn coming(l: letter.Letter, id: str, name: str, as_: As, text: str, mut d: web.D
     } else { call = d.brings(text) }
     if call.is_empty() { .None } else { .Some(Coming { call, id: id.clone(), name: name.clone(), cut }) }
 }
-fn Writes.expects_none(mut s: Writes, id: str, name: str) { if !name.is_empty() { s.coming.retain({ one => one.id != id || one.name.is_empty() }) } }
+fn Writes.expects_none(mut s: Writes, id: str, name: str) {
+    if !name.is_empty() { s.coming.retain({ one => one.id != id || one.name.is_empty() }) }
+}
 fn Writes.expects(s: Writes, id: str) -> bool { s.coming.any({ one => one.id == id && !one.name.is_empty() && one.cut.is_none() }) }
 fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
     let (out, rest): (Vec<(Coming, Brought)>, Vec<Coming>) = ([], [])
@@ -337,7 +430,13 @@ fn arrived(mut all: Vec<Coming>, mut d: web.Data) -> Vec<(Coming, Brought)> {
         match d.fate(one.call) {
             .Goes | .Late => rest.push(one.clone()),
             .No { why, .. } => d.tell(why, true),
-            .Done => { if (try std.json.decode<Brought>(d.brought(one.call))).ok() is .Some(what) { out.push((one.clone(), what)) } else { d.tell(t"A picture wasn't uploaded. Pick it again.".key, true) } },
+            .Done => {
+                if (try std.json.decode<Brought>(d.brought(one.call))).ok() is .Some(what) {
+                    out.push((one.clone(), what))
+                } else {
+                    d.tell(t"A picture wasn't uploaded. Pick it again.".key, true)
+                }
+            },
         }
     }
     all = rest
@@ -350,7 +449,14 @@ fn Writes.cut_of(s: Writes, id: str, p: letter.Bag) -> web.Cut {
     let crop = letter.Bag.read(p.at("crop"))
     let (w, h) = (std.num.max(crop.number("w", 1_000), 1), std.num.max(crop.number("h", 1_000), 1))
     let most = if w < h { w * 1_000 / h } else { 1_000 }
-    let c = web.Cut { wide: w, high: h, own: true, across: stands_at(crop.number("x", 0), w), down: stands_at(crop.number("y", 0), h), closer: std.num.max((most * 100 + w / 2) / w, 100) }
+    let c = web.Cut {
+        wide: w,
+        high: h,
+        own: true,
+        across: stands_at(crop.number("x", 0), w),
+        down: stands_at(crop.number("y", 0), h),
+        closer: std.num.max((most * 100 + w / 2) / w, 100),
+    }
     if w == h { return web.Cut { wide: 0, high: 0, own: false, ..c } }
     let src = p.text("src")
     if s.shapes.find({ one => one.src == src }) is .Some(it) { return web.Cut { wide: it.wide, high: it.high, own: false, ..c } }
@@ -386,9 +492,24 @@ fn read_as(as_: As, text: str) -> Option<str> {
     match as_ {
         .Text => .Some(std.json.encode(text)),
         .Json => .Some(text.clone()),
-        .Number { least, most } => { let n = std.num.parse_u64(bare) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }; if n < least || n > most { .None } else { .Some("$n") } },
-        .Paint => if bare.is_empty() { .Some("null") } else if part.paint_said(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
-        .Link => if bare.is_empty() { .Some("null") } else if letter.link_of(bare) is .Some(one) { .Some(std.json.encode(one)) } else { .None },
+        .Number { least, most } => {
+            let n = std.num.parse_u64(bare) catch { std.Malformed { .. } | std.Overflow { .. } => return .None }
+            if n < least || n > most { .None } else { .Some("$n") }
+        },
+        .Paint => if bare.is_empty() {
+            .Some("null")
+        } else if part.paint_said(bare) is .Some(one) {
+            .Some(std.json.encode(one))
+        } else {
+            .None
+        },
+        .Link => if bare.is_empty() {
+            .Some("null")
+        } else if letter.link_of(bare) is .Some(one) {
+            .Some(std.json.encode(one))
+        } else {
+            .None
+        },
         .File | .Cut | .Words => .None,
     }
 }
@@ -397,19 +518,32 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     let l = s.letter()
     let ids = letter.Ids { from: "n${"${d.fresh()}".replace("-", "")[..11]}-" }
     let on = s.on.clone()
-    let new: str = if what is .Put { what: it, .. } && it.starts_with("new ") { { let whole = it[4..].clone(); whole.split(" ")[0].clone() } } else { "" }
+    let new: str = if what is .Put { what: it, .. } && it.starts_with("new ") {
+        {
+            let whole = it[4..].clone()
+            whole.split(" ")[0].clone()
+        }
+    } else {
+        ""
+    }
     match what {
         .Set { id, as_, .. } if as_ is .Cut && s.expects(id) => return,
         .Set { id, name, as_, text } if as_ is .File && name.is_empty() && id.contains(" ") => {
             let made = s.placed(mut l, "new image", id, mut ids)
-            if coming(l, made, "src", as_, text, mut d) is .Some(one) { s.becomes(l, "", mut d); s.on = made; s.coming.push(one); d.focus("panel first") }
+            if coming(l, made, "src", as_, text, mut d) is .Some(one) {
+                s.becomes(l, "", mut d)
+                s.on = made
+                s.coming.push(one)
+                d.focus("panel first")
+            }
             return
         },
-        .Set { id, name, as_, text } if as_ is .File | .Cut => { if coming(l, id, name, as_, text, mut d) is .Some(one) {
-            s.expects_none(id, name)
-            s.coming.push(one)
-            if as_ is .File && name == "src" && id == s.on { d.focus("panel first") }
-        }; return },
+        .Set { id, name, as_, text } if as_ is .File | .Cut => {
+            if coming(l, id, name, as_, text, mut d) is .Some(one) {
+                s.expects_none(id, name)
+                s.coming.push(one)
+                if as_ is .File && name == "src" && id == s.on { d.focus("panel first") }
+            }; return },
         .Set { id, name, as_, text } if as_ is .Words => {
             s.worded = .Some(std.json.decode<Worded>(text) ?? return)
             if s.worded is .Some(it) { s.puts(id, name, it.text.clone(), mut d) }
@@ -417,7 +551,13 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             return
         },
         .Set { id, name, text, .. } if id.is_empty() => { s.names(name, text, mut d); return },
-        .Set { id, name, as_, text } => { if read_as(as_, text) is .Some(json) { if name is "src" | "img" { s.expects_none(id, name) }; s.puts(id, name, json, mut d) }; return },
+        .Set { id, name, as_, text } => {
+            if read_as(as_, text) is .Some(json) {
+                if name is "src" | "img" { s.expects_none(id, name) }
+                s.puts(id, name, json, mut d)
+            }
+            return
+        },
         .Put { what, to } if to.starts_with("at ") => {
             let part = letter.begun_as(what[4..].clone()).with("id", std.json.encode(ids.next()))
             if !l.splits(to[3..].clone(), part, mut ids) { return }
@@ -442,7 +582,14 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             .Next => {
                 let .Some(f) = l.find(id) else { return }
                 let c = f.section.cols[f.column].clone()
-                if f.at + 1 < c.parts.len() && c.parts[f.at + 1].sort() is "heading" | "text" && letter.is_unwritten(c.parts[f.at + 1].at("text")) { s.on = c.parts[f.at + 1].id(); d.focus("panel first"); return }
+                if f.at + 1 < c.parts.len()
+                    && c.parts[f.at + 1].sort() is "heading" | "text"
+                    && letter.is_unwritten(c.parts[f.at + 1].at("text"))
+                {
+                    s.on = c.parts[f.at + 1].id()
+                    d.focus("panel first")
+                    return
+                }
                 on = s.placed(mut l, "new text", below(l, id), mut ids)
                 new = "text"
             },
@@ -461,7 +608,10 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
             .Follow | .AsDesign => { s.follows(press, id, l, mut ids, mut d); return },
             .Keep => {
                 let .Some(one) = l.section(id) else { return }
-                d.change([web.make("section", d.fresh(), [web.put("name", section_words(one)), web.put("content", content_of(letter.fresh(one, mut ids).raw()))])], t"Section saved.")
+                d.change([web.make("section", d.fresh(), [
+                    web.put("name", section_words(one)),
+                    web.put("content", content_of(letter.fresh(one, mut ids).raw())),
+                ])], t"Section saved.")
                 return
             },
             .Mine => { s.moved = false; s.rebases = true; s.turns = ""; s.sorry = ""; d.touched([s.what.clone()]); return },
@@ -470,7 +620,13 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
                 s.uses(was, mut d)
                 return
             },
-            .Unset => { if l.find(id) is .Some(f) { let part = f.part.clone(); for name in letter.strays(part) { part = part.with(name, "null") }; l.puts_part(part) } },
+            .Unset => {
+                if l.find(id) is .Some(f) {
+                    let part = f.part.clone()
+                    for name in letter.strays(part) { part = part.with(name, "null") }
+                    l.puts_part(part)
+                }
+            },
             .Double => { let copy = l.doubles(id, mut ids); if !copy.is_empty() { on = copy } },
             .Remove => { let next = l.beside(id); l.removes(id); if s.on == id { on = next } },
             .Header => { l.heads(mut ids); if l.header is .Some(it) { on = it.id.clone() } },
@@ -479,26 +635,65 @@ fn Writes.does(mut s: Writes, what: LetterSaid, mut d: web.Data) {
     }
     let before = s.text.clone()
     s.becomes(l, "", mut d)
-    if s.text != before { s.on = on.clone(); d.focus(if new is "heading" | "text" | "quote" | "button" | "event" | "consultant" && !l.is_design { "panel first" } else { "box $on" }) }
+    if s.text != before {
+        s.on = on.clone()
+        d.focus(
+            if new is "heading" | "text" | "quote" | "button" | "event" | "consultant" && !l.is_design { "panel first" } else { "box $on" },
+        )
+    }
 }
 fn Writes.follows(mut s: Writes, press: Press, design: str, l: letter.Letter, mut ids: letter.Ids, mut d: web.Data) {
     let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
     if s.dirty { s.saves(0, mut d) }
     if press is .AsDesign {
         let (new, made) = (d.fresh(), l.as_design(mut ids))
-        s.turned(mut d, [web.make("design", new, [web.put("name", s.called()), web.put("content", content_of(made.content()))]), web.set("draft", id, [web.put("design", new)])], t"Design created from ${s.name}.")
+        s.turned(
+            mut d,
+            [
+                web.make("design", new, [web.put("name", s.called()), web.put("content", content_of(made.content()))]),
+                web.set("draft", id, [web.put("design", new)]),
+            ],
+            t"Design created from ${s.name}.",
+        )
         return
     }
     s.turned(mut d, [web.set("draft", id, [web.put("design", (try scope.Id.parse(design)).ok())])], t"Design changed.")
 }
 const NETS: Vec<str> = ["linkedin", "youtube", "instagram", "facebook", "web"]
 fn Writes.placed(s: Writes, mut l: letter.Letter, what: str, to: str, mut ids: letter.Ids) -> str {
-    let place = if (try std.json.decode<web.Dropped>(to)).ok() is .Some(it) { if it.zone == "letter" { "over ${it.before}" } else if it.zone.starts_with("over ") { it.zone.clone() } else { "in ${it.zone} ${it.before}" } } else { to.clone() }
+    let place = if (try std.json.decode<web.Dropped>(to)).ok() is .Some(it) {
+        if it.zone == "letter" {
+            "over ${it.before}"
+        } else if it.zone.starts_with("over ") {
+            it.zone.clone()
+        } else {
+            "in ${it.zone} ${it.before}"
+        }
+    } else {
+        to.clone()
+    }
     let words = place.split(" ")
-    let (first, second): (str, str) = (if words.len() > 1 { words[1].clone() } else { "" }, if words.len() > 2 { words[2].clone() } else { "" })
+    let (first, second): (str, str) = (
+        if words.len() > 1 { words[1].clone() } else { "" },
+        if words.len() > 2 { words[2].clone() } else { "" },
+    )
     if l.is_body(what) { if l.section(what) is .Some(one) { l.places_section(one, first) }; return what.clone() }
-    let part = if what.starts_with("new ") { letter.begun_as(what[4..].clone()).with("id", std.json.encode(ids.next())) } else if l.find(what) is .Some(f) { f.part.clone() } else { return s.on.clone() }
-    l.places(part, match words[0] { "over" => .Own { before: first }, "beside" => .Beside { section: first, at: std.num.parse_u64(second) ?? 0 }, _ => .In { column: first, before: second } }, mut ids)
+    let part = if what.starts_with("new ") {
+        letter.begun_as(what[4..].clone()).with("id", std.json.encode(ids.next()))
+    } else if l.find(what) is .Some(f) {
+        f.part.clone()
+    } else {
+        return s.on.clone()
+    }
+    l.places(
+        part,
+        match words[0] {
+            "over" => .Own { before: first },
+            "beside" => .Beside { section: first, at: std.num.parse_u64(second) ?? 0 },
+            _ => .In { column: first, before: second },
+        },
+        mut ids,
+    )
     part.id()
 }
 

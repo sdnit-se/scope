@@ -8,26 +8,46 @@ priv struct Column { table: str, name: str }
 
 priv fn tables_made(kinds: Vec<AKindHere>, fields: Vec<AFieldHere>) needs { Db } fails { Refusal } {
     let there: Set<str> = Set.new()
-    for one in rows<Column>(sql"SELECT m.name AS \"table\", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_' AND m.name <> 'search' AND m.name NOT LIKE 'search\\_%' ESCAPE '\\'")? { let _ = there.insert("${one.table}.${one.name}") }
+    for one in rows<Column>(
+        sql"SELECT m.name AS \"table\", c.name FROM sqlite_master m JOIN pragma_table_info(m.name) c WHERE m.type = 'table' AND substr(m.name, 1, 4) <> '_cf_' AND m.name <> 'search' AND m.name NOT LIKE 'search\\_%' ESCAPE '\\'",
+    )? {
+        let _ = there.insert("${one.table}.${one.name}")
+    }
     for kind in kinds {
         let tables: Vec<str> = ["${kind.name}_all"]
         for f in fields { if f.kind == kind.name && !f.beside.is_empty() && !tables.contains(f.beside) { tables.push(f.beside.clone()) } }
         for i in 0..tables.len() {
             let (table, beside): (str, str) = (tables[i].clone(), if i == 0 { "" } else { tables[i].clone() })
             let columns: Vec<(str, str)> = []
-            for long in [false, true] { for f in fields { if f.kind == kind.name && f.formula.is_none() && f.beside == beside && f.holds is .Prose | .Data == long { columns.append_move(columns_of(f)) } } }
+            for long in [false, true] {
+                for f in fields {
+                    if f.kind == kind.name && f.formula.is_none() && f.beside == beside && f.holds is .Prose | .Data == long {
+                        columns.append_move(columns_of(f))
+                    }
+                }
+            }
             if there.contains("$table.id") {
-                for (name, holds) in columns { if !there.contains("$table.$name") { let _ = Db.ask(sql.frag("ALTER TABLE \"$table\" ADD COLUMN \"$name\" $holds"))? } }
+                for (name, holds) in columns {
+                    if !there.contains("$table.$name") { let _ = Db.ask(sql.frag("ALTER TABLE \"$table\" ADD COLUMN \"$name\" $holds"))? }
+                }
                 continue
             }
-            let first = if i == 0 { "id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, trashed INTEGER NOT NULL DEFAULT 0" } else { "id INTEGER PRIMARY KEY REFERENCES \"${kind.name}_all\" ON DELETE CASCADE" }
-            let _ = Db.ask(sql.frag("CREATE TABLE \"$table\" ($first${std.text.join([", \"$name\" $holds" for (name, holds) in columns], "")}) STRICT"))?
+            let first = if i == 0 {
+                "id INTEGER PRIMARY KEY REFERENCES record ON DELETE CASCADE, trashed INTEGER NOT NULL DEFAULT 0"
+            } else {
+                "id INTEGER PRIMARY KEY REFERENCES \"${kind.name}_all\" ON DELETE CASCADE"
+            }
+            let _ = Db.ask(sql.frag(
+                "CREATE TABLE \"$table\" ($first${std.text.join([", \"$name\" $holds" for (name, holds) in columns], "")}) STRICT",
+            ))?
             if i == 0 { let _ = Db.ask(sql.frag(plain_view(kind.name).text))? }
         }
     }
 }
 
-priv fn plain_view(kind: str) -> Drawn { Drawn { what: "VIEW", name: kind.clone(), text: "CREATE VIEW \"$kind\" AS SELECT * FROM \"${kind}_all\" WHERE NOT trashed" } }
+priv fn plain_view(kind: str) -> Drawn {
+    Drawn { what: "VIEW", name: kind.clone(), text: "CREATE VIEW \"$kind\" AS SELECT * FROM \"${kind}_all\" WHERE NOT trashed" }
+}
 
 priv fn drawn_by_fields(fields: Vec<AFieldHere>, drawn: Vec<Drawn>) -> Vec<Drawn> {
     let out: Vec<Drawn> = []
@@ -36,11 +56,20 @@ priv fn drawn_by_fields(fields: Vec<AFieldHere>, drawn: Vec<Drawn>) -> Vec<Drawn
         if f.one && f.formula.is_none() {
             let name = "${f.kind}.${f.name}: ${f.words} is the same as on another record."
             let by = if link { "\"${f.name}\", (1)" } else { "lower(\"${f.name}\")" }
-            out.push(Drawn { what: "INDEX", name, text: "CREATE UNIQUE INDEX \"$name\" ON \"${if f.beside.is_empty() { "${f.kind}_all" } else { f.beside.clone() }}\" ($by)" })
+            out.push(Drawn {
+                what: "INDEX",
+                name,
+                text: "CREATE UNIQUE INDEX \"$name\" ON \"${if f.beside.is_empty() { "${f.kind}_all" } else { f.beside.clone() }}\" ($by)",
+            })
         }
         if f.formula.is_none() && link && !f.one {
-            let (name, on) = ("${f.kind}.${f.name}", "ON \"${if f.beside.is_empty() { "${f.kind}_all" } else { f.beside.clone() }}\" (\"${f.name}\"")
-            if !drawn.any({ one => one.text.contains(on) }) { out.push(Drawn { what: "INDEX", name, text: "CREATE INDEX \"$name\" $on) WHERE \"${f.name}\" IS NOT NULL" }) }
+            let (name, on) = (
+                "${f.kind}.${f.name}",
+                "ON \"${if f.beside.is_empty() { "${f.kind}_all" } else { f.beside.clone() }}\" (\"${f.name}\"",
+            )
+            if !drawn.any({ one => one.text.contains(on) }) {
+                out.push(Drawn { what: "INDEX", name, text: "CREATE INDEX \"$name\" $on) WHERE \"${f.name}\" IS NOT NULL" })
+            }
         }
     }
     out
@@ -52,15 +81,23 @@ priv fn drawn_made(drawn: Vec<Drawn>) needs { Db } fails { Refusal } {
         if drawn.any({ d => d.name == one.name && one.sql == .Some(d.text.clone()) }) { continue }
         dropped(if (one.sql ?? "").starts_with("CREATE VIEW") { "VIEW" } else { "INDEX" }, one.name)?
     }
-    for one in drawn { if !there.any({ t => t.name == one.name && t.sql == .Some(one.text.clone()) }) { let _ = Db.ask(sql.frag(one.text)) catch { e => fail Refusal.new(.Broken, "${one.name}: ${e.sentence}") } } }
+    for one in drawn {
+        if !there.any({ t => t.name == one.name && t.sql == .Some(one.text.clone()) }) {
+            let _ = Db.ask(sql.frag(one.text)) catch { e => fail Refusal.new(.Broken, "${one.name}: ${e.sentence}") }
+        }
+    }
 }
 
-priv fn dropped(what: str, name: str) needs { Db } fails { Refusal } { let _ = Db.ask(sql.frag("DROP $what \"${name.replace("\"", "\"\"")}\""))? }
+priv fn dropped(what: str, name: str) needs { Db } fails { Refusal } {
+    let _ = Db.ask(sql.frag("DROP $what \"${name.replace("\"", "\"\"")}\""))?
+}
 
 priv fn can_be_read(name: str) needs { Db } fails { Refusal } {
     try {
         let kind = shape_of(name)?
-        let _ = Db.ask(sql"SELECT ${object_of([(field.name.clone(), field.told()) for field in kind.fields])} FROM ${kind.rows()} WHERE ${kind.guard()} AND false")?
+        let _ = Db.ask(
+            sql"SELECT ${object_of([(field.name.clone(), field.told()) for field in kind.fields])} FROM ${kind.rows()} WHERE ${kind.guard()} AND false",
+        )?
     } catch { e => fail Refusal.new(.Invalid, "$name could not be read after this: ${e.sentence}") }
 }
 
@@ -68,32 +105,64 @@ priv fn still_kept_so(was: Vec<AFieldHere>, now: Vec<AFieldHere>) fails { Refusa
     for one in now {
         let .Some(at) = was.find_index({ f => f.kind == one.kind && f.name == one.name }) else { continue }
         if one.formula.is_some() || was[at].formula.is_some() || kept_as(was[at]) == kept_as(one) { continue }
-        fail Refusal.new(.Invalid, "${one.kind}.${one.name} is kept in another way than what it is to hold, so it needs a field of its own.")
+        fail Refusal.new(
+            .Invalid,
+            "${one.kind}.${one.name} is kept in another way than what it is to hold, so it needs a field of its own.",
+        )
     }
 }
 
-priv fn kept_as(f: AFieldHere) -> str { if f.holds is .Link | .Any { "a link to ${f.links ?? "anything"}" } else { std.text.join(["$name $holds" for (name, holds) in columns_of(f)], ", ") } }
+priv fn kept_as(f: AFieldHere) -> str {
+    if f.holds is .Link | .Any {
+        "a link to ${f.links ?? "anything"}"
+    } else {
+        std.text.join(["$name $holds" for (name, holds) in columns_of(f)], ", ")
+    }
+}
 
 priv fn shape_follows(lines: Vec<Done>) needs { Db } fails { Refusal } {
     let of_shape = lines.filter { line => line.kind is "kind" | "field" && !line.touched("erased") && line.rule != .Some(RELEASED) }
     if of_shape.is_empty() { return }
-    let shape = whole_shape() catch { e => fail Refusal.new(.Invalid, "${touched_kind(of_shape[0])?} could not be read after this: ${e.sentence}") }
+    let shape = whole_shape() catch {
+        e => fail Refusal.new(.Invalid, "${touched_kind(of_shape[0])?} could not be read after this: ${e.sentence}"),
+    }
     for line in of_shape {
-        if line.is_new() { let _ = named(line, "name")?; if line.kind == "field" { fits_in(shape, line)? }; name_is_free(shape, line)?; has_room(shape, line)? }
+        if line.is_new() {
+            let _ = named(line, "name")?
+            if line.kind == "field" { fits_in(shape, line)? }
+            name_is_free(shape, line)?
+            has_room(shape, line)?
+        }
         if line.kind == "kind" && !line.is_new() && (line.touched("label") || line.touched("trashed_at")) { still_called(shape, line)? }
         if line.kind == "field" && !line.is_new() { column_changed(shape, line)? }
     }
     tables_made(shape.kinds, shape.fields)?
-    let drawn = drawn_by_fields(shape.fields, rows(sql"SELECT 'INDEX' AS what, name, sql AS text, '' AS why FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")?)
-    for one in drawn { if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = ${one.name}")?.is_empty() { let _ = Db.ask(sql.frag(one.text))? } }
+    let drawn = drawn_by_fields(
+        shape.fields,
+        rows(sql"SELECT 'INDEX' AS what, name, sql AS text, '' AS why FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL")?,
+    )
+    for one in drawn {
+        if Db.ask(sql"SELECT 1 FROM sqlite_master WHERE name = ${one.name}")?.is_empty() { let _ = Db.ask(sql.frag(one.text))? }
+    }
     for name in once_each([touched_kind(line)? for line in of_shape]) { if !name.is_empty() { can_be_read(name)? } }
 }
 
-priv fn touched_kind(line: Done) -> str needs { Db } fails { Refusal } { Db.ask(if line.kind == "kind" { sql"SELECT name FROM kind_all WHERE id = ${line.record}" } else { sql"SELECT kind FROM field_all WHERE id = ${line.record}" })? }
+priv fn touched_kind(line: Done) -> str needs { Db } fails { Refusal } {
+    Db.ask(
+        if line.kind == "kind" {
+            sql"SELECT name FROM kind_all WHERE id = ${line.record}"
+        } else {
+            sql"SELECT kind FROM field_all WHERE id = ${line.record}"
+        },
+    )?
+}
 
 priv fn named(line: Done, field: str) -> str fails { Refusal } {
     let name = line.value(field)
-    let fine = name.len() > 0 && name.len() <= 50 && std.text.is_ascii_lower(name.byte(0)) && std.bytes.of_str(name).all({ c => std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '_' })
+    let fine = name.len() > 0
+        && name.len() <= 50
+        && std.text.is_ascii_lower(name.byte(0))
+        && std.bytes.of_str(name).all({ c => std.text.is_ascii_lower(c) || std.text.is_ascii_digit(c) || c == '_' })
     if !fine { fail Refusal.on(field, "A permanent name is 1 to 50 of a-z, 0-9 and _, and starts with a letter.") }
     if !name.starts_with("c_") { fail Refusal.on(field, "Your own kinds and fields have names that begin with c_, such as c_$name.") }
     name
@@ -122,9 +191,13 @@ priv fn name_is_free(shape: Shape, line: Done) fails { Refusal } {
 }
 
 priv fn fits_in(shape: Shape, line: Done) fails { Refusal } {
-    if (try std.json.decode<Holds>("\"${line.value("type")}\"")) is .Err(_) { fail Refusal.on("type", "There is no type called ${line.value("type")}.") }
+    if (try std.json.decode<Holds>("\"${line.value("type")}\"")) is .Err(_) {
+        fail Refusal.on("type", "There is no type called ${line.value("type")}.")
+    }
     if line.value("type") == "id" { fail Refusal.on("type", "Only a record itself holds an id. Use link or any.") }
-    if line.value("type") == "link" && !shape.kinds.any({ kind => kind.name == line.value("links") }) { fail Refusal.on("links", "There is no kind called ${line.value("links")}.") }
+    if line.value("type") == "link" && !shape.kinds.any({ kind => kind.name == line.value("links") }) {
+        fail Refusal.on("links", "There is no kind called ${line.value("links")}.")
+    }
 }
 
 priv fn still_called(shape: Shape, line: Done) needs { Db } fails { Refusal } {
@@ -132,7 +205,11 @@ priv fn still_called(shape: Shape, line: Done) needs { Db } fails { Refusal } {
     for kind in shape.kinds {
         if kind.name != name || kind.trashed || COMMON.contains(kind.label) { continue }
         let reads = [f.sources() for f in shape.fields if f.kind == name && f.name == kind.label]
-        if !is_there(shape, name, kind.label) || reads.any({ all => all.any({ read => !read.contains(".") && !is_there(shape, name, read) }) }) { fail Refusal.on("label", "${kind.words} would be called by ${kind.label}, which is no field of theirs or is in the trash.") }
+        if !is_there(shape, name, kind.label)
+            || reads.any({ all => all.any({ read => !read.contains(".") && !is_there(shape, name, read) }) })
+        {
+            fail Refusal.on("label", "${kind.words} would be called by ${kind.label}, which is no field of theirs or is in the trash.")
+        }
     }
 }
 
@@ -141,16 +218,27 @@ priv fn is_there(shape: Shape, kind: str, field: str) -> bool { shape.fields.any
 priv fn not_the_name(shape: Shape, of: str, name: str, gone: str) fails { Refusal } {
     for kind in shape.kinds {
         if kind.name != of || kind.trashed { continue }
-        if kind.label == name || shape.fields.any({ f => f.kind == of && f.name == kind.label && f.sources().contains(name) }) { fail Refusal.new(.Invalid, "${kind.words} are called by this, so it cannot be $gone.") }
+        if kind.label == name || shape.fields.any({ f => f.kind == of && f.name == kind.label && f.sources().contains(name) }) {
+            fail Refusal.new(.Invalid, "${kind.words} are called by this, so it cannot be $gone.")
+        }
     }
 }
 
 priv fn column_changed(shape: Shape, line: Done) needs { Db } fails { Refusal } {
     let (of, name) = (touched_kind(line)?, Db.ask(sql"SELECT name FROM field_all WHERE id = ${line.record}")?)
     if !line.value("trashed_at").is_empty() { not_the_name(shape, of, name, "turned off")? }
-    if line.value("one") == "false" { for one in rows<There>(sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND instr(name, ${"$of.$name:"}) = 1")? { dropped("INDEX", one.name)? } }
-    let sought = !of.is_empty() && (line.touched("searched") || (line.touched("closed") || line.touched("trashed_at")) && shape.fields.any({ f => f.kind == of && f.name == name && f.searched }))
-    if sought { for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")}")?)? { words_kept(of, one)? } }
+    if line.value("one") == "false" {
+        for one in rows<There>(sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND instr(name, ${"$of.$name:"}) = 1")? {
+            dropped("INDEX", one.name)?
+        }
+    }
+    let sought = !of.is_empty()
+        && (line.touched("searched") || (line.touched("closed") || line.touched("trashed_at")) && shape.fields.any(
+            { f => f.kind == of && f.name == name && f.searched },
+        ))
+    if sought {
+        for one in decoded<Vec<i64>>(Db.ask(sql"SELECT json_group_array(id) FROM ${sql.ident("${of}_all")}")?)? { words_kept(of, one)? }
+    }
 }
 
 priv fn only_their_own(name: str) fails { Refusal } {
@@ -173,7 +261,8 @@ priv fn field_goes(id: Id) -> Columns needs { Db } fails { Refusal } {
 }
 
 priv fn columns_go(c: Columns) needs { Db } fails { Refusal } {
-    let drawn = sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ${c.table} AND instr(sql, ${"\"${c.field}\""}) > 0"
+    let drawn =
+        sql"SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ${c.table} AND instr(sql, ${"\"${c.field}\""}) > 0"
     for one in rows<There>(drawn)? { dropped("INDEX", one.name)? }
     let names = c.names.clone()
     names.reverse()

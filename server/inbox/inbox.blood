@@ -22,7 +22,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Vault } fails { scop
     b.field("not_suggested", "Declined as a contact", .Flag, program: true)
     b.right("seller", "person.answer", "do")
     b.writes("person.answer", "Adds a contact proposed in the inbox, or declines this address for everyone.",
-        answer_contact, open: .Granted, untried: "It takes a contact proposed to the account owner.")?
+        answer_contact, open: .Granted, untried: "It takes a contact proposed to the account owner.",
+    )?
 
     b.reads("inbox", std.text.join([
         "What waits for you. Use kind thread for conversations assigned to you or contacts true for proposed contacts. Also forms, tasks, overdue deals, applications,",
@@ -291,7 +292,13 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
     for one in tasks(mut a)? { if tasks_only || !came.contains(one.id) { items.push(one.clone()) } }
     for one in a.rows(DEALS)? {
         let state = a.worded("deal", "stage", one.state)
-        items.push(Item { about: named(one.about), face: if one.about is .Some(to) { to.face } else { .None }, state, late: true, ..of("deal", one)? })
+        items.push(Item {
+            about: named(one.about),
+            face: if one.about is .Some(to) { to.face } else { .None },
+            state,
+            late: true,
+            ..of("deal", one)?
+        })
     }
     let pairs: Vec<(u64, scope.Id)> = []
     for one in a.rows(APPLICATIONS)? {
@@ -331,7 +338,10 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
     if !tasks_only && !pairs.is_empty() { items.retain({ one => one.kind != "task" || !came.contains(one.id) }) }
     if ask.kind is .Some(kind) {
         if !(kind is "thread" | "reply" | "task" | "deal" | "application" | "submission" | "click" | "job" | "connection") {
-            fail scope.Refusal.on("kind", "Choose thread, reply, task, deal, application, submission, click, job or connection, or omit kind for all.")
+            fail scope.Refusal.on(
+                "kind",
+                "Choose thread, reply, task, deal, application, submission, click, job or connection, or omit kind for all.",
+            )
         }
         items.retain({ one => one.kind == kind })
     }
@@ -344,7 +354,11 @@ priv fn waiting(ask: Inbox) -> Contents needs { scope.Records, scope.Vault } fai
             ORDER BY r.changed DESC LIMIT 20
             """)?
         for one in fixed {
-            items.push(Item { at: .Some(one.at.clone()), text: .Some(one.answer.clone()), ..item("wrong", one.id, .Some(one.words.clone()))? })
+            items.push(Item {
+                at: .Some(one.at.clone()),
+                text: .Some(one.answer.clone()),
+                ..item("wrong", one.id, .Some(one.words.clone()))?
+            })
         }
     }
     items.sort_by { one, other =>
@@ -372,7 +386,9 @@ priv fn answered(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.R
               AND NOT EXISTS (SELECT 1 FROM mark WHERE member = c.by AND what = $what)
             """)?
         if !who.is_empty() {
-            let _ = scope.Records.put([scope.Change.make("mark", scope.Records.fresh()?, [scope.to("member", who[0].id), scope.to("what", what)])])?
+            let _ = scope.Records.put([scope.Change.make("mark", scope.Records.fresh()?, [
+                scope.to("member", who[0].id), scope.to("what", what),
+            ])])?
         }
     }
 }
@@ -388,7 +404,8 @@ priv fn contacts(mut a: Asked) -> Vec<Item> needs { scope.Records, scope.Vault }
     a.rests_on("address")
     let writers: Vec<Writer> = []
     if a.sees("message", "thread direction machine sender sender_name answer_to answer_name at") is .Some(m)
-        && a.sees("thread", "about").is_some() && a.sees("reply", "thread handed_at").is_some() {
+        && a.sees("thread", "about").is_some() && a.sees("reply", "thread handed_at").is_some()
+    {
         a.rests_on("letter")
         writers.append_move(shared_writers(m, domains, since)?)
     }
@@ -479,7 +496,11 @@ priv fn kept_back(mut a: Asked) -> Vec<Item> needs { scope.Records } fails { sco
         ORDER BY v.id DESC LIMIT 500
         """)?
     [Item {
-        about: one.held.clone(), state: a.worded("reply", "state", .Some("held")), at: .Some(one.at.clone()), late: true, facts: one.held.clone(),
+        about: one.held.clone(),
+        state: a.worded("reply", "state", .Some("held")),
+        at: .Some(one.at.clone()),
+        late: true,
+        facts: one.held.clone(),
         text: .Some(one.body.clone()), ..item("reply", one.id, one.subject)?
     } for one in rows]
 }
@@ -519,7 +540,7 @@ priv fn submissions(mut a: Asked, mut came: Vec<scope.Id>) -> Vec<Item> needs { 
         if one.task is .Some(task) { came.push(task) }
         let (due, done): (Option<str>, str) = if tasks { (one.due.clone(), said(one.done)) } else { (.None, "") }
         let (title, about) = if a.together { form_words(one.sender, named(one.form), one.source, one.message) }
-            else { ((one.sender ?? one.source).clone(), if named(one.form).is_empty() { one.source.clone() } else { named(one.form) }) }
+        else { ((one.sender ?? one.source).clone(), if named(one.form).is_empty() { one.source.clone() } else { named(one.form) }) }
         items.push(Item {
             about, written: if a.together { .Some(named(one.form)) } else { .None },
             state: a.worded("submission", "state", .Some(one.state.clone())), at: .Some(one.received.clone()),

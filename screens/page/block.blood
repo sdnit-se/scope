@@ -17,7 +17,15 @@ fn Piece.document(p: Piece) -> prose.Read {
 }
 fn Piece.other(p: Piece) -> OtherBlock {
     let limit = std.num.parse_u64(p.value("limit").encode()) ?? 10
-    OtherBlock { saw: std.json.encode(p.whole), what: p.text("type"), title: p.title.clone(), view: p.text("view"), limit: "$limit", address: p.text("address"), body: prose.words(p.document().lines) }
+    OtherBlock {
+        saw: std.json.encode(p.whole),
+        what: p.text("type"),
+        title: p.title.clone(),
+        view: p.text("view"),
+        limit: "$limit",
+        address: p.text("address"),
+        body: prose.words(p.document().lines),
+    }
 }
 fn OtherBlock.missing(b: OtherBlock) -> Option<web.Words> {
     if b.what != "text" && b.title.trim().is_empty() { return .Some(t"Enter a block title.") }
@@ -26,7 +34,9 @@ fn OtherBlock.missing(b: OtherBlock) -> Option<web.Words> {
     match b.what {
         "table" if needs_view => .Some(t"Choose a view."),
         "table" if limit == 0 || limit > 200 => .Some(t"Enter a number from 1 to 200."),
-        "web" if !b.address.starts_with("https://") || b.address.len() <= 8 || b.address.contains("\\") => .Some(t"Enter an HTTPS address."),
+        "web" if !b.address.starts_with("https://")
+            || b.address.len() <= 8
+            || b.address.contains("\\") => .Some(t"Enter an HTTPS address."),
         "text" if b.body.trim().is_empty() => .Some(t"Write some text."),
         "text" | "web" | "table" => .None,
         _ => .Some(t"This block cannot be edited here."),
@@ -47,7 +57,13 @@ fn Piece.other_fields(mut p: Piece, b: OtherBlock) {
 fn list_settings(mut v: web.View, key: str, draft: web.Own<Option<OtherBlock>>, b: OtherBlock) -> bool {
     let tests: Vec<scope.Where> = [scope.Where { field: .Some("owner"), empty: .Some(true) }]
     if (try scope.Id.parse(b.view)).ok() is .Some(id) { tests.push(web.is("id", id)) }
-    let find = scope.Find { kind: "view", fields: .Some(["name", "kind", "owner"]), fits: .Some(scope.Where { any: .Some(tests) }), order: .Some(["name"]), limit: .Some(2000) }
+    let find = scope.Find {
+        kind: "view",
+        fields: .Some(["name", "kind", "owner"]),
+        fits: .Some(scope.Where { any: .Some(tests) }),
+        order: .Some(["name"]),
+        limit: .Some(2000),
+    }
     let age = web.Age {}
     let views = match v.refresh<scope.Find, Available>("find", find, mut age) {
         .Waits => { part.waits(mut v); return false }, .Sorry(why) => { part.sorry(mut v, why); return false }, .Here(it) => it.clone(),
@@ -65,11 +81,18 @@ fn list_settings(mut v: web.View, key: str, draft: web.Own<Option<OtherBlock>>, 
     }
     if items.is_empty() { part.empty(mut v, t"No shared views") } else { choose(mut v, key, label, items) }
     let n = std.num.parse_u64(b.limit) ?? 0
-    part.field(mut v, t"Rows at most", b.limit, draft.set(.Some(OtherBlock { limit: web.TYPED, ..b.clone() })), says: .Some(t"1–200 rows"), wrong: n == 0 || n > 200)
+    part.field(
+        mut v, t"Rows at most", b.limit,
+        draft.set(.Some(OtherBlock { limit: web.TYPED, ..b.clone() })),
+        says: .Some(t"1–200 rows"),
+        wrong: n == 0 || n > 200,
+    )
     items.any({ item => item.on })
 }
 
-const BLOCK_TEXT: web.Look = web.look("block-text", [.Wide(.Whole), .Pad(.S4, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)])])
+const BLOCK_TEXT: web.Look = web.look("block-text", [
+    .Wide(.Whole), .Pad(.S4, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)]),
+])
 
 fn other_form(mut v: web.View, page: str, original: Piece, close: web.Act, picked: Option<web.Own<str>> = .None) {
     let key = "block $page ${original.id} ${original.text("type")}"
@@ -84,7 +107,12 @@ fn other_form(mut v: web.View, page: str, original: Piece, close: web.Act, picke
     }
     v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", cancel.clone())]) { v =>
         let missing = b.missing()
-        part.field(mut v, t"Block title", b.title, draft.set(.Some(OtherBlock { title: web.TYPED, ..b.clone() })), first: true, says: if b.what == "text" { .Some(t"Optional") } else { .None })
+        part.field(
+            mut v, t"Block title", b.title,
+            draft.set(.Some(OtherBlock { title: web.TYPED, ..b.clone() })),
+            first: true,
+            says: if b.what == "text" { .Some(t"Optional") } else { .None },
+        )
         if b.what == "table" && !list_settings(mut v, key, draft, b) && missing.is_none() { missing = .Some(t"Choose an available view.") }
         if b.what == "web" {
             part.field(mut v, t"HTTPS address", b.address, draft.set(.Some(OtherBlock { address: web.TYPED, ..b.clone() })))
@@ -94,7 +122,10 @@ fn other_form(mut v: web.View, page: str, original: Piece, close: web.Act, picke
                 missing = .Some(t"This text has formatting that cannot be edited here.")
                 part.block_text(mut v, original.value("body"))
             } else {
-                v.leaf("textarea", BLOCK_TEXT, [.Label(t"Text"), .Hint(t"Text"), .Attr("rows", "5"), .Value(b.body.clone()), .Type(draft.set(.Some(OtherBlock { body: web.TYPED, ..b.clone() })))])
+                v.leaf("textarea", BLOCK_TEXT, [
+                    .Label(t"Text"), .Hint(t"Text"), .Attr("rows", "5"), .Value(b.body.clone()),
+                    .Type(draft.set(.Some(OtherBlock { body: web.TYPED, ..b.clone() }))),
+                ])
                 if !b.body.is_empty() { part.block_text(mut v, as_value(b.body)) }
             }
         }
@@ -104,7 +135,12 @@ fn other_form(mut v: web.View, page: str, original: Piece, close: web.Act, picke
             v.text(original.title)
             if b.what == "text" { part.block_text(mut v, original.value("body")) }
             if b.what == "web" { v.text(original.text("address")) }
-            if b.what == "table" { part.block_list(mut v, original.id, original.title, original.text("view"), std.num.parse_u64(original.value("limit").encode()) ?? 10) }
+            if b.what == "table" {
+                part.block_list(
+                    mut v, original.id, original.title, original.text("view"),
+                    std.num.parse_u64(original.value("limit").encode()) ?? 10,
+                )
+            }
         }
         if missing is .Some(why) { v.says("span", part.QUIET, why) }
         part.buttons(mut v) { v =>

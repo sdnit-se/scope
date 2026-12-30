@@ -1,6 +1,8 @@
 namespace page
 
-const BAR_ROW: web.Look = web.look("bar-row", [.Holds, .Row(.S3), .High(.Row), .PadSide(.Left, .S2), .PadSide(.Right, .S5), .Keep, .Narrow([.PadSide(.Left, .S5)])])
+const BAR_ROW: web.Look = web.look("bar-row", [
+    .Holds, .Row(.S3), .High(.Row), .PadSide(.Left, .S2), .PadSide(.Right, .S5), .Keep, .Narrow([.PadSide(.Left, .S5)]),
+])
 const BAR_RULES: web.Look = web.look("bar-rules", [.Row(.S3), .Shrink, .Slides])
 const BAR_FACES: u64 = 4
 const BROAD: i64 = 560
@@ -20,7 +22,18 @@ fn bar_saves(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab:
     Saves { other, moved, may, kept: if mine { order.clone() } else { names }, order, own }
 }
 
-fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, away: Vec<str>, mine: part.Tab, press: web.Act) {
+fn top(
+    mut v: web.View,
+    s: List,
+    at: ListAt,
+    lay: Lay,
+    k: scope.Kind,
+    tab: Tab,
+    columns: Vec<part.Column>,
+    away: Vec<str>,
+    mine: part.Tab,
+    press: web.Act,
+) {
     let saves = bar_saves(mut v, s, at, lay, k, tab)
     let across = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
     let (broad, tight) = (across >= BROAD, v.narrow || across < (if lay.own { TIGHT_OWN } else { TIGHT }))
@@ -39,10 +52,12 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if !lay.own { filter_shown(mut v, s, at, tab, k, tight) }
         if tight { finds(mut v, at.words, words, SEARCH, true) }
         if lay.own { v.sheet = false; return }
-        if !tight { v.el("div", BAR_RULES, []) { v =>
-            let faces = owners(mut v, s, at, lay, tab, press, if broad { BAR_FACES } else { 1 })
-            tests_shown(mut v, s, at, tab, k, lay, faces, false)
-        } }
+        if !tight {
+            v.el("div", BAR_RULES, []) { v =>
+                let faces = owners(mut v, s, at, lay, tab, press, if broad { BAR_FACES } else { 1 })
+                tests_shown(mut v, s, at, tab, k, lay, faces, false)
+            }
+        }
         if !tight { v.leaf("div", part.GAP, []); enlists_all(mut v, s, at, lay, k, tab) }
         if saves.other && !v.narrow {
             if saves.may { part.button(mut v, t"Save", saved(.Keep { columns: saves.kept.clone() }), kind: .Bare) }
@@ -69,7 +84,12 @@ fn lists_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, ta
             }
         }
         all.push(part.Tab {
-            words: one.words.clone(), to: lay.to(to), on, count: if on { s.many(lay) } else { one.count }, most: if on { s.count } else { 0 }, counts: on,
+            words: one.words.clone(),
+            to: lay.to(to),
+            on,
+            count: if on { s.many(lay) } else { one.count },
+            most: if on { s.count } else { 0 },
+            counts: on,
             key: if one.saved { one.key.clone() } else { "" }, aside: one.saved && !on && lay.tabs.len() > 1 && !s.is_own(one.key),
         })
     }
@@ -80,15 +100,24 @@ fn lists_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, ta
     let next: str = ""
     for one in all { if one.aside && next.is_empty() { next = one.key.clone() } }
     for one in mut all {
-        if s.saved_one(one.key) is .Some(it) && may_change(v.kind("view"), it) { one.drop = saved(.Place { id: one.key.clone(), drop: web.TYPED, next: next.clone() }) }
+        if s.saved_one(one.key) is .Some(it) && may_change(v.kind("view"), it) {
+            one.drop = saved(.Place { id: one.key.clone(), drop: web.TYPED, next: next.clone() })
+        }
         if one.on && tab.saved {
-            one.items = s.its_items(mut v, at, lay, tab, saves.other, saves.moved, saves.order, saves.kept, saves.own.set(part.Columns { order: [], ..saves.own.now.clone() }))
+            one.items = s.its_items(mut v, at, lay, tab, saves.other, saves.moved, saves.order, saves.kept, saves.own.set(part.Columns {
+                order: [],
+                ..saves.own.now.clone()
+            }))
             one.foot = s.last_said(tab)
         }
     }
     part.tabs(mut v, t"Lists", [one.clone() for one in all if !one.aside], false, 0, "views")
     let behind = [part.Item {
-        words: one.words.clone(), more: if one.count is .Some(n) { "$n" } else { "" }, act: one.does.clone().and(web.go(one.to)), rides: one.key.clone(), drop: one.drop.clone(),
+        words: one.words.clone(),
+        more: if one.count is .Some(n) { "$n" } else { "" },
+        act: one.does.clone().and(web.go(one.to)),
+        rides: one.key.clone(),
+        drop: one.drop.clone(),
     } for one in all if one.aside]
     if behind.is_empty() { return }
     if !lay.own && v.kind("view").is_some() { behind.push(all_saved(lay.kind)) }
@@ -100,8 +129,20 @@ fn with_mine(v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, mine: part.Ta
     let key = if lay.mine.is_empty() { s.tabs(lay)[0].key.clone() } else { lay.mine.clone() }
     let on = tab.key == key && (if across { mine.on } else { at.only == by_owner(ListAt {}, true) })
     let widens = across && mine.on && !on
-    let to = if widens { lay.to(ListAt { view: key, only: by_owner(at, true), ..at.clone() }) } else if across { mine.to.clone() } else { lay.to(ListAt { kind: at.kind.clone(), view: key, only: by_owner(ListAt {}, true) }) }
-    let own = part.Tab { to, on, count: if on { .Some(s.order.len()) } else { .None }, does: if widens { web.Act {} } else { mine.does.clone() }, ..mine.clone() }
+    let to = if widens {
+        lay.to(ListAt { view: key, only: by_owner(at, true), ..at.clone() })
+    } else if across {
+        mine.to.clone()
+    } else {
+        lay.to(ListAt { kind: at.kind.clone(), view: key, only: by_owner(ListAt {}, true) })
+    }
+    let own = part.Tab {
+        to,
+        on,
+        count: if on { .Some(s.order.len()) } else { .None },
+        does: if widens { web.Act {} } else { mine.does.clone() },
+        ..mine.clone()
+    }
     let out: Vec<part.Tab> = []
     for one in all {
         out.push(part.Tab { on: one.on && !on, count: if on && one.on { .None } else { one.count }, ..one.clone() })
@@ -122,18 +163,33 @@ fn finds_below(mut v: web.View, words: str, typed: web.Act, label: web.Words, be
 
 fn bar_makes(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, broad: bool) {
     if !at.trashed.is_empty() { return }
-    let one: Option<part.Item> = if lay.makes is .Some(it) { .Some(it.clone()) } else if lay.own { .None } else { part.new_one(k, new_said(v, lay, k), s.newly(at, lay, k, "", v.me.member, v.tongue)) }
+    let one: Option<part.Item> = if lay.makes is .Some(it) {
+        .Some(it.clone())
+    } else if lay.own {
+        .None
+    } else {
+        part.new_one(k, new_said(v, lay, k), s.newly(at, lay, k, "", v.me.member, v.tongue))
+    }
     if one is .Some(it) { part.actions(mut v, "new", [it.clone()], !broad, true); return }
     if !v.kinds.is_empty() || lay.own || lay.makes.is_some() { return }
     let awaited: Option<web.Words> = if lay.new is .Some(words) { .Some(words.clone()) } else { part.new_awaited(v, lay.kind) }
-    if awaited is .Some(words) { v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !broad, off: true) } }
+    if awaited is .Some(words) {
+        v.el("div", part.AROUND, []) { v => part.button(mut v, words, web.nothing(), kind: .Main, sign: .New, alone: !broad, off: true) }
+    }
 }
 
 fn filter_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind, tight: bool) {
     let on = tight && !tests_in(at, tab).is_empty()
     v.el("div", part.AROUND, [.Key("filter")]) { v =>
         let fields = if part.is_open(v, "list", t"Filter") { tests_offered(s, v, at, tab, k) } else { [] }
-        part.actions(mut v, "list", [part.Item { words: t"Filter", act: web.nothing(), sign: .Filter, on, body: .Lines, lines: fields }], tight, false, true)
+        part.actions(mut v, "list", [part.Item {
+            words: t"Filter",
+            act: web.nothing(),
+            sign: .Filter,
+            on,
+            body: .Lines,
+            lines: fields,
+        }], tight, false, true)
         first_asked(mut v, s, at, tab, k)
     }
 }
@@ -141,81 +197,167 @@ fn filter_shown(mut v: web.View, s: List, at: ListAt, tab: Tab, k: scope.Kind, t
 fn owners(mut v: web.View, s: List, at: ListAt, lay: Lay, tab: Tab, press: web.Act, most: u64) -> Vec<str> {
     if !(v.kind(lay.kind) is .Some(k) && has_owners(v, lay, k)) { return [] }
     let people = s.owners.clone()
-    if v.me.member is .Some(me) && !lay.mine.is_empty() && !people.any({ one => one.id == me }) { let _ = try people.insert(0, web.Link { id: me }) }
+    if v.me.member is .Some(me) && !lay.mine.is_empty() && !people.any({ one => one.id == me }) {
+        let _ = try people.insert(0, web.Link { id: me })
+    }
     let chosen = tests_in(at, tab).any({ one => is_on(one, "owner") })
     if people.is_empty() || people.len() < 2 && !chosen && lay.mine.is_empty() { return [] }
     let shown = people[..std.num.min(most, people.len())].to_vec()
-    v.el("div", OWNERS, [.Role("group"), .Label(t"Owner")]) { v => for who in shown {
-        if v.me.member == .Some(who.id) {
-            let on = is_mine(v, at, tab)
-            v.el("button", OWNER, [.Key("mine"), .Is("mine"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Attr("title", v.tongue.says(t"Mine or all")), part.shortcut(v, "M"), .Press(press.clone())]) { v =>
-                if who.name.is_some() { part.face(mut v, "member", who) }
-                v.say(t"Mine")
+    v.el("div", OWNERS, [.Role("group"), .Label(t"Owner")]) { v =>
+        for who in shown {
+            if v.me.member == .Some(who.id) {
+                let on = is_mine(v, at, tab)
+                v.el("button", OWNER, [
+                    .Key("mine"), .Is("mine"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"),
+                    .Attr("title", v.tongue.says(t"Mine or all")),
+                    part.shortcut(v, "M"), .Press(press.clone()),
+                ]) { v =>
+                    if who.name.is_some() { part.face(mut v, "member", who) }
+                    v.say(t"Mine")
+                }
+                continue
             }
-            continue
+            let on = tests_in(at, tab)
+                .any({ one => editable_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
+            let turns = if on {
+                web.say(ListSaid.Unonly { field: "owner" })
+            } else {
+                web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "${who.id}" } })
+            }
+            v.el("button", OWNER, [
+                .Key("${who.id}"),
+                .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Called(web.or_empty(who.name)),
+                .Attr("title", web.or_empty(who.name)),
+                .Press(turns),
+            ]) { v =>
+                part.face(mut v, "member", who)
+            }
         }
-        let on = tests_in(at, tab).any({ one => editable_on(one, "owner") && one.equals is .Some(it) && std.json.encode(it).contains("${who.id}") })
-        let turns = if on { web.say(ListSaid.Unonly { field: "owner" }) } else { web.say(ListSaid.Only { index: .None, field: "owner", how: "is", value: .Str { value: "${who.id}" } }) }
-        v.el("button", OWNER, [.Key("${who.id}"), .Attr("type", "button"), .IsIf("on", on), .Aria("pressed", "$on"), .Called(web.or_empty(who.name)), .Attr("title", web.or_empty(who.name)), .Press(turns)]) { v => part.face(mut v, "member", who) }
-    } }
+    }
     let out = ["${one.id}" for one in shown]
     if v.me.member is .Some(me) && out.contains("$me") { out.push("me") }
     out
 }
 
 fn enlists_all(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab) {
-    if lay.kind != "person" || !at.trashed.is_empty() || s.order.is_empty() || s.count > MOST || !k.may.contains("change") || v.kind("listed").is_none() || as_calendar(at, tab, .Some(k.clone())).is_some() { return }
+    if lay.kind != "person"
+        || !at.trashed.is_empty()
+        || s.order.is_empty()
+        || s.count > MOST
+        || !k.may.contains("change")
+        || v.kind("listed").is_none()
+        || as_calendar(at, tab, .Some(k.clone())).is_some()
+    {
+        return
+    }
     let n = s.order.len()
     let to = scope.Field { links: .Some("list"), needed: true, ..scope.Field.plain("list", "List", .Link) }
     let writes = web.say(ListSaid.EnlistAll { list: web.TYPED, name: "" })
     let makes = part.new_list(v, web.say(ListSaid.EnlistAll { list: "", name: web.TYPED }))
-    part.actions(mut v, "all", [part.Item { words: t"Add all $n to a mailing list", act: web.nothing(), sign: .Mailings, body: .Value { field: to, now: "null", writes, makes } }], true)
+    part.actions(mut v, "all", [part.Item {
+        words: t"Add all $n to a mailing list",
+        act: web.nothing(),
+        sign: .Mailings,
+        body: .Value { field: to, now: "null", writes, makes },
+    }], true)
 }
 
 fn sort_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>) {
-    if as_board(at, tab, .Some(k.clone())).is_some() || as_calendar(at, tab, .Some(k.clone())).is_some() || !columns.any({ one => one.sorts }) { return }
+    if as_board(at, tab, .Some(k.clone())).is_some()
+        || as_calendar(at, tab, .Some(k.clone())).is_some()
+        || !columns.any({ one => one.sorts })
+    {
+        return
+    }
     let by = goes_by(s, at, tab, lay, k)
     let said = t"Sort"
     for one in columns { if one.sorts && one.key == ordered_by(by) { said = one.words.clone() } }
     let from = if s.goes_instead(at, tab, lay, k) { ListAt { sort: tab.instead.clone(), ..at.clone() } } else { at.clone() }
-    part.menu_named(mut v, "sort", t"Sort by", said, if v.open == "sort" { sorts_offered(from, lay, tab, k, columns) } else { [] }, if by.starts_with("-") { .Falls } else { .Rises })
+    part.menu_named(
+        mut v, "sort", t"Sort by", said,
+        if v.open == "sort" { sorts_offered(from, lay, tab, k, columns) } else { [] },
+        if by.starts_with("-") { .Falls } else { .Rises },
+    )
 }
 
 fn display_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, away: Vec<str>, saves: Saves, press: web.Act) {
     let open = v.open == "display"
     let shapes = looks_offered(at, tab, lay, k)
-    let columns = part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if open || part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, s.columns_shown(at, tab, lay, k), away) } else { [] } }
-    let groups = part.Item { words: t"Group by", act: web.nothing(), sign: .List, on: !grouped_by(at, tab).is_empty(), body: .Lines, lines: if open || part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] } }
+    let columns = part.Item {
+        words: t"Columns",
+        act: web.nothing(),
+        sign: .Columns,
+        body: .Lines,
+        lines: if open || part.is_open(v, "list", t"Columns") {
+            columns_offered(at, lay, tab, k, s.columns_shown(at, tab, lay, k), away)
+        } else {
+            []
+        },
+    }
+    let groups = part.Item {
+        words: t"Group by",
+        act: web.nothing(),
+        sign: .List,
+        on: !grouped_by(at, tab).is_empty(),
+        body: .Lines,
+        lines: if open || part.is_open(v, "list", t"Group by") { groups_offered(s, at, lay, tab, k) } else { [] },
+    }
     let files = files_offered(mut v, s, at, lay, k, tab)
     if v.narrow {
         let all: Vec<part.Item> = [part.Item { marks: .One, ..one.clone() } for one in shapes]
-        if lay.elsewhere.is_some() && has_owners(v, lay, k) { all.push(part.Item { words: t"Mine", act: press.clone(), sign: .People, marks: .Any, on: is_mine(v, at, tab), apart: !shapes.is_empty() }) }
+        if lay.elsewhere.is_some() && has_owners(v, lay, k) {
+            all.push(part.Item {
+                words: t"Mine",
+                act: press.clone(),
+                sign: .People,
+                marks: .Any,
+                on: is_mine(v, at, tab),
+                apart: !shapes.is_empty(),
+            })
+        }
         all.append_move([part.Item { apart: !shapes.is_empty(), ..columns }, groups])
         for i in 0..files.len() { all.push(part.Item { apart: i == 0, ..files[i].clone() }) }
         if saves.other {
-            if saves.may { all.push(part.Item { words: t"Save", act: saved(.Keep { columns: saves.kept.clone() }), sign: .Done, apart: true }) }
+            if saves.may {
+                all.push(part.Item { words: t"Save", act: saved(.Keep { columns: saves.kept.clone() }), sign: .Done, apart: true })
+            }
             all.push(part.Item { apart: !saves.may, ..kept_anew(tab, saves.order) })
         }
         part.menu(mut v, "list", t"Display", all, .Columns)
         return
     }
     v.el("div", part.AROUND, []) { v =>
-        part.button(mut v, t"Display", if open { web.shuts() } else { web.opens("display") }, kind: .Bare, sign: .Columns, alone: true, opens: .Some(open))
-        if open { part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
-            view_buttons(mut v, shapes)
-            part.side_by_side(mut v, [columns.clone(), groups.clone()])
-            if !files.is_empty() { v.el("div", DISPLAY_FILES, []) { v =>
-                part.actions(mut v, "files", [part.Item { act: web.shuts().and(it.act.clone()), ..it.clone() } for it in files], false, false, true)
-            } }
-        } }
+        part.button(
+            mut v, t"Display",
+            if open { web.shuts() } else { web.opens("display") },
+            kind: .Bare, sign: .Columns, alone: true, opens: .Some(open),
+        )
+        if open {
+            part.popup(mut v, t"Display", "dialog", web.shuts()) { v =>
+                view_buttons(mut v, shapes)
+                part.side_by_side(mut v, [columns.clone(), groups.clone()])
+                if !files.is_empty() {
+                    v.el("div", DISPLAY_FILES, []) { v =>
+                        part.actions(mut v, "files", [
+                            part.Item { act: web.shuts().and(it.act.clone()), ..it.clone() }
+                            for it in files
+                        ], false, false, true)
+                    }
+                }
+            }
+        }
     }
 }
 
 fn files_offered(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab) -> Vec<part.Item> {
     if lay.own || !at.trashed.is_empty() { return [] }
     let out: Vec<part.Item> = []
-    if k.may.contains("make") || k.may.contains("change") { out.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) }) }
-    if (k.name is "person" | "company") && part.may_merge(k) { out.push(part.Item { words: t"Find doubles", sign: .Merge, act: web.go("/doubles/${k.name}") }) }
+    if k.may.contains("make") || k.may.contains("change") {
+        out.push(part.Item { words: t"Import a spreadsheet", sign: .Files, act: import_to(lay, at) })
+    }
+    if (k.name is "person" | "company") && part.may_merge(k) {
+        out.push(part.Item { words: t"Find doubles", sign: .Merge, act: web.go("/doubles/${k.name}") })
+    }
     out.push(list_csv(mut v, lay, tab, columns_drawn(visible_columns(v, s, at, tab, lay, k), lay, k, v.tongue), "all"))
     out
 }

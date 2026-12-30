@@ -18,31 +18,64 @@ pub fn does_access(said: Access, mut d: web.Data) {
         .Give { member, role, instead } => {
             let writes = [web.trash("holds", id).only_if("trashed_at", .Null) for id in ids_of(instead)]
             let who = scope.Id.parse(member) catch { std.Malformed { .. } => return }
-            if !role.is_empty() { writes.push(web.make("holds", d.fresh(), [web.put_link("member", web.Link { id: who, name: .Some("") }), web.put("role", role)])) }
+            if !role.is_empty() {
+                writes.push(web.make("holds", d.fresh(), [
+                    web.put_link("member", web.Link { id: who, name: .Some("") }),
+                    web.put("role", role),
+                ]))
+            }
             d.change(writes, if role.is_empty() { t"The role is removed." } else { t"The role is given." })
         },
         .Invite { emails, role } => {
             let writes = [web.make("invitation", d.fresh(), [web.put("email", one), web.put("role", role)]) for one in addresses(emails)]
             let n = writes.len()
-            if n > 0 { d.change(writes, if n == 1 { t"The invitation is on its way." } else { t"$n invitations are on their way." }); d.stays() }
+            if n > 0 {
+                d.change(writes, if n == 1 { t"The invitation is on its way." } else { t"$n invitations are on their way." })
+                d.stays()
+            }
         },
-        .Again(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.set("invitation", it, [web.put<Option<str>>("ends_at", .None)])], t"The invitation is on its way again."); d.stays() } },
-        .Withdraw(id) => { if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("invitation", it)], t"The invitation is withdrawn.") } },
+        .Again(id) => {
+            if (try scope.Id.parse(id)).ok() is .Some(it) {
+                d.change([web.set("invitation", it, [web.put<Option<str>>("ends_at", .None)])], t"The invitation is on its way again.")
+                d.stays()
+            }
+        },
+        .Withdraw(id) => {
+            if (try scope.Id.parse(id)).ok() is .Some(it) { d.change([web.trash("invitation", it)], t"The invitation is withdrawn.") }
+        },
         .Leave { member, to } => {
-            let (who, next) = (scope.Id.parse(member) catch { std.Malformed { .. } => return }, (try std.json.decode<scope.Id>(std.json.encode(to))).ok() ?? return)
+            let (who, next) = (
+                scope.Id.parse(member) catch { std.Malformed { .. } => return },
+                (try std.json.decode<scope.Id>(std.json.encode(to))).ok() ?? return,
+            )
             d.does("member.leave", scope.colleagues.Leave { member: who, to: next }, t"Work transferred. Sign-in disabled.")
         },
-        .Return(member) => { if (try scope.Id.parse(member)).ok() is .Some(it) { d.change([web.set("member", it, [web.put<Option<str>>("left_at", .None)])], t"Sign-in restored.") } },
-        .Role(name) => d.change([web.make("role", d.fresh(), [web.put("name", "c_${slug(name)}"), web.put("words", name.trim())])], t"${name.trim()} added."),
+        .Return(member) => {
+            if (try scope.Id.parse(member)).ok() is .Some(it) {
+                d.change([web.set("member", it, [web.put<Option<str>>("left_at", .None)])], t"Sign-in restored.")
+            }
+        },
+        .Role(name) => d.change(
+            [web.make("role", d.fresh(), [web.put("name", "c_${slug(name)}"), web.put("words", name.trim())])],
+            t"${name.trim()} added.",
+        ),
         .Rights { role, to } => {
             let writes: Vec<web.Write> = []
             for one in to {
                 let (now, puts): (Vec<str>, Vec<web.Put>) = ((try std.json.decode<Vec<str>>(std.json.encode(one.may))).ok() ?? [], [])
-                if !now.is_empty() && !now.contains("see") && now.any({ it => it != "do" }) { if one.was.contains("see") { now.retain({ it => it == "do" }) } else { now.push("see") } }
+                if !now.is_empty() && !now.contains("see") && now.any({ it => it != "do" }) {
+                    if one.was.contains("see") { now.retain({ it => it == "do" }) } else { now.push("see") }
+                }
                 for it in one.also { if !now.contains(it) { now.push(it.clone()) } }
                 puts.push(web.put("may", now))
                 if !(one.opens is .Null) { puts.push(web.put_shown("opens", one.opens, one.opens)) }
-                if (try scope.Id.parse(one.id)).ok() is .Some(id) { writes.push(web.set("rights", id, puts)) } else { puts.push(web.put("role", role)); puts.push(web.put("kind", one.kind)); writes.push(web.make("rights", d.fresh(), puts)) }
+                if (try scope.Id.parse(one.id)).ok() is .Some(id) {
+                    writes.push(web.set("rights", id, puts))
+                } else {
+                    puts.push(web.put("role", role))
+                    puts.push(web.put("kind", one.kind))
+                    writes.push(web.make("rights", d.fresh(), puts))
+                }
             }
             d.change(writes, t"The role is changed.")
         },
@@ -55,40 +88,88 @@ fn ids_of(all: Vec<str>) -> Vec<scope.Id> {
 }
 pub fn addresses(text: str) -> Vec<str> {
     let out: Vec<str> = []
-    for one in text.replace(",", "\n").replace(";", "\n").replace(" ", "\n").replace("<", "\n").replace(">", "\n").split("\n") { let bare = one.trim().lower(); if bare.contains("@") && !out.contains(bare) { out.push(bare) } }
+    for one in text.replace(",", "\n").replace(";", "\n").replace(" ", "\n").replace("<", "\n").replace(">", "\n").split("\n") {
+        let bare = one.trim().lower()
+        if bare.contains("@") && !out.contains(bare) { out.push(bare) }
+    }
     out
 }
 pub fn slug(name: str) -> str {
     let out: str = ""
-    for c in name.trim().lower().replace("å", "a").replace("ä", "a").replace("ö", "o").replace("é", "e").chars() { if c >= 97 && c <= 122 || c >= 48 && c <= 57 { out.push(std.text.from_scalar(c)) } else if !out.is_empty() && !out.ends_with("_") { out.push("_") } }
+    for c in name.trim().lower().replace("å", "a").replace("ä", "a").replace("ö", "o").replace("é", "e").chars() {
+        if c >= 97 && c <= 122 || c >= 48 && c <= 57 {
+            out.push(std.text.from_scalar(c))
+        } else if !out.is_empty() && !out.ends_with("_") {
+            out.push("_")
+        }
+    }
     std.text.trim_matches(out, "_")
 }
 
 pub fn comes_to(role: scope.colleagues.RoleSums) -> Vec<(web.Words, web.Words, bool)> {
     [
-        (t"See customers and contacts", t"Customers", role_may(role, "company", "see") && role_may(role, "person", "see")), (t"See deals", t"Deals", role_may(role, "deal", "see")), (t"Manage openings and applications", t"Recruitment", role_may(role, "opening", "change") && role_may(role, "application", "change")),
-        (t"View invoicing", t"Invoices", role.kinds.any({ one => one.kind == "company" && !one.hidden.contains("invoiced_this_year") })), (t"Send customer mailings", t"Mailings", role.all || role.does.contains("mailing.customers")), (t"Manage access and settings", t"Settings", role_may(role, "holds", "make")),
+        (t"See customers and contacts", t"Customers", role_may(role, "company", "see") && role_may(role, "person", "see")),
+        (t"See deals", t"Deals", role_may(role, "deal", "see")),
+        (
+            t"Manage openings and applications",
+            t"Recruitment",
+            role_may(role, "opening", "change") && role_may(role, "application", "change"),
+        ),
+        (t"View invoicing", t"Invoices", role.kinds.any({ one => one.kind == "company" && !one.hidden.contains("invoiced_this_year") })),
+        (t"Send customer mailings", t"Mailings", role.all || role.does.contains("mailing.customers")),
+        (t"Manage access and settings", t"Settings", role_may(role, "holds", "make")),
     ]
 }
-pub fn role_may(role: scope.colleagues.RoleSums, kind: str, what: str) -> bool { role.kinds.any({ one => one.kind == kind && one.may.contains(what) }) }
+pub fn role_may(role: scope.colleagues.RoleSums, kind: str, what: str) -> bool {
+    role.kinds.any({ one => one.kind == kind && one.may.contains(what) })
+}
 
 pub fn works() -> Vec<(web.Words, str)> {
     [
-        (t"Keep customer mail automatically and withdraw it", "mail.automatic mail.keeping mail.month mail.import mail.remove mail.restore"),
-        (t"Connect their own Gmail", "gmail.connect gmail.check gmail.disconnect"), (t"Sort personal inbox", "sort.list sort.preview sort.decide sort.on sort.off sort.now sort.mail sort.undo sort.settle"), (t"Send and save customer mail", "mail.write mail.settle mail.log mail.search mail.open"),
-        (t"Reply from shared mailboxes", "reply.write reply.settle"), (t"Manage form submissions", "form.assign form.deal"), (t"Preview and test form answers", "form.letter form.try"), (t"Accept or decline new senders", "person.answer"), (t"Write mailings", "mailing.write mailing.move"), (t"Test and stop mailings", "mailing.test mailing.stop mailings.turn"),
-        (t"Send customer mailings", "mailing.customers"), (t"Record mailing consent", "consent.record"), (t"Save designs and images", "draft.save picture.add"), (t"Upload files and pictures", "file.done file.discard picture.drop"), (t"Edit shared views", "view"),
-        (t"Merge duplicate records", "merge"), (t"View all personal data", "person.all"), (t"Permanently erase personal data", "person.erase"), (t"Read and erase confidential candidate data", "sealed.read sealed.erase case.confirm application.answers"),
+        (
+            t"Keep customer mail automatically and withdraw it",
+            "mail.automatic mail.keeping mail.month mail.import mail.remove mail.restore",
+        ),
+        (t"Connect their own Gmail", "gmail.connect gmail.check gmail.disconnect"),
+        (t"Sort personal inbox", "sort.list sort.preview sort.decide sort.on sort.off sort.now sort.mail sort.undo sort.settle"),
+        (t"Send and save customer mail", "mail.write mail.settle mail.log mail.search mail.open"),
+        (t"Reply from shared mailboxes", "reply.write reply.settle"),
+        (t"Manage form submissions", "form.assign form.deal"),
+        (t"Preview and test form answers", "form.letter form.try"),
+        (t"Accept or decline new senders", "person.answer"),
+        (t"Write mailings", "mailing.write mailing.move"),
+        (t"Test and stop mailings", "mailing.test mailing.stop mailings.turn"),
+        (t"Send customer mailings", "mailing.customers"),
+        (t"Record mailing consent", "consent.record"),
+        (t"Save designs and images", "draft.save picture.add"),
+        (t"Upload files and pictures", "file.done file.discard picture.drop"),
+        (t"Edit shared views", "view"),
+        (t"Merge duplicate records", "merge"),
+        (t"View all personal data", "person.all"),
+        (t"Permanently erase personal data", "person.erase"),
+        (t"Read and erase confidential candidate data", "sealed.read sealed.erase case.confirm application.answers"),
     ]
 }
 
-const SWITCH: web.Look = web.look("switch", [.Row(.None), .Holds, .Wide(.MonthSide), .High(.SignPlace), .Keep, .Round(.Full), .Back(.EdgeSeen), .Hand, .Catch, .Pad(.S1, .S1), .Is("on", [.Back(.Act), .Along(.End)]), .Is("off", [.Faded])])
+const SWITCH: web.Look = web.look("switch", [
+    .Row(.None), .Holds, .Wide(.MonthSide), .High(.SignPlace), .Keep, .Round(.Full), .Back(.EdgeSeen), .Hand, .Catch, .Pad(.S1, .S1),
+    .Is("on", [.Back(.Act), .Along(.End)]),
+    .Is("off", [.Faded]),
+])
 const KNOB: web.Look = web.look("knob", [.Square(.Sign), .Round(.Full), .Back(.Near)])
 pub fn switch(mut v: web.View, words: web.Words, on: bool, act: web.Act, off: bool = false) {
-    v.el("button", SWITCH, [.Attr("type", "button"), .Role("switch"), .Label(words.clone()), .Aria("checked", "$on"), .IsIf("on", on), .IsIf("off", off), if off { .Aria("disabled", "true") } else { .None }, .Press(if off { web.nothing() } else { act.clone() })]) { v => v.leaf("span", KNOB, [.Aria("hidden", "true")]) }
+    v.el("button", SWITCH, [
+        .Attr("type", "button"), .Role("switch"), .Label(words.clone()), .Aria("checked", "$on"), .IsIf("on", on), .IsIf("off", off),
+        if off { .Aria("disabled", "true") } else { .None },
+        .Press(if off { web.nothing() } else { act.clone() }),
+    ]) { v =>
+        v.leaf("span", KNOB, [.Aria("hidden", "true")])
+    }
 }
 pub fn switch_at(mut v: web.View, words: web.Words, there: str) {
-    v.el("a", SWITCH, [.Role("switch"), .Label(words.clone()), .Aria("checked", "false"), .To(there.clone())]) { v => v.leaf("span", KNOB, [.Aria("hidden", "true")]) }
+    v.el("a", SWITCH, [.Role("switch"), .Label(words.clone()), .Aria("checked", "false"), .To(there.clone())]) { v =>
+        v.leaf("span", KNOB, [.Aria("hidden", "true")])
+    }
 }
 fn switch_shown(mut v: web.View) {
     switch(mut v, t"Upload files and pictures", true, web.nothing())

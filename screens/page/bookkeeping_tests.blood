@@ -2,18 +2,39 @@ namespace page
 
 const NIGHT_ONE: str = "00000000-0000-4000-8000-0000000000e1"
 const NIGHT_TWO: str = "00000000-0000-4000-8000-0000000000e2"
-struct BooksTried { waits: bool = false, numbers: str = "null", names: str = "{\"products\":{\"Hours\":\"consulting\"},\"endings\":[\"ab\"]}" }
+struct BooksTried {
+    waits: bool = false,
+    numbers: str = "null",
+    names: str = "{\"products\":{\"Hours\":\"consulting\"},\"endings\":[\"ab\"]}",
+}
 fn books_trial(nights: str, more: BooksTried = BooksTried {}) -> web.Trial {
     let may = "\"see\",\"change\",\"make\""
-    let company: Vec<str> = [field("name", "Name", "text"), field("kleer_numbers", "Kleer customer ID", "choices"), field("buys", "Buys", "choices", ",\"choices\":[{\"is\":\"nets\",\"words\":\"Nets\"}]"), field("invoiced_this_year", "Invoiced this year", "money", ",\"sets\":false")]
-    let night: Vec<str> = [field(one, one, "number") for one in ["made_at", "trial", "invoices", "customers", "paired", "unpaired", "unmatched", "unknown", "changed", "held"]]
+    let company: Vec<str> = [
+        field("name", "Name", "text"),
+        field("kleer_numbers", "Kleer customer ID", "choices"),
+        field("buys", "Buys", "choices", ",\"choices\":[{\"is\":\"nets\",\"words\":\"Nets\"}]"),
+        field("invoiced_this_year", "Invoiced this year", "money", ",\"sets\":false"),
+    ]
+    let night: Vec<str> = [
+        field(one, one, "number")
+        for one in ["made_at", "trial", "invoices", "customers", "paired", "unpaired", "unmatched", "unknown", "changed", "held"]
+    ]
     let setting: Vec<str> = [field("name", "Name", "text"), field("value", "Value", "data")]
     let kinds: Vec<str> = []
-    for (name, fields) in [("company", company), ("night", night), ("setting", setting)] { kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}") }
-    let companies = "[{\"id\":\"$A\",\"name\":\"Stenvik Energi\",\"kleer_numbers\":[\"7\"]},{\"id\":\"$B\",\"name\":\"Kvast Sverige\",\"kleer_numbers\":${more.numbers}}]"
-    let settings = "[{\"id\":\"$C\",\"name\":\"kleer.names\",\"words\":\"Names\",\"type\":\"data\",\"value\":${more.names},\"secret\":null},{\"id\":\"$NIGHT_TWO\",\"name\":\"kleer\",\"words\":\"Number\",\"type\":\"text\",\"value\":\"4711\",\"secret\":null},{\"id\":\"$K\",\"name\":\"kleer.member\",\"words\":\"Who\",\"type\":\"link\",\"value\":\"$A\",\"secret\":null}]"
+    for (name, fields) in [("company", company), ("night", night), ("setting", setting)] {
+        kinds.push("{\"name\":\"$name\",\"words\":\"$name\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join(fields, ",")}]}")
+    }
+    let companies =
+        "[{\"id\":\"$A\",\"name\":\"Stenvik Energi\",\"kleer_numbers\":[\"7\"]},{\"id\":\"$B\",\"name\":\"Kvast Sverige\",\"kleer_numbers\":${more.numbers}}]"
+    let settings =
+        "[{\"id\":\"$C\",\"name\":\"kleer.names\",\"words\":\"Names\",\"type\":\"data\",\"value\":${more.names},\"secret\":null},{\"id\":\"$NIGHT_TWO\",\"name\":\"kleer\",\"words\":\"Number\",\"type\":\"text\",\"value\":\"4711\",\"secret\":null},{\"id\":\"$K\",\"name\":\"kleer.member\",\"words\":\"Who\",\"type\":\"link\",\"value\":\"$A\",\"secret\":null}]"
     let site = a_site([web.page<Bookkeeping, BooksAt, BooksSaid>("bookkeeping")])
-    web.trial(site, "/bookkeeping", [("night", nights.clone()), ("company", companies), ("setting", settings), ("member", "[{\"id\":\"$A\",\"name\":\"Sara Lind\"}]")], kinds: "[${std.text.join(kinds, ",")}]", waits: more.waits)
+    web.trial(
+        site, "/bookkeeping",
+        [("night", nights.clone()), ("company", companies), ("setting", settings), ("member", "[{\"id\":\"$A\",\"name\":\"Sara Lind\"}]")],
+        kinds: "[${std.text.join(kinds, ",")}]",
+        waits: more.waits,
+    )
 }
 fn a_night(id: str, trial: bool, held: str = "[]", at: str = "2026-12-27T03:30:00Z") -> str {
     "{\"id\":\"$id\",\"made_at\":\"$at\",\"trial\":$trial,\"invoices\":1200,\"customers\":46,\"paired\":45,\"unpaired\":[{\"number\":12,\"name\":\"Kvast AB\",\"last\":\"2026-11-30\",\"fits\":[]}],\"unmatched\":2,\"unknown\":[\"Licence\"],\"changed\":3,\"held\":$held}"
@@ -23,7 +44,10 @@ test "it says when it was last read and what that came to, and reads it again at
     let p = books_trial("[${a_night(NIGHT_ONE, false)}]")
     assert !p.shows("Read Kleer now")
     p.press("Last read: Today 04:30")
-    assert in_order(p, ["Bookkeeping", "Last read: Today 04:30", "1,200 invoices", "45 of 46 customers linked", "2 unmatched references", "3 records changed"])
+    assert in_order(p, [
+        "Bookkeeping", "Last read: Today 04:30", "1,200 invoices", "45 of 46 customers linked", "2 unmatched references",
+        "3 records changed",
+    ])
     p.press("Read Kleer now")
     assert p.last().contains("{\"do\":\"kleer.night\",\"with\":{\"trial\":false}}")
     p.press("Preview changes")
@@ -46,7 +70,10 @@ test "what stands under the last night waits for it, so that nothing has to move
 test "a customer that is no company here is one with a press, and is not again with another" {
     let p = books_trial("[${a_night(NIGHT_ONE, false)}]")
     p.press("1 unlinked customer")
-    assert in_order(p, ["1 unlinked customer", "Kvast AB", "Link Kvast Sverige", "Find company", "Make the company", "Number 12, last invoiced Mon 30 Nov"])
+    assert in_order(p, [
+        "1 unlinked customer", "Kvast AB", "Link Kvast Sverige", "Find company", "Make the company",
+        "Number 12, last invoiced Mon 30 Nov",
+    ])
     p.press("Link Kvast Sverige")
     assert p.last().contains("\"id\":\"$B\",\"make\":false,\"set\":{\"kleer_numbers\":[\"12\"]},\"from\":{\"kleer_numbers\":null}")
     p.settles()
@@ -65,7 +92,9 @@ test "a product that means nothing yet is hours, software or passed on, and nobo
     assert in_order(p, ["1 uncategorized product", "Licence", "Hours", "Software", "Passed on", "Hours"])
     p.press("Software")
     let sent = p.last()
-    assert sent.contains("\"products\":{\"Hours\":\"consulting\",\"Licence\":\"software\"}") && sent.contains("\"endings\":[\"ab\"]") && sent.contains("\"from\":{\"value\":{\"products\":{\"Hours\":\"consulting\"}")
+    assert sent.contains("\"products\":{\"Hours\":\"consulting\",\"Licence\":\"software\"}")
+        && sent.contains("\"endings\":[\"ab\"]")
+        && sent.contains("\"from\":{\"value\":{\"products\":{\"Hours\":\"consulting\"}")
 }
 
 test "on a phone only the chosen product opens its category menu" {
@@ -79,12 +108,21 @@ test "on a phone only the chosen product opens its category menu" {
 }
 
 test "a trial says what would be otherwise, by names and values" {
-    let held = "[{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"set\":{\"invoiced_this_year\":{\"amount\":5000,\"currency\":\"SEK\"}},\"from\":{\"invoiced_this_year\":{\"amount\":4000,\"currency\":\"SEK\"}}},{\"kind\":\"month\",\"id\":\"$B\",\"make\":true,\"set\":{\"month\":\"2026-11-01\",\"company\":\"$A\",\"amount\":{\"amount\":90000,\"currency\":\"SEK\"}}}]"
+    let held =
+        "[{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"set\":{\"invoiced_this_year\":{\"amount\":5000,\"currency\":\"SEK\"}},\"from\":{\"invoiced_this_year\":{\"amount\":4000,\"currency\":\"SEK\"}}},{\"kind\":\"month\",\"id\":\"$B\",\"make\":true,\"set\":{\"month\":\"2026-11-01\",\"company\":\"$A\",\"amount\":{\"amount\":90000,\"currency\":\"SEK\"}}}]"
     let p = books_trial("[${a_night(NIGHT_TWO, true, held)},${a_night(NIGHT_ONE, false)}]")
     p.press("2 records to update")
     p.press("Import history")
-    assert in_order(p, ["2 records to update", "1 new month invoiced at Stenvik Energi, 90,000\u{a0}kr", "1 customer with changed invoicing", "Import history", "Preview"]) && !p.shows("Nov 2026")
-    let noted = books_trial("[${a_night(NIGHT_ONE, false, "[{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"set\":{\"kleer_said\":\"current 2026-11-27\"}}]")}]")
+    assert in_order(p, [
+        "2 records to update",
+        "1 new month invoiced at Stenvik Energi, 90,000\u{a0}kr",
+        "1 customer with changed invoicing",
+        "Import history", "Preview",
+    ])
+        && !p.shows("Nov 2026")
+    let noted = books_trial(
+        "[${a_night(NIGHT_ONE, false, "[{\"kind\":\"company\",\"id\":\"$A\",\"make\":false,\"set\":{\"kleer_said\":\"current 2026-11-27\"}}]")}]",
+    )
     noted.press("1 skipped change")
     assert noted.shows("1 skipped change") && noted.shows("1 unchanged customer")
     p.press("1 new month invoiced at Stenvik Energi, 90,000\u{a0}kr")
@@ -120,7 +158,10 @@ test "a tag is given an area by somebody and never by itself" {
 }
 
 test "the arrows go among the answers of one product, and what was filled in can be taken away" {
-    let p = books_trial("[${a_night(NIGHT_ONE, false)}]", names: "{\"products\":{\"Hours\":\"consulting\",\"Travel\":\"cost\"},\"resold\":\"Resold\",\"endings\":[\"ab\"]}")
+    let p = books_trial(
+        "[${a_night(NIGHT_ONE, false)}]",
+        names: "{\"products\":{\"Hours\":\"consulting\",\"Travel\":\"cost\"},\"resold\":\"Resold\",\"endings\":[\"ab\"]}",
+    )
     p.press("1 uncategorized product")
     p.keys("Hours", "ArrowRight")
     assert p.focus == "Category for Licence 1" && p.last().contains("\"Hours\":\"consulting\",\"Travel\":\"cost\",\"Licence\":\"software\"")

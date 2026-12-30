@@ -2,23 +2,51 @@ namespace part
 
 @derive(std.Json)
 pub enum Sorts {
-    Leave { connection: str, sorting: bool, whole: bool }, On { names: Vec<str> }, Off, Now, UndoAll, Undo { sorted: str }, Keep { sorted: str },
+    Leave { connection: str, sorting: bool, whole: bool },
+    On { names: Vec<str> },
+    Off,
+    Now,
+    UndoAll,
+    Undo { sorted: str },
+    Keep { sorted: str },
     Begin { names: Vec<str> }, Label { name: str, says: str },
     Rule { label: str, field: str, contains: str, careful: bool, was: std.json.Value }, Unrule { label: str, at: u64, was: std.json.Value },
 }
 pub fn labels_given() -> Vec<(str, web.Words, web.Words)> {
     [
-        ("kunder", t"Customers", t"Written to you by a customer or somebody who may become one"), ("uppdrag", t"Assignments", t"Who asks for consultants, brokers and procurement"), ("kandidater", t"Candidates", t"From or about applicants, and consultants that are offered"), ("moten", t"Meetings", t"Invitations, answers and changes"),
-        ("ekonomi", t"Finance", t"Invoices, receipts, reminders, payroll and banks"), ("aviseringar", t"Notifications", t"What services and tools send by themselves"), ("nyhetsbrev", t"Newsletters", t"Letters, offers and events sent to many"), ("saljmail", t"Sales pitches", t"Somebody you do not know who wants to sell something"),
+        ("kunder", t"Customers", t"Written to you by a customer or somebody who may become one"),
+        ("uppdrag", t"Assignments", t"Who asks for consultants, brokers and procurement"),
+        ("kandidater", t"Candidates", t"From or about applicants, and consultants that are offered"),
+        ("moten", t"Meetings", t"Invitations, answers and changes"),
+        ("ekonomi", t"Finance", t"Invoices, receipts, reminders, payroll and banks"),
+        ("aviseringar", t"Notifications", t"What services and tools send by themselves"),
+        ("nyhetsbrev", t"Newsletters", t"Letters, offers and events sent to many"),
+        ("saljmail", t"Sales pitches", t"Somebody you do not know who wants to sell something"),
     ]
 }
 pub fn label_hue(key: str) -> str {
-    match key { "kunder" => "blue", "uppdrag" => "purple", "kandidater" => "pink", "moten" => "orange", "ekonomi" => "green", "nyhetsbrev" => "brown", "saljmail" => "yellow", _ => "gray" }
+    match key {
+        "kunder" => "blue",
+        "uppdrag" => "purple",
+        "kandidater" => "pink",
+        "moten" => "orange",
+        "ekonomi" => "green",
+        "nyhetsbrev" => "brown",
+        "saljmail" => "yellow",
+        _ => "gray",
+    }
 }
-const LABEL_CHIP: web.Look = web.look("label-chip", [.AtMost(.Name), .Pad(.S1, .S3), .Round(.Small), .Type(.Small), .Weight(.Firm), .OneLine, .Is("off", [.Edge(.All, .Edge), .Ink(.Soft)])])
+const LABEL_CHIP: web.Look = web.look("label-chip", [
+    .AtMost(.Name), .Pad(.S1, .S3), .Round(.Small), .Type(.Small), .Weight(.Firm), .OneLine,
+    .Is("off", [.Edge(.All, .Edge), .Ink(.Soft)]),
+])
 pub fn label_chip(mut v: web.View, name: str, key: str, off: bool = false, why: str = "") { chip(mut v, name, label_hue(key), off, why) }
 pub fn chip(mut v: web.View, name: str, hue: str, off: bool = false, why: str = "") {
-    v.el("span", LABEL_CHIP, [.IsIf("off", off), if off { .None } else { .Attr("style", "color:var(--hue-$hue);background:var(--wash-$hue)") }, .Attr("title", if why.is_empty() { name.clone() } else { why.clone() })]) { v =>
+    v.el("span", LABEL_CHIP, [
+        .IsIf("off", off),
+        if off { .None } else { .Attr("style", "color:var(--hue-$hue);background:var(--wash-$hue)") },
+        .Attr("title", if why.is_empty() { name.clone() } else { why.clone() }),
+    ]) { v =>
         if off { hue_dot(mut v, hue, true) }
         v.text(name)
     }
@@ -26,33 +54,90 @@ pub fn chip(mut v: web.View, name: str, hue: str, off: bool = false, why: str = 
 pub fn does_sorts(said: Sorts, mut d: web.Data) {
     let me = d.member ?? return
     match said {
-        .Leave { connection, sorting, whole } => { if (try scope.Id.parse(connection)).ok() is .Some(id) { d.does("gmail.disconnect", scope.gmail.Disconnect { connection: id, whole }, if !whole && !sorting { t"It is off. What is kept here stays." } else if sorting && !whole { t"Sorting is disconnected. Your mail is as it was." } else if sorting { t"Gmail is disconnected. Your mail is as it was." } else { t"Gmail is disconnected. What is kept here stays." }, true) } },
+        .Leave { connection, sorting, whole } => {
+            if (try scope.Id.parse(connection)).ok() is .Some(id) {
+                d.does(
+                    "gmail.disconnect",
+                    scope.gmail.Disconnect { connection: id, whole },
+                    if !whole && !sorting {
+                        t"It is off. What is kept here stays."
+                    } else if sorting && !whole {
+                        t"Sorting is disconnected. Your mail is as it was."
+                    } else if sorting {
+                        t"Gmail is disconnected. Your mail is as it was."
+                    } else {
+                        t"Gmail is disconnected. What is kept here stays."
+                    },
+                    true,
+                )
+            }
+        },
         .On(names) => d.does("sort.on", scope.sorting.TurnOn { names: names.clone() }, t"New mail is sorted from now on.", true),
         .Off => d.does("sort.off", scope.Nothing {}, t"New mail stays as it comes.", true),
         .Now => d.does("sort.now", scope.Nothing {}, t"Scope looks for new mail.", true),
         .UndoAll => d.does("sort.undo", scope.sorting.UndoSorting {}, t"All of it is being undone, and sorting has stopped.", true),
-        .Undo(sorted) => { if (try scope.Id.parse(sorted)).ok() is .Some(id) { d.does("sort.undo", scope.sorting.UndoSorting { sorted: .Some(id) }, t"It is being undone.", true) } },
-        .Keep(sorted) => { if (try scope.Id.parse(sorted)).ok() is .Some(id) { d.does("sort.settle", scope.sorting.SettleSorted { sorted: id, undo: false }, t"It stays as it is.", true) } },
+        .Undo(sorted) => {
+            if (try scope.Id.parse(sorted)).ok() is .Some(id) {
+                d.does("sort.undo", scope.sorting.UndoSorting { sorted: .Some(id) }, t"It is being undone.", true)
+            }
+        },
+        .Keep(sorted) => {
+            if (try scope.Id.parse(sorted)).ok() is .Some(id) {
+                d.does("sort.settle", scope.sorting.SettleSorted { sorted: id, undo: false }, t"It stays as it is.", true)
+            }
+        },
         .Begin(names) => {
             let all: Vec<web.Write> = []
             let given = labels_given()
-            for i in 0..given.len() { let one = given[i]; let name = if i < names.len() { names[i].clone() } else { one.1.key.clone() }; all.push(web.make("label", d.fresh(), [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", one.0), web.put("name", name), web.put("on", true), web.put("leaves", false)])) }
+            for i in 0..given.len() {
+                let one = given[i]
+                let name = if i < names.len() { names[i].clone() } else { one.1.key.clone() }
+                all.push(web.make("label", d.fresh(), [
+                    web.put_link("member", web.Link { id: me, name: .Some("") }),
+                    web.put("key", one.0), web.put("name", name), web.put("on", true), web.put("leaves", false),
+                ]))
+            }
             d.change(all, t"The labels are there now.")
         },
         .Label { name, says } => {
             let id = d.fresh()
-            d.change([web.make("label", id, [web.put_link("member", web.Link { id: me, name: .Some("") }), web.put("key", "$id"), web.put("name", name.trim()), web.put("asks", says.trim()), web.put("on", true), web.put("leaves", false)])], t"${name.trim()} is there now.")
+            d.change(
+                [web.make("label", id, [
+                    web.put_link("member", web.Link { id: me, name: .Some("") }),
+                    web.put("key", "$id"), web.put("name", name.trim()), web.put("asks", says.trim()), web.put("on", true),
+                    web.put("leaves", false),
+                ])],
+                t"${name.trim()} is there now.",
+            )
         },
         .Rule { label, field, contains, careful, was } => {
             let now = rules_in(was)
-            if now.any({ one => same_rule(one, field, contains) && (careful || one.careful != .Some(true)) }) { d.tells(t"That rule is there already."); return }
+            if now.any({ one => same_rule(one, field, contains) && (careful || one.careful != .Some(true)) }) {
+                d.tells(t"That rule is there already.")
+                return
+            }
             now.retain({ one => !same_rule(one, field, contains) })
-            now.push(scope.sorting.Rule { field: field.clone(), contains: contains.trim().clone(), careful: if careful { .Some(true) } else { .None } })
+            now.push(scope.sorting.Rule {
+                field: field.clone(),
+                contains: contains.trim().clone(),
+                careful: if careful { .Some(true) } else { .None },
+            })
             rules(mut d, label, now, was)
         },
-        .Unrule { label, at, was } => { let all = rules_in(was); rules(mut d, label, [all[i].clone() for i in 0..all.len() if i != at], was) },
+        .Unrule { label, at, was } => {
+            let all = rules_in(was)
+            rules(mut d, label, [all[i].clone() for i in 0..all.len() if i != at], was)
+        },
     }
 }
-fn rules(mut d: web.Data, label: str, now: Vec<scope.sorting.Rule>, was: std.json.Value) { if (try scope.Id.parse(label)).ok() is .Some(id) { d.change([web.set("label", id, [web.put("rules", now).from(was)])], t"The rules are saved.") } }
-pub fn same_rule(one: scope.sorting.Rule, field: str, contains: str) -> bool { one.field == field && one.contains.trim().lower() == contains.trim().lower() }
-pub fn rules_in(raw: std.json.Value) -> Vec<scope.sorting.Rule> { (try std.json.decode<Vec<scope.sorting.Rule>>(std.json.encode(raw))).ok() ?? [] }
+fn rules(mut d: web.Data, label: str, now: Vec<scope.sorting.Rule>, was: std.json.Value) {
+    if (try scope.Id.parse(label)).ok() is .Some(id) {
+        d.change([web.set("label", id, [web.put("rules", now).from(was)])], t"The rules are saved.")
+    }
+}
+pub fn same_rule(one: scope.sorting.Rule, field: str, contains: str) -> bool {
+    one.field == field && one.contains.trim().lower() == contains.trim().lower()
+}
+pub fn rules_in(raw: std.json.Value) -> Vec<scope.sorting.Rule> {
+    (try std.json.decode<Vec<scope.sorting.Rule>>(std.json.encode(raw))).ok() ?? []
+}

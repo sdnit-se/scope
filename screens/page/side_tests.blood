@@ -8,27 +8,59 @@ const VIEW: str = "00000000-0000-4000-8000-000000000705"
 const SHARED: str = "00000000-0000-4000-8000-000000000706"
 const ALL_DEALS: str = "00000000-0000-4000-8000-000000000707"
 const SIDE_ME: str = "00000000-0000-4000-8000-0000000000ff"
-fn side_views() -> str { "[{\"id\":\"$VIEW\",\"kind\":\"deal\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"stage\",\"is\":\"won\"}}},{\"id\":\"$ALL_DEALS\",\"kind\":\"deal\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"}}]" }
+fn side_views() -> str {
+    "[{\"id\":\"$VIEW\",\"kind\":\"deal\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"stage\",\"is\":\"won\"}}},{\"id\":\"$ALL_DEALS\",\"kind\":\"deal\",\"looks\":\"table\",\"ask\":{\"kind\":\"deal\"}}]"
+}
 fn side_entries() -> str {
     let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
     "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\",\"kind\":\"company\"},$mine},{\"id\":\"$FAV2\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$mine},{\"id\":\"$A_FOLDER\",\"place\":2,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"member\":null},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"record\",\"target\":{\"id\":\"$ALL_DEALS\",\"name\":\"Alla affärer\",\"kind\":\"view\"},\"member\":null}]"
 }
-fn has_places(mut p: web.Trial, places: str) { p.settles(); p.becomes("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]") }
-fn with_side(address: str, wide: u64 = 1_440, entries: str = "", may: str = "\"see\",\"make\",\"change\",\"trash\"", places: str = "null", own: str = "places", folded: bool = false) -> web.Trial {
+fn has_places(mut p: web.Trial, places: str) {
+    p.settles()
+    p.becomes("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$places}]")
+}
+fn with_side(
+    address: str,
+    wide: u64 = 1_440,
+    entries: str = "",
+    may: str = "\"see\",\"make\",\"change\",\"trash\"",
+    places: str = "null",
+    own: str = "places",
+    folded: bool = false,
+) -> web.Trial {
     let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
-    let others = std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}," for one in ["company", "assignment", "application", "mailing", "dashboard"]], "")
-    others.push("{\"name\":\"view\",\"words\":\"Views\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("kind", "Kind", "text")},${field("looks", "Looks", "text")},${field("ask", "Ask", "data")}]},")
-    let kinds = "[$others{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join([field(one, one, "text") for one in ["name", "address", "kind", "sort", "place", "target", "folder", "member", "takes_away"]], ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field(own, "Own", "choices")}]}]"
+    let others = std.text.join([
+        "{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]},"
+        for one in ["company", "assignment", "application", "mailing", "dashboard"]
+    ], "")
+    others.push(
+        "{\"name\":\"view\",\"words\":\"Views\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("kind", "Kind", "text")},${field("looks", "Looks", "text")},${field("ask", "Ask", "data")}]},",
+    )
+    let kinds =
+        "[$others{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"deal\",\"words\":\"Deals\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("stage", "Stage", "text")}]},{\"name\":\"entry\",\"words\":\"Menu\",\"label\":\"name\",\"may\":[$may],\"fields\":[${std.text.join([field(one, one, "text") for one in ["name", "address", "kind", "sort", "place", "target", "folder", "member", "takes_away"]], ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field(own, "Own", "choices")}]}]"
     let kept: Map<str, str> = Map.new()
     if !folded { kept.insert("shared $SIDE_ME", "false") }
-    web.trial(site, address, [("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"}]"), ("deal", "[]"), ("entry", if entries.is_empty() { side_entries() } else { entries.clone() }), ("view", side_views()), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"$own\":$places}]")], kinds: kinds, begins: web.Begins { wide, kept })
+    web.trial(
+        site, address,
+        [
+            ("person", "[{\"id\":\"$A\",\"name\":\"Kim Lind\"}]"),
+            ("deal", "[]"),
+            ("entry", if entries.is_empty() { side_entries() } else { entries.clone() }),
+            ("view", side_views()),
+            ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"$own\":$places}]"),
+        ],
+        kinds: kinds,
+        begins: web.Begins { wide, kept },
+    )
 }
 
 test "the places stand in one's own order, which the server has, and what is never used is hidden until it is wanted" {
     let p = with_side("/people", 1_440, "", "\"see\"", "[\"deal\",\"-mailings\"]")
     assert in_order(p, ["Deals", "Today", "Companies", "People"]) && !p.shows("Mailings")
     p.drops("People", "{\"zone\":\"all\",\"before\":\"today\"}")
-    assert in_order(p, ["Deals", "People", "Today", "Companies"]) && p.last().contains("\"do\":\"profile.change\",\"with\":{\"places\":[\"deal\",\"people\",\"today\",\"customers\"") && p.last().contains("\"-mailings\"]")
+    assert in_order(p, ["Deals", "People", "Today", "Companies"])
+        && p.last().contains("\"do\":\"profile.change\",\"with\":{\"places\":[\"deal\",\"people\",\"today\",\"customers\"")
+        && p.last().contains("\"-mailings\"]")
     p.settles()
     p.menu("Companies")
     p.press("Hide Companies")
@@ -59,7 +91,9 @@ test "a saved list at the side asks for its rows in the same trip as its tabs" {
     let sent = p.sent.len()
     p.press("Won lately")
     let first = p.last()
-    assert first.contains("\"kind\":\"view\"") && first.contains("\"kind\":\"deal\"") && first.contains("\"field\":\"stage\",\"is\":\"won\"")
+    assert first.contains("\"kind\":\"view\"")
+        && first.contains("\"kind\":\"deal\"")
+        && first.contains("\"field\":\"stage\",\"is\":\"won\"")
     p.settles()
     assert p.sent.len() == sent + 1
 }
@@ -101,7 +135,10 @@ test "a filter at the side cannot ask about a field that is closed to this perso
 test "a favorite is put in a folder by dragging, and before another one, and nobody else's menu changes" {
     let p = with_side("/people")
     p.drops("Stenvik Energi", "{\"zone\":\"$A_FOLDER\",\"before\":\"\"}")
-    assert p.last().contains("\"id\":\"$FAV\"") && p.last().contains("\"folder\":\"$A_FOLDER\"") && !p.last().contains("\"member\"") && in_order(p, ["Won lately", "This spring", "Stenvik Energi"])
+    assert p.last().contains("\"id\":\"$FAV\"")
+        && p.last().contains("\"folder\":\"$A_FOLDER\"")
+        && !p.last().contains("\"member\"")
+        && in_order(p, ["Won lately", "This spring", "Stenvik Energi"])
     let count = p.sent.len()
     p.press("This spring")
     assert !p.shows("Stenvik Energi") && p.sent.len() == count
@@ -110,7 +147,10 @@ test "a favorite is put in a folder by dragging, and before another one, and nob
 test "a record is a favorite by its key and by the star where it is open, and by the same no more" {
     let p = with_side("/people")
     p.hits("f")
-    assert p.last().contains("\"target\":\"$A\"") && p.last().contains("\"make\":true") && p.last().contains("\"place\":3") && in_order(p, ["Won lately", "Kim Lind", "This spring"])
+    assert p.last().contains("\"target\":\"$A\"")
+        && p.last().contains("\"make\":true")
+        && p.last().contains("\"place\":3")
+        && in_order(p, ["Won lately", "Kim Lind", "This spring"])
     p.settles()
     let q = with_side("/people/$STEN?view=all")
     q.becomes("person", "[{\"id\":\"$STEN\",\"name\":\"Stenvik Energi\"}]")
@@ -122,7 +162,8 @@ test "whoever arranges it for all gives a favorite to everybody, and others hide
     let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"")
     p.menu("Won lately")
     p.press("Add for everybody")
-    assert p.last().contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2") && in_order(p, ["For everybody", "Won lately"])
+    assert p.last().contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"member\":null,\"folder\":null,\"place\":2")
+        && in_order(p, ["For everybody", "Won lately"])
     let q = with_side("/people")
     q.menu("Tasks")
     assert !q.shows("Remove for everybody")
@@ -132,14 +173,22 @@ test "whoever arranges it for all gives a favorite to everybody, and others hide
 
 test "what one is at is chosen once: the list that is kept, and of the place only its sign" {
     let p = with_side("/deal?view=$VIEW")
-    let now = [i for i in 0..p.app.drawn.nodes.len() if (p.app.drawn.attr(i.to_u32(), "aria-current") ?? "") == "page" && p.app.drawn.nodes[i].tag == "a"]
+    let now = [
+        i
+        for i in 0..p.app.drawn.nodes.len()
+        if (p.app.drawn.attr(i.to_u32(), "aria-current") ?? "") == "page" && p.app.drawn.nodes[i].tag == "a"
+    ]
     std.test.assert_msg(now.len() == 1, std.text.join([p.reads_in(i.to_u32()) for i in now], " | "))
     assert now.len() == 1 && p.reads_in(now[0].to_u32()).contains("Won lately")
 }
 
 test "on the rail the first of one's own are signs, and all of it is a press away" {
     let p = with_side("/people", 950)
-    assert in_order(p, ["Mailings", "All", "Settings"]) && p.has_attr("title", "Stenvik Energi") && p.has_attr("title", "Won lately") && !p.has_attr("title", "This spring") && !p.shows("Tasks")
+    assert in_order(p, ["Mailings", "All", "Settings"])
+        && p.has_attr("title", "Stenvik Energi")
+        && p.has_attr("title", "Won lately")
+        && !p.has_attr("title", "This spring")
+        && !p.shows("Tasks")
     p.press("All")
     assert p.shows("This spring") && p.shows("Tasks")
     let bare = with_side("/people", 950, "[]")
@@ -159,7 +208,10 @@ test "on a phone all of it is behind More" {
 
 test "a dashboard that is kept leads to its charts, and what is in a folder that somebody has hidden goes with it" {
     let of_mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
-    let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"The week\",\"kind\":\"dashboard\"},$of_mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Hiring\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"kind\",\"kind\":\"dashboard\",\"member\":null}]")
+    let p = with_side(
+        "/people", 1_440,
+        "[{\"id\":\"$FAV\",\"place\":0,\"sort\":\"record\",\"target\":{\"id\":\"$STEN\",\"name\":\"The week\",\"kind\":\"dashboard\"},$of_mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Hiring\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"kind\",\"kind\":\"dashboard\",\"member\":null}]",
+    )
     assert p.has_attr("href", "/figures/$STEN?view=all") && in_order(p, ["For everybody", "Hiring", "Tasks"]) && !p.shows("dashboard")
     p.menu("Hiring")
     p.press("Hide for me")
@@ -177,11 +229,14 @@ test "a star that is pressed twice before the server has answered keeps nothing 
 
 test "what is moved among everybody's is counted with those that are not shown here, which today's menu shows" {
     let shared = "\"member\":null"
-    let entries = "[{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",$shared},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"kind\",\"kind\":\"deal\",$shared},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$shared}]"
+    let entries =
+        "[{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",$shared},{\"id\":\"$ALL_DEALS\",\"place\":1,\"sort\":\"kind\",\"kind\":\"deal\",$shared},{\"id\":\"$FAV2\",\"place\":2,\"sort\":\"record\",\"target\":{\"id\":\"$VIEW\",\"name\":\"Won lately\",\"kind\":\"view\"},$shared}]"
     let p = with_side("/people", 1_440, entries, "\"see\",\"make\",\"change\",\"trash\",\"do\"")
     p.drops("Won lately", "{\"zone\":\"all\",\"before\":\"$SHARED\"}")
     let sent = p.last()
-    assert sent.contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"place\":0}") && sent.contains("\"id\":\"$SHARED\",\"make\":false,\"set\":{\"place\":1}") && sent.contains("\"id\":\"$ALL_DEALS\",\"make\":false,\"set\":{\"place\":2}")
+    assert sent.contains("\"id\":\"$FAV2\",\"make\":false,\"set\":{\"place\":0}")
+        && sent.contains("\"id\":\"$SHARED\",\"make\":false,\"set\":{\"place\":1}")
+        && sent.contains("\"id\":\"$ALL_DEALS\",\"make\":false,\"set\":{\"place\":2}")
 }
 
 test "two tabs of which one is behind do not write over each other for ever" {
@@ -206,7 +261,11 @@ test "the menu is put in order where it stands, by a grip and an eye on each lin
     let p = with_side("/people", 1_440, "", "\"see\",\"make\",\"change\",\"trash\",\"do\"", "[\"deal\",\"-mailings\"]")
     p.press("The menu")
     p.press("Arrange the menu")
-    assert in_order(p, ["Done", "Deals", "Mailings", "Today", "Companies", "Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody", "Tasks", "Settings"]) && !p.has_attr("href", "/deal")
+    assert in_order(p, [
+        "Done", "Deals", "Mailings", "Today", "Companies", "Favorites", "Stenvik Energi", "Won lately", "This spring", "For everybody",
+        "Tasks", "Settings",
+    ])
+        && !p.has_attr("href", "/deal")
     p.press("Show Mailings")
     assert p.last().contains("\"places\":[\"deal\",\"mailings\",\"today\"")
     has_places(mut p, "[\"deal\",\"mailings\"]")
@@ -220,7 +279,10 @@ test "the menu is put in order where it stands, by a grip and an eye on each lin
     assert p.last().contains("\"takes_away\":[\"$SHARED\"]") && p.shows("Tasks")
     p.settles()
     let has = side_entries()
-    p.becomes("entry", "${has[..has.len() - 1]},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",\"member\":{\"id\":\"$SIDE_ME\"},\"takes_away\":[\"$SHARED\"]}]")
+    p.becomes(
+        "entry",
+        "${has[..has.len() - 1]},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",\"member\":{\"id\":\"$SIDE_ME\"},\"takes_away\":[\"$SHARED\"]}]",
+    )
     p.press("Show Tasks")
     assert p.last().contains("\"trash\":true") && p.shows("Tasks")
     p.settles()
@@ -233,7 +295,10 @@ test "the menu is put in order where it stands, by a grip and an eye on each lin
 
 test "a folder goes before another by its grip" {
     let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
-    let p = with_side("/people", 1_440, "[{\"id\":\"$FAV\",\"place\":0,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Later\",\"sort\":\"folder\",$mine}]")
+    let p = with_side(
+        "/people", 1_440,
+        "[{\"id\":\"$FAV\",\"place\":0,\"name\":\"This spring\",\"sort\":\"folder\",$mine},{\"id\":\"$A_FOLDER\",\"place\":1,\"name\":\"Later\",\"sort\":\"folder\",$mine}]",
+    )
     p.press("The menu")
     p.press("Arrange the menu")
     p.drops("Later", "{\"zone\":\"mine\",\"before\":\"$FAV\"}")
@@ -263,12 +328,17 @@ test "on the rail it is the last line under All, on a phone the last behind More
 }
 
 fn dom_called(p: web.Trial, name: str) -> u32 {
-    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { return p.app.drawn.nodes[i].dom } }
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.nodes[i].tag == "button" && p.called(i.to_u32()) == name { return p.app.drawn.nodes[i].dom }
+    }
     0
 }
 test "what is in a hidden folder comes back with the folder, and has no eye of its own meanwhile" {
     let mine = "\"member\":{\"id\":\"$SIDE_ME\"}"
-    let p = with_side("/people", 1_440, "[{\"id\":\"$A_FOLDER\",\"place\":0,\"name\":\"Offers\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",$mine,\"takes_away\":[\"$A_FOLDER\"]}]")
+    let p = with_side(
+        "/people", 1_440,
+        "[{\"id\":\"$A_FOLDER\",\"place\":0,\"name\":\"Offers\",\"sort\":\"folder\",\"member\":null},{\"id\":\"$SHARED\",\"place\":0,\"sort\":\"kind\",\"kind\":\"task\",\"folder\":{\"id\":\"$A_FOLDER\"},\"member\":null},{\"id\":\"$C\",\"place\":9,\"sort\":\"hides\",$mine,\"takes_away\":[\"$A_FOLDER\"]}]",
+    )
     p.press("The menu")
     p.press("Arrange the menu")
     assert in_order(p, ["For everybody", "Offers", "Tasks"]) && dom_called(p, "Show Tasks") == 0 && dom_called(p, "Hide Tasks") == 0
@@ -303,10 +373,26 @@ test "the first press can pass the whole menu and the browser has the name of th
 
 fn first_side(names: Vec<str>, sends: bool = false, own: str = "null", role: str = "custom", wide: u64 = 950) -> web.Trial {
     let site = a_site([web.page<Any, ListAt, ListSaid>("people"), web.page<Any, ListAt, ListSaid>("*")])
-    let kinds = ["{\"name\":\"$one\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}" for (one, name) in [("person", "People"), ("company", "Companies"), ("application", "Applications"), ("opening", "Jobs"), ("list", "Mailing lists"), ("mailing", "Mailings"), ("note", "Notes"), ("deal", "Deals")] if names.contains(one) || one == "person"]
-    kinds.push("{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("places", "Places", "choices")}]}")
+    let kinds = [
+        "{\"name\":\"$one\",\"words\":\"$name\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}"
+        for (one, name) in [
+            ("person", "People"), ("company", "Companies"), ("application", "Applications"), ("opening", "Jobs"), ("list", "Mailing lists"),
+            ("mailing", "Mailings"), ("note", "Notes"), ("deal", "Deals"),
+        ]
+        if names.contains(one) || one == "person"
+    ]
+    kinds.push(
+        "{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")},${field("places", "Places", "choices")}]}",
+    )
     let letters: Vec<str> = if sends { ["mailing.write"] } else { [] }
-    web.trial(site, "/people", [("person", "[]"), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$own}]")], kinds: "[${std.text.join(kinds, ",")}]", me: "{\"member\":\"$SIDE_ME\",\"via\":null,\"roles\":[\"$role\"],\"zone\":\"Europe/Stockholm\"}", says: [("screens.sends", "{\"sends\":true,\"letters\":${std.json.encode(letters)},\"rests\":[]}")], begins: web.Begins { wide })
+    web.trial(
+        site, "/people",
+        [("person", "[]"), ("member", "[{\"id\":\"$SIDE_ME\",\"name\":\"Sven\",\"places\":$own}]")],
+        kinds: "[${std.text.join(kinds, ",")}]",
+        me: "{\"member\":\"$SIDE_ME\",\"via\":null,\"roles\":[\"$role\"],\"zone\":\"Europe/Stockholm\"}",
+        says: [("screens.sends", "{\"sends\":true,\"letters\":${std.json.encode(letters)},\"rests\":[]}")],
+        begins: web.Begins { wide },
+    )
 }
 
 test "first places follow the work and rights, and the links open the usual list" {

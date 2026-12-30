@@ -6,7 +6,11 @@ pub struct Ports { pub http: u16 = 0, pub https: u16 = 0, pub smtp: u16 = 0, pub
 pub struct Doors { pub ports: Ports, priv all: Vec<Door>, priv ctx: Option<tls.Server> }
 priv struct Door { fd: i32, talk: Talk, sealed: bool }
 
-pub fn opened_doors(at: std.sys.Ipv4Addr, ports: Ports, cert: str) -> Doors needs { std.sys.Net, std.sys.Fs, tls.Tls } fails { Wrong, std.sys.IoError } {
+pub fn opened_doors(
+    at: std.sys.Ipv4Addr,
+    ports: Ports,
+    cert: str,
+) -> Doors needs { std.sys.Net, std.sys.Fs, tls.Tls } fails { Wrong, std.sys.IoError } {
     let ctx: Option<tls.Server> = if cert.is_empty() { .None } else { .Some(seal_with(cert)?) }
     let d = Doors { ports: if ctx.is_none() { Ports { https: 0, smtps: 0, ..ports } } else { ports }, all: [], ctx }
     errdefer d.close()
@@ -26,7 +30,13 @@ pub fn Doors.close(move d: Doors) needs { std.sys.Net, tls.Tls } {
     if move ctx is .Some(server) { tls.Tls.close_server(move server) }
 }
 
-priv fn Doors.listens(mut d: Doors, at: std.sys.Ipv4Addr, port: u16, talk: Talk, sealed: bool) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+priv fn Doors.listens(
+    mut d: Doors,
+    at: std.sys.Ipv4Addr,
+    port: u16,
+    talk: Talk,
+    sealed: bool,
+) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
     let fd = std.sys.Net.listen(std.sys.SocketAddr.v4(at, port), std.sys.ListenOptions {})?
     std.sys.Net.set_nonblocking(fd, true) catch { e => { std.sys.Net.close_quiet(move fd); fail e } }
     let real = std.sys.Net.local_port(fd) ?? port
@@ -56,12 +66,32 @@ priv const PATIENCE: i64 = 15_000
 
 priv fn Conn.new(fd: i32, talk: Talk, now: i64, seal: Seal) -> Conn {
     Conn {
-        fd, line: .None, talk: talk.clone(), since: now, stirred: now, rx: std.bytes.Bytes.new(), at: 0, left: false, tx: std.bytes.Bytes.new(), sent: 0, going: false, due: 0, then: .Stay, wants_out: false,
+        fd,
+        line: .None,
+        talk: talk.clone(),
+        since: now,
+        stirred: now,
+        rx: std.bytes.Bytes.new(),
+        at: 0,
+        left: false,
+        tx: std.bytes.Bytes.new(),
+        sent: 0,
+        going: false,
+        due: 0,
+        then: .Stay,
+        wants_out: false,
         guest: .None, keeps: true, continued: false, dialog: Dialog.new(seal), greeted: false, world: 0,
     }
 }
 
-pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { tls.Tls, std.sys.Net, std.sys.Dns, std.sys.Poll, std.sys.Clock, std.sys.Process } fails { std.sys.IoError } {
+pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs {
+    tls.Tls,
+    std.sys.Net,
+    std.sys.Dns,
+    std.sys.Poll,
+    std.sys.Clock,
+    std.sys.Process,
+} fails { std.sys.IoError } {
     std.sys.Process.ignore_sigpipe()
     let poller = std.sys.Poll.open()?
     defer { let _ = try std.sys.Poll.close(mut poller) }
@@ -81,7 +111,12 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { tls.Tls, 
                         let fd = std.os.into_raw(move line)
                         let c = Conn.new(fd, one.talk, now, if one.sealed { .Done } else if d.ctx.is_some() { .Offered } else { .Never })
                         if one.sealed && !c.seals(d.ctx) { c.hangs_up(); continue }
-                        std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch { e => { c.hangs_up(); fail e } }
+                        std.sys.Poll.register(mut poller, fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch {
+                            e => {
+                                c.hangs_up()
+                                fail e
+                            },
+                        }
                         conns.push_linear(move c)
                     },
                     .Err(_) => break,
@@ -90,7 +125,12 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { tls.Tls, 
         }
         while w.has_to_tell(now) is .Some(call) {
             if move calls(call, now) is .Some(c) {
-                std.sys.Poll.register(mut poller, c.fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch { e => { c.hangs_up(); fail e } }
+                std.sys.Poll.register(mut poller, c.fd, std.sys.Token { raw: 0 }, std.sys.Interest.of(.Readable)) catch {
+                    e => {
+                        c.hangs_up()
+                        fail e
+                    },
+                }
                 conns.push_linear(move c)
             } else { w.was_told(call, 0, now) }
         }
@@ -100,7 +140,11 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs { tls.Tls, 
             if conns[i].goes_on(mut w, d.ctx, now) {
                 if conns[i].wants_out != wanted_out {
                     let both = std.sys.Interest.of(.Readable)
-                    std.sys.Poll.modify(mut poller, conns[i].fd, std.sys.Token { raw: 0 }, if conns[i].wants_out { both.with(.Writable) } else { both })?
+                    std.sys.Poll.modify(
+                        mut poller, conns[i].fd,
+                        std.sys.Token { raw: 0 },
+                        if conns[i].wants_out { both.with(.Writable) } else { both },
+                    )?
                 }
                 i += 1
             } else {
@@ -247,7 +291,9 @@ pub fn Conn.asks(mut c: Conn, mut w: World, now: i64) -> bool {
 
 pub fn Conn.answers(mut c: Conn, turn: Turn<Answer>, asked: Asked, now: i64) {
     let given: view Answer = turn.answer
-    c.tx.push_str("HTTP/1.1 ${given.status} ${reason(given.status)}\r\ncontent-type: ${given.kind}\r\ncontent-length: ${given.body.len()}\r\nconnection: ${if c.keeps { "keep-alive" } else { "close" }}\r\n")
+    c.tx.push_str(
+        "HTTP/1.1 ${given.status} ${reason(given.status)}\r\ncontent-type: ${given.kind}\r\ncontent-length: ${given.body.len()}\r\nconnection: ${if c.keeps { "keep-alive" } else { "close" }}\r\n",
+    )
     for one in given.lines { c.tx.push_str("${one.name}: ${one.value}\r\n") }
     c.tx.push_str("\r\n")
     let bare = asked.method == "HEAD" || given.body.is_empty()
@@ -256,7 +302,24 @@ pub fn Conn.answers(mut c: Conn, turn: Turn<Answer>, asked: Asked, now: i64) {
     c.sends(turn.end, if c.keeps { .Stay } else { .Leave }, now + turn.ms.to_i64(), half)
 }
 
-priv fn reason(status: u16) -> str { match status { 200 => "OK", 302 => "Found", 400 => "Bad Request", 401 => "Unauthorized", 403 => "Forbidden", 404 => "Not Found", 409 => "Conflict", 413 => "Content Too Large", 429 => "Too Many Requests", 500 => "Internal Server Error", 501 => "Not Implemented", 502 => "Bad Gateway", 503 => "Service Unavailable", _ => "Told" } }
+priv fn reason(status: u16) -> str {
+    match status {
+        200 => "OK",
+        302 => "Found",
+        400 => "Bad Request",
+        401 => "Unauthorized",
+        403 => "Forbidden",
+        404 => "Not Found",
+        409 => "Conflict",
+        413 => "Content Too Large",
+        429 => "Too Many Requests",
+        500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        _ => "Told",
+    }
+}
 
 priv enum Request { Partly { waits: bool }, Broken, Whole { asked: Asked, size: u64, keeps: bool } }
 
@@ -276,7 +339,10 @@ priv fn request_in(bytes: [u8], sealed: bool) -> Request {
         loop {
             let stop = std.bytes.find_byte(bytes, at, bytes.len(), '\n')
             if stop >= bytes.len() { return .Partly { waits } }
-            let size = std.num.parse_u64_radix(std.text.from_utf8_lossy(bytes[at..stop]).split(";")[0].trim(), 16) catch { std.Malformed { .. } => return .Broken, std.Overflow { .. } => return .Broken }
+            let size = std.num.parse_u64_radix(std.text.from_utf8_lossy(bytes[at..stop]).split(";")[0].trim(), 16) catch {
+                std.Malformed { .. } => return .Broken,
+                std.Overflow { .. } => return .Broken,
+            }
             if size > LARGEST_INPUT { return .Broken }
             at = stop + 1
             if at + size + 2 > bytes.len() { return .Partly { waits } }
@@ -307,16 +373,34 @@ pub fn Conn.talks(mut c: Conn, mut w: World, now: i64) -> bool {
     let line: view Said = said.answer
     if line.text.is_empty() && said.end is .Whole { return true }
     c.tx.push_str("${line.text}\r\n")
-    c.sends(said.end, if line.seals { .Seal } else if line.leaves || line.text.starts_with("421") { .Leave } else { .Stay }, now + said.ms.to_i64(), line.text.len() / 2)
+    c.sends(
+        said.end,
+        if line.seals { .Seal } else if line.leaves || line.text.starts_with("421") { .Leave } else { .Stay },
+        now + said.ms.to_i64(), line.text.len() / 2,
+    )
     true
 }
 
 priv fn calls(call: Call, now: i64) -> Option<Conn> needs { std.sys.Net, std.sys.Dns } {
     let rest = call.to.strip_prefix("http://") catch { NotFound => return .None }
-    let (place, path): (str, str) = if (try rest.split_once("/")) is .Ok(two) { (two.before.clone(), "/${two.after}") } else { (rest.clone(), "/") }
-    let (host, port): (str, u16) = if (try place.split_once(":")) is .Ok(two) { (two.before.clone(), std.num.parse_u16(two.after) ?? 0) } else { (place.clone(), 80) }
+    let (place, path): (str, str) = if (try rest.split_once("/")) is .Ok(two) {
+        (two.before.clone(), "/${two.after}")
+    } else {
+        (rest.clone(), "/")
+    }
+    let (host, port): (str, u16) = if (try place.split_once(":")) is .Ok(two) {
+        (two.before.clone(), std.num.parse_u16(two.after) ?? 0)
+    } else {
+        (place.clone(), 80)
+    }
     let there: Option<std.sys.SocketAddr> = .None
-    let places: Vec<str> = if host == "localhost" { ["127.0.0.1"] } else if (try std.sys.Ipv4Addr.parse(host)).is_ok() { [host.clone()] } else { std.sys.Dns.resolve(host) ?? [] }
+    let places: Vec<str> = if host == "localhost" {
+        ["127.0.0.1"]
+    } else if (try std.sys.Ipv4Addr.parse(host)).is_ok() {
+        [host.clone()]
+    } else {
+        std.sys.Dns.resolve(host) ?? []
+    }
     for one in places { if there.is_none() { there = (try std.sys.SocketAddr.parse_ip(one, port)).ok() } }
     let begun = try std.sys.Net.connect_start(there?)
     let fd: i32 = match move begun {

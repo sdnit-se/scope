@@ -4,21 +4,37 @@ const NOTE_1: str = "00000000-0000-4000-8000-0000000000b1"
 const NOTE_2: str = "00000000-0000-4000-8000-0000000000b2"
 const FILE_1: str = "00000000-0000-4000-8000-0000000000b3"
 fn dossier() -> str {
-    let person = "{\"id\":\"$A\",\"name\":\"Nora <Nykund>\",\"phone\":\"+46701234567\",\"last_said\":\"2026-12-27T09:05:00.000000Z\",\"born\":\"1984-05-03\",\"trashed_at\":null}"
+    let person =
+        "{\"id\":\"$A\",\"name\":\"Nora <Nykund>\",\"phone\":\"+46701234567\",\"last_said\":\"2026-12-27T09:05:00.000000Z\",\"born\":\"1984-05-03\",\"trashed_at\":null}"
     let note = "{\"id\":\"$NOTE_1\",\"title\":\"Lunch with Nora and Bo\",\"trashed_at\":null}"
     let named = "{\"id\":\"$NOTE_2\",\"title\":\"Ask nora@example.test\",\"trashed_at\":\"2026-11-02T09:00:00.000000Z\"}"
     "{\"parts\":[{\"kind\":\"person\",\"ends\":\"goes\",\"rows\":[$person]},{\"kind\":\"file\",\"ends\":\"goes\",\"rows\":[{\"id\":\"$FILE_1\",\"name\":\"cv/nora.pdf\",\"trashed_at\":null}]},{\"kind\":\"note\",\"ends\":\"shared\",\"rows\":[$note]},{\"kind\":\"note\",\"ends\":\"named\",\"rows\":[$named]}],\"history\":[],\"rests\":[\"*\"]}"
 }
 fn about_nora(sealed: str = "", begins: web.Begins = web.Begins {}) -> web.Trial {
     let site = a_site([web.page<Everything, EverythingAt, EverythingSaid>("everything"), web.page<Any, ListAt, ListSaid>("people")])
-    let person = "{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"erase\"],\"fields\":[${field("name", "Name", "text")},${field("phone", "Phone", "phone")},${field("last_said", "Last in touch", "time", ",\"sets\":false")},${field("born", "Born", "date")}]}"
-    let kinds = "[$person,{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}$sealed]"
-    web.trial(site, "/everything/$A", [("person", "[]")], kinds: kinds, says: [("person.all", dossier()), ("sealed.read", "{\"notes\":[{\"id\":\"$B\",\"text\":\"Wants to leave\",\"made_at\":\"2026-11-02T09:00:00.000000Z\",\"by\":null,\"written\":null}],\"rests\":[]}")], begins: begins.clone())
+    let person =
+        "{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"erase\"],\"fields\":[${field("name", "Name", "text")},${field("phone", "Phone", "phone")},${field("last_said", "Last in touch", "time", ",\"sets\":false")},${field("born", "Born", "date")}]}"
+    let kinds =
+        "[$person,{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\"],\"fields\":[${field("title", "Title", "text")}]},{\"name\":\"file\",\"words\":\"Files\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${field("name", "Name", "text")}]}$sealed]"
+    web.trial(
+        site, "/everything/$A", [("person", "[]")], kinds: kinds,
+        says: [
+            ("person.all", dossier()),
+            (
+                "sealed.read",
+                "{\"notes\":[{\"id\":\"$B\",\"text\":\"Wants to leave\",\"made_at\":\"2026-11-02T09:00:00.000000Z\",\"by\":null,\"written\":null}],\"rests\":[]}",
+            ),
+        ],
+        begins: begins.clone(),
+    )
 }
 
 test "all that is kept about somebody stands there by what becomes of it, first what has to be decided on" {
     let p = about_nora()
-    assert in_order(p, ["Everything about Nora <Nykund>", "Shared records", "Lunch with Nora and Bo", "Possible personal data", "Ask nora@example.test", "In the trash", "Erase with files and history", "People 1", "Files 1"])
+    assert in_order(p, [
+        "Everything about Nora <Nykund>", "Shared records", "Lunch with Nora and Bo", "Possible personal data", "Ask nora@example.test",
+        "In the trash", "Erase with files and history", "People 1", "Files 1",
+    ])
 }
 
 test "Everything about a person leads back to that person" {
@@ -37,9 +53,12 @@ test "nobody is erased before each record that is about others too has been spok
     p.happens(web.Happened { what: "say", text: "{\"Say\":{\"ids\":[\"$NOTE_2\"],\"goes\":true}}" })
     assert p.shows("3 records and all traces, and the history of 1 that stays") && !p.shows("Erase for good")
     p.press("Erase")
-    assert p.shows("Erase Nora <Nykund>, also what you may not see? This can't be undone.") && !p.sent.any({ one => one.contains("person.erase") })
+    assert p.shows("Erase Nora <Nykund>, also what you may not see? This can't be undone.")
+        && !p.sent.any({ one => one.contains("person.erase") })
     p.press("Erase for good")
-    assert p.sent.any({ one => one.contains("{\"do\":\"person.erase\",\"with\":{\"person\":\"$A\",\"erase\":[\"$NOTE_2\"],\"keep\":[\"$NOTE_1\"]}}") })
+    assert p.sent.any(
+        { one => one.contains("{\"do\":\"person.erase\",\"with\":{\"person\":\"$A\",\"erase\":[\"$NOTE_2\"],\"keep\":[\"$NOTE_1\"]}}") },
+    )
 }
 
 test "it says so when they are gone, and shows nothing of them" {
@@ -59,7 +78,9 @@ test "it says so when they are gone, and shows nothing of them" {
 
 test "when erasing is refused all stands as it was, with why" {
     let p = about_nora()
-    for (id, goes) in [(NOTE_1, false), (NOTE_2, false)] { p.happens(web.Happened { what: "say", text: "{\"Say\":{\"ids\":[\"$id\"],\"goes\":$goes}}" }) }
+    for (id, goes) in [(NOTE_1, false), (NOTE_2, false)] {
+        p.happens(web.Happened { what: "say", text: "{\"Say\":{\"ids\":[\"$id\"],\"goes\":$goes}}" })
+    }
     p.press("Erase")
     p.refuses("This is on legal hold and cannot be erased by anybody.")
     p.press("Erase for good")
@@ -71,7 +92,11 @@ test "the file has all of it, and says nothing that a browser would run" {
     let p = about_nora(",{\"name\":\"sealed\",\"words\":\"Confidential notes\",\"label\":\"made_at\",\"may\":[\"see\"],\"fields\":[]}")
     p.press("Download what you may see")
     let (name, parts) = (p.packed.clone(), p.packs.clone())
-    assert name == "Nora <Nykund>.zip" && parts.len() == 3 && parts[0].text.contains("Nora &lt;Nykund&gt;") && !parts[0].text.contains("<Nykund>") && parts[0].text.contains("Wants to leave")
+    assert name == "Nora <Nykund>.zip"
+        && parts.len() == 3
+        && parts[0].text.contains("Nora &lt;Nykund&gt;")
+        && !parts[0].text.contains("<Nykund>")
+        && parts[0].text.contains("Wants to leave")
     assert parts[1].text.contains("Wants to leave") && parts[2].from == "/file/$FILE_1" && parts[2].name == "files/$FILE_1/cv_nora.pdf"
     p.happens(web.Happened { what: "packed", text: "cv_nora.pdf" })
     assert p.shows("cv_nora.pdf could not be read, so nothing was saved.")
@@ -106,8 +131,15 @@ test "the file says on which day everything was, with its year, and is in the la
     let p = about_nora(",{\"name\":\"sealed\",\"words\":\"Confidential notes\",\"label\":\"made_at\",\"may\":[\"see\"],\"fields\":[]}")
     p.press("Download what you may see")
     let page = p.packs[0].text.clone()
-    assert page.contains("<dd>2026-12-27 10:05</dd>") && page.contains("<dd>1984-05-03</dd>") && page.contains("2026-11-02 10:00\nWants to leave") && page.contains("lang=\"en\"") && page.contains("<h2>People</h2>")
-    let q = about_nora("", web.Begins { language: .Swedish, words: "People = Personer\nPhone = Telefon\nDownload what you may see = Hämta det du får se" })
+    assert page.contains("<dd>2026-12-27 10:05</dd>")
+        && page.contains("<dd>1984-05-03</dd>")
+        && page.contains("2026-11-02 10:00\nWants to leave")
+        && page.contains("lang=\"en\"")
+        && page.contains("<h2>People</h2>")
+    let q = about_nora("", web.Begins {
+        language: .Swedish,
+        words: "People = Personer\nPhone = Telefon\nDownload what you may see = Hämta det du får se",
+    })
     q.press("Hämta det du får se")
     let other = q.packs[0].text.clone()
     assert other.contains("lang=\"sv\"") && other.contains("<h2>Personer</h2>") && other.contains("<dt>Telefon</dt>")

@@ -3,12 +3,28 @@ namespace page
 fn dashboard(may: Vec<str>, filter: str = "null") -> web.Trial {
     let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
     let kinds: Vec<scope.Kind> = [
-        scope.Kind { name: "entry", words: "Menu", label: "name", may: ["see", "make", "trash"], fields: [scope.Field.plain("target", "Leads to", .Any), scope.Field.plain("member", "Only for", .Link)] },
-        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: may.clone(), fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
+        scope.Kind {
+            name: "entry",
+            words: "Menu",
+            label: "name",
+            may: ["see", "make", "trash"],
+            fields: [scope.Field.plain("target", "Leads to", .Any), scope.Field.plain("member", "Only for", .Link)],
+        },
+        scope.Kind {
+            name: "dashboard",
+            words: "Dashboards",
+            label: "name",
+            may: may.clone(),
+            fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)],
+        },
         scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("stage", "Stage", .Choice)] },
     ]
-    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"chart","title":"Pipeline","looks":"lines","ask":{"kind":"deal","by":"stage","where":FILTER}},{"type":"text","title":"Target","body":"More than ten"}]},{"title":"Later","blocks":[]}]}}]"#.replace("FILTER", filter)
-    web.trial(site, "/figures", [("dashboard", page)], kinds: std.json.encode(kinds), says: [("total", r#"{"groups":[{"key":"Won","count":20},{"key":"Lost","count":2}],"rests":["deal"]}"#)])
+    let page =
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"chart","title":"Pipeline","looks":"lines","ask":{"kind":"deal","by":"stage","where":FILTER}},{"type":"text","title":"Target","body":"More than ten"}]},{"title":"Later","blocks":[]}]}}]"#
+        .replace("FILTER", filter)
+    web.trial(site, "/figures", [("dashboard", page)], kinds: std.json.encode(kinds), says: [
+        ("total", r#"{"groups":[{"key":"Won","count":20},{"key":"Lost","count":2}],"rests":["deal"]}"#)
+    ])
 }
 
 test "a read-only dashboard asks as the reader and opens just what a bar counts" {
@@ -58,14 +74,41 @@ test "emptying the old name leaves an empty field until somebody types a new one
 fn figures_with_list() -> web.Trial {
     let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
     let kinds: Vec<scope.Kind> = [
-        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
-        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see", "change"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("city", "City", .Text), scope.Field { choices: .Some([scope.Choice { value: "Requested" }, scope.Choice { value: "meeting" }, scope.Choice { value: "won" }, scope.Choice { value: "lost" }]), ..scope.Field.plain("stage", "Stage", .Choice) }] },
+        scope.Kind {
+            name: "dashboard",
+            words: "Dashboards",
+            label: "name",
+            may: ["see"],
+            fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)],
+        },
+        scope.Kind {
+            name: "deal",
+            words: "Deals",
+            label: "name",
+            may: ["see", "change"],
+            fields: [
+                scope.Field.plain("name", "Name", .Text),
+                scope.Field.plain("city", "City", .Text),
+                scope.Field {
+                    choices: .Some([
+                        scope.Choice { value: "Requested" },
+                        scope.Choice { value: "meeting" },
+                        scope.Choice { value: "won" },
+                        scope.Choice { value: "lost" },
+                    ]),
+                    ..scope.Field.plain("stage", "Stage", .Choice)
+                },
+            ],
+        },
     ]
-    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"table","title":"Open deals","limit":200,"view":"00000000-0000-4000-8000-000000000058","edits":true},{"type":"chart","title":"Sales by city","looks":"bars","ask":{"kind":"deal","by":"stage","then":"city"}}]}]}}]"#
+    let page =
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"table","title":"Open deals","limit":200,"view":"00000000-0000-4000-8000-000000000058","edits":true},{"type":"chart","title":"Sales by city","looks":"bars","ask":{"kind":"deal","by":"stage","then":"city"}}]}]}}]"#
     let views = r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","ask":{"kind":"deal","fields":["name","city","stage"]}}]"#
     let deals = r#"[{"id":"00000000-0000-4000-8000-000000000059","name":"Switches","city":"Mora","stage":"Requested"}]"#
     let totals = r#"{"groups":[{"key":"Won","then":"Lund","count":11},{"key":"Won","then":"Umeå","count":22}],"rests":["deal"]}"#
-    web.trial(site, "/figures", [("dashboard", page), ("view", views), ("deal", deals)], kinds: std.json.encode(kinds), says: [("total", totals)])
+    web.trial(site, "/figures", [("dashboard", page), ("view", views), ("deal", deals)], kinds: std.json.encode(kinds), says: [
+        ("total", totals)
+    ])
 }
 
 test "even a list saved as editable opens the record and leaves changes to the full list" {
@@ -123,11 +166,16 @@ test "the address and rename keep the dashboard and tab that opened even when a 
     p.press("Dashboard settings")
     p.press("Rename dashboard")
     p.types("Rename dashboard", "Pipeline")
-    p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Other","layout":{"tabs":[]}},{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"id":"first","title":"First"},{"id":"tab-0","title":"This week"}]}}]"#)
+    p.becomes(
+        "dashboard",
+        r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Other","layout":{"tabs":[]}},{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"id":"first","title":"First"},{"id":"tab-0","title":"This week"}]}}]"#,
+    )
     assert p.address() == opened && p.holds("Rename dashboard") == "Pipeline"
     p.press("Save")
     p.settles()
-    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("00000000-0000-4000-8000-000000000057") && sent.contains("Pipeline") })
+    assert p.sent.any(
+        { sent => sent.contains("\"change\"") && sent.contains("00000000-0000-4000-8000-000000000057") && sent.contains("Pipeline") },
+    )
     p.goes("/figures/00000000-0000-4000-8000-000000000058")
     let old = "00000000-0000-4000-8000-000000000057"
     let before = p.sent.len()
@@ -189,13 +237,24 @@ test "the chart editor previews changes, can cancel and only saves the chosen me
     p.types("Chart title", "Different stages")
     p.press("Save")
     p.settles()
-    assert p.sent.any({ sent => sent.contains("\"works\":\"different\"") && sent.contains("\"title\":\"Different stages\"") && sent.contains("\"by\":\"stage\"") })
+    assert p.sent.any(
+        { sent =>
+            sent.contains("\"works\":\"different\"") && sent.contains("\"title\":\"Different stages\"") && sent.contains("\"by\":\"stage\"")
+        },
+    )
 }
 
 test "a period only replaces relative spans, keeping the original dashboard and fixed dates" {
-    let original = std.json.decode<part.Question>(r#"{"title":"Written","looks":"bars","ask":{"kind":"note","by":"owner","where":{"all":[{"field":"made_at","from":"week","before":"week+1w"},{"field":"due","from":"2026-01-01","before":"2027-01-01"}]}}}"#)?
+    let original = std.json.decode<part.Question>(
+        r#"{"title":"Written","looks":"bars","ask":{"kind":"note","by":"owner","where":{"all":[{"field":"made_at","from":"week","before":"week+1w"},{"field":"due","from":"2026-01-01","before":"2027-01-01"}]}}}"#,
+    )?
     let q = in_period(original, "last_week")
-    assert q.ask.fits is .Some(w) && w.all is .Some(rules) && rules[0].from is .Some(from) && from.as_str() == .Some("week-1w") && rules[1].from is .Some(fixed) && fixed.as_str() == .Some("2026-01-01")
+    assert q.ask.fits is .Some(w)
+        && w.all is .Some(rules)
+        && rules[0].from is .Some(from)
+        && from.as_str() == .Some("week-1w")
+        && rules[1].from is .Some(fixed)
+        && fixed.as_str() == .Some("2026-01-01")
     assert !std.json.encode(original).contains("week-1w")
 }
 
@@ -212,7 +271,14 @@ test "the percentage question keeps its own tests as well as a saved group with 
     p.press("Not empty")
     p.press("Save")
     p.settles()
-    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("\"share\":{") && sent.split("\"empty\":false").len() >= 5 && sent.contains("\"is\":\"Won\"") })
+    assert p.sent.any(
+        { sent =>
+            sent.contains("\"change\"")
+                && sent.contains("\"share\":{")
+                && sent.split("\"empty\":false").len() >= 5
+                && sent.contains("\"is\":\"Won\"")
+        },
+    )
 }
 
 test "the browser still sorts a field with several values even when the server cannot" {
@@ -293,7 +359,10 @@ test "a web page keeps its sandbox and only an HTTPS address can be saved" {
 
 test "the list editor takes a shared view and keeps the requested number of rows" {
     let p = dashboard(["see", "change"])
-    p.becomes("view", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","kind":"deal","ask":{"kind":"deal","fields":["stage"]}}]"#)
+    p.becomes(
+        "view",
+        r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Current","kind":"deal","ask":{"kind":"deal","fields":["stage"]}}]"#,
+    )
     p.press("Add block")
     p.press("List")
     p.settles()
@@ -304,7 +373,13 @@ test "the list editor takes a shared view and keeps the requested number of rows
     p.types("Rows at most", "175")
     p.press("Save")
     p.settles()
-    assert p.sent.any({ sent => sent.contains("\"change\"") && sent.contains("\"limit\":175") && sent.contains("\"view\":\"00000000-0000-4000-8000-000000000058\"") })
+    assert p.sent.any(
+        { sent =>
+            sent.contains("\"change\"")
+                && sent.contains("\"limit\":175")
+                && sent.contains("\"view\":\"00000000-0000-4000-8000-000000000058\"")
+        },
+    )
 }
 
 test "the draft is there after a refused save and belongs only to its own dashboard and tab" {
@@ -341,7 +416,10 @@ test "the saved text stands beside a draft when a colleague changes the same blo
 
 test "on a phone the chosen tab keeps its title and the others open by name" {
     let p = dashboard(["see", "change"])
-    p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Summary"},{"title":"People"},{"title":"By week"},{"title":"Invoicing"}]}}]"#)
+    p.becomes(
+        "dashboard",
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"Summary"},{"title":"People"},{"title":"By week"},{"title":"Invoicing"}]}}]"#,
+    )
     p.wide(390)
     assert p.shows("Summary") && !p.shows("+3") && !p.shows("Invoicing")
     p.press("More parts")
@@ -376,9 +454,18 @@ test "a reader may keep a favourite of their own without changing the dashboard"
     let p = dashboard(["see"])
     p.press("Dashboards")
     p.press("Add to favorites")
-    assert p.sent.any({ sent => sent.contains("\"make\":true") && sent.contains("\"target\":\"00000000-0000-4000-8000-000000000057\"") && sent.contains("\"member\":\"00000000-0000-4000-8000-0000000000ff\"") })
+    assert p.sent.any(
+        { sent =>
+            sent.contains("\"make\":true")
+                && sent.contains("\"target\":\"00000000-0000-4000-8000-000000000057\"")
+                && sent.contains("\"member\":\"00000000-0000-4000-8000-0000000000ff\"")
+        },
+    )
     p.settles()
-    p.becomes("entry", r#"[{"id":"00000000-0000-4000-8000-000000000012","target":{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","kind":"dashboard"}}]"#)
+    p.becomes(
+        "entry",
+        r#"[{"id":"00000000-0000-4000-8000-000000000012","target":{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","kind":"dashboard"}}]"#,
+    )
     p.press("Dashboards")
     p.press("Remove from favorites")
     p.settles()
@@ -387,7 +474,10 @@ test "a reader may keep a favourite of their own without changing the dashboard"
 
 test "the words of an existing text block can be changed without giving it a title" {
     let p = dashboard(["see", "change"])
-    p.becomes("dashboard", r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"text","title":"","body":"Old words"}]}]}}]"#)
+    p.becomes(
+        "dashboard",
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"text","title":"","body":"Old words"}]}]}}]"#,
+    )
     p.press("Settings for Text")
     p.press("Edit block")
     p.types("Text", "New words")
@@ -434,7 +524,14 @@ test "the axes and their limits are saved with the chart, without changing its q
     assert !p.shows("The upper limit must be greater") && p.shows("35")
     p.press("Save")
     p.settles()
-    assert p.sent.any({ sent => sent.contains("\"axes\":\"both\"") && sent.contains("\"least\":4") && sent.contains("\"most\":35") && sent.contains("\"by\":\"stage\"") })
+    assert p.sent.any(
+        { sent =>
+            sent.contains("\"axes\":\"both\"")
+                && sent.contains("\"least\":4")
+                && sent.contains("\"most\":35")
+                && sent.contains("\"by\":\"stage\"")
+        },
+    )
 }
 
 test "the sales stage still says its name in a narrow dashboard list" {
@@ -494,13 +591,34 @@ test "moving a tab keeps its blocks and selection" {
 
 fn with_chances(address: str, first: str = "") -> web.Trial {
     let site = a_site([web.page<Figures, FiguresAt, FiguresSaid>("figures"), web.page<Any, ListAt, ListSaid>("*")])
-    let chance = scope.Field { shown: (try std.json.decode<std.json.Value>(r#"{"as":"percent"}"#)).ok(), ..scope.Field.plain("chance", "Chance", .Number) }
+    let chance = scope.Field {
+        shown: (try std.json.decode<std.json.Value>(r#"{"as":"percent"}"#)).ok(),
+        ..scope.Field.plain("chance", "Chance", .Number)
+    }
     let kinds: Vec<scope.Kind> = [
-        scope.Kind { name: "dashboard", words: "Dashboards", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)] },
-        scope.Kind { name: "deal", words: "Deals", label: "name", may: ["see"], fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("stage", "Stage", .Choice), chance] },
+        scope.Kind {
+            name: "dashboard",
+            words: "Dashboards",
+            label: "name",
+            may: ["see"],
+            fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("layout", "Layout", .Data)],
+        },
+        scope.Kind {
+            name: "deal",
+            words: "Deals",
+            label: "name",
+            may: ["see"],
+            fields: [scope.Field.plain("name", "Name", .Text), scope.Field.plain("stage", "Stage", .Choice), chance],
+        },
     ]
-    let page = r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"chart","title":"Likely","looks":"number","ask":{"kind":"deal","figures":[{"works":"average","field":"chance"}]}},{"type":"chart","title":"By stage","looks":"bars","ask":{"kind":"deal","by":"stage","figures":[{"works":"average","field":"chance"}]}}]}]}}]"#
-    web.trial(site, address, [("dashboard", page), ("deal", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Roof","stage":"Won","chance":0.35}]"#)], kinds: std.json.encode(kinds), says: [("total", "{\"groups\":[$first{\"key\":\"Won\",\"count\":2,\"average_chance\":0.355}],\"rests\":[\"deal\"]}")])
+    let page =
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","name":"Sales","layout":{"tabs":[{"title":"This week","blocks":[{"type":"chart","title":"Likely","looks":"number","ask":{"kind":"deal","figures":[{"works":"average","field":"chance"}]}},{"type":"chart","title":"By stage","looks":"bars","ask":{"kind":"deal","by":"stage","figures":[{"works":"average","field":"chance"}]}}]}]}}]"#
+    web.trial(
+        site, address,
+        [("dashboard", page), ("deal", r#"[{"id":"00000000-0000-4000-8000-000000000058","name":"Roof","stage":"Won","chance":0.35}]"#)],
+        kinds: std.json.encode(kinds),
+        says: [("total", "{\"groups\":[$first{\"key\":\"Won\",\"count\":2,\"average_chance\":0.355}],\"rests\":[\"deal\"]}")],
+    )
 }
 test "a share is read as so many per cent in a figure, a list and what a list is asked to be" {
     let p = with_chances("/figures")
@@ -531,7 +649,11 @@ test "a press in the block menu moves and resizes it without dragging" {
         p.press("Settings for Pipeline")
         p.press(action)
         p.settles()
-        let shown = [p.app.drawn.attr(i.to_u32(), "aria-valuenow") ?? "" for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-label") == .Some("Width of Pipeline")]
+        let shown = [
+            p.app.drawn.attr(i.to_u32(), "aria-valuenow") ?? ""
+            for i in 0..p.app.drawn.nodes.len()
+            if p.app.drawn.attr(i.to_u32(), "aria-label") == .Some("Width of Pipeline")
+        ]
         assert shown == [width.clone()]
     }
 }

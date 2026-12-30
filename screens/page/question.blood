@@ -23,7 +23,8 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
     let moved = started && before.now.encode() != eyes.saved.encode()
     let saw = if started && !moved { before.now.clone() } else { eyes.saved.clone() }
     let write = web.say(FiguresSaid.Chart { id: id.clone(), question: q.clone(), saw })
-    let save = web.sends_along(before, .Null, web.sends_along(draft, .None, write)).and(if editing { eyes.sent.clone() } else { close.clone() })
+    let save = web.sends_along(before, .Null, web.sends_along(draft, .None, write))
+        .and(if editing { eyes.sent.clone() } else { close.clone() })
     let ready = q.looks == .Number || q.ask.by.is_some()
     v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", cancel.clone())]) { v =>
         part.field(mut v, t"Chart title", q.title, e.change(part.Question { title: web.TYPED, ..q.clone() }), first: true)
@@ -44,7 +45,11 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
         v.el("div", part.WRAPS_CLOSE, []) { v =>
             e.records(mut v)
             e.measure(mut v)
-            part.button(mut v, t"In the trash", e.ask(scope.Total { trashed: !q.ask.trashed, ..q.ask.clone() }), kind: .Bare, on: q.ask.trashed)
+            part.button(
+                mut v, t"In the trash",
+                e.ask(scope.Total { trashed: !q.ask.trashed, ..q.ask.clone() }),
+                kind: .Bare, on: q.ask.trashed,
+            )
             if q.looks != .Number {
                 e.group(mut v, false)
                 if q.looks != .Pie && ready { e.group(mut v, true) }
@@ -53,17 +58,21 @@ fn chart_form(mut v: web.View, page: str, id: str, original: part.Question, clos
         e.filters(mut v, false)
         if q.looks == .Number && q.ask.sum.is_none() && q.ask.figures.is_none() { e.filters(mut v, true) }
         if ready && q.looks != .Number { e.options(mut v) }
-        if !q.valid_scale() { v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The upper limit must be greater than the lower limit.") } }
+        if !q.valid_scale() {
+            v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The upper limit must be greater than the lower limit.") }
+        }
         if ready && q.valid_scale() { part.question(mut v, q) }
         if started { part.sorry(mut v, draft.sorry) }
         if moved {
-            v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The dashboard changed while you were editing. The saved chart is below.") }
+            v.el("p", part.STRONG, [.Role("alert")]) { v =>
+                v.say(t"The dashboard changed while you were editing. The saved chart is below.")
+            }
             v.el("div", CONTENTS, [.Key("saved $key")]) { v => part.question(mut v, original) }
         }
         let missing: Option<web.Words> = if q.title.trim().is_empty() { .Some(t"Enter a chart title.") }
-            else if !ready { .Some(t"Choose a field to group by.") }
-            else if !q.available(v.kinds) { .Some(t"Choose available records and fields.") }
-            else { .None }
+        else if !ready { .Some(t"Choose a field to group by.") }
+        else if !q.available(v.kinds) { .Some(t"Choose available records and fields.") }
+        else { .None }
         if missing is .Some(why) { v.says("span", part.QUIET, why) }
         part.bar(mut v) { v =>
             part.button(mut v, if moved { t"Keep theirs" } else { t"Cancel" }, cancel)
@@ -107,10 +116,21 @@ fn Editor.measure(e: Editor, mut v: web.View) {
     let open = v.open.starts_with("$key does ")
     let items: Vec<part.Item> = []
     let ask = scope.Total { sum: .None, figures: .None, ..q.ask.clone() }
-    items.push(part.Item { words: t"Count", act: e.change(part.Question { ask: ask.clone(), share: .None, ..q.clone() }), marks: .One, on: q.ask.sum.is_none() && q.ask.figures.is_none() })
+    items.push(part.Item {
+        words: t"Count",
+        act: e.change(part.Question { ask: ask.clone(), share: .None, ..q.clone() }),
+        marks: .One,
+        on: q.ask.sum.is_none() && q.ask.figures.is_none(),
+    })
     for f in k.fields {
         if f.holds is .Secret | .Links | .Data | .Id { continue }
-        if !open && !(q.ask.sum is .Some(names) && names.contains(f.name) || q.ask.figures is .Some(all) && all.any({ item => item.field == f.name })) { continue }
+        if !open
+            && !(
+                q.ask.sum is .Some(names) && names.contains(f.name)
+                    || q.ask.figures is .Some(all) && all.any({ item => item.field == f.name })
+            ) {
+                continue
+            }
         for (how, works) in measure_options(f) {
             let text = "${v.tongue.says(how)} · ${v.tongue.word(f.words)}"
             let next = ask.clone()
@@ -118,7 +138,14 @@ fn Editor.measure(e: Editor, mut v: web.View) {
             else { next.sum = .Some([f.name.clone()]) }
             let on = next.sum == q.ask.sum && std.json.encode(next.figures) == std.json.encode(q.ask.figures)
             if on { label = text.clone() }
-            if open { items.push(part.Item { words: t"$text", marks: .One, on, act: e.change(part.Question { ask: next, share: .None, ..q.clone() }) }) }
+            if open {
+                items.push(part.Item {
+                    words: t"$text",
+                    marks: .One,
+                    on,
+                    act: e.change(part.Question { ask: next, share: .None, ..q.clone() }),
+                })
+            }
         }
     }
     choose(mut v, key, t"$label", items)
@@ -151,7 +178,11 @@ fn Editor.group(e: Editor, mut v: web.View, second: bool) {
     let current = if second { q.ask.then.clone() } else { q.ask.by.clone() }
     let key = "${e.key} group $second"
     let head = v.tongue.says(if second { t"Split by" } else { t"Group by" })
-    let label = if current is .Some(name) && part.path(v, q.ask.kind, name) is .Some(f) { "$head · ${v.tongue.word(f.words)}" } else { head.clone() }
+    let label = if current is .Some(name) && part.path(v, q.ask.kind, name) is .Some(f) {
+        "$head · ${v.tongue.word(f.words)}"
+    } else {
+        head.clone()
+    }
     let items: Vec<part.Item> = []
     if part.is_open(v, key, t"$label") {
         if second { items.push(part.Item { words: t"None", act: e.ask(scope.Total { then: .None, then_per: .None, ..q.ask.clone() }) }) }
@@ -185,7 +216,12 @@ fn Editor.scale(e: Editor, mut v: web.View) {
     let axes: Vec<part.Item> = []
     for (name, label) in [("", t"No axis names"), ("x", t"Below"), ("y", t"At the side"), ("both", t"Both axes")] {
         let next: Option<str> = if name.is_empty() { .None } else { .Some(name.clone()) }
-        axes.push(part.Item { words: label.clone(), marks: .One, on: q.axes == next, act: web.shuts().and(e.change(part.Question { axes: next, ..q.clone() })) })
+        axes.push(part.Item {
+            words: label.clone(),
+            marks: .One,
+            on: q.axes == next,
+            act: web.shuts().and(e.change(part.Question { axes: next, ..q.clone() })),
+        })
     }
     choose(mut v, "${e.key} axes", t"Axis names", axes)
     for (lower, label) in [(true, t"Lower limit"), (false, t"Upper limit")] {
@@ -193,8 +229,16 @@ fn Editor.scale(e: Editor, mut v: web.View) {
         let next = q.clone()
         let put = std.json.Value.Str { value: web.TYPED }
         if lower { next.least = put } else { next.most = put }
-        let field = scope.Field { shown: if part.share_of(v, q.ask) is .Some(f) { f.shown.clone() } else { .None }, ..scope.Field.plain("limit", "Number", .Number) }
-        part.actions(mut v, "${e.key} limit $lower", [part.Item { words: label.clone(), on: now != "null", act: web.nothing(), body: .Value { field, now, writes: e.change(next) } }])
+        let field = scope.Field {
+            shown: if part.share_of(v, q.ask) is .Some(f) { f.shown.clone() } else { .None },
+            ..scope.Field.plain("limit", "Number", .Number)
+        }
+        part.actions(mut v, "${e.key} limit $lower", [part.Item {
+            words: label.clone(),
+            on: now != "null",
+            act: web.nothing(),
+            body: .Value { field, now, writes: e.change(next) },
+        }])
     }
     if !(q.least is .Null) || !(q.most is .Null) {
         part.button(mut v, t"Automatic scale", e.change(part.Question { least: .Null, most: .Null, ..q.clone() }), kind: .Bare)
@@ -206,12 +250,42 @@ fn Editor.options(e: Editor, mut v: web.View) {
     v.el("div", part.WRAPS_CLOSE, []) { v =>
         let items: Vec<part.Item> = []
         if q.looks == .Bars {
-            items.push(part.Item { words: t"Horizontal bars", marks: .Any, on: q.lying, act: e.change(part.Question { lying: !q.lying, stacked: false, ..q.clone() }) })
-            if q.ask.then.is_some() && q.ask.figures.is_none() { items.push(part.Item { words: t"Stack bars", marks: .Any, on: q.stacked, act: e.change(part.Question { stacked: !q.stacked, lying: false, running: false, ..q.clone() }) }) }
+            items.push(part.Item {
+                words: t"Horizontal bars",
+                marks: .Any,
+                on: q.lying,
+                act: e.change(part.Question { lying: !q.lying, stacked: false, ..q.clone() }),
+            })
+            if q.ask.then.is_some() && q.ask.figures.is_none() {
+                items.push(part.Item {
+                    words: t"Stack bars",
+                    marks: .Any,
+                    on: q.stacked,
+                    act: e.change(part.Question { stacked: !q.stacked, lying: false, running: false, ..q.clone() }),
+                })
+            }
         }
-        if q.looks == .Pie { items.push(part.Item { words: t"Show total", marks: .Any, on: q.whole, act: e.change(part.Question { whole: !q.whole, ..q.clone() }) }) }
-        else { items.push(part.Item { words: t"Running total", marks: .Any, on: q.running, act: e.change(part.Question { running: !q.running, stacked: false, ..q.clone() }) }) }
-        items.push(part.Item { words: t"Skip empty groups", marks: .Any, on: q.skip_empty, act: e.change(part.Question { skip_empty: !q.skip_empty, ..q.clone() }) })
+        if q.looks == .Pie {
+            items.push(part.Item {
+                words: t"Show total",
+                marks: .Any,
+                on: q.whole,
+                act: e.change(part.Question { whole: !q.whole, ..q.clone() }),
+            })
+        } else {
+            items.push(part.Item {
+                words: t"Running total",
+                marks: .Any,
+                on: q.running,
+                act: e.change(part.Question { running: !q.running, stacked: false, ..q.clone() }),
+            })
+        }
+        items.push(part.Item {
+            words: t"Skip empty groups",
+            marks: .Any,
+            on: q.skip_empty,
+            act: e.change(part.Question { skip_empty: !q.skip_empty, ..q.clone() }),
+        })
         choose(mut v, "${e.key} style", t"Appearance", items)
         if q.looks is .Bars | .Lines {
             let open = v.own("scale", false)
@@ -222,7 +296,10 @@ fn Editor.options(e: Editor, mut v: web.View) {
             if second && (q.ask.then.is_none() || q.looks == .Pie) || !second && q.looks == .Lines { continue }
             let sorts: Vec<part.Item> = []
             let current = if second { q.then_order.as_str() } else { q.order.as_str() }
-            for (name, words) in [("key", t"Field order"), ("-key", t"Reverse order"), ("name", t"By name"), ("-value", t"Largest first"), ("value", t"Smallest first")] {
+            for (name, words) in [
+                ("key", t"Field order"), ("-key", t"Reverse order"), ("name", t"By name"), ("-value", t"Largest first"),
+                ("value", t"Smallest first"),
+            ] {
                 let next = q.clone()
                 if second { next.then_order = as_value(name) } else { next.order = as_value(name) }
                 sorts.push(part.Item { words: words.clone(), marks: .One, on: current == .Some(name.clone()), act: e.change(next) })
@@ -241,7 +318,13 @@ fn test_label(mut v: web.View, kind: str, rule: scope.Where) -> str {
     let label = v.tongue.word(f.words)
     if counted(rule.from) && counted(rule.before) {
         for p in periods() {
-            if rule.from is .Some(a) && rule.before is .Some(b) && a.as_str() == .Some(p.from.clone()) && b.as_str() == .Some(p.before.clone()) { return "$label · ${v.tongue.says(p.name)}" }
+            if rule.from is .Some(a)
+                && rule.before is .Some(b)
+                && a.as_str() == .Some(p.from.clone())
+                && b.as_str() == .Some(p.before.clone())
+            {
+                return "$label · ${v.tongue.says(p.name)}"
+            }
         }
         return "$label · ${v.tongue.says(t"Saved period")}"
     }
@@ -266,7 +349,11 @@ fn Editor.filters(e: Editor, mut v: web.View, share: bool) {
     let key = "${e.key} test $share"
     let current = if share { q.share.clone() } else { q.ask.fits.clone() }
     let rules: Vec<scope.Where> = if current is .Some(one) {
-        if one.all is .Some(all) && std.json.encode(one) == std.json.encode(scope.Where { all: .Some(all.clone()) }) { all.clone() } else { [one.clone()] }
+        if one.all is .Some(all) && std.json.encode(one) == std.json.encode(scope.Where { all: .Some(all.clone()) }) {
+            all.clone()
+        } else {
+            [one.clone()]
+        }
     } else { [] }
     let field = v.own(key, "")
     v.el("div", part.WRAPS_CLOSE, [.Key(key.clone())]) { v =>
@@ -293,7 +380,10 @@ fn Editor.filters(e: Editor, mut v: web.View, share: bool) {
             let label = v.tongue.word(f.words)
             v.text(label)
             if f.holds is .Date | .Time {
-                choose(mut v, "$key dates", t"Period", [part.Item { words: p.name.clone(), act: e.added(rules, field, share, p.test_()) } for p in periods()])
+                choose(mut v, "$key dates", t"Period", [
+                    part.Item { words: p.name.clone(), act: e.added(rules, field, share, p.test_()) }
+                    for p in periods()
+                ])
             } else {
                 let (of, rule) = match f.holds {
                     .Link | .Flag | .Choice | .Choices => (f.clone(), one),
@@ -301,8 +391,22 @@ fn Editor.filters(e: Editor, mut v: web.View, share: bool) {
                     _ => (scope.Field.plain(f.name, f.words, .Text), scope.Where { has: .Some(web.TYPED) }),
                 }
                 let op = if f.holds is .Number | .Money { t"At least" } else if rule.has.is_some() { t"Contains" } else { t"Is" }
-                let items: Vec<part.Item> = [part.Item { words: op, act: web.nothing(), body: .Value { field: of.clone(), now: "null", writes: e.added(rules, field, share, rule) } }]
-                if f.holds is .Number | .Money { items.push(part.Item { words: t"At most", act: web.nothing(), body: .Value { field: of, now: "null", writes: e.added(rules, field, share, scope.Where { to: .Some(put.clone()) }) } }) }
+                let items: Vec<part.Item> = [part.Item {
+                    words: op,
+                    act: web.nothing(),
+                    body: .Value { field: of.clone(), now: "null", writes: e.added(rules, field, share, rule) },
+                }]
+                if f.holds is .Number | .Money {
+                    items.push(part.Item {
+                        words: t"At most",
+                        act: web.nothing(),
+                        body: .Value {
+                            field: of,
+                            now: "null",
+                            writes: e.added(rules, field, share, scope.Where { to: .Some(put.clone()) }),
+                        },
+                    })
+                }
                 part.actions(mut v, "$key value", items)
             }
             part.button(mut v, t"Empty", e.added(rules, field, share, scope.Where { empty: .Some(true) }), kind: .Bare)
@@ -372,13 +476,31 @@ fn in_period(q: part.Question, period: str, by: web.Tongue = web.Tongue {}) -> p
     copy
 }
 fn period_menu(mut v: web.View, blocks: Vec<Piece>, at: FiguresAt) {
-    if !blocks.any({ block => block.text("type") == "chart" && (try std.json.decode<part.Question>(std.json.encode(block.whole))).ok() is .Some(q) && (q.ask.fits is .Some(w) && has_span(w) || q.share is .Some(rule) && has_span(rule)) }) { return }
-    let items: Vec<part.Item> = [part.Item { words: t"Saved period", act: web.go(web.to("figures", FiguresAt { period: "", ..at.clone() })), marks: .One, on: at.period.is_empty() }]
+    if !blocks.any(
+        { block =>
+            block.text("type") == "chart"
+                && (try std.json.decode<part.Question>(std.json.encode(block.whole))).ok() is .Some(q)
+                && (q.ask.fits is .Some(w) && has_span(w) || q.share is .Some(rule) && has_span(rule))
+        },
+    ) {
+        return
+    }
+    let items: Vec<part.Item> = [part.Item {
+        words: t"Saved period",
+        act: web.go(web.to("figures", FiguresAt { period: "", ..at.clone() })),
+        marks: .One,
+        on: at.period.is_empty(),
+    }]
     let words = t"Period"
     for p in periods() {
         let on = at.period == p.key
         if on { words = p.name.clone() }
-        items.push(part.Item { words: p.name.clone(), act: web.go(web.to("figures", FiguresAt { period: p.key.clone(), ..at.clone() })), marks: .One, on })
+        items.push(part.Item {
+            words: p.name.clone(),
+            act: web.go(web.to("figures", FiguresAt { period: p.key.clone(), ..at.clone() })),
+            marks: .One,
+            on,
+        })
     }
     choose(mut v, "report period", words, items)
 }

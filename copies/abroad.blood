@@ -10,10 +10,18 @@ priv fn abroad() -> Option<Abroad> needs { host.Settings, std.sys.Clock } {
     let place = host.Settings.setting("ABROAD") ?? ""
     let scheme = place.split_once("://") catch { NotFound => return .None }
     let two = scheme.after.split_once("@") catch { NotFound => return .None }
-    let (bucket, folder): (str, str) = match try two.after.split_once("/") { .Ok(some) => (some.before.clone(), "${std.text.trim_matches(some.after, "/")}/"), .Err(_) => (two.after.clone(), "") }
+    let (bucket, folder): (str, str) = match try two.after.split_once("/") {
+        .Ok(some) => (some.before.clone(), "${std.text.trim_matches(some.after, "/")}/"),
+        .Err(_) => (two.after.clone(), ""),
+    }
     let at = "${scheme.before}://$bucket"
     let stamp = std.time.format_civil(std.time.utc(std.sys.Clock.wall()), "%Y%m%dT%H%M%SZ")
-    .Some(Abroad { zone: amazon.zone_of(at) ?? "eu-north-1", bucket: at, folder, key: amazon.Key { id: two.before.clone(), secret: host.Settings.setting("ABROAD_SECRET") ?? "", stamp } })
+    .Some(Abroad {
+        zone: amazon.zone_of(at) ?? "eu-north-1",
+        bucket: at,
+        folder,
+        key: amazon.Key { id: two.before.clone(), secret: host.Settings.setting("ABROAD_SECRET") ?? "", stamp },
+    })
 }
 
 @derive(Eq, Show)
@@ -40,24 +48,42 @@ pub fn to_send(here: Vec<str>, there: Vec<Lies>, today: i64) -> Vec<str> {
     [one.clone() for one in here if today - (since.get(one) ?? 0) > AGAIN + (std.hash.fnv1a(one) % 7).to_i64()]
 }
 
-priv fn asked_there(it: Abroad, method: str, more: str, body: Vec<u8>) -> host.Response needs { host.Web, host.Crypto } fails { host.Refused } {
+priv fn asked_there(
+    it: Abroad,
+    method: str,
+    more: str,
+    body: Vec<u8>,
+) -> host.Response needs { host.Web, host.Crypto } fails { host.Refused } {
     let url = "${it.bucket}/$more"
-    let head = amazon.signed(method, url, [], body, it.zone, "s3", it.key, { text => host.Crypto.digest(.Sha256, text) }, { word, text => host.Crypto.hmac(.Sha256, word, text) }) ?? fail host.Refused { why: .Wrong, said: "ABROAD is no address of a bucket" }
+    let head = amazon.signed(
+        method, url, [], body, it.zone, "s3", it.key,
+        { text => host.Crypto.digest(.Sha256, text) },
+        { word, text => host.Crypto.hmac(.Sha256, word, text) },
+    ) ?? fail host.Refused { why: .Wrong, said: "ABROAD is no address of a bucket" }
     asks(method, url, head, body)?
 }
 
-priv fn sent_abroad(it: Abroad, copy: str, now: i64) -> u64 needs { host.Web, host.Crypto, host.Settings, std.sys.Random } fails { host.Refused } {
+priv fn sent_abroad(it: Abroad, copy: str, now: i64) -> u64 needs {
+    host.Web,
+    host.Crypto,
+    host.Settings,
+    std.sys.Random,
+} fails { host.Refused } {
     let (folder, there, from): (str, Vec<Lies>, str) = (it.folder.clone(), [], "")
     loop {
         let next = if from.is_empty() { "" } else { "continuation-token=${in_address(from)}&" }
-        let (some, more) = listed(std.text.from_utf8_lossy(asked_there(it, "GET", "?${next}list-type=2&prefix=${in_address(folder)}", [])?.body))
+        let (some, more) = listed(std.text.from_utf8_lossy(
+            asked_there(it, "GET", "?${next}list-type=2&prefix=${in_address(folder)}", [])?.body,
+        ))
         for one in some { there.push(Lies { key: one.key[folder.len()..].clone(), day: one.day }) }
         if more.is_empty() { break }
         from = more
     }
     let pages = keys("r2://COPIES/db/$copy/")?
     if !there.any({ one => one.key == "db/$copy/whole" }) {
-        for one in pages { if !one.ends_with("/whole") { let _ = asked_there(it, "PUT", "$folder$one", asks("GET", "r2://COPIES/$one", [], [])?.body)? } }
+        for one in pages {
+            if !one.ends_with("/whole") { let _ = asked_there(it, "PUT", "$folder$one", asks("GET", "r2://COPIES/$one", [], [])?.body)? }
+        }
         let _ = asked_there(it, "PUT", "${folder}db/$copy/whole", asks("GET", "r2://COPIES/db/$copy/whole", [], [])?.body)?
     }
     let files = to_send(["files/$one" for one in keys("r2://FILES/")?], there, now / DAY)

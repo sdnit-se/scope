@@ -30,7 +30,13 @@ pub struct Trial {
 @derive(std.Json)
 struct ToDo { then: Vec<Errand> }
 
-pub struct Tried { pub kinds: str = "[]", pub me: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}", pub says: Vec<(str, str)> = [], pub begins: Begins = Begins {}, pub says_no: str = "", pub says_code: str = "",
+pub struct Tried {
+    pub kinds: str = "[]",
+    pub me: str = "{\"member\":\"00000000-0000-4000-8000-0000000000ff\",\"via\":null,\"roles\":[\"seller\"],\"zone\":\"Europe/Stockholm\"}",
+    pub says: Vec<(str, str)> = [],
+    pub begins: Begins = Begins {},
+    pub says_no: str = "",
+    pub says_code: str = "",
     pub waits: bool = false,
 }
 
@@ -38,7 +44,10 @@ pub fn trial(move site: Site, address: str, has: Vec<(str, str)>, more: Tried = 
     let t = Trial { site, answers: Map.new() }
     t.answers.insert("kinds", "{\"kinds\":${more.kinds},\"rests\":[\"kind\",\"field\",\"role\",\"rights\",\"holds\",\"pass\",\"setting\"]}")
     t.answers.insert("me", more.me.clone())
-    t.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[\"mail.write\",\"mail.log\"],\"may\":[\"sort.on\",\"sort.off\",\"sort.now\",\"sort.mail\",\"second.recover\",\"key.end\"],\"rests\":[\"setting\",\"member\"]}")
+    t.answers.insert(
+        "screens.sends",
+        "{\"sends\":true,\"letters\":[\"mail.write\",\"mail.log\"],\"may\":[\"sort.on\",\"sort.off\",\"sort.now\",\"sort.mail\",\"second.recover\",\"key.end\"],\"rests\":[\"setting\",\"member\"]}",
+    )
     t.answers.insert("house", "{\"name\":null,\"logo\":null,\"faces\":[],\"rests\":[\"setting\",\"member\"]}")
     for one in more.says { t.answers.insert(one.0.clone(), one.1.clone()) }
     t.says_no = more.says_no.clone()
@@ -60,12 +69,31 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
                 t.fetches.push((id.clone(), body.clone()))
                 t.sent.push(body.clone())
             },
-            .Knock { name, to, body } => { t.knocked.push("$to $body"); if t.answers.lookup(to) is .Some(said) { t.happens(Happened { what: "heard", key: name.clone(), status: if said.contains("\"sentence\"") { 400 } else { 200 } }, said) } },
+            .Knock { name, to, body } => {
+                t.knocked.push("$to $body")
+                if t.answers.lookup(to) is .Some(said) {
+                    t.happens(Happened {
+                        what: "heard",
+                        key: name.clone(),
+                        status: if said.contains("\"sentence\"") { 400 } else { 200 },
+                    }, said)
+                }
+            },
             .Sent { to, forgets } => { t.left = to.clone(); for name in forgets ?? [] { let _ = t.kept.remove(name) } },
             .Chance => t.happens(Happened { what: "chance", text: "x".repeat(43) }),
             .Code => t.happens(Happened { what: "chance", text: "X".repeat(16) }),
-            .Digest { of } => t.happens(Happened { what: "digest", key: of.clone(), status: t.digests, text: if t.digests == 200 { std.enc.hex_str(std.crypto.sha256(of)) } else { "" } }),
-            .Copy { text, .. } => { if t.copies == 200 { t.copied = text.clone() }; t.happens(Happened { what: "copied", status: t.copies }) }, .Leave { to } => t.left = to.clone(), .Anew => t.left = "anew",
+            .Digest { of } => t.happens(Happened {
+                what: "digest",
+                key: of.clone(),
+                status: t.digests,
+                text: if t.digests == 200 { std.enc.hex_str(std.crypto.sha256(of)) } else { "" },
+            }),
+            .Copy { text, .. } => {
+                if t.copies == 200 { t.copied = text.clone() }
+                t.happens(Happened { what: "copied", status: t.copies })
+            },
+            .Leave { to } => t.left = to.clone(),
+            .Anew => t.left = "anew",
             .Take { kinds } => t.takes = kinds.clone(),
             .Pack { name, parts } => { t.packed = name.clone(); t.packs = parts.clone() },
             .Download { body, .. } => t.downloaded = body.clone(),
@@ -75,7 +103,10 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
             .Stays { on } => t.warns = on,
             .Aside { sheet } => t.aside = sheet.clone(),
             .Go { push, .. } => { if push { t.pushed += 1 } },
-            .Focus { node, back, .. } => { if back { t.back += 1 }; for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } } },
+            .Focus { node, back, .. } => {
+                if back { t.back += 1 }
+                for one in t.app.drawn.nodes { if one.dom == node { t.focus = one.name.clone() } }
+            },
             .Insert { node, text } => {
                 if t.app.drawn.nodes.find_index({ n => n.dom == node }) is .Some(i) {
                     let before = t.app.drawn.attr(i.to_u32(), "value") ?? ""
@@ -89,7 +120,10 @@ priv fn Trial.takes(mut t: Trial, answer: str) {
     }
 }
 
-pub fn Trial.with_server(mut t: Trial) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } { let out = t.lacks(served()?); std.test.assert_msg(out.is_empty(), out) }
+pub fn Trial.with_server(mut t: Trial) needs { std.sys.Fs, std.test.Asserts } fails { std.sys.IoError, std.Malformed } {
+    let out = t.lacks(served()?)
+    std.test.assert_msg(out.is_empty(), out)
+}
 pub fn Trial.lacks(mut t: Trial, all: Vec<Served>, after: u64 = 0) -> str {
     for one in all { t.kinds.push_entry(one.kind.clone(), one.name.clone()) }
     let out: str = ""
@@ -104,13 +138,33 @@ pub fn served() -> Vec<Served> needs { std.sys.Fs } fails { std.sys.IoError, std
         for file in std.sys.Fs.list("server/${area.name}")? {
             if !file.name.ends_with(".blood") || file.name.ends_with("_tests.blood") { continue }
             let (names, group): (Vec<str>, Vec<str>) = ([], [])
-            for line in std.sys.Fs.read_text("server/${area.name}/${file.name}")?.replace("b.field(\n", "b.field(").replace("b.field(        \"", "b.field(\"").replace("b.kind(\n", "b.kind(").replace("b.kind(        \"", "b.kind(\"").lines() {
-                if first_word(line, "b.kind(\"") is .Some(name) { names = [name.clone()]; labels.insert(name.clone(), said_as(line, "label: \"", "name")) }
-                else if first_word(line, "b.more(\"") is .Some(name) { names = [name.clone()] }
-                else if line.trim().starts_with("for kind in [") { group = std.json.decode<Vec<str>>(line.trim().replace("for kind in ", "").replace(" {", "")) ?? [] }
-                else if line.trim() == "b.more(kind)" { names = group.clone() }
+            let declaration = ""
+            for raw in std.sys.Fs.read_text("server/${area.name}/${file.name}")?.lines() {
+                let line = raw.trim()
+                if !declaration.is_empty() || line.starts_with("b.kind(") || line.starts_with("b.field(") || line.starts_with("b.more(") {
+                    if !declaration.is_empty() && !declaration.ends_with("(") { declaration.push(" ") }
+                    declaration.push(line)
+                    if !line.ends_with(")") { continue }
+                    line = std.mem.take(mut declaration)
+                }
+                if first_word(line, "b.kind(\"") is .Some(name) {
+                    names = [name.clone()]
+                    labels.insert(name.clone(), said_as(line, "label: \"", "name"))
+                } else if first_word(line, "b.more(\"") is .Some(name) { names = [name.clone()] }
+                else if line.trim().starts_with("for kind in [") {
+                    group = std.json.decode<Vec<str>>(line.trim().replace("for kind in ", "").replace(" {", "")) ?? []
+                } else if line.trim() == "b.more(kind)" { names = group.clone() }
                 else if first_word(line, "b.field(\"") is .Some(name) {
-                    for kind in names { out.push(Served { kind: kind.clone(), label: "", name: name.clone(), program: line.contains("program: true"), holds: said_as(line, "\", .", "text").split(",")[0].split(")")[0].lower(), links: said_as(line, " to: \"", "") }) }
+                    for kind in names {
+                        out.push(Served {
+                            kind: kind.clone(),
+                            label: "",
+                            name: name.clone(),
+                            program: line.contains("program: true"),
+                            holds: said_as(line, "\", .", "text").split(",")[0].split(")")[0].lower(),
+                            links: said_as(line, " to: \"", ""),
+                        })
+                    }
                 }
             }
         }
@@ -126,12 +180,18 @@ pub fn served_to(role: str) -> Vec<Served> needs { std.sys.Fs } fails { std.sys.
             if !line.starts_with("$role ") { continue }
             let .Some(two) = (try line[role.len() + 1..].split_once(": ")).ok() else { continue }
             let names = two.after.split(" ")
-            if two.before.ends_with(", not") { for one in names { not.push("${two.before.replace(", not", "")}.$one") } } else if names.contains("see") { sees.push(two.before.clone()) }
+            if two.before.ends_with(", not") {
+                for one in names { not.push("${two.before.replace(", not", "")}.$one") }
+            } else if names.contains("see") {
+                sees.push(two.before.clone())
+            }
         }
     }
     [one.clone() for one in served()? if sees.contains(one.kind) && !not.contains("${one.kind}.${one.name}")]
 }
-fn said_as(line: str, after: str, without: str) -> str { if (try line.split_once(after)).ok() is .Some(two) { two.after.split("\"")[0].clone() } else { without.clone() } }
+fn said_as(line: str, after: str, without: str) -> str {
+    if (try line.split_once(after)).ok() is .Some(two) { two.after.split("\"")[0].clone() } else { without.clone() }
+}
 fn first_word(line: str, after: str) -> Option<str> {
     let low = line.trim()
     if !low.starts_with(after) { return .None }
@@ -146,7 +206,10 @@ priv fn Trial.lacking(t: Trial, body: str) -> str {
         let known = t.kinds.lookup(step.input.kind) ?? []
         known.append_cloned(["id", "made_at", "made_by", "made_via", "changed_at", "changed_by", "changed_via", "trashed_at"])
         for one in step.input.fields { if !known.contains(one) { lacking.push(" ${step.input.kind}.$one") } }
-        for one in step.input.order { let name = one.replace("-", ""); if !known.contains(name) { lacking.push(" ${step.input.kind}.$name") } }
+        for one in step.input.order {
+            let name = one.replace("-", "")
+            if !known.contains(name) { lacking.push(" ${step.input.kind}.$name") }
+        }
         let asked = tests_in([step.input.fits.clone()])
         if step.input.by is .Some(by) { asked.push(by.clone()) }
         for one in asked { let name = one.split(".")[0]; if !known.contains(name) { lacking.push(" ${step.input.kind}.$name") } }
@@ -179,7 +242,16 @@ struct SentCall { steps: Vec<OneStep> }
 @derive(std.Json)
 struct OneStep { @std.Json(rename: "do") name: str, @std.Json(rename: "with") input: OneInput }
 @derive(std.Json)
-struct OneInput { faces: bool = false, trashed: bool = false, kind: str = "", fields: Vec<str> = [], order: Vec<str> = [], by: Option<str> = .None, @std.Json(rename: "where") fits: scope.Where = scope.Where {}, changes: std.json.Value = .Null }
+struct OneInput {
+    faces: bool = false,
+    trashed: bool = false,
+    kind: str = "",
+    fields: Vec<str> = [],
+    order: Vec<str> = [],
+    by: Option<str> = .None,
+    @std.Json(rename: "where") fits: scope.Where = scope.Where {},
+    changes: std.json.Value = .Null,
+}
 pub fn Trial.first_list(t: Trial, kind: str) -> bool {
     let calls: Vec<u64> = []
     for i in 0..t.sent.len() {
@@ -204,7 +276,10 @@ priv fn Trial.keeps(mut t: Trial, c: OneChange) {
     }
     set.push("}")
     let all: Vec<Record> = std.json.decode(rows) ?? return
-    t.has.insert(c.kind.clone(), "[${std.text.join([if one.id == c.id { merged(set, one.raw) } else { one.raw.clone() } for one in all], ",")}]")
+    t.has.insert(
+        c.kind.clone(),
+        "[${std.text.join([if one.id == c.id { merged(set, one.raw) } else { one.raw.clone() } for one in all], ",")}]",
+    )
 }
 
 pub fn Trial.settles(mut t: Trial) { while !t.fetches.is_empty() { t.settles_once() } }
@@ -213,19 +288,38 @@ pub fn Trial.settles_once(mut t: Trial) {
     for (id, body) in all {
         let steps = (std.json.decode<SentCall>(body) ?? SentCall { steps: [] }).steps
         if !t.says_no.is_empty() && t.app.d.flights.any({ f => f.id == id && (f.asks.is_empty() || f.preview) }) {
-            let no = "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
+            let no =
+                "{\"code\":\"${t.says_code}\",\"sentence\":${std.json.encode(std.mem.take(mut t.says_no))}${if t.says_field.is_empty() { "" } else { ",\"field\":\"${t.says_field}\"" }}}"
             t.happens(Happened { what: "came", text: id.clone(), status: if t.says_code == "invalid" { 400 } else { 409 } }, no)
             continue
         }
-        if steps.any({ one => t.closed.contains(one.name) }) { t.happens(Happened { what: "came", text: id.clone(), status: 404 }, "{\"code\":\"unknown\",\"sentence\":\"It is gone, or closed to you.\"}"); continue }
+        if steps.any({ one => t.closed.contains(one.name) }) {
+            t.happens(
+                Happened { what: "came", text: id.clone(), status: 404 },
+                "{\"code\":\"unknown\",\"sentence\":\"It is gone, or closed to you.\"}",
+            )
+            continue
+        }
         if !t.had.contains(id) {
             for one in steps {
                 if one.name != "change" { continue }
                 for c in std.json.decode<Vec<OneChange>>(std.json.encode(one.input.changes)) ?? [] { if !c.make { t.keeps(c) } }
             }
         }
-        let answers = [if t.answers.get_view(one.name) is .Some(said) { said.to_owned() } else if one.name == "find" { "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}" } else { "{\"touched\":1}" } for one in steps]
-        t.happens(Happened { what: "came", text: id.clone(), status: 200 }, "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}")
+        let answers = [
+            if t.answers.get_view(one.name) is .Some(said) {
+                said.to_owned()
+            } else if one.name == "find" {
+                "{\"rows\":${t.has.lookup(if one.input.trashed { "${one.input.kind} trashed" } else { one.input.kind.clone() }) ?? "[]"},\"rests\":[${std.json.encode(one.input.kind)}]}"
+            } else {
+                "{\"touched\":1}"
+            }
+            for one in steps
+        ]
+        t.happens(
+            Happened { what: "came", text: id.clone(), status: 200 },
+            "{\"id\":\"$id\",\"answers\":[${std.text.join(answers, ",")}],\"changes\":${if body.contains("\"preview\":true") { t.would.clone() } else { "[]" }},\"later\":[]}",
+        )
     }
 }
 pub fn Trial.press_at(mut t: Trial, name: str, has: str) needs { std.test.Asserts } {
@@ -241,9 +335,20 @@ pub fn Trial.puts_files(mut t: Trial, name: str, files: str) needs { std.test.As
     while at != NONE && !(t.app.drawn.attr(at, "on") ?? "").split(" ").contains("files") { at = t.app.drawn.nodes[at].parent }
     t.tells("files", at, files, "")
 }
-pub fn Trial.drops_files(mut t: Trial, files: str, on: str = "") { for i in 0..t.app.drawn.nodes.len() { if (on.is_empty() || t.called(i.to_u32()) == on) && (t.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files") { t.tells("files", i.to_u32(), files, ""); return } } }
-pub fn Trial.poured(mut t: Trial, status: u64 = 200, said: str = "{}") { for id in std.mem.take(mut t.pours) { t.happens(Happened { what: "poured", text: id.clone(), status }, said) } }
-pub fn Trial.loses(mut t: Trial, status: u64 = 0) { for (id, _) in std.mem.take(mut t.fetches) { t.happens(Happened { what: "came", text: id.clone(), status }) } }
+pub fn Trial.drops_files(mut t: Trial, files: str, on: str = "") {
+    for i in 0..t.app.drawn.nodes.len() {
+        if (on.is_empty() || t.called(i.to_u32()) == on) && (t.app.drawn.attr(i.to_u32(), "on") ?? "").split(" ").contains("files") {
+            t.tells("files", i.to_u32(), files, "")
+            return
+        }
+    }
+}
+pub fn Trial.poured(mut t: Trial, status: u64 = 200, said: str = "{}") {
+    for id in std.mem.take(mut t.pours) { t.happens(Happened { what: "poured", text: id.clone(), status }, said) }
+}
+pub fn Trial.loses(mut t: Trial, status: u64 = 0) {
+    for (id, _) in std.mem.take(mut t.fetches) { t.happens(Happened { what: "came", text: id.clone(), status }) }
+}
 pub fn Trial.falls(mut t: Trial, fell: u64 = 1, at: str = "") fails { std.json.Bad } {
     let returns: u64 = 0
     for i in 0..t.app.drawn.nodes.len() { if !at.is_empty() && t.called(i.to_u32()) == at { returns = t.app.drawn.nodes[i].id; break } }
@@ -262,10 +367,27 @@ pub fn Trial.refuses(mut t: Trial, sentence: str, code: str = "invalid", field: 
     t.says_code = code.clone()
 }
 pub fn Trial.answers_no(mut t: Trial, name: str, sentence: str) {
-    for (id, body) in std.mem.take(mut t.fetches) { if body.contains("\"do\":\"$name\"") { t.happens(Happened { what: "came", text: id.clone(), status: 409 }, "{\"code\":\"moved\",\"sentence\":${std.json.encode(sentence)}}") } else { t.fetches.push((id.clone(), body.clone())) } }
+    for (id, body) in std.mem.take(mut t.fetches) {
+        if body.contains("\"do\":\"$name\"") {
+            t.happens(
+                Happened { what: "came", text: id.clone(), status: 409 },
+                "{\"code\":\"moved\",\"sentence\":${std.json.encode(sentence)}}",
+            )
+        } else {
+            t.fetches.push((id.clone(), body.clone()))
+        }
+    }
     t.settles()
 }
-pub fn Trial.answers_late(mut t: Trial, name: str) { for (id, body) in std.mem.take(mut t.fetches) { if body.contains("\"do\":\"$name\"") { t.happens(Happened { what: "came", text: id.clone(), status: 409 }, "{\"code\":\"late\",\"sentence\":\"Its time is over.\"}") } else { t.fetches.push((id.clone(), body.clone())) } } }
+pub fn Trial.answers_late(mut t: Trial, name: str) {
+    for (id, body) in std.mem.take(mut t.fetches) {
+        if body.contains("\"do\":\"$name\"") {
+            t.happens(Happened { what: "came", text: id.clone(), status: 409 }, "{\"code\":\"late\",\"sentence\":\"Its time is over.\"}")
+        } else {
+            t.fetches.push((id.clone(), body.clone()))
+        }
+    }
+}
 pub fn Trial.has_now(mut t: Trial, kind: str, rows: str) { t.has.insert(kind.clone(), rows.clone()) }
 pub fn Trial.shuts(mut t: Trial) {
     let node: u32 = 0
@@ -284,7 +406,9 @@ pub fn Trial.waits(mut t: Trial, ms: u64) {
     t.happens(Happened { what: "tick" })
 }
 
-pub fn Trial.called(t: Trial, node: u32) -> str { t.app.drawn.attr(node, "aria-label") ?? t.app.drawn.attr(node, "placeholder") ?? t.reads_in(node) }
+pub fn Trial.called(t: Trial, node: u32) -> str {
+    t.app.drawn.attr(node, "aria-label") ?? t.app.drawn.attr(node, "placeholder") ?? t.reads_in(node)
+}
 pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     if t.app.drawn.attr(node, "aria-hidden") is .Some(_) { return "" }
     let n = t.app.drawn.nodes[node]
@@ -300,7 +424,10 @@ pub fn Trial.reads_in(t: Trial, node: u32) -> str {
     out
 }
 priv fn Trial.letters_in(t: Trial, node: u32, counted: bool = false) -> str {
-    std.text.join([if counted && !one[3].is_empty() { "\u{fffc}" } else { one[0].clone() } for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []], "")
+    std.text.join([
+        if counted && !one[3].is_empty() { "\u{fffc}" } else { one[0].clone() }
+        for one in std.json.decode<Vec<Vec<str>>>(t.app.drawn.attr(node, "letters") ?? "[]") ?? []
+    ], "")
 }
 priv fn Trial.lines_of(t: Trial, text: u32) -> Vec<u32> {
     let out: Vec<u32> = []
@@ -319,7 +446,12 @@ priv fn Trial.the(t: Trial, how: str, name: str) -> u32 needs { std.test.Asserts
     for i in 0..t.app.drawn.nodes.len() {
         let node = i.to_u32()
         let hears = t.app.drawn.attr(node, "on") ?? ""
-        if !hears.contains(how) && !(how == "keys" && hears.contains("writing:")) && !(how == "press" && t.app.drawn.attr(node, "href") is .Some(_)) { continue }
+        if !hears.contains(how)
+            && !(how == "keys" && hears.contains("writing:"))
+            && !(how == "press" && t.app.drawn.attr(node, "href") is .Some(_))
+        {
+            continue
+        }
         let called = t.called(node)
         if called == name { return node }
         there.push(called)
@@ -327,16 +459,29 @@ priv fn Trial.the(t: Trial, how: str, name: str) -> u32 needs { std.test.Asserts
     std.test.fail_msg("Nothing that hears $how is called $name. There is: ${std.text.join(there, " | ")}")
     0
 }
-priv fn Trial.tells(mut t: Trial, what: str, node: u32, text: str, key: str) { t.happens(Happened { what: what.clone(), node: t.app.drawn.nodes[node].dom, text: text.clone(), key: key.clone() }) }
+priv fn Trial.tells(mut t: Trial, what: str, node: u32, text: str, key: str) {
+    t.happens(Happened { what: what.clone(), node: t.app.drawn.nodes[node].dom, text: text.clone(), key: key.clone() })
+}
 
 pub fn Trial.press(mut t: Trial, name: str) needs { std.test.Asserts } {
     let node = t.the("press", name)
-    if t.app.drawn.attr(node, "href") is .Some(to) && !(t.app.drawn.attr(node, "on") ?? "").split(" ").contains("press") { t.happens(Happened { what: "go", text: to }) } else { t.tells("press", node, "", "") }
+    if t.app.drawn.attr(node, "href") is .Some(to) && !(t.app.drawn.attr(node, "on") ?? "").split(" ").contains("press") {
+        t.happens(Happened { what: "go", text: to })
+    } else {
+        t.tells("press", node, "", "")
+    }
 }
-pub fn Trial.comes_to(mut t: Trial, name: str) needs { std.test.Asserts } { let node = t.the("enter", name); t.tells("enter", node, "", "") }
+pub fn Trial.comes_to(mut t: Trial, name: str) needs { std.test.Asserts } {
+    let node = t.the("enter", name)
+    t.tells("enter", node, "", "")
+}
 pub fn Trial.unfolds(mut t: Trial, has: str) needs { std.test.Asserts } {
     let node = NONE
-    for i in 0..t.app.drawn.nodes.len() { if node == NONE && t.app.drawn.attr(i.to_u32(), "aria-expanded") == .Some("false") && t.reads_in(i.to_u32()).contains(has) { node = i.to_u32() } }
+    for i in 0..t.app.drawn.nodes.len() {
+        if node == NONE && t.app.drawn.attr(i.to_u32(), "aria-expanded") == .Some("false") && t.reads_in(i.to_u32()).contains(has) {
+            node = i.to_u32()
+        }
+    }
     if node == NONE { std.test.fail_msg("No line that is shut says $has: ${t.reads()}") }
     t.tells("press", node, "", "")
 }
@@ -346,7 +491,11 @@ pub fn Trial.scrolls(mut t: Trial, name: str, top: f64) needs { std.test.Asserts
 }
 pub fn Trial.above(t: Trial, name: str) -> f64 needs { std.test.Asserts } {
     let node = t.the("scroll", name)
-    if t.app.v.slots.get_view(scroll_slot(t.app.drawn.nodes[node].id)) is .Some(s) { (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).top } else { 0.0 }
+    if t.app.v.slots.get_view(scroll_slot(t.app.drawn.nodes[node].id)) is .Some(s) {
+        (std.json.decode<Scrolled>(s.value) ?? Scrolled {}).top
+    } else {
+        0.0
+    }
 }
 pub fn Trial.types(mut t: Trial, name: str, text: str) needs { std.test.Asserts } {
     let node = t.the("type", name)
@@ -377,7 +526,8 @@ pub fn Trial.writes(mut t: Trial, name: str, letters: str, composes: bool = fals
         for d in now.chars() { if n == at[3] { out.push(one) }; n += if d > 0xffff { 2 } else { 1 }; out.push(std.text.from_scalar(d)) }
         if at[3] >= n { out.push(one) }
         let (dom, then) = (t.app.drawn.nodes[node].dom, at[3] + (if c > 0xffff { 2 } else { 1 }))
-        let said = "{\"Said\":{\"it\":{\"text\":${std.json.encode(out)},\"to\":{\"line\":${at[2]},\"at\":$then},\"was\":\"${at[0]} ${at[1]} ${at[2]} ${at[3]}\",\"composes\":$composes,\"when\":${t.now.to_i64()}}}}"
+        let said =
+            "{\"Said\":{\"it\":{\"text\":${std.json.encode(out)},\"to\":{\"line\":${at[2]},\"at\":$then},\"was\":\"${at[0]} ${at[1]} ${at[2]} ${at[3]}\",\"composes\":$composes,\"when\":${t.now.to_i64()}}}}"
         t.happens(Happened { what: "writes", node: dom, focus: dom, marked: "${at[2]} $then ${at[2]} $then", text: said })
     }
 }
@@ -397,7 +547,11 @@ pub fn Trial.empties(mut t: Trial, name: str) needs { std.test.Asserts } {
 pub fn Trial.asks(mut t: Trial, name: str, how: str, text: str = "", own: str = "") needs { std.test.Asserts } {
     let node = t.the("writes", name)
     let at = (t.app.drawn.attr(node, "marked") ?? "").split(" ")
-    t.tells("writes", node, "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":${std.json.encode(own)},\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${t.now.to_i64()}}}}", "")
+    t.tells(
+        "writes", node,
+        "{\"Said\":{\"it\":{\"how\":\"$how\",\"text\":${std.json.encode(text)},\"own\":${std.json.encode(own)},\"was\":\"${std.text.join(at, " ")}\",\"from\":{\"line\":${at[0]},\"at\":${at[1]}},\"to\":{\"line\":${at[2]},\"at\":${at[3]}},\"when\":${t.now.to_i64()}}}}",
+        "",
+    )
 }
 pub fn Trial.keys_if(mut t: Trial, name: str, key: str) {
     for i in 0..t.app.drawn.nodes.len() {
@@ -406,12 +560,25 @@ pub fn Trial.keys_if(mut t: Trial, name: str, key: str) {
     }
 }
 pub fn Trial.holds(t: Trial, name: str) -> str {
-    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.attr(node, "marked").is_some() && t.called(node) == name { return std.text.join([t.letters_in(k) for k in t.lines_of(node)], "\n") } }
-    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "value") ?? "" } }
+    for i in 0..t.app.drawn.nodes.len() {
+        let node = i.to_u32()
+        if t.app.drawn.attr(node, "marked").is_some() && t.called(node) == name {
+            return std.text.join([t.letters_in(k) for k in t.lines_of(node)], "\n")
+        }
+    }
+    for i in 0..t.app.drawn.nodes.len() {
+        let node = i.to_u32()
+        if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "value") ?? "" }
+    }
     "there is no $name"
 }
 pub fn Trial.is_kept(t: Trial, name: str) -> bool {
-    for i in 0..t.app.drawn.nodes.len() { let node = i.to_u32(); if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name { return t.app.drawn.attr(node, "data-keeps").is_some() } }
+    for i in 0..t.app.drawn.nodes.len() {
+        let node = i.to_u32()
+        if t.app.drawn.nodes[i].tag is "input" | "textarea" && t.called(node) == name {
+            return t.app.drawn.attr(node, "data-keeps").is_some()
+        }
+    }
     false
 }
 pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
@@ -419,22 +586,36 @@ pub fn Trial.hits_in(mut t: Trial, name: str, key: str) {
     for i in 0..t.app.drawn.nodes.len() { if t.is_written_in(i.to_u32()) && t.called(i.to_u32()) == name { at = i.to_u32() } }
     while at != NONE {
         let (hears, mine) = (t.app.drawn.attr(at, "on") ?? "", t.is_written_in(at))
-        for part in hears.split(" ") { if (try part.split_once(":")).ok() is .Some(two) && two.after.split(",").contains(key) && (mine || two.before == "keys" && key.len() > 1) {
-            t.tells("keys", at, "", key)
-            return
-        } }
+        for part in hears.split(" ") {
+            if (try part.split_once(":")).ok() is .Some(two)
+                && two.after.split(",").contains(key)
+                && (mine || two.before == "keys" && key.len() > 1)
+            {
+                t.tells("keys", at, "", key)
+                return
+            }
+        }
         if t.app.drawn.attr(at, "popover").is_some() && !key.starts_with("Mod+") { return }
         at = t.app.drawn.nodes[at].parent
     }
 }
-fn Trial.is_written_in(t: Trial, at: u32) -> bool { t.app.drawn.nodes[at.to_u64()].tag is "input" | "textarea" || t.app.drawn.attr(at, "contenteditable") == .Some("true") }
+fn Trial.is_written_in(t: Trial, at: u32) -> bool {
+    t.app.drawn.nodes[at.to_u64()].tag is "input" | "textarea" || t.app.drawn.attr(at, "contenteditable") == .Some("true")
+}
 pub fn Trial.hits(mut t: Trial, key: str, row: str = "") {
     let node: Option<u32> = .None
-    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { node = .Some(one.node) } }
+    for one in t.app.v.deeds {
+        if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { node = .Some(one.node) }
+    }
     if node is .Some(at) { t.tells("keys", at, row, key) }
 }
 pub fn Trial.hits_from_nowhere(mut t: Trial, key: str) {
-    for one in t.app.v.deeds { if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) { t.tells("keys", one.node, "", key); return } }
+    for one in t.app.v.deeds {
+        if one.on == .Keys && one.keys.split(" ").contains(key) && !t.is_written_in(one.node) {
+            t.tells("keys", one.node, "", key)
+            return
+        }
+    }
 }
 pub fn Trial.menu(mut t: Trial, name: str) needs { std.test.Asserts } {
     let node = t.the("menu", name)
@@ -449,15 +630,28 @@ pub fn Trial.widens(mut t: Trial, name: str, to: u64) needs { std.test.Asserts }
     t.tells("widened", node, "$to", "")
 }
 pub fn Trial.node_of(t: Trial, role: str, label: str = "") -> u32 {
-    for i in 0..t.app.drawn.nodes.len() { if (t.app.drawn.attr(i.to_u32(), "role") ?? "") == role && (label.is_empty() || t.called(i.to_u32()) == label) { return t.app.drawn.nodes[i].dom } }
+    for i in 0..t.app.drawn.nodes.len() {
+        if (t.app.drawn.attr(i.to_u32(), "role") ?? "") == role && (label.is_empty() || t.called(i.to_u32()) == label) {
+            return t.app.drawn.nodes[i].dom
+        }
+    }
     0
 }
 pub fn Trial.node_called(t: Trial, tag: str, text: str) -> u32 {
-    for i in 0..t.app.drawn.nodes.len() { if t.app.drawn.nodes[i].tag == tag && t.reads_in(i.to_u32()).contains(text) { return t.app.drawn.nodes[i].dom } }
+    for i in 0..t.app.drawn.nodes.len() {
+        if t.app.drawn.nodes[i].tag == tag && t.reads_in(i.to_u32()).contains(text) { return t.app.drawn.nodes[i].dom }
+    }
     0
 }
 pub fn Trial.has_attr(t: Trial, name: str, value: str) -> bool {
-    t.app.drawn.attrs.any({ one => one.name == name && one.value == value || one.name == "letters" && name == "href" && (std.json.decode<Vec<Vec<str>>>(one.value) ?? []).any({ run => run[2] == value }) })
+    t.app.drawn.attrs.any(
+        { one =>
+            one.name == name && one.value == value
+                || one.name == "letters"
+                && name == "href"
+                && (std.json.decode<Vec<Vec<str>>>(one.value) ?? []).any({ run => run[2] == value })
+        },
+    )
 }
 pub fn Trial.has(t: Trial, name: str) -> bool { t.app.drawn.nodes.any({ one => one.name == name }) }
 pub fn Trial.address(t: Trial) -> str { t.app.address.clone() }

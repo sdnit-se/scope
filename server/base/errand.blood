@@ -36,14 +36,18 @@ priv fn ran_on(book: Book, away: Away) -> Reply needs { Db, Vault, Outside, std.
 
 priv fn begun_with(book: Book, errand: Errand) -> First needs { Db, Vault, Outside, std.Log } {
     let said = Said { what: "" }
-    let first = try { first_of(book, errand, mut said)? } catch { e => {
-        said.outcome = std.text.show(e.code)
-        undone_by(e)
-        let where = "Bearer resource_metadata=\"${book.address}/.well-known/oauth-protected-resource\", scope=\"${std.text.join(AGENT_SCOPES, " ")}\""
-        First.Replied(Reply { head: if e.code is .SignedOut { [("www-authenticate", where)] } else if said.what is "file.download" | "file.part" {
-            [("cache-control", "private, no-store"), ("referrer-policy", "no-referrer")]
-        } else { [] }, ..refused_with(e) })
-    } }
+    let first = try { first_of(book, errand, mut said)? } catch {
+        e => {
+            said.outcome = std.text.show(e.code)
+            undone_by(e)
+            let where =
+                "Bearer resource_metadata=\"${book.address}/.well-known/oauth-protected-resource\", scope=\"${std.text.join(AGENT_SCOPES, " ")}\""
+            First.Replied(Reply {
+                head: if e.code is .SignedOut { [("www-authenticate", where)] } else if said.what is "file.download" | "file.part" {
+                    [("cache-control", "private, no-store"), ("referrer-policy", "no-referrer")]
+                } else { [] }, ..refused_with(e) })
+        }
+    }
     if first is .Replied(_) && !said.what.is_empty() { said.logged() }
     first
 }
@@ -60,7 +64,9 @@ priv fn first_of(book: Book, errand: Errand, mut said: Said) -> First needs { Db
             said.what = "do"
             let by = caller(book, head, "POST")?
             said.who = named_caller(by)
-            let read: Call = std.json.decode_bytes(input) catch { e => fail Refusal.new(.Invalid, "The call cannot be read: ${e.format()}.") }
+            let read: Call = std.json.decode_bytes(input) catch {
+                e => fail Refusal.new(.Invalid, "The call cannot be read: ${e.format()}."),
+            }
             let call = by_this_id(read, id)
             said.what = shortly(std.text.join([step.name.clone() for step in call.steps], " "))
             if call.id is .Some(id) { said.id = "$id" }
@@ -107,11 +113,13 @@ priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> Firs
             .Ended(answer) => if away.door { as_page(away.does, answer)? } else { ok(answer) },
             more => return as_text(more),
         }
-    } catch { e => {
-        said.outcome = std.text.show(e.code)
-        if !takes_something(away.does) { Db.ends(.Goes) }
-        refused_with(e)
-    } }
+    } catch {
+        e => {
+            said.outcome = std.text.show(e.code)
+            if !takes_something(away.does) { Db.ends(.Goes) }
+            refused_with(e)
+        }
+    }
     said.logged()
     .Replied(reply)
 }
@@ -119,22 +127,35 @@ priv fn gone_on_with(book: Book, away: Away, went: Result<str, Refusal>) -> Firs
 priv fn as_page(does: str, answer: str) -> Reply fails { Refusal } {
     let page: Page = std.json.decode(answer) catch { _ => fail Refusal.new(.Broken, "$does gave no page.") }
     let body = if page.packed { std.enc.base64_decode_vec(page.content, .Standard) ?? [] } else { std.bytes.of_str(page.content) }
-    Reply { status: page.status.to_u16(), kind: page.kind.clone(), head: [(one.name.clone(), one.value.clone()) for one in page.head], body }
+    Reply {
+        status: page.status.to_u16(),
+        kind: page.kind.clone(),
+        head: [(one.name.clone(), one.value.clone()) for one in page.head],
+        body,
+    }
 }
 
-priv fn named_caller(by: Actor) -> str { "${if by.member is .Some(id) { "$id" } else { "" }}${if by.via is .Some(via) { " $via" } else { "" }}" }
+priv fn named_caller(by: Actor) -> str {
+    "${if by.member is .Some(id) { "$id" } else { "" }}${if by.via is .Some(via) { " $via" } else { "" }}"
+}
 
 priv fn caller(book: Book, head: str, method: str) -> Actor needs { Db, Vault } fails { Refusal } {
     if (try (header_in(head, "authorization") ?? "").strip_prefix("Bearer ")).ok() is .Some(bearer) {
         let by = admitted(bearer.trim())?
         return if by.in_person() { fail Refusal.new(.SignedOut, "A session is not a key. Make a key, or let an agent in.") } else { by }
     }
-    let .Some(token) = session_in(head, !book.address.starts_with("https://")) else { fail Refusal.new(.SignedOut, "Sign in to Scope, or send a key as a bearer token.") }
+    let .Some(token) = session_in(head, !book.address.starts_with("https://")) else {
+        fail Refusal.new(.SignedOut, "Sign in to Scope, or send a key as a bearer token.")
+    }
     let origin = header_in(head, "origin")
-    if !(method is "GET" | "HEAD") && !book.address.is_empty() && origin != .Some(book.address.clone()) { fail Refusal.new(.Forbidden, "A session is accepted only from Scope's own pages.") }
+    if !(method is "GET" | "HEAD") && !book.address.is_empty() && origin != .Some(book.address.clone()) {
+        fail Refusal.new(.Forbidden, "A session is accepted only from Scope's own pages.")
+    }
     admitted(token)?
 }
 
 priv fn session_in(head: str, plain: bool) -> Option<str> { cookie_in(head, SESSION, plain) }
 
-priv fn visitor(book: Book, head: str, method: str, does: str) -> Actor needs { Db, Vault } { caller(book, head, method) catch { Refusal { .. } => Actor.nobody(does) } }
+priv fn visitor(book: Book, head: str, method: str, does: str) -> Actor needs { Db, Vault } {
+    caller(book, head, method) catch { Refusal { .. } => Actor.nobody(does) }
+}

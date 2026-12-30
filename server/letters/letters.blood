@@ -25,7 +25,8 @@ pub fn area(mut b: scope.Book) needs { scope.Records, scope.Outside, scope.Vault
     b.field("known_as", "Id in the mail server's reports and in answers", .Text, program: true)
     b.field("held", "Why it did not leave", .Text, program: true)
     b.field("state", "State", .Choice, choices: STATES, formula: ITS_STATE,
-        reads: "sent_at held handed_at goes_by job.* clock.*")
+        reads: "sent_at held handed_at goes_by job.* clock.*",
+    )
     b.index("letter", "known_as", "the reply that a mail answers", scope.AnIndex { only: REPLIES })
     b.works_out("mail_turn", "at TEXT NOT NULL", "When the last letter left, or is about to. One row, beside the setting `mail`")
 
@@ -276,7 +277,8 @@ pub fn own_sender(email: str) -> Option<str> needs { scope.Records } fails { sco
     if !plain || !domains.any({ one => one.lower() == two.after }) { return .None }
     let home = domains[0].lower()
     let own = "${two.before}@$home"
-    let asks = sql"SELECT true AS there FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(own))} AND lower(email) <> ${email.lower()}"
+    let asks =
+        sql"SELECT true AS there FROM member WHERE lower(email) IN ${scope.listed(scope.mail_spellings(own))} AND lower(email) <> ${email.lower()}"
     let another: Vec<Another> = scope.known_unseen("It says only that somebody else has it.", asks)?
     if another.is_empty() && senders()?.any({ one => one.address == home }) { .Some(own) } else { .None }
 }
@@ -397,7 +399,8 @@ pub fn taken(ask: SendLetter, held: Option<str> = .None) -> Envelope
     let row = found ?? fail scope.Refusal.new(.Unknown, "The letter is gone, or has an end already.")
     if row.trashed { return kept_back(ask.letter, row, THROWN)? }
     if held is .Some(why) { return kept_back(ask.letter, row, why)? }
-    let doubt = sql"SELECT t.id FROM letter_all t WHERE t.id = ${ask.letter} AND EXISTS (SELECT 1 FROM ${sql.frag(JOB)} AND j.began IS NOT NULL)"
+    let doubt =
+        sql"SELECT t.id FROM letter_all t WHERE t.id = ${ask.letter} AND EXISTS (SELECT 1 FROM ${sql.frag(JOB)} AND j.began IS NOT NULL)"
     if scope.known_one<scope.One>(doubt)?.is_some() { return Envelope { letter: ask.letter, goes: .None } }
     let (server, password): (str, scope.Secret) = (scope.setting("mail")?, scope.secret_of("mail")?)
     let from = row.sender.clone() ?? scope.mail_address(scope.setting("mail.from")?)

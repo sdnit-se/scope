@@ -1,16 +1,31 @@
 namespace page
 
 const DRAFT: str = "11111111-1111-4111-8111-111111111111"
-const PAGE_OF_IT: str = r#"{"page":{"width":600},"footer":{"id":"f","cols":[{"id":"fc","share":1,"parts":[{"id":"out","type":"footer","align":"center","size":12}]}]}}"#
+const PAGE_OF_IT: str =
+    r#"{"page":{"width":600},"footer":{"id":"f","cols":[{"id":"fc","share":1,"parts":[{"id":"out","type":"footer","align":"center","size":12}]}]}}"#
 fn written_run(text: str) -> str { "{\"t\":\"text\",\"text\":\"$text\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}" }
-fn body_of(more: str = "") -> str { "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}" }
-fn opened_as(revision: u64, content: str) -> str { "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}" }
-fn mail_kinds() -> str { "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" for one in ["draft", "design", "brand", "mailing", "list"]], ",")}]" }
+fn body_of(more: str = "") -> str {
+    "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}"
+}
+fn opened_as(revision: u64, content: str) -> str {
+    "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}"
+}
+fn mail_kinds() -> str {
+    "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${field("name", "Name", "text")}]}" for one in ["draft", "design", "brand", "mailing", "list"]], ",")}]"
+}
 fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
     let keeps: Map<str, str> = Map.new()
     if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT $ME", kept.clone()) }
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
-    web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")], begins: web.Begins { kept: keeps }, says_no: if late { "It is too late for that." } else { "" }, says_code: if late { "late" } else { "" })
+    web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")],
+        begins: web.Begins { kept: keeps },
+        says_no: if late { "It is too late for that." } else { "" },
+        says_code: if late { "late" } else { "" },
+    )
 }
 fn unsaved(name: str, content: str, call: str = "") -> str {
     "{\"name\":\"$name\",\"call\":\"$call\",\"ask\":{\"kind\":\"draft\",\"id\":\"$DRAFT\",\"revision\":5,\"editor\":\"$DRAFT\",\"sequence\":1,\"name\":\"$name\",\"content\":$content}}"
@@ -30,7 +45,10 @@ test "a letter opens as it will look, and what is pressed in it is changed besid
     assert p.shows("Saving ...") && last_save(p).is_empty()
     p.waits(500)
     let sent = last_save(p)
-    assert sent.contains("On site within ") && sent.contains("\"text\":\"two\",\"marks\":{\"bold\":true") && sent.contains(" hours") && !sent.contains("**")
+    assert sent.contains("On site within ")
+        && sent.contains("\"text\":\"two\",\"marks\":{\"bold\":true")
+        && sent.contains(" hours")
+        && !sent.contains("**")
     p.settles()
     assert p.shows("Saved") && !p.shows("Saving")
 }
@@ -45,13 +63,17 @@ test "the words of a text are written with the writer that notes have, and what 
     p.writes("Text", ", see you")
     p.waits(500)
     let sent = last_save(p)
-    assert sent.contains("{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"du\"") && sent.contains(", see you") && !sent.contains("{{")
+    assert sent.contains("{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"du\"")
+        && sent.contains(", see you")
+        && !sent.contains("{{")
     p.settles()
     p.types("First name if missing", "there")
     p.waits(500)
     assert last_save(p).contains("\"fallback\":\"there\"") && p.shows("see you")
     p.settles()
-    for one in ["Text style", "To-do list", "More formatting", "Picture or file", "Mention somebody"] { assert !p.shows(one) && !p.has_attr("title", one) }
+    for one in ["Text style", "To-do list", "More formatting", "Picture or file", "Mention somebody"] {
+        assert !p.shows(one) && !p.has_attr("title", one)
+    }
     for _ in 0..3 { p.press("Undo") }
     p.waits(500)
     assert !last_save(p).contains("see you") && !p.shows("see you")
@@ -71,7 +93,8 @@ test "parts are put in, moved, doubled, taken away and all of it taken back" {
     p.settles()
     for _ in 0..4 { p.hits("Mod+z") }
     p.waits(3_000)
-    assert last_save(p).contains("\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\"") && !last_save(p).contains("\"type\":\"text\"")
+    assert last_save(p).contains("\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\"")
+        && !last_save(p).contains("\"type\":\"text\"")
 }
 
 test "what has no room is refused before the server is asked, and says why" {
@@ -165,13 +188,19 @@ test "a picture that is dropped in a column stands there once it has come, is cu
     p.press("Crop")
     p.press("1:1")
     assert p.app.d.pictures.len() == 1 && p.app.d.pictures[0].of == sha
-    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"cd".repeat(32)}\",\"crop\":{\"x\":219,\"y\":0,\"w\":563,\"h\":1000}}")
+    p.happens(
+        web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 },
+        "{\"src\":\"${"cd".repeat(32)}\",\"crop\":{\"x\":219,\"y\":0,\"w\":563,\"h\":1000}}",
+    )
     p.waits(500)
     assert last_save(p).contains("\"of\":\"$sha\"") && last_save(p).contains("\"src\":\"${"cd".repeat(32)}\"")
     p.settles()
     p.press("4:3")
     assert p.app.d.pictures[0].of == sha
-    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 400 }, "{\"sentence\":\"Couldn't read the file as a picture.\",\"code\":\"invalid\"}")
+    p.happens(
+        web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 400 },
+        "{\"sentence\":\"Couldn't read the file as a picture.\",\"code\":\"invalid\"}",
+    )
     assert p.shows("Couldn't read the file as a picture.")
     p.press("Remove crop")
     p.waits(500)
@@ -180,7 +209,10 @@ test "a picture that is dropped in a column stands there once it has come, is cu
 
 test "of two cuts of a picture the last one counts, whichever comes first" {
     let p = designer()
-    p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",\"type\":\"heading\",\"level\":1,", "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},{\"id\":\"a\",\"type\":\"heading\",\"level\":1,")))
+    p.answers.insert("draft.open", opened_as(6, body_of().replace(
+        "{\"id\":\"a\",\"type\":\"heading\",\"level\":1,",
+        "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},{\"id\":\"a\",\"type\":\"heading\",\"level\":1,",
+    )))
     p.waits(10_000)
     p.hears("draft")
     p.settles()
@@ -191,7 +223,10 @@ test "of two cuts of a picture the last one counts, whichever comes first" {
     let calls = [one.call.clone() for one in p.app.d.pictures]
     assert calls.len() == 2
     for (call, sha) in [(calls[1].clone(), "cd"), (calls[0].clone(), "ef")] {
-        p.happens(web.Happened { what: "pictured", text: call.clone(), status: 200 }, "{\"src\":\"${sha.repeat(32)}\",\"crop\":{\"x\":0,\"y\":0,\"w\":500,\"h\":1000}}")
+        p.happens(
+            web.Happened { what: "pictured", text: call.clone(), status: 200 },
+            "{\"src\":\"${sha.repeat(32)}\",\"crop\":{\"x\":0,\"y\":0,\"w\":500,\"h\":1000}}",
+        )
     }
     p.waits(500)
     assert last_save(p).contains("cdcdcd") && !last_save(p).contains("efefef")
@@ -220,10 +255,18 @@ test "what was left from before is there until somebody has said what becomes of
     p.settles()
     assert (p.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").contains("February")
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer")])
-    let q = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")], begins: web.Begins { kept: p.kept.clone() })
+    let q = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")],
+        begins: web.Begins { kept: p.kept.clone() },
+    )
     q.press("Use them")
     q.waits(100)
-    assert q.holds("Name") == "February" && last_save(q).contains("\"name\":\"February\"") && (q.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").is_empty()
+    assert q.holds("Name") == "February"
+        && last_save(q).contains("\"name\":\"February\"")
+        && (q.kept.lookup("unsaved letters left $DRAFT $ME") ?? "").is_empty()
 }
 
 test "a letter to business contacts says in its foot why they get it, as the one that leaves" {
@@ -248,7 +291,10 @@ test "a letter counts as begun from the first change until Scope has it" {
 test "of what was on its way when the tab was closed the server is asked whether it arrived" {
     let kept = unsaved("January", body_of().replace("On call", "Written on the train"), "33333333-3333-4333-8333-333333333333")
     let p = designer(kept, 9)
-    assert last_save(p).contains("\"until\":\"2000-") && last_save(p).contains("33333333") && !p.shows("Unsaved changes in") && p.holds("Subject") == "On call"
+    assert last_save(p).contains("\"until\":\"2000-")
+        && last_save(p).contains("33333333")
+        && !p.shows("Unsaved changes in")
+        && p.holds("Subject") == "On call"
     assert (p.kept.lookup("unsaved letter $DRAFT $ME") ?? "").is_empty()
     let q = designer(kept, 9, true)
     assert q.shows("Unsaved changes in") && q.holds("Subject") == "On call"
@@ -317,7 +363,8 @@ const OTHER_DESIGN: str = "22222222-2222-4222-8222-222222222222"
 
 test "a picture that was cut before keeps its shape when it is moved or brought closer, whoever cut it and when" {
     let p = designer()
-    let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\",\"crop\":{\"of\":\"${"cd".repeat(32)}\",\"x\":219,\"y\":0,\"w\":563,\"h\":1000}},"
+    let picture =
+        "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\",\"crop\":{\"of\":\"${"cd".repeat(32)}\",\"x\":219,\"y\":0,\"w\":563,\"h\":1000}},"
     p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
     p.waits(10_000)
     p.hears("draft")
@@ -343,9 +390,18 @@ test "a number can be emptied and written anew" {
 
 test "a design comes back as it was with its name, and one step takes both back" {
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
-    let p = web.trial(site, "/designer/$DRAFT?what=design", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")], kinds: mail_kinds(), says: [
-        ("draft.open", "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}"), ("draft.save", "{\"revision\":6}"),
-        ("design.history", "{\"versions\":[{\"revision\":4,\"name\":\"Autumn\",\"content\":$PAGE_OF_IT,\"until\":\"2026-12-27T10:00:00Z\"}],\"rests\":[\"design\"]}"),
+    let p = web.trial(site, "/designer/$DRAFT?what=design", [
+        ("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")
+    ], kinds: mail_kinds(), says: [
+        (
+            "draft.open",
+            "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}",
+        ),
+        ("draft.save", "{\"revision\":6}"),
+        (
+            "design.history",
+            "{\"versions\":[{\"revision\":4,\"name\":\"Autumn\",\"content\":$PAGE_OF_IT,\"until\":\"2026-12-27T10:00:00Z\"}],\"rests\":[\"design\"]}",
+        ),
     ])
     p.press("More")
     p.press("Earlier versions")
@@ -453,7 +509,12 @@ test "a name that a colleague gives the letter while its design is changed is no
 test "a letter that is only begun has the keyboard in its subject, is called by that, and one step takes back both" {
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
     let empty = body_of().replace("On call", "")
-    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(5, empty).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")],
+    )
     assert p.focus == "subject"
     p.types("Subject", "Three things")
     p.types("Subject", "Three things from January")
@@ -483,7 +544,15 @@ test "a press on words leads into them, a new part is written in at once, and Es
 
 test "a name that somebody has given stays when the subject is taken back, and as many steps as there are change no name wrongly" {
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
-    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, body_of().replace("On call", "")).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")])
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [
+            ("draft.open", opened_as(5, body_of().replace("On call", "")).replace("January", "New mailing")),
+            ("draft.save", "{\"revision\":6}"),
+        ],
+    )
     p.types("Subject", "Three things")
     p.types("Name", "February news")
     p.waits(1_500)
@@ -657,7 +726,13 @@ test "the language of a letter is one quiet choice, and one in Swedish is kept a
 
 test "nothing can be typed over the letter before it has come" {
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
-    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, body_of()))], waits: true)
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(5, body_of()))],
+        waits: true,
+    )
     assert p.has_attr("readonly", "")
     p.settles()
     assert !p.has_attr("readonly", "") && p.holds("Subject") == "On call"
@@ -679,7 +754,11 @@ test "one writes on under a block with Enter, and the signs of a note begin a he
     p.asks("Text", "insertParagraph")
     p.writes("Text", "## ")
     p.waits(500)
-    assert p.has_attr("data-writes", "heading") && p.focus == "panel first" && sorts_of(p) == "heading text heading button" && !last_save(p).contains("#") && last_save(p).contains("\"level\":2")
+    assert p.has_attr("data-writes", "heading")
+        && p.focus == "panel first"
+        && sorts_of(p) == "heading text heading button"
+        && !last_save(p).contains("#")
+        && last_save(p).contains("\"level\":2")
     p.settles()
     p.writes("Heading", "Next")
     p.hits_in("Heading", "Enter")
@@ -692,7 +771,9 @@ test "one writes on under a block with Enter, and the signs of a note begin a he
     p.hits_in("By", "Enter")
     p.writes("Text", "Last")
     p.waits(500)
-    assert sorts_of(p) == "heading text heading quote text button" && last_save(p).contains("Well done") && last_save(p).contains("\"who\":\"Eva\"")
+    assert sorts_of(p) == "heading text heading quote text button"
+        && last_save(p).contains("Well done")
+        && last_save(p).contains("\"who\":\"Eva\"")
     p.settles()
     let q = designer()
     q.happens(web.Happened { what: "has", text: "letter" })
@@ -736,7 +817,18 @@ test "the pictures of late are one press away where a block is put in" {
 }
 
 fn a_picture(i: u64) -> str { "{\"id\":\"0000000$i-0000-4000-8000-000000000000\",\"sha\":\"${"a$i".repeat(32)}\",\"name\":\"Picture $i\"}" }
-fn strips_in(p: web.Trial) -> u64 { let n = 0u64; for one in p.app.v.deeds { if one.on == .Press && p.app.drawn.attr(one.node, "aria-hidden") == .Some("true") && (p.app.drawn.attr(one.node, "class") ?? "").contains("letter-gap") { n += 1 } }; n }
+fn strips_in(p: web.Trial) -> u64 {
+    let n = 0u64
+    for one in p.app.v.deeds {
+        if one.on == .Press
+            && p.app.drawn.attr(one.node, "aria-hidden") == .Some("true")
+            && (p.app.drawn.attr(one.node, "class") ?? "").contains("letter-gap")
+        {
+            n += 1
+        }
+    }
+    n
+}
 test "one of many pictures is found where a new one stands, and a line has nothing over it that takes its press" {
     let p = designer()
     p.has_now("picture", "[${std.text.join([a_picture(i) for i in 1u64..=6], ",")}]")
@@ -771,11 +863,23 @@ test "a letter with nothing in it takes the language of the design that it is gi
     for begun in [false, true] {
         let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[]}"
         let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
-        let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"), ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, if begun { body_of() } else { empty })), ("draft.save", "{\"revision\":7}")])
+        let p = web.trial(
+            site, "/designer/$DRAFT",
+            [
+                ("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"),
+                ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"),
+                ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]"),
+            ],
+            kinds: mail_kinds(),
+            says: [("draft.open", opened_as(5, if begun { body_of() } else { empty })), ("draft.save", "{\"revision\":7}")],
+        )
         opens_design(mut p)
         p.press("No design")
         p.settles()
-        p.answers.insert("draft.open", opened_as(6, if begun { body_of() } else { empty }).replace("\"look\":{", "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{\"lang\":\"en\","))
+        p.answers.insert("draft.open", opened_as(6, if begun { body_of() } else { empty }).replace(
+            "\"look\":{",
+            "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{\"lang\":\"en\",",
+        ))
         p.press("Winter")
         p.settles()
         p.waits(500)
@@ -786,11 +890,23 @@ test "a letter with nothing in it takes the language of the design that it is gi
 test "a design that says no language takes none from a letter in English that has nothing in it yet" {
     let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[],\"lang\":\"en\"}"
     let site = a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<Any, ListAt, ListSaid>("*")])
-    let p = web.trial(site, "/designer/$DRAFT", [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"), ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")], kinds: mail_kinds(), says: [("draft.open", opened_as(5, empty)), ("draft.save", "{\"revision\":7}")])
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [
+            ("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"),
+            ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"),
+            ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]"),
+        ],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(5, empty)), ("draft.save", "{\"revision\":7}")],
+    )
     opens_design(mut p)
     p.press("No design")
     p.settles()
-    p.answers.insert("draft.open", opened_as(6, empty).replace("\"look\":{", "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{"))
+    p.answers.insert("draft.open", opened_as(6, empty).replace(
+        "\"look\":{",
+        "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{",
+    ))
     p.press("Winter")
     p.settles()
     p.waits(500)
@@ -809,7 +925,12 @@ test "signs turn the line that they are typed in and no point of a list, and at 
     assert p.focus == "who" && p.shows("Letter Section Quote")
     let point = "{\"list\":true,\"inline\":[${written_run("# ")}]}"
     let line = "{\"list\":false,\"inline\":[${written_run("> ")}]}"
-    let l = letter.Letter.read(false, body_of().replace("\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]", "\"type\":\"text\",\"text\":[$point,$line]"), PAGE_OF_IT)
+    let l = letter.Letter.read(
+        false,
+        body_of()
+            .replace("\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]", "\"type\":\"text\",\"text\":[$point,$line]"),
+        PAGE_OF_IT,
+    )
     assert l.find("a").is_some()
     let ids = letter.Ids { from: "n-" }
     assert l.splits("a", letter.begun_as("quote").with("id", "\"q\""), mut ids)

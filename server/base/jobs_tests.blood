@@ -139,14 +139,18 @@ test "while one is in hand nobody is woken for those that wait for it, and whoev
     }
 }
 
-priv fn rings_at_once() -> bool needs { Db } fails { Refusal } { as_a_call({ => try next_due() })? is .Some(at) && at <= micros_of(Db.now()) / 1_000 + 1 }
+priv fn rings_at_once() -> bool needs { Db } fails { Refusal } {
+    as_a_call({ => try next_due() })? is .Some(at) && at <= micros_of(Db.now()) / 1_000 + 1
+}
 
 test "whatever somebody is woken for is taken, also what this release does not know and what may not leave" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let shut = working_book("", .Nowhere)?
             for does in ["no.such.thing", "sort.names"] {
-                let _ = Db.ask(sql"INSERT INTO job (uid, does, input, due) VALUES (${"${id_of(does)}"}, $does, '', '2026-01-01T00:00:00.000000Z')")?
+                let _ = Db.ask(
+                    sql"INSERT INTO job (uid, does, input, due) VALUES (${"${id_of(does)}"}, $does, '', '2026-01-01T00:00:00.000000Z')",
+                )?
             }
             let _ = Db.ask(sql"UPDATE job SET due = '2026-01-01T00:00:00.000000Z' WHERE every = 'reports.fetch'")?
             assert rings_at_once()? && due_one(shut) && due_one(shut) && due_one(shut) && !due_one(shut) && !rings_at_once()?
@@ -167,7 +171,9 @@ test "repeated work has one round ahead of it, each with an id of its own, also 
             let before = Db.ask(round)?
             assert worked_off()? == 1
             let after = Db.ask(round)?
-            assert after.ends_with(" 03:40 01") && after[..36] != before[..36] && Db.ask(sql"SELECT count(*) FROM job WHERE every = 'calls.tidy'")? == "1"
+            assert after.ends_with(" 03:40 01")
+                && after[..36] != before[..36]
+                && Db.ask(sql"SELECT count(*) FROM job WHERE every = 'calls.tidy'")? == "1"
             let _ = as_scope([Change.to("setting", id_of("setting:zone"), [to("value", "Europe/Stockholm")])])?
             let _ = Db.ask(sql"UPDATE job SET due = :now WHERE every = 'calls.tidy'")?
             assert worked_off()? == 1
@@ -257,7 +263,8 @@ test "changing zone leaves a night in hand, a retry and an overdue round alone" 
             let job = due_taken(working_book()?)? ?? fail Refusal.broken()
             let _ = Db.ask(sql"UPDATE job SET tries = 1, trouble = 'Try later' WHERE every = 'calls.tidy'")?
             let _ = Db.ask(sql"UPDATE job SET due = :now WHERE every = 'values.tidy'")?
-            let held = sql"SELECT group_concat(uid || due || tries || coalesce(trouble, '')) FROM job WHERE every IN ('kleer.night', 'calls.tidy', 'values.tidy')"
+            let held =
+                sql"SELECT group_concat(uid || due || tries || coalesce(trouble, '')) FROM job WHERE every IN ('kleer.night', 'calls.tidy', 'values.tidy')"
             let before = Db.ask(held)?
             let _ = as_scope([Change.to("setting", id_of("setting:zone"), [to("value", "Europe/Stockholm")])])?
             assert Db.ask(held)? == before

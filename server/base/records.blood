@@ -89,7 +89,18 @@ pub layer Working.Live(move work: Work): Working {
     let done: std.sync.Mutex<Written> = std.sync.Mutex.new(Written {})
 
     fn now() -> Work { held.with({ w => w.clone() }) }
-    fn turn(rule: Option<str>, free: bool) { held.with({ mut w => { w.rule = rule.clone(); w.acted = false; w.free = free; w.knows = false } }) }
+    fn turn(rule: Option<str>, free: bool) {
+        held.with(
+            { mut w =>
+                {
+                    w.rule = rule.clone()
+                    w.acted = false
+                    w.free = free
+                    w.knows = false
+                }
+            },
+        )
+    }
     fn knowing() { held.with({ mut w => w.knows = true }) }
     fn acting(why: str) { held.with({ mut w => { w.acted = w.acted || w.rule.is_none(); w.rule = .Some(why.clone()) } }) }
     fn following(why: str) { held.with({ mut w => { w.acted = false; w.rule = .Some(why.clone()) } }) }
@@ -102,7 +113,18 @@ pub layer Working.Live(move work: Work): Working {
     }
     fn spoiled(put: u64, why: Refusal) {
         let known = held.with({ w => w.unput.clone() })
-        done.with({ mut d => { if d.unput.is_none() { d.unput = .Some(known.clone()) }; if d.unput is .Some(all) { let more = all.clone(); more.push(Unput { put, why: why.clone() }); d.unput = .Some(more) } } })
+        done.with(
+            { mut d =>
+                {
+                    if d.unput.is_none() { d.unput = .Some(known.clone()) }
+                    if d.unput is .Some(all) {
+                        let more = all.clone()
+                        more.push(Unput { put, why: why.clone() })
+                        d.unput = .Some(more)
+                    }
+                }
+            },
+        )
     }
     fn again() -> Option<Vec<Unput>> { done.with({ d => d.unput.clone() }) }
     fn pen() -> Option<Pen> { done.with({ d => d.pen.clone() }) }
@@ -112,11 +134,22 @@ pub layer Working.Live(move work: Work): Working {
     fn stood_for() -> str { done.with({ d => d.stands_for.clone() }) }
 }
 
-priv struct Written { lines: Vec<Done> = [], puts: u64 = 0, unput: Option<Vec<Unput>> = .None, pen: Option<Pen> = .None, count: i64 = 0, stands_for: str = "" }
+priv struct Written {
+    lines: Vec<Done> = [],
+    puts: u64 = 0,
+    unput: Option<Vec<Unput>> = .None,
+    pen: Option<Pen> = .None,
+    count: i64 = 0,
+    stands_for: str = "",
+}
 
-pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, false)?)? }
+pub fn known<T: Row + std.Json>(query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } {
+    decoded(Records.know(Row.read<T>(), query, false)?)?
+}
 
-pub fn known_unseen<T: Row + std.Json>(_why: str, query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } { decoded(Records.know(Row.read<T>(), query, true)?)? }
+pub fn known_unseen<T: Row + std.Json>(_why: str, query: sql.Query) -> Vec<T> needs { Records } fails { Refusal } {
+    decoded(Records.know(Row.read<T>(), query, true)?)?
+}
 
 pub fn sees(kind: str, id: Id, trashed: bool = false) -> bool needs { Records } fails { Refusal } {
     let which = Where { field: .Some("id"), equals: .Some(.Str { value: "$id" }) }
@@ -145,17 +178,30 @@ priv fn as_kept(value: std.json.Value) -> sql.Val {
         .Null => sql.null(),
         .Str { value: text } => sql.text(text),
         .Bool { value: yes } => sql.bool(yes),
-        .Number { value: number } => if value.as_i64() is .Some(whole) { sql.int(whole) } else { sql.real(std.num.parse_f64(number.text) ?? 0.0) },
+        .Number { value: number } => if value.as_i64() is .Some(whole) {
+            sql.int(whole)
+        } else {
+            sql.real(std.num.parse_f64(number.text) ?? 0.0)
+        },
         _ => sql.text(std.json.encode(value)),
     }
 }
 
 pub fn leaves_at() -> Option<str> needs { Records } fails { Refusal } {
-    let agents: Vec<One> = known_unseen("Only the way in that the caller came by is asked for.", sql"SELECT id FROM pass WHERE lower(hash) = ${Records.by().pass} AND name IS NOT NULL AND member IS NOT NULL")?
+    let agents: Vec<One> = known_unseen(
+        "Only the way in that the caller came by is asked for.",
+        sql"SELECT id FROM pass WHERE lower(hash) = ${Records.by().pass} AND name IS NOT NULL AND member IS NOT NULL",
+    )?
     if agents.is_empty() { .None } else { .Some(moment_after(Records.now(), "+2 minutes")) }
 }
 
-pub fn later<I: std.Json>(does: str, input: I, why: str, at: Option<str> = .None, about: Option<Id> = .None) needs { Records } fails { Refusal } {
+pub fn later<I: std.Json>(
+    does: str,
+    input: I,
+    why: str,
+    at: Option<str> = .None,
+    about: Option<Id> = .None,
+) needs { Records } fails { Refusal } {
     Records.leave(does, std.json.encode(input), why, at, about)?
 }
 
@@ -228,10 +274,17 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
     fn told(ask: Since) -> Vec<Told> fails { Refusal } { recalled(at_home()?.by, ask)?.0 }
     fn told_upto(ask: Since) -> (Vec<Told>, Option<u64>) fails { Refusal } { recalled(at_home()?.by, ask)? }
     fn kinds() -> Vec<Kind> fails { Refusal } { shapes(at_home()?.by)? }
-    fn put(changes: Vec<Change>) -> u64 fails { Refusal } { let w = at_home()?; if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? } }
+    fn put(changes: Vec<Change>) -> u64 fails { Refusal } {
+        let w = at_home()?
+        if changes.is_empty() { 0 } else { apart({ => try written(w, changes) })? }
+    }
     fn change(ask: Changes) -> Changed fails { Refusal } {
         let w = at_home()?
-        if ask.changes.is_empty() { Changed { touched: 0 } } else { apart({ => try changed_together(w, ask.changes, ask.skip_moved == .Some(true)) })? }
+        if ask.changes.is_empty() {
+            Changed { touched: 0 }
+        } else {
+            apart({ => try changed_together(w, ask.changes, ask.skip_moved == .Some(true)) })?
+        }
     }
     fn put_untold(changes: Vec<Change>) -> u64 fails { Refusal } {
         let w = Work { untold: true, ..at_home()? }
@@ -243,7 +296,11 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         let by = if w.by.member == .Some(member) { w.by.clone() } else { colleague(member, "Gmail")? }
         for (name, ids) in [("person", people.clone()), ("company", companies.clone())] {
             let kind = shape(by, name)?
-            if Db.ask(sql"SELECT count(*) FROM ${kind.rows()} WHERE t.id IN ${these(ids)} AND t.trashed = 0 AND ${kind.guard()}")? != "${ids.len()}" { return false }
+            if Db.ask(
+                sql"SELECT count(*) FROM ${kind.rows()} WHERE t.id IN ${these(ids)} AND t.trashed = 0 AND ${kind.guard()}",
+            )? != "${ids.len()}" {
+                return false
+            }
         }
         true
     }
@@ -269,8 +326,15 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         let w = at_home()?
         if !ids.is_empty() { apart({ => try erased(w, ids) })? }
     }
-    fn undo(calls: Vec<Id>, skip_moved: bool) -> Undone fails { Refusal } { let w = at_home()?; apart({ => try taken_back(w, calls, skip_moved) })? }
-    fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } { let w = at_home()?; if !unseen { only_what_is_seen(w, query)? }; Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")? }
+    fn undo(calls: Vec<Id>, skip_moved: bool) -> Undone fails { Refusal } {
+        let w = at_home()?
+        apart({ => try taken_back(w, calls, skip_moved) })?
+    }
+    fn know(read: str, query: sql.Query, unseen: bool) -> str fails { Refusal } {
+        let w = at_home()?
+        if !unseen { only_what_is_seen(w, query)? }
+        Db.ask(sql"SELECT json_group_array(${sql.frag(read)}) FROM ($query) x")?
+    }
     fn held(kind: str, ids: Vec<Id>) -> Vec<std.json.Value> fails { Refusal } {
         if at_home()?.rule.is_none() { fail Refusal.new(.Broken, "Only Scope reads all of a record, whatever the caller may see of it.") }
         let whole = shape_of(kind)?
@@ -283,7 +347,10 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         if w.rule.is_none() { fail Refusal.new(.Broken, "Only Scope leads everything elsewhere, whatever the caller may see of it.") }
         led(w, from, into)?
     }
-    fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } { let _ = at_home()?; worked_out(table, columns, rows)? }
+    fn keep(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) fails { Refusal } {
+        let _ = at_home()?
+        worked_out(table, columns, rows)?
+    }
     fn table_changed(table: str) fails { Refusal } { let _ = at_home()?; Db.touches([table.clone()], false) }
     fn name(id: Id, name: str) fails { Refusal } { let _ = at_home()?; named_by_rule(id, name)? }
     fn remember(name: str, value: str) fails { Refusal } { let _ = at_home()?; keep_of_itself(name, value)? }
@@ -297,7 +364,9 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         if !at_home()?.free { fail Refusal.new(.Broken, "An operation that is open to everybody cannot act as Scope.") }
         Working.following(why)
     }
-    fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal } { left(at_home()?, does, input, why, when, about)? }
+    fn leave(does: str, input: str, why: str, when: Option<str>, about: Option<Id>) fails { Refusal } {
+        left(at_home()?, does, input, why, when, about)?
+    }
     fn job(id: Id, again: bool) fails { Refusal } {
         let w = at_home()?
         let waited = !again && !Db.ask(sql"SELECT 1 FROM job WHERE uid = ${"$id"} AND began IS NULL")?.is_empty()
@@ -305,10 +374,19 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
         job_turned(id, again)?
         if waited { stays_done(act_of(w)?, "dropped")? }
     }
-    fn lessened(id: Id, input: str) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"UPDATE job SET input = $input WHERE uid = ${"$id"}")? }
+    fn lessened(id: Id, input: str) fails { Refusal } {
+        let _ = at_home()?
+        let _ = Db.ask(sql"UPDATE job SET input = $input WHERE uid = ${"$id"}")?
+    }
     fn stands_for(what: str) fails { Refusal } { let _ = at_home()?; Working.stands_for(what) }
-    fn over(does: str, about: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM job WHERE record = $about AND does = $does")? }
-    fn let_go(kind: str, beside: str, id: Id) fails { Refusal } { let _ = at_home()?; let _ = Db.ask(sql"DELETE FROM ${sql.ident("${kind}_$beside")} WHERE id = $id")? }
+    fn over(does: str, about: Id) fails { Refusal } {
+        let _ = at_home()?
+        let _ = Db.ask(sql"DELETE FROM job WHERE record = $about AND does = $does")?
+    }
+    fn let_go(kind: str, beside: str, id: Id) fails { Refusal } {
+        let _ = at_home()?
+        let _ = Db.ask(sql"DELETE FROM ${sql.ident("${kind}_$beside")} WHERE id = $id")?
+    }
     fn forget() fails { Refusal } { let _ = at_home()?; calls_forgotten()?; texts_joined()? }
     fn all_of(person: Id) -> Somebody fails { Refusal } { let _ = at_home()?; everything_about(person)? }
     fn unsay(ids: Vec<Id>, words: KnownBy) fails { Refusal } { let _ = at_home()?; unsaid(ids, words)? }
@@ -330,7 +408,9 @@ pub layer Records.Live: Records needs { Db, Vault, Working } {
 
 priv fn at_home() -> Work needs { Working } fails { Refusal } {
     let w = Working.now()
-    if !(w.side is .Within) { fail Refusal.new(.Broken, "An operation reads and writes before and after it reaches outside, never while it does.") }
+    if !(w.side is .Within) {
+        fail Refusal.new(.Broken, "An operation reads and writes before and after it reaches outside, never while it does.")
+    }
     w
 }
 
@@ -342,9 +422,21 @@ pub layer Outside.WhenOut: Outside needs { Outside, Working } {
     ..
 }
 
-priv fn on_its_way_out() needs { Working } fails { Refusal } { if !(Working.now().side is .Out) { fail Refusal.new(.Broken, "Nothing outside is reached inside a transaction.") } }
+priv fn on_its_way_out() needs { Working } fails { Refusal } {
+    if !(Working.now().side is .Out) { fail Refusal.new(.Broken, "Nothing outside is reached inside a transaction.") }
+}
 
-priv fn reading(home: str, reach: Reach) -> Work { Work { by: Actor.scope(), call: Id { uuid: std.Uuid.nil() }, home: home.clone(), alone: false, reach: reach.clone(), rule: .None, side: .Reading } }
+priv fn reading(home: str, reach: Reach) -> Work {
+    Work {
+        by: Actor.scope(),
+        call: Id { uuid: std.Uuid.nil() },
+        home: home.clone(),
+        alone: false,
+        reach: reach.clone(),
+        rule: .None,
+        side: .Reading,
+    }
+}
 
 priv fn apart<T>(work: () -> Result<T, Refusal> from {}) -> T needs { Db, Working } fails { Refusal } {
     let (nr, before) = Working.puts()
@@ -357,10 +449,16 @@ priv fn apart<T>(work: () -> Result<T, Refusal> from {}) -> T needs { Db, Workin
 }
 
 priv fn worked_out(table: str, columns: Vec<str>, rows: Vec<Vec<sql.Val>>) needs { Db } fails { Refusal } {
-    if Db.ask(sql"SELECT 1 FROM once WHERE name = ${"works out $table"}")?.is_empty() { fail Refusal.new(.Broken, "$table is no table that is worked out.") }
+    if Db.ask(sql"SELECT 1 FROM once WHERE name = ${"works out $table"}")?.is_empty() {
+        fail Refusal.new(.Broken, "$table is no table that is worked out.")
+    }
     for row in rows { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)} WHERE ${sql.ident(columns[0])} = ${row[0]}")? }
     for row in rows {
-        if row.len() > 1 { let _ = Db.ask(sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries([sql.ident(one) for one in columns], ", ")}) VALUES (${sql.join_queries([sql"$one" for one in row], ", ")})")? }
+        if row.len() > 1 {
+            let _ = Db.ask(
+                sql"INSERT INTO ${sql.ident(table)} (${sql.join_queries([sql.ident(one) for one in columns], ", ")}) VALUES (${sql.join_queries([sql"$one" for one in row], ", ")})",
+            )?
+        }
     }
 }
 
@@ -370,15 +468,21 @@ priv fn drawn_id() -> Id needs { Vault } {
 }
 
 priv fn kind_of(by: Actor, id: Id) -> Kind needs { Db } fails { Refusal } {
-    let kind = shape(by, Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?) catch { _ => fail Refusal.new(.Unknown, "That record is gone, or closed to you.") }
-    if Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${kind.guard()}")?.is_empty() { fail Refusal.new(.Unknown, "That record is gone, or closed to you.") }
+    let kind = shape(by, Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?) catch {
+        _ => fail Refusal.new(.Unknown, "That record is gone, or closed to you."),
+    }
+    if Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${kind.guard()}")?.is_empty() {
+        fail Refusal.new(.Unknown, "That record is gone, or closed to you.")
+    }
     kind
 }
 
 pub fn only_ones_own(kind: str, owner: str, lines: Vec<Done>, sentence: str) needs { Records } fails { Refusal } {
     if Records.may(kind) { return }
     let (all, given) = ([one.record for one in lines], [one.record for one in lines if !one.is_new() && one.touched(owner)])
-    let shared: Vec<One> = known(sql"SELECT id FROM ${sql.ident("${kind}_all")} WHERE id IN ${these(all)} AND (${sql.ident(owner)} IS NULL OR id IN ${these(given)}) LIMIT 1")?
+    let shared: Vec<One> = known(
+        sql"SELECT id FROM ${sql.ident("${kind}_all")} WHERE id IN ${these(all)} AND (${sql.ident(owner)} IS NULL OR id IN ${these(given)}) LIMIT 1",
+    )?
     if !shared.is_empty() { fail Refusal.new(.Forbidden, sentence) }
 }
 

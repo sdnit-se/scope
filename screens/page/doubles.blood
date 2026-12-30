@@ -34,7 +34,12 @@ fn Doubles.preview(mut s: Doubles, kind: str, ids: Vec<str>, mut d: web.Data) {
     let keep = (try scope.Id.parse(s.keeper)).ok() ?? return
     let others: Vec<scope.Id> = []
     for id in ids { if id != s.keeper { others.push((try scope.Id.parse(id)).ok() ?? return) } }
-    let before = scope.Find { kind: kind.clone(), fits: one_of("id", ids.clone()), order: .Some(["made_at"]), limit: .Some(scope.many.MOST_MERGED) }
+    let before = scope.Find {
+        kind: kind.clone(),
+        fits: one_of("id", ids.clone()),
+        order: .Some(["made_at"]),
+        limit: .Some(scope.many.MOST_MERGED),
+    }
     let merge = scope.many.Merge { kind: kind.clone(), into: keep, from: others, take: s.take.clone() }
     let show = scope.Find { kind: kind.clone(), fits: one_of("id", [s.keeper.clone()]), limit: .Some(1) }
     let steps: Vec<scope.Step> = [
@@ -71,7 +76,11 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
                 d.asks(mut s.pairs, "alike", scope.many.Alike { kind: at.open.clone(), id: one })
             }
             if ids.len() == 1 && !s.words.trim().is_empty() {
-                d.find(mut s.matches, scope.Find { kind: at.open.clone(), fits: .Some(scope.Where { words: .Some(s.words.trim().clone()) }), limit: .Some(12) })
+                d.find(mut s.matches, scope.Find {
+                    kind: at.open.clone(),
+                    fits: .Some(scope.Where { words: .Some(s.words.trim().clone()) }),
+                    limit: .Some(12),
+                })
             }
             s.asked = ""
             return
@@ -101,7 +110,8 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
             && (try std.json.decode<Compared>(reply.answers[0])).ok() is .Some(before)
             && before.rows.len() == ids.len() && ids.all({ id => before.rows.any({ r => r.id == id }) })
             && (try std.json.decode<Compared>(reply.answers[2])).ok() is .Some(after)
-            && after.rows.len() == 1 && after.rows[0].id == s.keeper {
+            && after.rows.len() == 1 && after.rows[0].id == s.keeper
+        {
             if !s.before.is_empty() && s.before != before.rows {
                 s.refusal = "The records have changed. Review them again."
                 return
@@ -152,14 +162,24 @@ impl web.Page<DoublesAt, DoublesSaid> for Doubles {
             },
             .Merge if s.after.is_some() && !s.seen.is_empty() && ids.contains(s.keeper) && s.refusal.is_empty() => {
                 s.saving = true
-                d.flights.push(web.Flight { id: s.call.clone(), steps: s.steps.clone(), expect: s.seen.clone(), report: true, says: std.json.encode(t"Merged."), turn: d.turn })
+                d.flights.push(web.Flight {
+                    id: s.call.clone(),
+                    steps: s.steps.clone(),
+                    expect: s.seen.clone(),
+                    report: true,
+                    says: std.json.encode(t"Merged."),
+                    turn: d.turn,
+                })
             },
             _ => (),
         }
     }
     fn view(s: Self, at: DoublesAt, mut v: web.View) { s.draw(at, mut v) }
 }
-const DOUBLES: web.Look = web.look("doubles", [.Grow, .Stack(.S5), .Pad(.None, .Line), .PadSide(.Bottom, .S5), .Scrolls, .Narrow([.PadSide(.Bottom, .None)])])
+const DOUBLES: web.Look = web.look("doubles", [
+    .Grow, .Stack(.S5), .Pad(.None, .Line), .PadSide(.Bottom, .S5), .Scrolls,
+    .Narrow([.PadSide(.Bottom, .None)]),
+])
 const PAIR: web.Look = web.look("pair", [.Row(.S4), .Wrap, .Edge(.Bottom, .Line), .Pad(.S4, .None), .Keep])
 const PAIR_NAMES: web.Look = web.look("pair-names", [.Stack(.S2), .Grow, .AtLeast(.Column), .Lines])
 
@@ -227,20 +247,24 @@ fn Doubles.suggestions(s: Doubles, at: DoublesAt, k: scope.Kind, ids: Vec<str>, 
     if !ids.is_empty() {
         part.field(mut v, t"Find another record", s.words, web.say(DoublesSaid.Search { words: web.TYPED }), sign: .Find)
         if !s.words.trim().is_empty() {
-            match s.matches.state() { .Waits => part.waits(mut v), .Sorry(why) => part.sorry(mut v, why), .Here => {
-                let found = false
-                for i in 0..s.matches.len() {
-                    let r = s.matches.row(i)
-                    if r.id == ids[0] { continue }
-                    found = true
-                    v.el("div", PAIR, [.Key(r.id.clone())]) { v =>
-                        let name = double_name(k, r)
-                        part.button(mut v, t"$name", pair_link(k.name, ids[0], r.id), kind: .Bare)
-                        v.texts("span", part.QUIET, details_of(k, r, v.tongue))
+            match s.matches.state() {
+                .Waits => part.waits(mut v),
+                .Sorry(why) => part.sorry(mut v, why),
+                .Here => {
+                    let found = false
+                    for i in 0..s.matches.len() {
+                        let r = s.matches.row(i)
+                        if r.id == ids[0] { continue }
+                        found = true
+                        v.el("div", PAIR, [.Key(r.id.clone())]) { v =>
+                            let name = double_name(k, r)
+                            part.button(mut v, t"$name", pair_link(k.name, ids[0], r.id), kind: .Bare)
+                            v.texts("span", part.QUIET, details_of(k, r, v.tongue))
+                        }
                     }
+                    if !found { part.empty(mut v, t"Nothing here fits.") }
                 }
-                if !found { part.empty(mut v, t"Nothing here fits.") }
-            } }
+            }
             return
         }
     }
@@ -255,7 +279,10 @@ fn Doubles.suggestions(s: Doubles, at: DoublesAt, k: scope.Kind, ids: Vec<str>, 
         v.el("div", PAIR, [.Key("$a $b")]) { v =>
             v.el("div", PAIR_NAMES, []) { v =>
                 v.texts("strong", part.STRONG, std.text.join(pair.names, ", "))
-                let how = [v.tongue.word(if named_in(k.fields, key) is .Some(f) { f.words.clone() } else { key.clone() }) for key in pair.why]
+                let how = [
+                    v.tongue.word(if named_in(k.fields, key) is .Some(f) { f.words.clone() } else { key.clone() })
+                    for key in pair.why
+                ]
                 let same = std.text.join(how, ", ")
                 v.says("span", part.QUIET, t"Same $same")
             }
@@ -267,11 +294,25 @@ fn Doubles.suggestions(s: Doubles, at: DoublesAt, k: scope.Kind, ids: Vec<str>, 
     }
 }
 fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
-    if at.open.is_empty() && v.knows { part.of_which(mut v, t"Likely doubles", [k.name.clone() for k in v.kinds if k.name is "company" | "person" && part.may_merge(k)], "/doubles"); return }
+    if at.open.is_empty() && v.knows {
+        part.of_which(mut v, t"Likely doubles", [
+            k.name.clone()
+            for k in v.kinds
+            if k.name is "company" | "person" && part.may_merge(k)
+        ], "/doubles")
+        return
+    }
     let .Some(kind) = v.kind(at.open) else { if v.knows { part.shut(mut v, at.open) } else { part.empty(mut v, t"Fetching ...") }; return }
     let k = kind.to_owned()
     let ids = at.chosen()
-    let title = if ids.is_empty() { t"Likely doubles" } else if ids.len() == 1 && s.picked.at(ids[0]) is .Some(r) { let name = double_name(k, r); t"Merge $name" } else { t"Merge records" }
+    let title = if ids.is_empty() {
+        t"Likely doubles"
+    } else if ids.len() == 1 && s.picked.at(ids[0]) is .Some(r) {
+        let name = double_name(k, r)
+        t"Merge $name"
+    } else {
+        t"Merge records"
+    }
     v.el("section", DOUBLES, [.Label(title.clone())]) { v =>
         v.el("header", part.INNER_TOP, []) { v =>
             part.button(mut v, t"Back to list", web.go(part.list_of(at.open)), kind: .Bare, sign: .Left, alone: true)
@@ -280,7 +321,11 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
         }
         if !part.may_merge(k) || ids.len() > scope.many.MOST_MERGED { part.empty(mut v, t"These records can't be merged."); return }
         if ids.len() < 2 { s.suggestions(at, k, ids, mut v); return }
-        if !s.refusal.is_empty() { part.sorry(mut v, v.tongue.word(s.refusal)); part.button(mut v, t"Try again", web.say(DoublesSaid.Again)); return }
+        if !s.refusal.is_empty() {
+            part.sorry(mut v, v.tongue.word(s.refusal))
+            part.button(mut v, t"Try again", web.say(DoublesSaid.Again))
+            return
+        }
         let .Some(result) = s.after else { part.empty(mut v, t"Fetching ..."); return }
         let different: Vec<MergeField> = []
         let same: Vec<MergeField> = []
@@ -306,20 +351,38 @@ fn Doubles.draw(s: Doubles, at: DoublesAt, mut v: web.View) {
     }
 }
 
-const MERGE_END: web.Look = web.look("merge-end", [.Row(.S4), .Keep, .Back(.Sheet), .Narrow([.Sticks(.Bottom), .Edge(.Top, .Line), .Pad(.S4, .None)])])
+const MERGE_END: web.Look = web.look("merge-end", [
+    .Row(.S4), .Keep, .Back(.Sheet),
+    .Narrow([.Sticks(.Bottom), .Edge(.Top, .Line), .Pad(.S4, .None)]),
+])
 const COMPARISON: web.Look = web.look("comparison", [.Scrolls, .Keep, .Wide(.Whole)])
 const SIDE_BY_SIDE: web.Look = web.look("side-by-side", [.Wide(.Whole), .AtStart])
-const FIELD_NAME: web.Look = web.look("field-name", [.Wide(.Name), .AtLeast(.Column), .Sticks(.Left), .Back(.Sheet), .AtStart, .Weight(.Plain), .Ink(.Soft), .Lines, .Edge(.Bottom, .Line)])
+const FIELD_NAME: web.Look = web.look("field-name", [
+    .Wide(.Name), .AtLeast(.Column), .Sticks(.Left), .Back(.Sheet), .AtStart, .Weight(.Plain), .Ink(.Soft), .Lines, .Edge(.Bottom, .Line),
+])
 const SIDE: web.Look = web.look("merge-side", [.AtLeast(.Side), .Pad(.S2, .S2), .Edge(.Bottom, .Line), .Weight(.Plain)])
-const MARK: web.Look = web.look("merge-mark", [.Square(.SignPlace), .Keep, .Row(.None), .Centered, .Round(.Corner), .Type(.Small), .Weight(.Strong), .Ink(.Ink), .Back(.UsGround),
-    .Is("other", [.Back(.Act), .Ink(.OnAct)])])
-const HEAD: web.Look = web.look("merge-head", [.Row(.S3), .Wrap, .Along(.Between), .Pad(.S2, .None), .Narrow([.Grow, .AtLeast(.Name), .Stack(.S2), .Across(.Start)])])
-const WHOSE: web.Look = web.look("merge-source", [.Row(.S3), .Lines, .Weight(.Strong), .Hand, .Hover([.Ink(.ActInk)]), .Focus([.Ring(.ActInk)])])
-const VALUE_PICK: web.Look = web.look("merge-value", [.Row(.S3), .Wide(.Whole), .LowAtLeast(.Field), .AtStart, .Pad(.S3, .S4), .Round(.Corner), .Lines,
-    .Is("can", [.Hand, .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])]), .Is("on", [.Back(.Chosen), .Weight(.Firm)]), .Is("empty", [.Ink(.Soft)]),
-    .Narrow([.LowAtLeast(.Catch), .Pad(.S3, .S2)])])
+const MARK: web.Look = web.look("merge-mark", [
+    .Square(.SignPlace), .Keep, .Row(.None), .Centered, .Round(.Corner), .Type(.Small), .Weight(.Strong), .Ink(.Ink), .Back(.UsGround),
+    .Is("other", [.Back(.Act), .Ink(.OnAct)]),
+])
+const HEAD: web.Look = web.look("merge-head", [
+    .Row(.S3), .Wrap, .Along(.Between), .Pad(.S2, .None),
+    .Narrow([.Grow, .AtLeast(.Name), .Stack(.S2), .Across(.Start)]),
+])
+const WHOSE: web.Look = web.look("merge-source", [
+    .Row(.S3), .Lines, .Weight(.Strong), .Hand, .Hover([.Ink(.ActInk)]), .Focus([.Ring(.ActInk)]),
+])
+const VALUE_PICK: web.Look = web.look("merge-value", [
+    .Row(.S3), .Wide(.Whole), .LowAtLeast(.Field), .AtStart, .Pad(.S3, .S4), .Round(.Corner), .Lines,
+    .Is("can", [.Hand, .Hover([.Back(.Point)]), .Focus([.Ring(.ActInk)])]),
+    .Is("on", [.Back(.Chosen), .Weight(.Firm)]),
+    .Is("empty", [.Ink(.Soft)]),
+    .Narrow([.LowAtLeast(.Catch), .Pad(.S3, .S2)]),
+])
 const EACH_FIELD: web.Look = web.look("merge-field", [.Keep, .Stack(.S1), .PadSide(.Bottom, .S3), .Edge(.Bottom, .Line)])
-const SAME: web.Look = web.look("merge-same", [.Row(.S3), .Ink(.Soft), .High(.Field), .Keep, .Hand, .Focus([.Ring(.ActInk)]), .Hover([.Ink(.ActInk)])])
+const SAME: web.Look = web.look("merge-same", [
+    .Row(.S3), .Ink(.Soft), .High(.Field), .Keep, .Hand, .Focus([.Ring(.ActInk)]), .Hover([.Ink(.ActInk)]),
+])
 const TOGETHER: web.Look = web.look("merged-values", [.Row(.S3), .Keep, .Wrap, .Lines])
 
 fn column_letter(col: u64) -> str {
@@ -355,16 +418,20 @@ fn Doubles.table(s: Doubles, k: scope.Kind, ids: Vec<str>, fields: Vec<MergeFiel
     }
     v.el("div", COMPARISON, [.Role("region"), .Label(t"Compare records"), .Attr("tabindex", "0")]) { v =>
         v.el("table", SIDE_BY_SIDE, [.Label(t"Compare records"), .Attr("style", "border-spacing:0")]) { v =>
-            v.el("thead", web.PLAIN, []) { v => v.el("tr", web.PLAIN, []) { v =>
-                v.el("th", FIELD_NAME, [.Attr("scope", "col")]) { v => v.say(t"Field") }
-                for col in 0..s.before.len() { v.el("th", SIDE, [.Attr("scope", "col")]) { v => s.head(k, col, mut v) } }
-            } }
-            v.el("tbody", web.PLAIN, []) { v => for f in fields {
-                v.el("tr", web.PLAIN, [.Key(f.name.clone())]) { v =>
-                    v.el("th", FIELD_NAME, [.Attr("scope", "row")]) { v => v.text(v.tongue.word(f.words)) }
-                    for col in 0..s.before.len() { v.el("td", SIDE, []) { v => s.cell(f, ids, col, result, mut v) } }
+            v.el("thead", web.PLAIN, []) { v =>
+                v.el("tr", web.PLAIN, []) { v =>
+                    v.el("th", FIELD_NAME, [.Attr("scope", "col")]) { v => v.say(t"Field") }
+                    for col in 0..s.before.len() { v.el("th", SIDE, [.Attr("scope", "col")]) { v => s.head(k, col, mut v) } }
                 }
-            } }
+            }
+            v.el("tbody", web.PLAIN, []) { v =>
+                for f in fields {
+                    v.el("tr", web.PLAIN, [.Key(f.name.clone())]) { v =>
+                        v.el("th", FIELD_NAME, [.Attr("scope", "row")]) { v => v.text(v.tongue.word(f.words)) }
+                        for col in 0..s.before.len() { v.el("td", SIDE, []) { v => s.cell(f, ids, col, result, mut v) } }
+                    }
+                }
+            }
         }
     }
 }

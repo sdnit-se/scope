@@ -1,7 +1,8 @@
 namespace part
 
 const SIZES: [(u64, u64, u64, u64); 14] = [
-    (7, 1, 19, 0), (10, 1, 34, 0), (15, 1, 55, 0), (20, 1, 80, 0), (26, 1, 108, 0), (18, 2, 68, 0), (20, 2, 78, 0), (24, 2, 97, 0), (30, 2, 116, 0), (18, 2, 68, 2), (20, 4, 81, 0), (24, 2, 92, 2), (26, 4, 107, 0), (30, 3, 115, 1),
+    (7, 1, 19, 0), (10, 1, 34, 0), (15, 1, 55, 0), (20, 1, 80, 0), (26, 1, 108, 0), (18, 2, 68, 0), (20, 2, 78, 0), (24, 2, 97, 0),
+    (30, 2, 116, 0), (18, 2, 68, 2), (20, 4, 81, 0), (24, 2, 92, 2), (26, 4, 107, 0), (30, 3, 115, 1),
 ]
 const RIGHTS: [str; 14] = ["", "18", "22", "26", "30", "34", "22 38", "24 42", "26 46", "28 50", "30 54", "32 58", "34 62", "26 46 66"]
 
@@ -22,11 +23,13 @@ pub fn square_of(text: str) -> Option<(u64, Vec<bool>)> {
         if right == 6 { right -= 1 }
         for n in 0..side {
             let y = if up { side - 1 - n } else { n }
-            for x in [right.to_u64(), right.to_u64() - 1] { if !q.set[y * side + x] {
-                let dark = bit < words.len() * 8 && (words[bit / 8] >> (7 - bit % 8)) & 1 == 1
-                bit += 1
-                q.dark[y * side + x] = dark != ((x + y) % 2 == 0)
-            } }
+            for x in [right.to_u64(), right.to_u64() - 1] {
+                if !q.set[y * side + x] {
+                    let dark = bit < words.len() * 8 && (words[bit / 8] >> (7 - bit % 8)) & 1 == 1
+                    bit += 1
+                    q.dark[y * side + x] = dark != ((x + y) % 2 == 0)
+                }
+            }
         }
         right -= 2
         up = !up
@@ -44,7 +47,11 @@ fn worded(bytes: Vec<u8>, size: u64) -> Vec<u64> {
     for _ in 0..std.num.min(4, all * 8 - bits.len()) { bits.push(false) }
     while bits.len() % 8 != 0 { bits.push(false) }
     let out: Vec<u64> = []
-    for i in 0..bits.len() / 8 { let word: u64 = 0; for n in 0..8u64 { word = word * 2 + (if bits[i * 8 + n] { 1 } else { 0 }) }; out.push(word) }
+    for i in 0..bits.len() / 8 {
+        let word: u64 = 0
+        for n in 0..8u64 { word = word * 2 + (if bits[i * 8 + n] { 1 } else { 0 }) }
+        out.push(word)
+    }
     let fill: u64 = 236
     while out.len() < all { out.push(fill); fill = if fill == 236 { 17 } else { 236 } }
     out
@@ -73,7 +80,10 @@ fn with_repairs(words: Vec<u64>, size: u64) -> Vec<u64> {
         from += long
         let left: Vec<u64> = block.clone()
         for _ in 0..repairs { left.push(0) }
-        for i in 0..block.len() { let first = left[i]; if first != 0 { for k in 0..by.len() { left[i + k] = left[i + k] ^ times(by[k], first) } } }
+        for i in 0..block.len() {
+            let first = left[i]
+            if first != 0 { for k in 0..by.len() { left[i + k] = left[i + k] ^ times(by[k], first) } }
+        }
         ends.push([left[i] for i in block.len()..left.len()])
         blocks.push(block)
     }
@@ -85,29 +95,53 @@ fn with_repairs(words: Vec<u64>, size: u64) -> Vec<u64> {
 
 fn frames(mut q: Square, size: u64) {
     let last = q.side - 1
-    for (cx, cy) in [(3u64, 3u64), (last - 3, 3u64), (3u64, last - 3)] { for dy in 0..9u64 { for dx in 0..9u64 {
-        let (x, y) = (cx.to_i64() + dx.to_i64() - 4, cy.to_i64() + dy.to_i64() - 4)
-        if x < 0 || y < 0 || x > last.to_i64() || y > last.to_i64() { continue }
-        let far = std.num.max(away_from(dx), away_from(dy))
-        q.put(x.to_u64(), y.to_u64(), far != 2 && far != 4)
-    } } }
+    for (cx, cy) in [(3u64, 3u64), (last - 3, 3u64), (3u64, last - 3)] {
+        for dy in 0..9u64 {
+            for dx in 0..9u64 {
+                let (x, y) = (cx.to_i64() + dx.to_i64() - 4, cy.to_i64() + dy.to_i64() - 4)
+                if x < 0 || y < 0 || x > last.to_i64() || y > last.to_i64() { continue }
+                let far = std.num.max(away_from(dx), away_from(dy))
+                q.put(x.to_u64(), y.to_u64(), far != 2 && far != 4)
+            }
+        }
+    }
     for i in 8..q.side - 8 { q.put(i, 6, i % 2 == 0); q.put(6, i, i % 2 == 0) }
     let at: Vec<u64> = [6]
     for one in RIGHTS[size].split(" ") { if (try std.num.parse_u64(one)).ok() is .Some(n) { at.push(n) } }
-    for cy in at { for cx in at { if !(cx == 6 && cy == 6 || cx == 6 && cy == last - 6 || cx == last - 6 && cy == 6) && size > 0 { for dy in 0..5u64 { for dx in 0..5u64 {
-        let far = std.num.max(if dx > 2 { dx - 2 } else { 2 - dx }, if dy > 2 { dy - 2 } else { 2 - dy })
-        q.put(cx + dx - 2, cy + dy - 2, far != 1)
-    } } } } }
+    for cy in at {
+        for cx in at {
+            if !(cx == 6 && cy == 6 || cx == 6 && cy == last - 6 || cx == last - 6 && cy == 6) && size > 0 {
+                for dy in 0..5u64 {
+                    for dx in 0..5u64 {
+                        let far = std.num.max(if dx > 2 { dx - 2 } else { 2 - dx }, if dy > 2 { dy - 2 } else { 2 - dy })
+                        q.put(cx + dx - 2, cy + dy - 2, far != 1)
+                    }
+                }
+            }
+        }
+    }
     let said = checked(8, 0x537, 10) ^ 0x5412
     for i in 0..15u64 {
         let dark = (said >> i) & 1 == 1
-        if i < 6 { q.put(8, i, dark) } else if i < 8 { q.put(8, i + 1, dark) } else if i == 8 { q.put(7, 8, dark) } else { q.put(14 - i, 8, dark) }
+        if i < 6 {
+            q.put(8, i, dark)
+        } else if i < 8 {
+            q.put(8, i + 1, dark)
+        } else if i == 8 {
+            q.put(7, 8, dark)
+        } else {
+            q.put(14 - i, 8, dark)
+        }
         if i < 8 { q.put(last - i, 8, dark) } else { q.put(8, q.side + i - 15, dark) }
     }
     q.put(8, q.side - 8, true)
     if size < 6 { return }
     let version = checked(size + 1, 0x1f25, 12)
-    for i in 0..18u64 { let dark = (version >> i) & 1 == 1; q.put(i / 3, i % 3 + q.side - 11, dark); q.put(i % 3 + q.side - 11, i / 3, dark) }
+    for i in 0..18u64 {
+        let dark = (version >> i) & 1 == 1
+        q.put(i / 3, i % 3 + q.side - 11, dark)
+        q.put(i % 3 + q.side - 11, i / 3, dark)
+    }
 }
 fn away_from(n: u64) -> u64 { if n > 4 { n - 4 } else { 4 - n } }
 fn checked(value: u64, by: u64, many: u64) -> u64 {
@@ -121,7 +155,20 @@ const SQUARE: web.Look = web.look("square", [.Square(.Name), .Round(.Corner), .F
 pub fn square(mut v: web.View, label: web.Words, text: str) {
     let .Some((side, dark)) = square_of(text) else { return }
     let path: str = ""
-    for y in 0..side { let x: u64 = 0; while x < side { let from = x; while x < side && dark[y * side + x] { x += 1 }; if x > from { path.push("M${from + 4} ${y + 4}h${x - from}v1h-${x - from}z") } else { x += 1 } } }
-    v.el("svg", SQUARE, [.Role("img"), .Label(label.clone()), .Attr("viewBox", "0 0 ${side + 8} ${side + 8}"), .Attr("shape-rendering", "crispEdges")]) { v => v.leaf("path", web.PLAIN, [.Attr("d", path), .Attr("fill", "#000")]) }
+    for y in 0..side {
+        let x: u64 = 0
+        while x < side {
+            let from = x
+            while x < side && dark[y * side + x] { x += 1 }
+            if x > from { path.push("M${from + 4} ${y + 4}h${x - from}v1h-${x - from}z") } else { x += 1 }
+        }
+    }
+    v.el("svg", SQUARE, [
+        .Role("img"), .Label(label.clone()),
+        .Attr("viewBox", "0 0 ${side + 8} ${side + 8}"),
+        .Attr("shape-rendering", "crispEdges"),
+    ]) { v =>
+        v.leaf("path", web.PLAIN, [.Attr("d", path), .Attr("fill", "#000")])
+    }
 }
 fn square_shown(mut v: web.View) { square(mut v, t"A square for the camera of a phone", "https://example.com") }

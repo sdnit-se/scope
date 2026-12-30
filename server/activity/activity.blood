@@ -29,16 +29,32 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.field("heading", "Title somebody wrote", .Text, searched: true)
     b.field("body", "Body", .Prose, searched: true, beside: "text")
     b.field("blocks", "Text as the editor keeps it", .Prose, beside: "text")
-    b.field("title", "Title", .Text, formula: scope.CALLED, reads: "heading body", shown: "through=heading begins=body", says: "The first line of the text until somebody writes a title.")
+    b.field(
+        "title", "Title", .Text, formula: scope.CALLED, reads: "heading body",
+        shown: "through=heading begins=body",
+        says: "The first line of the text until somebody writes a title.",
+    )
     b.field("sort", "Activity type", .Choice, choices: "note=Note, call=Call, meeting=Meeting, email=Mail")
     b.field("happened", "Occurred at", .Time)
-    b.field("at", "When", .Time, formula: "coalesce(t.happened, (SELECT a.at FROM act a WHERE a.id = r.made))", reads: "happened made_at", says: "When it happened, or else when it was written.")
+    b.field(
+        "at", "When", .Time,
+        formula: "coalesce(t.happened, (SELECT a.at FROM act a WHERE a.id = r.made))",
+        reads: "happened made_at",
+        says: "When it happened, or else when it was written.",
+    )
     b.field("about", "Relations", .Links, formula: scope.linking_by("about", "item", "target"), reads: "about.item about.target")
     b.field("origin", "HubSpot ID", .Text, program: true)
     b.field("origin_owner", "HubSpot owner", .Text, program: true)
-    b.field("said", "Said by somebody", .Flag, formula: by_somebody("t"), reads: "sort origin", says: "No for what the system before this one logged of its own changes and kept as notes. Nobody wrote those.")
+    b.field(
+        "said", "Said by somebody", .Flag, formula: by_somebody("t"), reads: "sort origin",
+        says: "No for what the system before this one logged of its own changes and kept as notes. Nobody wrote those.",
+    )
 
-    b.reads("timeline", "What has happened with a record: who, when, from what to what, and what was linked to it and taken off.", timeline)?
+    b.reads(
+        "timeline",
+        "What has happened with a record: who, when, from what to what, and what was linked to it and taken off.",
+        timeline,
+    )?
 
     b.once(KEEP_WRITTEN, "notes.recover", job: true)
     b.writes("notes.recover", "Gives a sort to old logs somebody wrote in before the search changed.", recovered, open: .Inside)?
@@ -46,7 +62,9 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
     b.view("dated", DATED, "What each link leads to, and when that happened. A mail that never left did not happen.")
     b.rule("a-link-needs-the-right-to-change", ["about"], [], may_be_linked)?
     b.rule("on-the-account", ["about"], [], on_the_account)?
-    b.rule("recruitment-stays-off-accounts", ["about", "person", "deal", "application"], ["item", "target", "trashed_at", "candidate", "known_as", "sort", "person"], off_the_accounts)?
+    b.rule("recruitment-stays-off-accounts", ["about", "person", "deal", "application"], [
+        "item", "target", "trashed_at", "candidate", "known_as", "sort", "person",
+    ], off_the_accounts)?
     b.rule("done-when-it-is-ticked", ["task"], ["state"], ticked)?
     b.rule("a-note-is-called-by-its-title-or-its-first-line", ["note"], ["heading", "body"], titled, checks: true, keeps: true)?
     b.rule("a-log-somebody-writes-in-becomes-a-note", ["note"], ["heading", "body"], written_in)?
@@ -57,7 +75,13 @@ pub fn area(mut b: scope.Book) needs { scope.Records } fails { scope.Refusal } {
 pub fn by_somebody(note: str) -> str { "($note.sort IS NOT NULL OR $note.origin IS NULL)" }
 
 priv fn title(heading: str, body: str) -> str {
-    let said = if (try heading.strip_prefix("Email: ")).ok() is .Some(rest) { rest.clone() } else if (try heading.strip_prefix("Email (not sent): ")).ok() is .Some(rest) { "Inte skickat: $rest" } else { heading.clone() }
+    let said = if (try heading.strip_prefix("Email: ")).ok() is .Some(rest) {
+        rest.clone()
+    } else if (try heading.strip_prefix("Email (not sent): ")).ok() is .Some(rest) {
+        "Inte skickat: $rest"
+    } else {
+        heading.clone()
+    }
     if said.trim().is_empty() { first_line(body) } else { said.trim().clone() }
 }
 
@@ -65,7 +89,11 @@ priv fn title(heading: str, body: str) -> str {
 priv struct Written { id: scope.Id, heading: Option<str>, body: Option<str> }
 
 priv fn titled(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    for one in scope.known<Written>(sql"SELECT n.id, n.heading, (SELECT x.body FROM note_text x WHERE x.id = n.id) AS body FROM note_all n WHERE n.id IN ${ids(lines)}")? { scope.Records.name(one.id, title(one.heading ?? "", one.body ?? ""))? }
+    for one in scope.known<Written>(
+        sql"SELECT n.id, n.heading, (SELECT x.body FROM note_text x WHERE x.id = n.id) AS body FROM note_all n WHERE n.id IN ${ids(lines)}",
+    )? {
+        scope.Records.name(one.id, title(one.heading ?? "", one.body ?? ""))?
+    }
 }
 
 pub fn first_line(body: str) -> str {
@@ -115,7 +143,9 @@ priv fn without_point(line: str) -> str {
     } else {
         let digits: u64 = 0
         while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
-        if digits > 0 && digits + 1 < rest.len() && rest.byte(digits) is '.' | ')' && rest.byte(digits + 1) == ' ' { rest = rest[digits + 1..].clone() }
+        if digits > 0 && digits + 1 < rest.len() && rest.byte(digits) is '.' | ')' && rest.byte(digits + 1) == ' ' {
+            rest = rest[digits + 1..].clone()
+        }
     }
     rest.trim_start()
 }
@@ -124,7 +154,9 @@ priv fn without_point(line: str) -> str {
 pub struct Addresses { mail_from: u64 = 0 }
 
 pub fn Addresses.end(mut a: Addresses, text: str, from: u64) -> Option<u64> {
-    if from >= text.len() || !std.text.is_ascii_alnum(text.byte(from)) || from > 0 && std.text.is_ascii_alnum(text.byte(from - 1)) { return .None }
+    if from >= text.len() || !std.text.is_ascii_alnum(text.byte(from)) || from > 0 && std.text.is_ascii_alnum(text.byte(from - 1)) {
+        return .None
+    }
     if text.byte(from) is 'h' | 'H' | 'w' | 'W' {
         let start = text[from..text.floor_char_boundary(from + 8)].lower()
         let www = start.starts_with("www.")
@@ -194,7 +226,11 @@ priv fn title_letters(rest: str, label: bool = false) -> str {
             let sign: view str = rest[from..at]
             if c == '`' && closing_ticks(rest, at, at - from) is .Some(end) {
                 let code: view str = rest[at..end]
-                if code.starts_with(" ") && code.ends_with(" ") && !code.trim().is_empty() { out.push(code[1..code.len() - 1]) } else { out.push(code) }
+                if code.starts_with(" ") && code.ends_with(" ") && !code.trim().is_empty() {
+                    out.push(code[1..code.len() - 1])
+                } else {
+                    out.push(code)
+                }
                 at = end + sign.len()
                 continue
             }
@@ -227,10 +263,21 @@ priv fn title_letters(rest: str, label: bool = false) -> str {
             }
             if at > from { continue }
         }
-        if rest[at..].starts_with("[[record:") && (try rest.find_from("]]", at)).ok() is .Some(end) { let said = rest[at + 9..end].clone().splitn(":", 3); if said.len() == 3 { out.push(said[2]); at = end + 2; continue } }
+        if rest[at..].starts_with("[[record:") && (try rest.find_from("]]", at)).ok() is .Some(end) {
+            let said = rest[at + 9..end].clone().splitn(":", 3)
+            if said.len() == 3 {
+                out.push(said[2])
+                at = end + 2
+                continue
+            }
+        }
         if links && (c == '[' || c == '!' && rest[at..].starts_with("![")) {
             let open = if c == '!' { at + 1 } else { at }
-            if closing_bracket(rest, open, ']') is .Some(close) && close + 1 < rest.len() && rest.byte(close + 1) == '(' && closing_bracket(rest, close + 1, ')') is .Some(end) {
+            if closing_bracket(rest, open, ']') is .Some(close)
+                && close + 1 < rest.len()
+                && rest.byte(close + 1) == '('
+                && closing_bracket(rest, close + 1, ')') is .Some(end)
+            {
                 out.push(title_letters(rest[open + 1..close], true))
                 at = end + 1
                 continue
@@ -334,7 +381,9 @@ priv fn on_the_account(lines: Vec<scope.Done>) needs { scope.Records } fails { s
         if there is .Some(at) && before[at].target == one.target {
             if before[at].by_rule { changes.push(scope.Change { kind: "about", id: .Some(id), trash: .Some(false) }) }
         } else {
-            changes.push(scope.Change.make("about", if there.is_some() { scope.Records.fresh()? } else { id }, [scope.to("item", one.item), scope.to("target", one.target)]))
+            changes.push(scope.Change.make("about", if there.is_some() { scope.Records.fresh()? } else { id }, [
+                scope.to("item", one.item), scope.to("target", one.target),
+            ]))
         }
     }
     let _ = scope.Records.put(changes)?
@@ -369,7 +418,9 @@ priv fn ticked(tasks: Vec<scope.Done>) needs { scope.Records } fails { scope.Ref
     for task in tasks {
         if task.rule == .Some("merge") { continue }
         let done = task.value("state") == "done"
-        if done != (task.before("state") == "done") { changes.push(scope.Change.to("task", task.record, [scope.to("finished_at", if done { now } else { "" })])) }
+        if done != (task.before("state") == "done") {
+            changes.push(scope.Change.to("task", task.record, [scope.to("finished_at", if done { now } else { "" })]))
+        }
     }
     let _ = scope.Records.put(changes)?
 }
@@ -421,5 +472,9 @@ priv fn recovered(ask: CheckNotes) -> scope.Nothing needs { scope.Records } fail
 }
 
 priv fn written_as_text(lines: Vec<scope.Done>) needs { scope.Records } fails { scope.Refusal } {
-    let _ = scope.Records.put([scope.Change.to(line.kind, line.record, [scope.to("blocks", "")]) for line in lines if !line.is_new() && line.rule != .Some("merge") && !line.touched("blocks")])?
+    let _ = scope.Records.put([
+        scope.Change.to(line.kind, line.record, [scope.to("blocks", "")])
+        for line in lines
+        if !line.is_new() && line.rule != .Some("merge") && !line.touched("blocks")
+    ])?
 }

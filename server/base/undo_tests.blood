@@ -9,13 +9,21 @@ priv fn leaves_a_job(
     as_a_call({ => try {
         if !first.is_empty() { provide { Working.Live(w.clone()) } { let _ = written(w, first)? } }
         provide { Working.Live(w.clone()) } { left(w, "change", std.json.encode(these_changes(then)), why, .None)? }
-    } })?
+    }
+    })?
     ("$call", Call { id: .Some(id_of(why)), steps: [step("change", these_changes(then))] })
 }
 
 priv fn job_is_done(by: Actor, job: Call) needs { Db, Vault, Outside } fails { Refusal } {
     let book = working_book()?
-    as_a_call({ => try { let _ = done(book, job, by, true)?; let _ = Db.ask(sql"DELETE FROM job WHERE uid = ${"${job.id ?? new_id()}"}")? } })?
+    as_a_call(
+        { =>
+            try {
+                let _ = done(book, job, by, true)?
+                let _ = Db.ask(sql"DELETE FROM job WHERE uid = ${"${job.id ?? new_id()}"}")?
+            }
+        },
+    )?
 }
 
 test "what a call left to be done goes with it, before it is done and after, unless that has left Scope" {
@@ -54,7 +62,14 @@ test "what a call left to be done goes with it, before it is done and after, unl
             let (sent, letter) = leaves_a_job(sven, [Change.make("task", new_id(), [to("title", "Seven")])], [])?
             let _ = Db.ask(sql"UPDATE job SET began = :now WHERE every IS NULL")?
             assert undone(sven, sent)? == "moved: This has left Scope, so it cannot be taken back."
-            as_a_call({ => try { stays_done(Act { id: call_noted(worked(working_book()?, sven, letter.id))?.0, scope: false }, "sent")?; let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")? } })?
+            as_a_call(
+                { =>
+                    try {
+                        stays_done(Act { id: call_noted(worked(working_book()?, sven, letter.id))?.0, scope: false }, "sent")?
+                        let _ = Db.ask(sql"DELETE FROM job WHERE every IS NULL")?
+                    }
+                },
+            )?
             assert undone(sven, sent)? == "moved: Something has been done because of this and cannot be taken back by itself."
                 && undone(
                     sven, "${letter.id ?? new_id()}"
@@ -145,7 +160,10 @@ test "what was changed on many at once goes back on all of them, or on none when
             let _ = tried(
                 sven,
                 "change",
-                these_changes([Change.make("task", ids[i], [to("title", "Task $i"), to("state", if i % 3 == 0 { "doing" } else { "todo" })]) for i in 0..ids.len()])
+                these_changes([
+                    Change.make("task", ids[i], [to("title", "Task $i"), to("state", if i % 3 == 0 { "doing" } else { "todo" })])
+                    for i in 0..ids.len()
+                ])
             )?
             let (before, states) = (all_values()?, sql"""
                 SELECT group_concat(n || ' ' || state, ' ' ORDER BY state) FROM (SELECT state, count(*) AS n FROM task
@@ -176,7 +194,10 @@ test "picked records skip just the field another seller wrote, both on change an
             let (a, b, c) = (new_id(), new_id(), new_id())
             wrote(sven, [Change.make("task", id, [to("title", "Was")]) for id in [a, b, c]])?
             wrote(tove, [Change.to("task", b, [to("title", "Hers")])])?
-            let changes = [Change { from: .Some(objected([to("title", "Was")])), ..Change.to("task", id, [to("title", "Now")]) } for id in [a, b, c]]
+            let changes = [
+                Change { from: .Some(objected([to("title", "Was")])), ..Change.to("task", id, [to("title", "Now")]) }
+                for id in [a, b, c]
+            ]
             let all = sql"SELECT group_concat(title, ' ' ORDER BY title) FROM task"
             assert (try called(sven, "change", these_changes(changes))).is_err() && Db.ask(all)? == "Hers Was Was"
             let sent = called(sven, "change", Changes { changes, skip_moved: .Some(true) })?
@@ -277,7 +298,10 @@ test "what lay in the trash lies there again as it did, and a secret is not made
             assert Db.ask(stands)? == "todo -" && undone(sven, undo)? == "done" && Db.ask(stands)? == "done $when"
             let key = new_id()
             let _ = as_scope([Change.make("setting", key, [to("name", "key"), to("words", "A key")])])?
-            let calls = [at(called(olga, "change", these_changes([Change.to("setting", key, [to("secret", word)])]))?, "id") for word in ["one", "two"]]
+            let calls = [
+                at(called(olga, "change", these_changes([Change.to("setting", key, [to("secret", word)])]))?, "id")
+                for word in ["one", "two"]
+            ]
             assert undone(olga, calls[0])? == "moved: Somebody has changed Secret value since."
                 && undone(olga, calls[1])? == "moved: Secret value is secret, so the old one is gone."
             let other = new_id()
@@ -325,21 +349,24 @@ priv fn all_values() -> Map<str, str> needs { Db, std.test.Asserts } fails { Ref
             SELECT json_group_array(json_object('id', r.uid, 'all', json(${object_of(parts)})))
               FROM ${sql.ident(table)} t JOIN record r ON r.id = t.id
             """)?)? {
-            for name in keys_of(row.all) {
-                let value = row.all.get(name) ?? .Null; if !(value is .Null) { out.insert(if table == "latest" { "${row.id} latest.$name" } else { "${row.id} $name" }, std.json.encode(value)) }
+                for name in keys_of(row.all) {
+                    let value = row.all.get(name) ?? .Null
+                    if !(value is .Null) {
+                        out.insert(if table == "latest" { "${row.id} latest.$name" } else { "${row.id} $name" }, std.json.encode(value))
+                    }
+                }
             }
-        }
     }
     for row in decoded<Vec<Registered>>(Db.ask(sql"""
         SELECT json_group_array(json_object('id', uid, 'name', name, 'trashed', trashed)) FROM record
           WHERE kind IN ('company', 'person', 'deal', 'task', 'note', 'about')
         """)?)? {
-        out.insert("${row.id} record.name", (row.name ?? "").clone())
-        must(
-            out.lookup("${row.id} trashed") == .Some("${row.trashed}"),
-            "${row.id} is in the trash and not in the trash"
-        )
-    }
+            out.insert("${row.id} record.name", (row.name ?? "").clone())
+            must(
+                out.lookup("${row.id} trashed") == .Some("${row.trashed}"),
+                "${row.id} is in the trash and not in the trash"
+            )
+        }
     out
 }
 
@@ -595,7 +622,9 @@ priv fn judged(
     }
 }
 
-test "whatever a few people do and take back in any order, exactly that goes back, and nothing that somebody else has done since" (seed: u64) {
+test "whatever a few people do and take back in any order, exactly that goes back, and nothing that somebody else has done since" (
+    seed: u64
+) {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Db.Tried, Vault.Live(WORD), Outside.Pretend } {
             let (sven, tove, olga) = (hired("Sven", ["seller"])?, hired("Tove", ["seller"])?, olga()?)
@@ -621,15 +650,16 @@ test "whatever a few people do and take back in any order, exactly that goes bac
                     let changes = some_changes(mut d, there, true)
                     let merges = some_merge(mut d, there)
                     let steps: Vec<Step> = if d.often(6)
-                        && merges is .Some(merge) {
-                            [step("merge", merge)]
-                        } else if erases {
-                            [step("erase", Erase { id: uuid_of(d.one(all)) })]
-                        } else if changes.is_empty() {
-                            continue
-                        } else {
-                            [step("change", these_changes(changes))]
-                        }
+                        && merges is .Some(merge)
+                    {
+                        [step("merge", merge)]
+                    } else if erases {
+                        [step("erase", Erase { id: uuid_of(d.one(all)) })]
+                    } else if changes.is_empty() {
+                        continue
+                    } else {
+                        [step("change", these_changes(changes))]
+                    }
                     let steps_were = steps.clone()
                     let went = try quietly(
                         book, by, Call { id: .Some(id), part_of: if part { .Some(imports[at]) } else { .None }, steps }
@@ -657,8 +687,12 @@ test "whatever a few people do and take back in any order, exactly that goes bac
                     if more != first { these.push(more); these.sort(); ask.also = [uuid_of(deeds[more].call)] }
                 }
                 if d.often(60) {
-                    for one in who { if one.0 == deeds[first].who { name = one.0.clone()
-                    by = one.1.clone() } }
+                    for one in who {
+                        if one.0 == deeds[first].who {
+                            name = one.0.clone()
+                            by = one.1.clone()
+                        }
+                    }
                 }
                 let went = try quietly(book, by, Call { id: .Some(id), steps: [step("undo", ask)] })
                 let (after, said) = (all_values()?, if went is .Err(e) { said_no(e) } else { "done" })
@@ -708,7 +742,10 @@ test "what one person has done goes back whole, the last first" (seed: u64) {
             let began = all_values()?
             for _ in 0u64..60 {
                 let (id, before) = (some_id(mut d), all_values()?)
-                if (try quietly(book, sven, Call { id: .Some(id), steps: [step("change", these_changes(some_changes(mut d, records_there()?, false)))] })).is_ok() {
+                if (try quietly(book, sven, Call {
+                    id: .Some(id),
+                    steps: [step("change", these_changes(some_changes(mut d, records_there()?, false)))],
+                })).is_ok() {
                     deeds.push(deed("$id", "sven", before, all_values()?)?)
                 }
             }

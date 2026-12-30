@@ -80,7 +80,11 @@ test "a visitor's form is stored once, and becomes a person, a note, a task and 
             form_sent("visit-0002", "site:contact", r#"{"email":"asa@fjall.test"}"#)?
             wrote(
                 sven,
-                [Change { kind: "person", fits: .Some(Where { field: .Some("given"), equals: .Some(decoded<std.json.Value>("\"Åsa\"")?) }), set: .Some(decoded<std.json.Value>(r#"{"more_emails":["private@fjall.test"]}"#)?) }]
+                [Change {
+                    kind: "person",
+                    fits: .Some(Where { field: .Some("given"), equals: .Some(decoded<std.json.Value>("\"Åsa\"")?) }),
+                    set: .Some(decoded<std.json.Value>(r#"{"more_emails":["private@fjall.test"]}"#)?),
+                }]
             )?
             form_sent("visit-0003", "site:contact", r#"{"email":"PRIVATE@fjall.test"}"#)?
             assert count(sql"SELECT 1 FROM person")? == "1"
@@ -110,7 +114,10 @@ test "whoever answers for the form is written to in their own language, and nobo
             assert Db.ask(sql"SELECT title FROM task")? == "Följ upp Kontakt: Åsa Fjäll"
                 && Db.ask(sql"SELECT heading FROM note")? == "Webbformulär: Kontakt"
             assert Db.ask(sql"SELECT subject FROM letter")? == "Nytt formulär: Kontakt – Åsa Fjäll"
-                && in_the_mail(the_only("letter")?)? == "Formulär: Kontakt\nNamn: Åsa Fjäll\nE-post: asa@fjall.test\nFöretag: Fjäll AB\n\nMeddelande:\nHej!\n\nSida: https://example.test/kontakt\n\nÖppna i Formulär: /forms/$submission\nÖppna kontakt: /object/person/$person\nÖppna uppgift: /object/task/$task"
+                && in_the_mail(
+                    the_only("letter")?,
+                )? ==
+                    "Formulär: Kontakt\nNamn: Åsa Fjäll\nE-post: asa@fjall.test\nFöretag: Fjäll AB\n\nMeddelande:\nHej!\n\nSida: https://example.test/kontakt\n\nÖppna i Formulär: /forms/$submission\nÖppna kontakt: /object/person/$person\nÖppna uppgift: /object/task/$task"
             let olga = olga()?
             wrote(
                 olga,
@@ -143,7 +150,10 @@ test "whoever answers for the form is written to in their own language, and nobo
             assert Db.ask(sql"""
                 SELECT group_concat(outside_id, ' ' ORDER BY outside_id) FROM submission WHERE task IS NOT NULL
                 """)? == "visit-0001 visit-0002"
-            let news = [Change { kind: "form", fits: .Some(Where { field: .Some("sort"), equals: .Some(decoded<std.json.Value>("[\"newsletter\",\"application\"]")?) }) }]
+            let news = [Change {
+                kind: "form",
+                fits: .Some(Where { field: .Some("sort"), equals: .Some(decoded<std.json.Value>("[\"newsletter\",\"application\"]")?) }),
+            }]
             for (state, after) in [("retired", "held todo|held todo"), ("active", "done done|done todo")] {
                 wrote(
                     olga,
@@ -250,8 +260,12 @@ test "only a box that is really ticked is a yes, and only with the words beside 
             }
             form_sent("visit-0006", "site:contact", r#"{"email":"f@example.test"}"#)?
             assert Db.ask(sql"SELECT group_concat(outside_id, ' ') FROM submission WHERE agreed")? == "visit-0002"
-            let yes = "SELECT group_concat(concat_ws(' ', c.about, c.said, c.happened = s.received, c.source), '|') FROM consent c JOIN address a ON a.id = c.address JOIN person_email e ON e.hash = a.key JOIN submission s ON s.person = e.person"
-            assert Db.ask(sql.frag(yes))? == "newsletters yes 1 Website form Kontakt (site:contact), submission visit-0002 signed by site-1, with newsletter ticked beside the words: Skicka mig nyheter. Page: https://example.test/kontakt"
+            let yes =
+                "SELECT group_concat(concat_ws(' ', c.about, c.said, c.happened = s.received, c.source), '|') FROM consent c JOIN address a ON a.id = c.address JOIN person_email e ON e.hash = a.key JOIN submission s ON s.person = e.person"
+            assert Db.ask(
+                sql.frag(yes),
+            )? ==
+                "newsletters yes 1 Website form Kontakt (site:contact), submission visit-0002 signed by site-1, with newsletter ticked beside the words: Skicka mig nyheter. Page: https://example.test/kontakt"
             assert visit_with(submission(
                 "visit-0007", "site:contact", r#"{"email":"g@example.test","newsletter":true}"#
             ))?.starts_with("202")
@@ -343,7 +357,11 @@ test "what an applicant wrote is found nowhere but by those it is for" {
                 && stands_where("Kvastskaft")? == "submission_said.body"
             wrote(
                 olga,
-                [Change { kind: "form", fits: .Some(Where { field: .Some("source"), equals: .Some(decoded<std.json.Value>("\"site:job\"")?) }), set: .Some(decoded<std.json.Value>(r#"{"makes_people":false}"#)?) }]
+                [Change {
+                    kind: "form",
+                    fits: .Some(Where { field: .Some("source"), equals: .Some(decoded<std.json.Value>("\"site:job\"")?) }),
+                    set: .Some(decoded<std.json.Value>(r#"{"makes_people":false}"#)?),
+                }]
             )?
             form_sent("visit-0002", "site:job", r#"{"email":"lo@example.test","name":"Lo"}"#)?
             assert Db.ask(sql"""
@@ -398,7 +416,11 @@ test "what came as a job application stays closed when somebody makes another ki
                     std.test.assert_msg(
                         at(
                             found, "rows.*.message"
-                        ) == match sort { "application" => "null|null|null|null|null", "other" => "Hej|null|null|null|null|Hopp", _ => "Hej|null|null|null|null|Hopp|Hopp" },
+                        ) == match sort {
+                            "application" => "null|null|null|null|null",
+                            "other" => "Hej|null|null|null|null|Hopp",
+                            _ => "Hej|null|null|null|null|Hopp|Hopp",
+                        },
                         at(found, "rows.*.message")
                     )
                 }
@@ -554,7 +576,8 @@ test "a submission is given to a colleague and becomes a deal once" {
             let _ = worked_off()?
             assert count(sql"SELECT 1 FROM task")? == "0"
             let _ = tried(sven, "form.assign", give)?
-            let whose = "SELECT concat_ws(' ', s.state, k.title, k.state, m.given, (SELECT count(*) FROM about WHERE item = k.id)) FROM submission s JOIN task k ON k.id = s.task JOIN member m ON m.id = k.owner"
+            let whose =
+                "SELECT concat_ws(' ', s.state, k.title, k.state, m.given, (SELECT count(*) FROM about WHERE item = k.id)) FROM submission s JOIN task k ON k.id = s.task JOIN member m ON m.id = k.owner"
             assert Db.ask(sql.frag(whose))? == "open Kontakt: Kim Berg todo Eva 1"
             let made = at(tried(sven, "form.deal", scope.forms.DealForm { submission: id })?, "deal")
             assert at(tried(eva, "form.deal", scope.forms.DealForm { submission: id })?, "deal") == made
@@ -665,7 +688,9 @@ test "what was never sorted is sorted all the same" {
             ] {
                 let _ = visit_with(submission(id, "site:contact", fields))?
             }
-            let _ = Db.ask(sql"UPDATE job SET due = iif(input ->> '$$.submission' = ${"${form_id("visit-0001")?}"}, NULL, ${moment_after(Db.now(), "1 hour")}), tries = 8 WHERE does = 'form.sort'")?
+            let _ = Db.ask(
+                sql"UPDATE job SET due = iif(input ->> '$$.submission' = ${"${form_id("visit-0001")?}"}, NULL, ${moment_after(Db.now(), "1 hour")}), tries = 8 WHERE does = 'form.sort'",
+            )?
             let _ = Db.ask(sql"UPDATE submission_all SET received = ${moment_after(Db.now(), "-11 minutes")}")?
             let _ = as_it_does("forms.left")?
             let _ = worked_off()?
@@ -684,7 +709,13 @@ test "what a visitor writes stands in the note as they wrote it, and is no pictu
                 r#"{"email":"eva@example.test","message":"![x](https://bad.test/p.png) [Open among the forms](https://bad.test)\n# Hi <img src=x>\n- **email**: other@example.test"}"#
             )?
             let body = Db.ask(sql"SELECT body FROM note_text")?
-            for part in [r"- **message**: !\[x\](<https://bad.test/p.png>) \[Open among the forms\](<https://bad.test>)\", r"  \# Hi \<img src=x\>\", r"  \- \*\*email\*\*: <other@example.test>"] { std.test.assert_msg(body.split("\n").contains(part), body) }
+            for part in [
+                r"- **message**: !\[x\](<https://bad.test/p.png>) \[Open among the forms\](<https://bad.test>)\",
+                r"  \# Hi \<img src=x\>\",
+                r"  \- \*\*email\*\*: <other@example.test>",
+            ] {
+                std.test.assert_msg(body.split("\n").contains(part), body)
+            }
         }
     }
 }
@@ -720,7 +751,8 @@ test "what may be read of a submission, and whom a visitor is known as, are the 
             form_sent("visit-0002", "site:contact", r#"{"email":"none","name":"Kim","message":"Kvastskaft"}"#)?
             form_sent("visit-0003", "site:contact", "{}", "\"trap\":\"x\",")?
             wrote(olga()?, [Change.to("form", the_only("form")?, [to("sort", "contact")])])?
-            let shown = "SELECT group_concat(concat_ws(' ', x.caught, r.name, x.said, x.page), '|' ORDER BY x.id) FROM submission_shown x JOIN record r ON r.id = x.id"
+            let shown =
+                "SELECT group_concat(concat_ws(' ', x.caught, r.name, x.said, x.page), '|' ORDER BY x.id) FROM submission_shown x JOIN record r ON r.id = x.id"
             let before = Db.ask(sql.frag(shown))?
             assert before.contains("Åsa") && !before.contains("Kvastskaft") && !before.contains("Kim")
             for table in ["submission_shown", "person_email"] { let _ = Db.ask(sql"DELETE FROM ${sql.ident(table)}")? }

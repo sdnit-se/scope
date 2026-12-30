@@ -140,7 +140,9 @@ priv fn is_one_of_us(email: str) needs { scope.Records, scope.Vault } fails { sc
 priv struct Counted { letter: str }
 
 priv fn forget_what_counted() needs { scope.Records } fails { scope.Refusal } {
-    let old: Vec<Counted> = scope.known(sql"SELECT letter FROM letter_outside WHERE at <= ${scope.moment_after(scope.moment(), "-${scope.LETTERS_DAYS} days")}")?
+    let old: Vec<Counted> = scope.known(
+        sql"SELECT letter FROM letter_outside WHERE at <= ${scope.moment_after(scope.moment(), "-${scope.LETTERS_DAYS} days")}",
+    )?
     scope.Records.keep("letter_outside", ["letter"], [[sql.text(one.letter)] for one in old])?
 }
 
@@ -179,10 +181,16 @@ priv fn not_too_many(to: str, what: str) needs { scope.Records, scope.Vault } fa
         FROM letter_outside WHERE at > $since
         """)?
     if what == "email" && gone[0].mine >= scope.ADDRESSES_A_DAY {
-        fail scope.Refusal.new(.Forbidden, "So many letters about a new address have gone for you today that no more go now. Try again tomorrow.")
+        fail scope.Refusal.new(
+            .Forbidden,
+            "So many letters about a new address have gone for you today that no more go now. Try again tomorrow.",
+        )
     }
     if gone[0].there < scope.LETTERS_TO_ONE && gone[0].outside < scope.LETTERS_IN_ALL { return }
-    fail scope.Refusal.new(.Forbidden, "So many letters have gone there or to others outside that no more go now. Try again in ${scope.LETTERS_DAYS} days at the latest.")
+    fail scope.Refusal.new(
+        .Forbidden,
+        "So many letters have gone there or to others outside that no more go now. Try again in ${scope.LETTERS_DAYS} days at the latest.",
+    )
 }
 
 @derive(std.Json)

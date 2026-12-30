@@ -44,18 +44,38 @@ fn Submissions.asks(mut s: Submissions, at: TodayAt, mut d: web.Data) {
             s.filter = filter
             s.answers = web.Asked.none()
         }
-        d.find(mut s.answers, scope.Find { kind: "submission", order: .Some(["-received"]), fits: all_of(fits), limit: .Some(FORM_PAGE + 1), skip: .Some(skip) })
+        d.find(mut s.answers, scope.Find {
+            kind: "submission",
+            order: .Some(["-received"]),
+            fits: all_of(fits),
+            limit: .Some(FORM_PAGE + 1),
+            skip: .Some(skip),
+        })
         if d.kind("form").is_some() {
             let active = scope.Where { field: .Some("state"), equals: .Some(.Str { value: "active" }) }
-            d.find(mut s.forms, scope.Find { kind: "form", order: .Some(["name"]), fits: all_of([active, no_application("sort")]), limit: .Some(2000) })
+            d.find(mut s.forms, scope.Find {
+                kind: "form",
+                order: .Some(["name"]),
+                fits: all_of([active, no_application("sort")]),
+                limit: .Some(2000),
+            })
             let all = submission_filters(TodayAt { form: "", ..at.clone() })
-            let (_, answer) = d.look<scope.Total, FormCounts>("total", scope.Total { kind: "submission", by: .Some("form"), fits: all_of(all) })
+            let (_, answer) = d.look<scope.Total, FormCounts>("total", scope.Total {
+                kind: "submission",
+                by: .Some("form"),
+                fits: all_of(all),
+            })
             s.counted = answer.is_some()
             s.counts = if answer is .Some(it) { it.groups.clone() } else { [] }
         }
     }
     if at.open.starts_with("submission:") && changes && d.kind("member").is_some() {
-        d.find(mut s.colleagues, scope.Find { kind: "member", fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }), order: .Some(["name"]), limit: .Some(2000) })
+        d.find(mut s.colleagues, scope.Find {
+            kind: "member",
+            fits: .Some(scope.Where { field: .Some("left_at"), empty: .Some(true) }),
+            order: .Some(["name"]),
+            limit: .Some(2000),
+        })
     }
 }
 
@@ -64,7 +84,9 @@ const FORM_PAGE: u64 = 100
 fn no_application(field: str) -> scope.Where { scope.Where { field: .Some(field.clone()), differs: .Some(.Str { value: "application" }) } }
 
 fn submission_filters(at: TodayAt) -> Vec<scope.Where> {
-    let fits: Vec<scope.Where> = [scope.Where { any: .Some([scope.Where { field: .Some("form"), empty: .Some(true) }, no_application("form.sort")]) }]
+    let fits: Vec<scope.Where> = [scope.Where {
+        any: .Some([scope.Where { field: .Some("form"), empty: .Some(true) }, no_application("form.sort")]),
+    }]
     if at.only.is_empty() { fits.push(scope.Where { field: .Some("state"), differs: .Some(.Str { value: "spam" }) }) }
     else { fits.push(scope.Where { field: .Some("state"), equals: .Some(.Str { value: at.only.clone() }) }) }
     if (try scope.Id.parse(at.form)).ok() is .Some(form) { fits.push(web.is("form", form)) }
@@ -80,14 +102,26 @@ fn Submissions.filters(s: Submissions, mut v: web.View, at: TodayAt) {
     let choices: Vec<part.Item> = []
     let all = TodayAt { form: "", open: "", skip: "", ..at.clone() }
     let label = t"All forms"
-    choices.push(part.Item { words: label.clone(), act: web.shuts().and(web.go(web.to("today", all))), marks: .One, on: at.form.is_empty() })
+    choices.push(part.Item {
+        words: label.clone(),
+        act: web.shuts().and(web.go(web.to("today", all))),
+        marks: .One,
+        on: at.form.is_empty(),
+    })
     for n in 0..s.forms.len() {
         let f = s.forms.row(n)
         let count = if s.counts.find_index({ g => g.key is .Some(k) && k.id == f.id }) is .Some(i) { s.counts[i].count } else { 0u64 }
         let here = "${f.id}" == at.form
         if here { label = t"${f.name}" }
         let owner: Option<web.Link> = if f.owner is .Some(who) { .Some(web.Link { kind: .Some("member"), ..who.clone() }) } else { .None }
-        choices.push(part.Item { words: t"${f.name}", act: web.shuts().and(web.go(web.to("today", TodayAt { form: "${f.id}", ..all.clone() }))), marks: .One, on: here, to: owner, more: if s.counted { "$count" } else { "" } })
+        choices.push(part.Item {
+            words: t"${f.name}",
+            act: web.shuts().and(web.go(web.to("today", TodayAt { form: "${f.id}", ..all.clone() }))),
+            marks: .One,
+            on: here,
+            to: owner,
+            more: if s.counted { "$count" } else { "" },
+        })
     }
     if v.kind("form").is_some() {
         let settings = ListAt { kind: "form", columns: "name,source,sort,state,owner,days,makes_people,deal_stage,opening,stage" }
@@ -99,7 +133,13 @@ fn Submissions.filters(s: Submissions, mut v: web.View, at: TodayAt) {
     if s.forms.len() == 2000 { part.empty(mut v, t"Showing the first 2,000 forms.") }
     let skip = std.num.min(std.num.parse_u64(at.skip) ?? 0, 100000000)
     part.bar(mut v) { v =>
-        part.actions(mut v, "forms", [part.Item { words: label.clone(), act: web.nothing(), lines: choices.clone(), sign: .Down, body: .Lines }])
+        part.actions(mut v, "forms", [part.Item {
+            words: label.clone(),
+            act: web.nothing(),
+            lines: choices.clone(),
+            sign: .Down,
+            body: .Lines,
+        }])
         if skip >= FORM_PAGE {
             let back = TodayAt { open: "", skip: if skip == FORM_PAGE { "" } else { "${skip - FORM_PAGE}" }, ..at.clone() }
             part.button(mut v, t"Newer submissions", web.go(web.to("today", back)), sign: .Left, alone: true)
@@ -170,19 +210,37 @@ fn Submissions.actions(s: Submissions, mut v: web.View, r: web.Record, id: scope
             let one = s.colleagues.row(n)
             if one.left_at.is_some() { continue }
             let who = web.Link { id: one.id, name: .Some(one.name.clone()), kind: .Some("member") }
-            people.push(part.Item { words: t"${one.name}", to: .Some(who), act: submission_act(.Assign(scope.forms.AssignForm { submission: id, to: one.id })) })
+            people.push(part.Item {
+                words: t"${one.name}",
+                to: .Some(who),
+                act: submission_act(.Assign(scope.forms.AssignForm { submission: id, to: one.id })),
+            })
         }
         if !people.is_empty() { part.menu(mut v, "who answers", t"Assign to", people, .Assign) }
         if r.field("person") != "null" && r.field("deal") == "null" && v.kind("deal").is_some() {
-            part.button(mut v, t"Create deal", submission_act(.Deal(scope.forms.DealForm { submission: id })).and(next.clone()), kind: .Bare, sign: .Deals, alone: true)
+            part.button(
+                mut v, t"Create deal",
+                submission_act(.Deal(scope.forms.DealForm { submission: id })).and(next.clone()),
+                kind: .Bare, sign: .Deals, alone: true,
+            )
         }
     }
     if from is "held" | "spam" | "done" {
         let (words, to) = match from { "held" => (t"Try again", "new"), "spam" => (t"Restore", "new"), _ => (t"Reopen", "open") }
-        part.button(mut v, words, submission_act(.Set { id, from: from.clone(), to }), kind: .Bare, sign: if from == "held" { .Redo } else { .Undo }, alone: true)
+        part.button(
+            mut v, words,
+            submission_act(.Set { id, from: from.clone(), to }),
+            kind: .Bare,
+            sign: if from == "held" { .Redo } else { .Undo },
+            alone: true,
+        )
     }
     if from is "held" | "open" {
-        part.button(mut v, t"Mark as spam", submission_act(.Set { id, from, to: "spam" }).and(next.clone()), kind: .Bare, sign: .Warning, alone: true)
+        part.button(
+            mut v, t"Mark as spam",
+            submission_act(.Set { id, from, to: "spam" }).and(next.clone()),
+            kind: .Bare, sign: .Warning, alone: true,
+        )
     }
 }
 
@@ -207,10 +265,16 @@ fn visitor_words(mut v: web.View, said: std.json.Value, extra: bool = false) {
         let key = keys.get(i)
         let value = values.get(i)
         if key is "firstname" | "lastname" && value is .Str(text) && name.contains(" ${text.trim().lower()} ") { continue }
-        if extra && value is .Str(_) && key is "name" | "firstname" | "lastname" | "email" | "phone" | "jobtitle" | "title" | "company" { continue }
+        if extra && value is .Str(_) && key is "name" | "firstname" | "lastname" | "email" | "phone" | "jobtitle" | "title" | "company" {
+            continue
+        }
         if value is .Null || key == "message" && value is .Str(_) { continue }
         let label = match key {
-            "jobtitle" | "title" => t"Job title", "email" => t"Email", "phone" => t"Phone", "company" => t"Company", "event" => t"Event it is about",
+            "jobtitle" | "title" => t"Job title",
+            "email" => t"Email",
+            "phone" => t"Phone",
+            "company" => t"Company",
+            "event" => t"Event it is about",
             "name" => t"Name", "firstname" => t"First name", "lastname" => t"Last name", _ => t"$key",
         }
         part.fact(mut v, label, if value is .Str(text) { text } else { std.json.encode(value) }, true)
@@ -233,5 +297,7 @@ fn archive_filters(mut v: web.View, at: TodayAt) {
         if !v.narrow { finds(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED))) }
         if !v.narrow { part.menu(mut v, "categories", t"Filter", choices, .Filter) }
     }
-    finds_below(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED)), SEARCH) { v => part.menu(mut v, "categories", t"Filter", choices, .Filter) }
+    finds_below(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED)), SEARCH) { v =>
+        part.menu(mut v, "categories", t"Filter", choices, .Filter)
+    }
 }

@@ -157,12 +157,18 @@ test "a part that never came gives its place back, by whichever way it was sent,
             for code in [Code.Busy, .Unsure] {
                 let went = as_a_call({ => try taken_up(book, Call { steps: [step("file.put", put)] }, by) })?
                 let .Away(away) = went else { assert false; return }
-                assert refusal(by, "file.put", put).starts_with("busy") && refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
+                assert refusal(by, "file.put", put).starts_with("busy")
+                    && refusal(by, "file.done", done_with(id, on, 4)).starts_with("busy")
                 Db.begins([])
                 let reply = gone_on_with(book, away, .Err(Refusal.new(code, "The files cannot be reached.")))
                 assert reply is .Replied(said) && said.status is 409 | 503 && !(Db.ended() is .Goes)
             }
-            let send = Visit { method: "POST", names: ["$id", "0"], head: "x-scope-has: 4\n", ..file_visit(id, at(tried(by, "file.upload", scope.files.Upload { id })?, "url")) }
+            let send = Visit {
+                method: "POST",
+                names: ["$id", "0"],
+                head: "x-scope-has: 4\n",
+                ..file_visit(id, at(tried(by, "file.upload", scope.files.Upload { id })?, "url"))
+            }
             assert come(guest, "file.part", send).status == 200 && refusal(by, "file.put", put).starts_with("busy")
             let cancel = Visit { head: "${send.head}x-scope-cancel: yes\n", ..send.clone() }
             assert come(guest, "file.part", cancel).status == 200 && come(guest, "file.part", send).status == 404
@@ -185,7 +191,9 @@ test "a part that never came gives its place back, by whichever way it was sent,
     }
 }
 
-priv fn has_arrived(id: Id, begun: Visit) -> Visit { Visit { head: "${begun.head}x-scope-takes: $id/0\n", content: "TGFrZQ==", ..begun.clone() } }
+priv fn has_arrived(id: Id, begun: Visit) -> Visit {
+    Visit { head: "${begun.head}x-scope-takes: $id/0\n", content: "TGFrZQ==", ..begun.clone() }
+}
 
 test "a part that is sent once more counts for nothing until the new one has arrived" {
     provide { Trying } {

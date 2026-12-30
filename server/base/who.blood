@@ -50,7 +50,16 @@ priv fn admitted(token: str) -> Actor needs { Db, Vault } fails { Refusal } {
 @derive(std.Json, Row)
 priv struct LetIn { member: Option<Id>, via: Option<str>, roles: Vec<str>, narrow: Option<str>, zone: str, pass: Option<str> }
 
-priv fn Actor.from(one: LetIn) -> Actor { Actor { member: one.member, via: one.via.clone(), roles: one.roles.clone(), narrow: one.narrow.clone(), zone: one.zone.clone(), pass: one.pass.clone() } }
+priv fn Actor.from(one: LetIn) -> Actor {
+    Actor {
+        member: one.member,
+        via: one.via.clone(),
+        roles: one.roles.clone(),
+        narrow: one.narrow.clone(),
+        zone: one.zone.clone(),
+        pass: one.pass.clone(),
+    }
+}
 
 priv fn let_in(hash: str) -> Actor needs { Db } fails { Refusal } {
     let now = Db.now()
@@ -63,18 +72,22 @@ priv fn let_in(hash: str) -> Actor needs { Db } fails { Refusal } {
 }
 
 priv fn still_let_in(hash: str) -> Actor needs { Db } fails { Refusal } {
-    let_in(hash) catch { e => {
-        let next = Db.ask(sql"""
+    let_in(hash) catch {
+        e => {
+            let next = Db.ask(sql"""
             SELECT lower(n.hash) FROM pass_all p JOIN change c ON c.record = p.id JOIN pass n ON n.member = p.member AND n.name IS NULL AND n.id > p.id AND n.id / $ROOM = c.id / $ROOM
             WHERE lower(p.hash) = $hash AND p.name IS NULL AND p.why = 'replaced'
             """)?
-        if next.is_empty() { fail e }
-        still_let_in(next)?
-    } }
+            if next.is_empty() { fail e }
+            still_let_in(next)?
+        }
+    }
 }
 
 priv fn colleague(id: Id, via: str) -> Actor needs { Db } fails { Refusal } {
-    let found: Option<LetIn> = first(sql"SELECT m.id AS member, $via AS via, ${sql.frag(ROLES)} AS roles, NULL AS narrow, ${sql.frag(ZONE)} AS zone, NULL AS pass FROM member m WHERE m.id = $id AND m.left_at IS NULL")?
+    let found: Option<LetIn> = first(
+        sql"SELECT m.id AS member, $via AS via, ${sql.frag(ROLES)} AS roles, NULL AS narrow, ${sql.frag(ZONE)} AS zone, NULL AS pass FROM member m WHERE m.id = $id AND m.left_at IS NULL",
+    )?
     Actor.from(found ?? fail Refusal.new(.Forbidden, "The colleague who left this to be done is gone."))
 }
 

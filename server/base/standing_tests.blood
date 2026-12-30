@@ -19,7 +19,12 @@ pub layer Kept.Trial: host.Kept {
 
 pub layer Settings.Trial: host.Settings {
     fn setting(name: str) -> Option<str> {
-        match name { "SCOPE_SECRET" => .Some(WORD.word.clone()), "SCOPE_OUTSIDE" => .Some("nowhere"), "SCOPE_FRONT" => .Some("elsewhere"), _ => .None }
+        match name {
+            "SCOPE_SECRET" => .Some(WORD.word.clone()),
+            "SCOPE_OUTSIDE" => .Some("nowhere"),
+            "SCOPE_FRONT" => .Some("elsewhere"),
+            _ => .None,
+        }
     }
 }
 
@@ -106,7 +111,8 @@ test "an open window hears which kinds were touched, and is hung up on when some
             assert has_done(me, "change", sells).0 == 200 && Window.heard() == "bye"
             let missed = comes_to("GET /live?ago=5000", me)
             assert missed.0 == 101 && ["company", "holds", "member"].all({ kind => missed.1.split(" ").contains(kind) })
-            let his = "Cookie: $SESSION=${std.text.from_utf8_lossy(carried(.Commanded { words: ["in", "bo@example.test"], comes: "" }).body)}"
+            let his =
+                "Cookie: $SESSION=${std.text.from_utf8_lossy(carried(.Commanded { words: ["in", "bo@example.test"], comes: "" }).body)}"
             assert comes_to("GET /live?ago=5000", his).1.split(" ").contains("pass")
             assert comes_to("GET /live?ago=86400000", me).1 == "*" && comes_to("GET /live?ago=5000", "").0 == 401
             let taken = these_changes([Change { kind: "holds", id: .Some(role), trash: .Some(true) }])
@@ -122,9 +128,15 @@ test "what is taken back at the door stays so when its first copy comes after it
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Whole } {
             let (me, id) = (her_session(), "44444444-4444-4444-8444-444444444444")
-            let made: Vec<Step> = [step("change", these_changes([Change.make("company", uuid("11111111-1111-4111-8111-111111111111")?, [to("name", "Fjäll")])]))]
+            let made: Vec<Step> = [step("change", these_changes([Change.make("company", uuid("11111111-1111-4111-8111-111111111111")?, [
+                to("name", "Fjäll")
+            ])]))]
             for until in ["2020-01-01T00:00:00Z", "2099-01-01T00:00:00Z"] {
-                let said = comes_to("POST /do", "Content-Type: application/json\r\n$me", "{\"id\":\"$id\",\"until\":\"$until\",\"steps\":${std.json.encode(made)}}")
+                let said = comes_to(
+                    "POST /do",
+                    "Content-Type: application/json\r\n$me",
+                    "{\"id\":\"$id\",\"until\":\"$until\",\"steps\":${std.json.encode(made)}}",
+                )
                 std.test.assert_msg(said.0 == 409 && said.1.contains("\"code\":\"late\""), said.1)
             }
             assert !has_done(me, "find", asking("company", r#"{"fields":["name"]}"#)).1.contains("Fjäll")
@@ -170,7 +182,11 @@ test "the agents' door turns a message away as its version of the protocol has i
             }
             let wrong: Vec<(str, str, str, u16, str)> = [
                 ("$new\r\nMcp-Method: tools/list", "tools/list", "{}", 400, "-32602"),
-                ("$new\r\nMcp-Method: tools/list", "tools/list", r#"{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}"#, 400, "-32602"),
+                (
+                    "$new\r\nMcp-Method: tools/list", "tools/list",
+                    r#"{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}"#,
+                    400, "-32602",
+                ),
                 ("$new\r\nMcp-Method: TOOLS/LIST", "tools/list", "{$meta}", 400, "-32020"),
                 (new.clone(), "tools/list", "{$meta}", 400, "-32020"),
                 ("$old\r\nMcp-Method: tools/list", "tools/list", "{$meta}", 400, "-32020"),
@@ -185,14 +201,22 @@ test "the agents' door turns a message away as its version of the protocol has i
             ]
             for (head, method, params, status, code) in wrong {
                 let got = agent_hears(head, method, params)
-                std.test.assert_msg(got.0 == status && got.1.contains("\"id\":7,\"error\":{\"code\":$code,"), "$method $params: ${got.0} ${got.1}")
+                std.test.assert_msg(
+                    got.0 == status && got.1.contains("\"id\":7,\"error\":{\"code\":$code,"),
+                    "$method $params: ${got.0} ${got.1}",
+                )
             }
             for (asked, given) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2025-11-25"), ("2026-07-28", "2025-11-25")] {
                 let hello = agent_hears(key, "initialize", "{\"protocolVersion\":\"$asked\"}")
                 std.test.assert_msg(hello.0 == 200 && hello.1.contains("\"protocolVersion\":\"$given\""), hello.1)
             }
-            assert agent_hears(old, "ping") == (200, "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}") && agent_hears(key, "tools/list").0 == 200
-            let notice = comes_to("POST /mcp", "Content-Type: application/json\r\n$old", r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+            assert agent_hears(old, "ping") == (200, "{\"jsonrpc\":\"2.0\",\"id\":7,\"result\":{}}")
+                && agent_hears(key, "tools/list").0 == 200
+            let notice = comes_to(
+                "POST /mcp",
+                "Content-Type: application/json\r\n$old",
+                r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#,
+            )
             assert notice == (202, "")
             assert agent_hears("$old\r\nOrigin: https://evil.test", "ping").0 == 403
                 && agent_hears("$old\r\nOrigin: https://scope.example.test", "ping").0 == 200
@@ -221,13 +245,22 @@ test "what somebody does by hand is followed by what it left to be done" {
 test "who stands at the server ends the keys of a name, and no others" {
     provide { Trying } {
         provide { sqlite.Database.File("", trial()?), Whole } {
-            let (one, other, kept) = (told_by_hand(["key", "move", "owner"]).1, told_by_hand(["key", "move", "seller"]).1, told_by_hand(["key", "Kim", "owner"]).1)
-            for token in [one.clone(), other.clone(), kept.clone()] { assert has_done("Authorization: Bearer $token", "me", Nothing {}).0 == 200 }
+            let (one, other, kept) = (
+                told_by_hand(["key", "move", "owner"]).1,
+                told_by_hand(["key", "move", "seller"]).1,
+                told_by_hand(["key", "Kim", "owner"]).1,
+            )
+            for token in [one.clone(), other.clone(), kept.clone()] {
+                assert has_done("Authorization: Bearer $token", "me", Nothing {}).0 == 200
+            }
             let _ = Window.heard()
             assert told_by_hand(["key", "end", "move"]) == (200, "2 keys that were called move are ended.") && Window.heard() == "bye"
             for token in [one, other] { assert has_done("Authorization: Bearer $token", "me", Nothing {}).0 == 401 }
             assert has_done("Authorization: Bearer $kept", "me", Nothing {}).0 == 200
-            for name in ["move", "olga@example.test"] { let got = told_by_hand(["key", "end", name.clone()]); assert got.0 == 404 && got.1.contains(name) }
+            for name in ["move", "olga@example.test"] {
+                let got = told_by_hand(["key", "end", name.clone()])
+                assert got.0 == 404 && got.1.contains(name)
+            }
         }
     }
 }
@@ -252,7 +285,13 @@ test "a window can tell long text that saves itself from all else, and hears not
             }
             let view = uuid("33333333-3333-4333-8333-333333333333")?
             for (change, others) in [
-                (Change.make("view", view, [to("name", "Mine"), to("looks", "table"), to("owner", mine), to("ask", json_of("{\"kind\":\"note\"}"))]), ""),
+                (
+                    Change.make("view", view, [
+                        to("name", "Mine"), to("looks", "table"), to("owner", mine),
+                        to("ask", json_of("{\"kind\":\"note\"}")),
+                    ]),
+                    "",
+                ),
                 (Change.to("view", view, [to("name", "Still mine")]), ""),
                 (Change.to("view", view, [to("owner", std.json.Value.Null)]), "view view.brief"),
                 (Change.to("view", view, [to("name", "Ours")]), "view view.brief"),
@@ -260,7 +299,12 @@ test "a window can tell long text that saves itself from all else, and hears not
             ] {
                 let did = has_done(me, "change", these_changes([change.clone()]))
                 let all = Window.heard()
-                std.test.assert_msg(did.0 == 200 && host.heard_by("view view:$note", all) == others && host.heard_by("view view:$mine", all) == "view view.brief", "$others: $all ${did.1}")
+                std.test.assert_msg(
+                    did.0 == 200
+                        && host.heard_by("view view:$note", all) == others
+                        && host.heard_by("view view:$mine", all) == "view view.brief",
+                    "$others: $all ${did.1}",
+                )
             }
             let missed = comes_to("GET /live?ago=5000", me).1.split(" ")
             for word in ["note", "note.brief", "mark"] { assert missed.contains(word) }
@@ -348,7 +392,10 @@ test "the new screens and every file of them are only for named colleagues in pe
             for who in ["somebody@example.test", "olga@example.test", "somebody@example.test"] {
                 let emails: Vec<str> = [who.clone()]
                 assert has_done(me, "change", these_changes([Change.to("setting", setting, [to("value", emails)])])).0 == 200
-                for path in ["/next/", "/next/customers/one?sort=name", "/next/screens.wasm", "/next/host.js", "/next/words/sv.txt", "/next/scope.woff2", "/next/latin.woff2", "/next/signs.svg"] {
+                for path in [
+                    "/next/", "/next/customers/one?sort=name", "/next/screens.wasm", "/next/host.js", "/next/words/sv.txt",
+                    "/next/scope.woff2", "/next/latin.woff2", "/next/signs.svg",
+                ] {
                     assert comes_to("GET $path", "") == unknown && comes_to("GET $path", key) == unknown
                     assert comes_to("GET $path", me).0 == (if who == "olga@example.test" { 200 } else { 404 })
                 }
@@ -359,18 +406,24 @@ test "the new screens and every file of them are only for named colleagues in pe
                     assert comes_to("GET $path", "If-None-Match: *") == comes_to("GET /unknown", "If-None-Match: *")
                     if who != "olga@example.test" { assert comes_to("GET $path", given) == unknown; continue }
                     let file = carried(.Asked { head: "HEAD $path HTTP/1.1\n$given\n", body: [] })
-                    assert file.head.contains(("x-scope-next", "$mark.$name")) && file.head.contains(("cache-control", "private, max-age=31536000, immutable"))
+                    assert file.head.contains(("x-scope-next", "$mark.$name"))
+                        && file.head.contains(("cache-control", "private, max-age=31536000, immutable"))
                     assert file.head.contains(("vary", "accept-encoding"))
                 }
                 if who == "olga@example.test" {
-                    for path in ["$mark.host.js.br", "$mark.index.html", "../$mark.a.wasm", "$mark.a/other.wasm", "anything.host.js", "customers.first"] {
+                    for path in [
+                        "$mark.host.js.br", "$mark.index.html", "../$mark.a.wasm", "$mark.a/other.wasm", "anything.host.js",
+                        "customers.first",
+                    ] {
                         assert comes_to("GET /next/$path", me) == unknown
                     }
                     let answer = carried(.Asked { head: "HEAD /next/people HTTP/1.1\n$me\n", body: [] })
-                    assert answer.head.contains(("x-scope-next", "index.html")) && answer.head.contains(("cache-control", "private, no-cache"))
+                    assert answer.head.contains(("x-scope-next", "index.html"))
+                        && answer.head.contains(("cache-control", "private, no-cache"))
                     assert answer.head.contains(("vary", "cookie, accept-encoding"))
                     let old = carried(.Asked { head: "HEAD /next/screens.wasm HTTP/1.1\n$me\n", body: [] })
-                    assert old.head.contains(("vary", "cookie, accept-encoding")) && old.head.contains(("cache-control", "private, no-store"))
+                    assert old.head.contains(("vary", "cookie, accept-encoding"))
+                        && old.head.contains(("cache-control", "private, no-store"))
                     assert comes_to("POST /next/", me) == unknown
                 }
             }
@@ -380,11 +433,25 @@ test "the new screens and every file of them are only for named colleagues in pe
 
 test "where no other screens stand beside them the new ones are everybody's way in, and nothing else is given away" {
     provide { Trying } {
-        provide { sqlite.Database.File("", trial()?), Windows.Heard, Kept.Trial, Settings.Placed, Web.Nobody, Alarm.Silent, Vault.Live(WORD) } {
-            for path in ["/next/", "/next/welcome?step=enrol", "/next/screens.wasm", "/next/signs.svg"] { assert comes_to("GET $path", "").0 == 200 }
+        provide {
+            sqlite.Database.File("", trial()?),
+            Windows.Heard,
+            Kept.Trial,
+            Settings.Placed,
+            Web.Nobody,
+            Alarm.Silent,
+            Vault.Live(WORD),
+        } {
+            for path in ["/next/", "/next/welcome?step=enrol", "/next/screens.wasm", "/next/signs.svg"] {
+                assert comes_to("GET $path", "").0 == 200
+            }
             for path in ["/next/../scope.db", "/next/.env", "/next/a.txt", "/next/a/b.js"] { assert comes_to("GET $path", "").0 == 404 }
             assert has_done("", "me", Nothing {}).0 == 401
-            assert has_done("${her_session().replace("Cookie: ", "Cookie: __Host-")}\r\nOrigin: https://scope.example.test", "screens.sends", Nothing {}).1.contains("\"sends\":true")
+            assert has_done(
+                "${her_session().replace("Cookie: ", "Cookie: __Host-")}\r\nOrigin: https://scope.example.test",
+                "screens.sends",
+                Nothing {},
+            ).1.contains("\"sends\":true")
         }
     }
 }
@@ -394,7 +461,9 @@ test "only those whom a setting names may send from the new screens, and the ser
         provide { sqlite.Database.File("", trial()?), Whole, Vault.Live(WORD) } {
             let me = her_session()
             assert has_done(me, "screens.sends", Nothing {}).1.contains("\"sends\":false")
-            assert has_done(me, "screens.sends", Nothing {}).1.contains("\"may\":[\"sort.on\",\"sort.off\",\"sort.now\",\"sort.mail\",\"second.recover\",\"key.end\",\"mail.automatic\",\"mail.keeping\",\"mail.remove\",\"mail.restore\",\"mail.month\",\"mail.import\",\"person.erase\"]")
+            assert has_done(me, "screens.sends", Nothing {}).1.contains(
+                "\"may\":[\"sort.on\",\"sort.off\",\"sort.now\",\"sort.mail\",\"second.recover\",\"key.end\",\"mail.automatic\",\"mail.keeping\",\"mail.remove\",\"mail.restore\",\"mail.month\",\"mail.import\",\"person.erase\"]",
+            )
             let setting = id_of("setting:screens.sends")
             for (who, may) in [("somebody@example.test", false), ("Olga@example.test", true)] {
                 let emails: Vec<str> = [who.clone()]

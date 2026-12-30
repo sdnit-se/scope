@@ -1,6 +1,11 @@
 namespace scope.preview
 
-const BOOK_LIMITS: zip.Options = zip.Options { max_entries: 2_000, max_archive_bytes: 32_000_000, max_entry_bytes: 32_000_000, max_inflated_bytes: 64_000_000 }
+const BOOK_LIMITS: zip.Options = zip.Options {
+    max_entries: 2_000,
+    max_archive_bytes: 32_000_000,
+    max_entry_bytes: 32_000_000,
+    max_inflated_bytes: 64_000_000,
+}
 fn attribute(token: xml.Token, buf: [u8], name: str) -> str {
     if token.attr(buf, name) is .Some(a) { a.value(buf) } else { "" }
 }
@@ -45,7 +50,12 @@ fn number_in_book(code: str) -> NumberInBook {
         if how.unit.lower() is "tkr" | "mkr" | "mnkr" { how.unit = "kr" }
         if how.unit.lower() is "t€" | "m€" { how.unit = "€" }
     }
-    if bare.len() <= 64 && bare.replace(" ", "").replace("-", "").contains("00") && std.bytes.of_str(bare).all({ c => c is '0' | ' ' | '-' }) { how.pattern = bare }
+    if bare.len() <= 64
+        && bare.replace(" ", "").replace("-", "").contains("00")
+        && std.bytes.of_str(bare).all({ c => c is '0' | ' ' | '-' })
+    {
+        how.pattern = bare
+    }
     how
 }
 fn NumberInBook.said(how: NumberInBook, text: str) -> str {
@@ -62,7 +72,14 @@ fn NumberInBook.said(how: NumberInBook, text: str) -> str {
         }
     }
     let number = text.clone()
-    if (try text.split_once(".")).ok() is .Some(both) && both.after.len() == 3 && std.bytes.of_str(both.after).all({ c => std.text.is_ascii_digit(c) }) && both.before.replace("-", "").len() <= 3 && both.before != "0" { number.push("0") }
+    if (try text.split_once(".")).ok() is .Some(both)
+        && both.after.len() == 3
+        && std.bytes.of_str(both.after).all({ c => std.text.is_ascii_digit(c) })
+        && both.before.replace("-", "").len() <= 3
+        && both.before != "0"
+    {
+        number.push("0")
+    }
     if how.unit.is_empty() { "${how.before}$number" } else { "$number ${how.unit}" }
 }
 fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
@@ -93,7 +110,10 @@ fn Book.value(b: Book, what: str, style: u64, text: str) -> Option<str> {
     .Some(text.clone())
 }
 fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "") -> bool {
-    let bytes = (try archive.bytes(path, if book.words.brief { SMALL_BOOK } else if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS })).ok() ?? return false
+    let bytes = (try archive.bytes(
+        path,
+        if book.words.brief { SMALL_BOOK } else if book.preview { PREVIEW_LIMITS } else { BOOK_LIMITS },
+    )).ok() ?? return false
     let scan = xml.Scanner.new()
     scan.push(bytes)
     scan.finish()
@@ -106,7 +126,8 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
     let (what, text, reading, formats, inside, shared) = ("", "", false, false, false, false)
     loop {
         if book.words.brief && (book.words.full || book.shared.len() > 4096 || book.styles.len() > 4096 ||
-            book.paths.len() > 512 || book.numbers.len() > 512 || book.cells > 32_000) {
+            book.paths.len() > 512 || book.numbers.len() > 512 || book.cells > 32_000
+        ) {
             book.full = true
             break
         }
@@ -126,88 +147,101 @@ fn Book.read_part(mut book: Book, archive: zip.Archive, path: str, name: str = "
         }
         if !(t.kind is .StartTag | .EmptyTag | .EndTag) { continue }
         let tag = std.text.from_utf8_lossy(t.local(buf))
-        if !(t.kind is .EndTag) { match tag {
-            "Relationship" => {
-                let to = attribute(t, buf, "Target")
-                book.paths.insert(attribute(t, buf, "Id"), if to.starts_with("/") { to[1..].clone() } else { "xl/$to" })
-            },
-            "pane" if book.preview && (attribute(t, buf, "state") is "frozen" | "frozenSplit") => sheet.frozen = (std.num.parse_f64(attribute(t, buf, "ySplit")) ?? 0.0) >= 1.0,
-            "workbookPr" => book.later = attribute(t, buf, "date1904") is "1" | "true",
-            "sheet" => book.pages.push((attribute(t, buf, "name"), attribute(t, buf, "id"))),
-            "cellXfs" => formats = true,
-            "xf" if formats => book.styles.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? 0),
-            "numFmt" => {
-                let id = std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false
-                let format = attribute(t, buf, "formatCode")
-                if book.words.brief && format.len() > 512 { return false }
-                let low = format.lower()
-                if low.contains("d") && (low.contains("y") || low.contains("mmm")) { book.dates.push(id) }
-                else { book.numbers.insert(id, number_in_book(format)) }
-            },
-            "si" => { text = ""; shared = true },
-            "row" => {
-                if row.nr == std.u64.MAX { return false }
-                row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) }
-            },
-            "c" => {
-                inside = true
-                text = ""
-                what = attribute(t, buf, "t")
-                style = std.num.parse_u64(attribute(t, buf, "s")) ?? 0
-                column = column_at(attribute(t, buf, "r"), row.cells.len(), book.preview) ?? return false
-            },
-            "v" | "t" => reading = inside || shared,
-            _ => (),
-        } }
-        if !(t.kind is .StartTag) { match tag {
-            "cellXfs" => formats = false,
-            "si" => {
-                if book.words.brief {
-                    if !shared || text.len() > XML_LIMIT - book.shared_bytes { return false }
-                    book.shared_bytes += text.len()
-                }
-                book.shared.push(std.mem.take(mut text))
-                shared = false
-            },
-            "v" | "t" => reading = false,
-            "c" => {
-                inside = false
-                if book.preview && column >= 128 {
-                    if book.words.brief { book.full = true; break }
-                    sheet.more_columns = true
-                    continue
-                }
-                if column < row.cells.len() || column >= 1024 { return false }
-                let raw = book.value(what, style, text) ?? return false
-                let value = unguard(move raw)
-                book.cells += column + 1 - row.cells.len()
-                book.letters += value.len()
-                if book.words.brief {
-                    while row.cells.len() < column && !book.words.full {
-                        book.words.cell(row.cells.len(), "")
-                        row.cells.push("")
+        if !(t.kind is .EndTag) {
+            match tag {
+                "Relationship" => {
+                    let to = attribute(t, buf, "Target")
+                    book.paths.insert(attribute(t, buf, "Id"), if to.starts_with("/") { to[1..].clone() } else { "xl/$to" })
+                },
+                "pane" if book.preview
+                    && (
+                        attribute(t, buf, "state") is "frozen" | "frozenSplit"
+                    ) => sheet.frozen = (std.num.parse_f64(attribute(t, buf, "ySplit")) ?? 0.0) >= 1.0,
+                "workbookPr" => book.later = attribute(t, buf, "date1904") is "1" | "true",
+                "sheet" => book.pages.push((attribute(t, buf, "name"), attribute(t, buf, "id"))),
+                "cellXfs" => formats = true,
+                "xf" if formats => book.styles.push(std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? 0),
+                "numFmt" => {
+                    let id = std.num.parse_u64(attribute(t, buf, "numFmtId")) ?? return false
+                    let format = attribute(t, buf, "formatCode")
+                    if book.words.brief && format.len() > 512 { return false }
+                    let low = format.lower()
+                    if low.contains("d") && (low.contains("y") || low.contains("mmm")) { book.dates.push(id) }
+                    else { book.numbers.insert(id, number_in_book(format)) }
+                },
+                "si" => { text = ""; shared = true },
+                "row" => {
+                    if row.nr == std.u64.MAX { return false }
+                    row = SheetRow { nr: std.num.parse_u64(attribute(t, buf, "r")) ?? (row.nr + 1) }
+                },
+                "c" => {
+                    inside = true
+                    text = ""
+                    what = attribute(t, buf, "t")
+                    style = std.num.parse_u64(attribute(t, buf, "s")) ?? 0
+                    column = column_at(attribute(t, buf, "r"), row.cells.len(), book.preview) ?? return false
+                },
+                "v" | "t" => reading = inside || shared,
+                _ => (),
+            }
+        }
+        if !(t.kind is .StartTag) {
+            match tag {
+                "cellXfs" => formats = false,
+                "si" => {
+                    if book.words.brief {
+                        if !shared || text.len() > XML_LIMIT - book.shared_bytes { return false }
+                        book.shared_bytes += text.len()
                     }
-                    book.words.cell(column, value)
-                    row.cells.push("")
-                    continue
-                }
-                if book.preview && (book.cells > 150_000 || book.letters > 5_000_000) { book.full = true; sheet.more_rows = true; break }
-                if book.cells > 500_000 || book.letters > 32_000_000 { return false }
-                while row.cells.len() < column { row.cells.push("") }
-                if book.preview && (what is "" | "n") && !(style < book.styles.len() && book.dates.contains(book.styles[style])) { row.numbers.push(column) }
-                row.cells.push(value)
-            },
-            "row" => {
-                if book.preview && sheet.rows.len() >= 10_012 { sheet.more_rows = true; break }
-                if book.words.brief {
-                    if !row.cells.is_empty() { book.words.add("]") }
-                } else if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
-                if sheet.rows.len() > 10_012 { break }
-                row.cells = []
-                row.numbers = []
-            },
-            _ => (),
-        } }
+                    book.shared.push(std.mem.take(mut text))
+                    shared = false
+                },
+                "v" | "t" => reading = false,
+                "c" => {
+                    inside = false
+                    if book.preview && column >= 128 {
+                        if book.words.brief { book.full = true; break }
+                        sheet.more_columns = true
+                        continue
+                    }
+                    if column < row.cells.len() || column >= 1024 { return false }
+                    let raw = book.value(what, style, text) ?? return false
+                    let value = unguard(move raw)
+                    book.cells += column + 1 - row.cells.len()
+                    book.letters += value.len()
+                    if book.words.brief {
+                        while row.cells.len() < column && !book.words.full {
+                            book.words.cell(row.cells.len(), "")
+                            row.cells.push("")
+                        }
+                        book.words.cell(column, value)
+                        row.cells.push("")
+                        continue
+                    }
+                    if book.preview && (book.cells > 150_000 || book.letters > 5_000_000) {
+                        book.full = true
+                        sheet.more_rows = true
+                        break
+                    }
+                    if book.cells > 500_000 || book.letters > 32_000_000 { return false }
+                    while row.cells.len() < column { row.cells.push("") }
+                    if book.preview && (what is "" | "n") && !(style < book.styles.len() && book.dates.contains(book.styles[style])) {
+                        row.numbers.push(column)
+                    }
+                    row.cells.push(value)
+                },
+                "row" => {
+                    if book.preview && sheet.rows.len() >= 10_012 { sheet.more_rows = true; break }
+                    if book.words.brief {
+                        if !row.cells.is_empty() { book.words.add("]") }
+                    } else if row.cells.any({ c => !c.trim().is_empty() }) { sheet.rows.push(row.clone()) }
+                    if sheet.rows.len() > 10_012 { break }
+                    row.cells = []
+                    row.numbers = []
+                },
+                _ => (),
+            }
+        }
     }
     if !name.is_empty() && !sheet.rows.is_empty() { book.sheets.push(sheet) }
     true

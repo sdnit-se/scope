@@ -3,11 +3,21 @@ namespace page
 fn closes(id: str, name: str, day: str) -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"closes\":$day,\"amount\":null}" }
 fn work(address: str, views: str = "[]", begins: web.Begins = web.Begins {}) -> web.Trial {
     let deal: Vec<str> = [field("name", "Name", "text"), field("closes", "Closes", "date"), field("amount", "Amount", "money")]
-    let task: Vec<str> = [field("title", "Title", "text"), field("due", "Due date", "time"), field("state", "Status", "choice", r#","choices":[{"is":"todo","words":"To do"},{"is":"doing","words":"In progress"},{"is":"waits","words":"Waiting"},{"is":"done","words":"Done"}]"#), field("about", "Relations", "links")]
+    let task: Vec<str> = [
+        field("title", "Title", "text"), field("due", "Due date", "time"),
+        field(
+            "state", "Status", "choice",
+            r#","choices":[{"is":"todo","words":"To do"},{"is":"doing","words":"In progress"},{"is":"waits","words":"Waiting"},{"is":"done","words":"Done"}]"#,
+        ),
+        field("about", "Relations", "links"),
+    ]
     let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
-    let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",$may,\"fields\":[${std.text.join(task, ",")}]}]"
-    let deals = "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
-    let tasks = "[{\"id\":\"$A\",\"title\":\"Call them\",\"due\":\"2026-12-28T08:30:00Z\"},{\"id\":\"$B\",\"title\":\"Late one\",\"due\":\"2026-12-28T23:30:00Z\"}]"
+    let kinds =
+        "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",$may,\"fields\":[${std.text.join(deal, ",")}]},{\"name\":\"task\",\"words\":\"Tasks\",\"single\":\"Task\",\"label\":\"title\",$may,\"fields\":[${std.text.join(task, ",")}]}]"
+    let deals =
+        "[${closes(A, "Network", "\"2026-12-28\"")},${closes(B, "Switches", "\"2026-12-30\"")},${closes(C, "Cameras", "\"2027-02-03\"")},${closes(K, "Phones", "null")}]"
+    let tasks =
+        "[{\"id\":\"$A\",\"title\":\"Call them\",\"due\":\"2026-12-28T08:30:00Z\"},{\"id\":\"$B\",\"title\":\"Late one\",\"due\":\"2026-12-28T23:30:00Z\"}]"
     let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
     web.trial(site, address, [("deal", deals), ("task", tasks), ("view", views.clone())], kinds: kinds, begins: begins.clone())
 }
@@ -18,7 +28,8 @@ test "a list stands under days, weeks, months, quarters or years, as somebody li
     p.press("Display")
     p.press("By week")
     assert p.address() == "/deal?view=all&by=closes&per=week" && in_order(p, ["Mon 28 Dec – Sun 3 Jan 2", "Network", "Switches", "Cameras"])
-    assert in_order(work("/deal?view=all&by=closes&per=quarter"), ["Q4 2026 2", "Q1 2027 1"]) && in_order(work("/deal?view=all&by=closes&per=year"), ["2026 2", "2027 1"])
+    assert in_order(work("/deal?view=all&by=closes&per=quarter"), ["Q4 2026 2", "Q1 2027 1"])
+        && in_order(work("/deal?view=all&by=closes&per=year"), ["2026 2", "2027 1"])
     assert in_order(work("/deal?view=all&by=closes&sort=-closes"), ["February 2027 1", "December 2026 2", "None 1"])
     assert in_order(work("/task?by=due&per=day"), ["Mon 28 Dec 1", "Call them", "Tue 29 Dec 1", "Late one"])
 }
@@ -44,7 +55,11 @@ test "a list is a calendar, a month or a week of it" {
     assert p.address().contains("per=week") && !p.shows("Network")
     p.press("Week after")
     assert in_order(p, ["Week 53, December 2026", "Mon 28 1", "Network", "Wed 30 1", "Switches"])
-    assert work("/deal?view=$K", "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]").shows("December 2026")
+    assert work(
+        "/deal?view=$K",
+        "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]",
+    )
+        .shows("December 2026")
 }
 
 test "what is let go on another day gets that day, and keeps its time" {
@@ -71,14 +86,18 @@ test "a new one is made on the day that it is asked for on" {
         p.press("New deal in Thu 31 Dec")
         p.types("New deal in Thu 31 Dec", "Lifts")
         p.press("Save")
-        assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") }) && p.shows("Lifts")
+        assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"closes\":\"2026-12-31\"}") })
+            && p.shows("Lifts")
     }
 }
 
 test "a card that is moved to a full day is seen there, and keeps the keyboard" {
     let p = work("/deal?view=all&looks=calendar")
     let ids = ["00000000-0000-4000-8000-0000000002${10 + i}" for i in 0..5u64]
-    p.becomes("deal", "[${closes(A, "Alone", "\"2026-12-28\"")},${std.text.join([closes(ids[i], "Full $i", "\"2026-12-29\"") for i in 0..5u64], ",")}]")
+    p.becomes(
+        "deal",
+        "[${closes(A, "Alone", "\"2026-12-28\"")},${std.text.join([closes(ids[i], "Full $i", "\"2026-12-29\"") for i in 0..5u64], ",")}]",
+    )
     assert p.shows("+2") && p.has_attr("aria-label", "2 more") && !p.shows("Full 3")
     p.happens(put_in(p, "Alone", "\"2026-12-29\""))
     assert p.shows("Alone") && p.shows("+3") && p.has_attr("aria-label", "3 more") && p.focus == "card $A"
@@ -88,7 +107,10 @@ test "a phone says the days by their names, and a stretch of time can be kept" {
     let t = work("/task?looks=calendar")
     t.wide(350)
     assert in_order(t, ["Today", "Mon 28 Dec 1", "Call them", "Tue 29 Dec 1"]) && !t.shows("2026-12-28")
-    let p = work("/deal?view=$K&per=week", "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]")
+    let p = work(
+        "/deal?view=$K&per=week",
+        "[{\"id\":\"$K\",\"name\":\"By day\",\"looks\":\"calendar\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"closes\",\"per\":\"month\"}}]",
+    )
     p.press("Save as another list")
     p.types("Save as another list", "Weeks")
     p.press("Save")
@@ -122,8 +144,14 @@ test "J leads from nowhere into a calendar, as into a list" {
 
 test "a task in the list can be finished and keeps its company and full due time" {
     let p = work("/task?view=all")
-    p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Send the quote","due":"2026-12-28T08:30:00Z","state":"doing","about":{"count":1,"first":[{"kind":"company","id":"00000000-0000-4000-8000-000000000059","name":"Stenvik"}]}}]"#)
-    assert p.shows("Send the quote") && p.shows("Stenvik") && p.has_attr("aria-label", "Mark Stenvik · Send the quote done") && !p.shows("Status")
+    p.becomes(
+        "task",
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Send the quote","due":"2026-12-28T08:30:00Z","state":"doing","about":{"count":1,"first":[{"kind":"company","id":"00000000-0000-4000-8000-000000000059","name":"Stenvik"}]}}]"#,
+    )
+    assert p.shows("Send the quote")
+        && p.shows("Stenvik")
+        && p.has_attr("aria-label", "Mark Stenvik · Send the quote done")
+        && !p.shows("Status")
     assert p.shows("Mon") && p.has_attr("title", "28 Dec 2026 09:30")
     assert !p.shows("Relations")
     p.press("Display")
@@ -136,7 +164,8 @@ test "a task in the list can be finished and keeps its company and full due time
 
 test "a short task title is found by the company and the person and only one ring takes Tab" {
     let p = work("/task?view=all")
-    let rows = r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call","state":"todo","about":{"count":2,"first":[{"kind":"person","id":"00000000-0000-4000-8000-000000000059","name":"Emma"},{"kind":"company","id":"00000000-0000-4000-8000-000000000060","name":"Stenvik"}]}},{"id":"00000000-0000-4000-8000-000000000058","title":"Follow up","state":"doing","about":{"count":2,"first":[{"kind":"application","id":"00000000-0000-4000-8000-000000000061","name":"Application"},{"kind":"person","id":"00000000-0000-4000-8000-000000000062","name":"Bo Holm"}]}}]"#
+    let rows =
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call","state":"todo","about":{"count":2,"first":[{"kind":"person","id":"00000000-0000-4000-8000-000000000059","name":"Emma"},{"kind":"company","id":"00000000-0000-4000-8000-000000000060","name":"Stenvik"}]}},{"id":"00000000-0000-4000-8000-000000000058","title":"Follow up","state":"doing","about":{"count":2,"first":[{"kind":"application","id":"00000000-0000-4000-8000-000000000061","name":"Application"},{"kind":"person","id":"00000000-0000-4000-8000-000000000062","name":"Bo Holm"}]}}]"#
     p.becomes("task", rows)
     assert p.shows("Call Stenvik") && p.shows("Follow up Bo Holm")
     assert p.has_attr("aria-description", "In progress")
@@ -166,7 +195,10 @@ test "a task in a company’s own state can be finished from its row" {
 
 test "a finished task says the company just once and has no button to finish it again" {
     let p = work("/task?view=all")
-    p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call Stenvik","state":"done","about":{"count":1,"first":[{"kind":"company","id":"00000000-0000-4000-8000-000000000059","name":"Stenvik AB"}]}}]"#)
+    p.becomes(
+        "task",
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Call Stenvik","state":"done","about":{"count":1,"first":[{"kind":"company","id":"00000000-0000-4000-8000-000000000059","name":"Stenvik AB"}]}}]"#,
+    )
     assert times(p, "Stenvik") == 1 && p.has_attr("aria-label", "Done") && !p.has_attr("aria-label", "Mark Call Stenvik done")
 }
 
@@ -180,7 +212,10 @@ test "the calendar says late on an overdue task until it is done" {
 
 test "a task in the month names the company and keeps the full task and hour on the link" {
     let p = work("/task?looks=calendar")
-    p.becomes("task", r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Send the quote","due":"2026-12-28T08:30:00Z","state":"todo","about":{"count":2,"first":[{"id":"00000000-0000-4000-8000-000000000058","kind":"person","name":"Emma"},{"id":"00000000-0000-4000-8000-000000000059","kind":"company","name":"Stenvik"}]}}]"#)
+    p.becomes(
+        "task",
+        r#"[{"id":"00000000-0000-4000-8000-000000000057","title":"Send the quote","due":"2026-12-28T08:30:00Z","state":"todo","about":{"count":2,"first":[{"id":"00000000-0000-4000-8000-000000000058","kind":"person","name":"Emma"},{"id":"00000000-0000-4000-8000-000000000059","kind":"company","name":"Stenvik"}]}}]"#,
+    )
     assert p.shows("Stenvik") && p.shows("09:30") && p.has_attr("title", "09:30 · Send the quote · Stenvik")
     p.press("Week")
     p.press("Week after")

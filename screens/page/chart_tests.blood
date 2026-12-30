@@ -56,20 +56,33 @@ test "a credit stays below zero and never becomes a slice" {
 
 test "the twelve months cross a year, with gaps, credits and a filter that stays on the company" {
     let company = scope.Id.parse("00000000-0000-4000-8000-000000000001")?
-    let groups = std.json.decode<Vec<Invoiced>>(r#"[{"key":"2026-12-01","amount":{"SEK":-1425.5}},{"key":"2027-02-01","amount":{"SEK":100}}]"#)?
-    let points = twelve_months(web.Tongue {}, groups, std.time.parse_date("2026-03-01")?, company, web.go("/month?view=all&only=${web.encoded(web.TYPED)}"))
+    let groups = std.json.decode<Vec<Invoiced>>(
+        r#"[{"key":"2026-12-01","amount":{"SEK":-1425.5}},{"key":"2027-02-01","amount":{"SEK":100}}]"#,
+    )?
+    let points = twelve_months(web.Tongue {}, groups, std.time.parse_date("2026-03-01")?, company, web.go(
+        "/month?view=all&only=${web.encoded(web.TYPED)}",
+    ))
     assert points.len() == 12 && points[9].label == "December 2026" && points[9].value == -1425.5
     assert points[9].shown == "-1,426\u{a0}kr"
     assert points[10].shown == "No invoices" && points[10].press.is_nothing()
     assert points[11].label == "February 2027" && points[11].partial
-    let filters: Vec<scope.Where> = [web.is("company", company), scope.Where { field: .Some("month"), from: .Some(.Str { value: "2026-12-01" }), before: .Some(.Str { value: "2027-01-01" }) }]
+    let filters: Vec<scope.Where> = [
+        web.is("company", company),
+        scope.Where { field: .Some("month"), from: .Some(.Str { value: "2026-12-01" }), before: .Some(.Str { value: "2027-01-01" }) },
+    ]
     assert points[9].press.steps[0] is .Go(address) && address == "/month?view=all&only=${web.encoded(std.json.encode(filters))}"
 }
 
 test "the invoice chart only asks when the amount is open, and never lends a total to another company" {
     let company = "00000000-0000-4000-8000-000000000001"
     let page = web.Site { around: site, does: .Some(does), pages: [web.page<ChartPage, ChartAt, str>("chart")] }
-    let month = scope.Kind { name: "month", words: "Months", label: "month", may: ["see"], fields: [scope.Field.plain("company", "Company", .Link), scope.Field.plain("month", "Month", .Date)] }
+    let month = scope.Kind {
+        name: "month",
+        words: "Months",
+        label: "month",
+        may: ["see"],
+        fields: [scope.Field.plain("company", "Company", .Link), scope.Field.plain("month", "Month", .Date)],
+    }
     let closed = web.trial(page.clone(), "/chart/$company", [], kinds: "[${std.json.encode(month)}]")
     assert !closed.sent.any({ sent => sent.contains("\"total\"") })
     month.fields.push(scope.Field.plain("amount", "Amount", .Money))
@@ -88,9 +101,12 @@ test "the invoice chart only asks when the amount is open, and never lends a tot
 }
 
 test "opening March flattens the chart tests and replaces the whole year with one March chip" {
-    let ask = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"closes","per":"month","where":{"all":[{"field":"closes","from":"2026-01-01","before":"2027-01-01"},{"all":[{"field":"stage","is":"won"},{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]}]}]}}"#)?
+    let ask = std.json.decode<scope.Total>(
+        r#"{"kind":"deal","by":"closes","per":"month","where":{"all":[{"field":"closes","from":"2026-01-01","before":"2027-01-01"},{"all":[{"field":"stage","is":"won"},{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]}]}]}}"#,
+    )?
     let open = records_of(ask, .Str { value: "2026-03-01" }, .Null, "")
-    let expected = r#"[{"field":"stage","is":"won"},{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]},{"field":"closes","from":"2026-03-01","before":"2026-04-01"}]"#
+    let expected =
+        r#"[{"field":"stage","is":"won"},{"any":[{"field":"name","has":"A"},{"field":"name","has":"B"}]},{"field":"closes","from":"2026-03-01","before":"2026-04-01"}]"#
     assert open.steps[0] is .Go(address) && address == "/deal?view=all&only=${web.encoded(expected)}"
 }
 
@@ -99,21 +115,29 @@ test "the same average in the number, readout and table has at most two decimal 
     let cells: Vec<Cell> = [Cell { label: "Won", key: .Str { value: "won" }, amount: std.json.Value.from_f64(8333.333333333334) }]
     let series = Series { label: "", currency: "SEK", key: .Null, cells }
     for looks in [Plot.Number, Plot.Bars] {
-        let q = Question { looks, title: "Average", ask: scope.Total { by: if looks == .Bars { .Some("stage") } else { .None }, ..ask.clone() } }
+        let q = Question {
+            looks,
+            title: "Average",
+            ask: scope.Total { by: if looks == .Bars { .Some("stage") } else { .None }, ..ask.clone() },
+        }
         let p = one_series(web.Tongue {}, q, series, .None)[0]
         assert p.shown == "8,333.33\u{a0}kr" && p.value == 8333.333333333334
     }
 }
 
 test "the first bar keeps a partial March and does not widen it to the whole month" {
-    let ask = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"closes","per":"month","where":{"field":"closes","from":"2026-03-15","before":"2026-05-01"}}"#)?
+    let ask = std.json.decode<scope.Total>(
+        r#"{"kind":"deal","by":"closes","per":"month","where":{"field":"closes","from":"2026-03-15","before":"2026-05-01"}}"#,
+    )?
     let open = records_of(ask, .Str { value: "2026-03-01" }, .Null, "")
     let expected = r#"[{"field":"closes","from":"2026-03-15","before":"2026-04-01"}]"#
     assert open.steps[0] is .Go(address) && address == "/deal?view=all&only=${web.encoded(expected)}"
 }
 
 test "a bar grouped by stage keeps the moving period on a different field" {
-    let ask = std.json.decode<scope.Total>(r#"{"kind":"deal","by":"stage","where":{"all":[{"field":"closes","from":"month","before":"month+1m"},{"field":"owner","empty":false}]}}"#)?
+    let ask = std.json.decode<scope.Total>(
+        r#"{"kind":"deal","by":"stage","where":{"all":[{"field":"closes","from":"month","before":"month+1m"},{"field":"owner","empty":false}]}}"#,
+    )?
     let open = records_of(ask, .Str { value: "won" }, .Null, "", web.Tongue { now: 1_798_372_800_000 })
     assert open.steps[0] is .Go(address) && address.contains("month%2B1m") && !address.contains("2026-12-01") && address.contains("owner")
 }
@@ -137,7 +161,13 @@ test "the pie legend hides slices without renumbering them or losing the records
 
 test "the selected bar replaces every simple test on its own field" {
     let won = std.json.Value.Str { value: "won" }
-    for condition in [r#"{"is":"won"}"#, r#"{"is":["open","won"]}"#, r#"{"empty":false}"#, r#"{"from":"a","before":"z"}"#, r#"{"from":"month","before":"month+1m"}"#] {
+    for condition in [
+        r#"{"is":"won"}"#,
+        r#"{"is":["open","won"]}"#,
+        r#"{"empty":false}"#,
+        r#"{"from":"a","before":"z"}"#,
+        r#"{"from":"month","before":"month+1m"}"#,
+    ] {
         let rule = std.json.decode<scope.Where>(condition)?
         rule.field = .Some("stage")
         let ask = scope.Total { kind: "deal", by: .Some("stage"), fits: .Some(rule) }

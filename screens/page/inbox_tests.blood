@@ -1,6 +1,7 @@
 namespace page
 
-const HALDEN: str = "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":[{\"field\":\"subject\",\"contains\":\"invoice\"}],\"asks\":\"\"}]"
+const HALDEN: str =
+    "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":[{\"field\":\"subject\",\"contains\":\"invoice\"}],\"asks\":\"\"}]"
 fn looked(id: str, subject: str, money: str = "0.1", inbox: bool = true, sender: str = "unknown", list: bool = false) -> str {
     "{\"evidence\":{\"mail\":{\"id\":\"$id\",\"thread\":\"t1\",\"from\":{\"address\":\"pay@halden.example\",\"name\":\"Halden\"},\"to_me\":\"direct\",\"recipients\":[],\"at\":\"2026-12-27T08:00:00.000000Z\",\"date\":\"\",\"subject\":\"$subject\",\"begins\":\"\",\"reply\":false,\"inbox\":$inbox,\"starred\":false,\"says\":{\"list\":$list,\"automated\":false,\"no_reply\":false,\"calendar\":false,\"from_own_domain\":false}},\"sender\":\"$sender\",\"seen\":{\"who\":\"x\",\"sure_who\":0.5,\"what\":\"y\",\"sure_what\":0.4,\"needs_me\":0.1,\"now\":0.1,\"money\":$money,\"recruiting\":0.1,\"many\":0.1},\"scores\":[]},\"verdict\":{\"labels\":[],\"outcome\":\"undecided\",\"leaves\":false,\"why\":{\"by\":[]}},\"unasked\":[]}"
 }
@@ -14,16 +15,29 @@ fn inbox_at(ids: str, mails: str, labels: str = HALDEN) -> web.Trial needs { std
     p
 }
 fn asked_for(p: web.Trial, name: str) -> u64 { p.sent.filter({ one => one.contains("\"do\":\"$name\"") }).len() }
-fn is_now(mut p: web.Trial, state: str, more: str = "", id: str = SORTED) { p.becomes("sorted", "[{\"id\":\"$id\",\"message\":\"a1\",\"names\":[\"Halden\"],\"state\":\"$state\"$more}]") }
+fn is_now(mut p: web.Trial, state: str, more: str = "", id: str = SORTED) {
+    p.becomes("sorted", "[{\"id\":\"$id\",\"message\":\"a1\",\"names\":[\"Halden\"],\"state\":\"$state\"$more}]")
+}
 
 test "mail that is there already is shown with where it would go, and is sorted only by a press, as it was shown" {
-    let p = inbox_at("\"a1\",\"a2\",\"a3\"", "${looked("a1", "Invoice 7", "0.3")},${looked("a2", "Hello")},${looked("a3", "Invoice gone", "0.1", false)}")
-    assert p.address() == "/settings/inbox" && p.has_attr("title", "pay@halden.example") && p.has_attr("title", "Halden, still in the inbox. It is about money.") && p.shows("Hello")
-    assert p.sent.any({ one => one.contains("sort.list") && one.contains("\"inbox\":true") && one.contains(WAY) }) && !p.shows("Invoice gone") && asked_for(p, "sort.mail") == 0
+    let p = inbox_at(
+        "\"a1\",\"a2\",\"a3\"",
+        "${looked("a1", "Invoice 7", "0.3")},${looked("a2", "Hello")},${looked("a3", "Invoice gone", "0.1", false)}",
+    )
+    assert p.address() == "/settings/inbox"
+        && p.has_attr("title", "pay@halden.example")
+        && p.has_attr("title", "Halden, still in the inbox. It is about money.")
+        && p.shows("Hello")
+    assert p.sent.any({ one => one.contains("sort.list") && one.contains("\"inbox\":true") && one.contains(WAY) })
+        && !p.shows("Invoice gone")
+        && asked_for(p, "sort.mail") == 0
     p.happens(web.Happened { what: "came", text: "nobody", status: 200, clock: 1_000, took: 20 }, "{}")
     p.press("Sort these 1")
     let said = p.last()
-    assert said.contains("\"shown\":{\"labels\":[\"own\"],\"leaves\":false,\"names\":[\"Halden\"]}") && said.contains("\"labels\":[{\"key\":\"own\"") && said.contains("\"connection\":\"$WAY\"") && !said.contains("Invoice 7")
+    assert said.contains("\"shown\":{\"labels\":[\"own\"],\"leaves\":false,\"names\":[\"Halden\"]}")
+        && said.contains("\"labels\":[{\"key\":\"own\"")
+        && said.contains("\"connection\":\"$WAY\"")
+        && !said.contains("Invoice 7")
     assert said.contains("\"until\":") && p.shows("On its way") && !p.shows("Sort these 1")
     p.settles()
     is_now(mut p, "done")
@@ -49,7 +63,13 @@ test "each state of a mail is said as it is, and what was taken back is sorted a
 }
 
 test "what stops a mail is said at once, and where only another look helps that is what is offered" {
-    for (held, says, past) in [("paused", "since sorting was stopped.", false), ("unread", "since it could not be read.", false), ("changed", "since something had changed.", true), ("renamed", "since its label has another name in Gmail now.", true), ("outside", "since it has left the inbox.", true)] {
+    for (held, says, past) in [
+        ("paused", "since sorting was stopped.", false),
+        ("unread", "since it could not be read.", false),
+        ("changed", "since something had changed.", true),
+        ("renamed", "since its label has another name in Gmail now.", true),
+        ("outside", "since it has left the inbox.", true),
+    ] {
         let p = inbox_at("\"a1\"", looked("a1", "Invoice 7"))
         is_now(mut p, "kept", ",\"held\":\"$held\"")
         assert !p.shows("Not sorted") && p.shows("Sort these 1")
@@ -98,7 +118,8 @@ test "a refusal says why and gives the mail back, and what nobody tells the end 
 }
 
 test "a rule for a sender says whom it is for and what comes of it, and is written once" {
-    let labels = "[{\"id\":\"$A_LABEL\",\"key\":\"nyhetsbrev\",\"name\":\"Letters\",\"on\":true,\"leaves\":true,\"rules\":null,\"asks\":\"\"},{\"id\":\"$SORTED\",\"key\":\"kunder\",\"name\":\"Clients\",\"on\":true,\"leaves\":false,\"rules\":[{\"field\":\"from\",\"contains\":\"halden.example\"}],\"asks\":\"\"}]"
+    let labels =
+        "[{\"id\":\"$A_LABEL\",\"key\":\"nyhetsbrev\",\"name\":\"Letters\",\"on\":true,\"leaves\":true,\"rules\":null,\"asks\":\"\"},{\"id\":\"$SORTED\",\"key\":\"kunder\",\"name\":\"Clients\",\"on\":true,\"leaves\":false,\"rules\":[{\"field\":\"from\",\"contains\":\"halden.example\"}],\"asks\":\"\"}]"
     let p = inbox_at("\"a1\"", looked("a1", "Hello", "0.1", true, "customer", true), labels)
     p.press("More")
     p.press("Always from them")
@@ -110,7 +131,9 @@ test "a rule for a sender says whom it is for and what comes of it, and is writt
     q.press("Letters")
     assert std.text.join(q.sent, "").contains("\"rules\":[{\"field\":\"from\",\"contains\":\"pay@halden.example\",\"careful\":true}]")
     q.settles()
-    assert q.has_attr("title", "Letters, still in the inbox. You know who wrote it.") && asked_for(q, "sort.preview") == 1 && asked_for(q, "sort.decide") == 0
+    assert q.has_attr("title", "Letters, still in the inbox. You know who wrote it.")
+        && asked_for(q, "sort.preview") == 1
+        && asked_for(q, "sort.decide") == 0
     q.press("More")
     q.press("Always from them")
     assert q.shows("Letters has that rule already.")
@@ -124,7 +147,10 @@ test "a rule for a sender says whom it is for and what comes of it, and is writt
 }
 
 test "what somebody has written of a label is asked about once, and a model that is silent is said so" {
-    let own = HALDEN.replace("\"rules\":[{\"field\":\"subject\",\"contains\":\"invoice\"}],\"asks\":\"\"", "\"rules\":null,\"asks\":\"All about Halden\"")
+    let own = HALDEN.replace(
+        "\"rules\":[{\"field\":\"subject\",\"contains\":\"invoice\"}],\"asks\":\"\"",
+        "\"rules\":null,\"asks\":\"All about Halden\"",
+    )
     let p = inbox_at("\"a1\"", looked("a1", "Hello"))
     assert asked_for(p, "sort.decide") == 0 && !p.shows("The model did not answer")
     p.answers.insert("sort.decide", "{\"mails\":[${looked("a1", "Hello")}],\"unread\":0}")
@@ -132,8 +158,14 @@ test "what somebody has written of a label is asked about once, and a model that
     assert p.shows("The model did not answer for some mail") && p.has_attr("aria-disabled", "true")
     p.becomes("company", "[]")
     assert asked_for(p, "sort.decide") == 1
-    let q = inbox_at("\"a1\"", looked("a1", "Hello").replace("\"scores\":[]", "\"scores\":[{\"asked\":\"All about Halden\",\"fits\":0.9}]"), own)
-    assert q.has_attr("title", "Halden, still in the inbox. Not certain enough to take it out.") && !q.shows("The model did not answer") && asked_for(q, "sort.decide") == 0
+    let q = inbox_at(
+        "\"a1\"",
+        looked("a1", "Hello").replace("\"scores\":[]", "\"scores\":[{\"asked\":\"All about Halden\",\"fits\":0.9}]"),
+        own,
+    )
+    assert q.has_attr("title", "Halden, still in the inbox. Not certain enough to take it out.")
+        && !q.shows("The model did not answer")
+        && asked_for(q, "sort.decide") == 0
 }
 
 test "with another Gmail nothing stands that lies in the one before, and a refusal is asked about again" {
@@ -166,13 +198,18 @@ test "more mail is looked at by the labels that there are by then" {
     p.becomes("label", HALDEN.replace("\"asks\":\"\"", "\"asks\":\"Boats\""))
     p.press("Show more")
     p.settles()
-    assert asked_for(p, "sort.preview") == 4 && p.sent.filter({ one => one.contains("sort.preview") && one.contains("\"asks\":\"Boats\"") }).len() == 1
+    assert asked_for(p, "sort.preview") == 4
+        && p.sent.filter({ one => one.contains("sort.preview") && one.contains("\"asks\":\"Boats\"") }).len() == 1
 }
 
 test "why nothing can be sorted is said as it is" {
     let none = mail_at("/settings/inbox", sorting_way("\"sorts\":false"))
     assert none.shows("Make the labels first.") && asked_for(none, "sort.list") == 0
-    for (more, says) in [("\"ended_at\":null|\"ended_at\":\"2026-12-27T10:00:00.000000Z\"", "Access to sara@aspvik.example expired."), ("\"changes\":true|\"changes\":false", "Scope can only read this Gmail."), ("\"sorts\":false|\"sorts\":false,\"stopped\":\"disconnect\"", "Disconnecting")] {
+    for (more, says) in [
+        ("\"ended_at\":null|\"ended_at\":\"2026-12-27T10:00:00.000000Z\"", "Access to sara@aspvik.example expired."),
+        ("\"changes\":true|\"changes\":false", "Scope can only read this Gmail."),
+        ("\"sorts\":false|\"sorts\":false,\"stopped\":\"disconnect\"", "Disconnecting"),
+    ] {
         let two = more.split("|")
         let p = mail_at("/settings/inbox", sorting_way("\"sorts\":false").replace(two[0], two[1]), HALDEN)
         assert p.shows(says) && asked_for(p, "sort.list") == 0

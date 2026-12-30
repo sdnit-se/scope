@@ -1,16 +1,41 @@
 namespace page
 
-fn deal(id: str, name: str, stage: str, place: str, amount: str = "null") -> str { "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":$stage,\"place\":$place,\"amount\":$amount,\"company\":{\"id\":\"$K\",\"name\":\"Stenvik Energi\"},\"owner\":null}" }
+fn deal(id: str, name: str, stage: str, place: str, amount: str = "null") -> str {
+    "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":$stage,\"place\":$place,\"amount\":$amount,\"company\":{\"id\":\"$K\",\"name\":\"Stenvik Energi\"},\"owner\":null}"
+}
 fn sek(n: u64) -> str { "{\"amount\":$n,\"currency\":\"SEK\"}" }
 fn a_board(address: str, views: str = "[]") -> web.Trial {
-    let stages = ",\"choices\":[{\"is\":\"qualification\",\"words\":\"Qualification\",\"usual\":true},{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"old\",\"words\":\"Old\",\"retired\":true}]"
-    let fields: Vec<str> = [field("name", "Name", "text"), field("company", "Company", "link", ",\"links\":\"company\""), field("stage", "Sales stage", "choice", stages), field("amount", "Amount", "money"), field("owner", "Seller", "link", ",\"links\":\"member\""), field("place", "Place", "number"), field("chance", "Win probability", "number", r#","shown":{"as":"percent"}"#), field("weighted", "Weighted amount", "number", r#","shown":{"as":"short","measure":"amount"}"#)]
-    let kinds = "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}]"
-    let deals = "[${deal(A, "Network", "\"meeting\"", "1", sek(85_000))},${deal(B, "Switches", "\"meeting\"", "2", sek(210_000))},${deal(C, "Cameras", "\"meeting\"", "4")},${deal(K, "Phones", "\"qualification\"", "null", sek(9_000))}]"
+    let stages =
+        ",\"choices\":[{\"is\":\"qualification\",\"words\":\"Qualification\",\"usual\":true},{\"is\":\"meeting\",\"words\":\"Meeting\"},{\"is\":\"won\",\"words\":\"Won\"},{\"is\":\"lost\",\"words\":\"Lost\"},{\"is\":\"old\",\"words\":\"Old\",\"retired\":true}]"
+    let fields: Vec<str> = [
+        field("name", "Name", "text"),
+        field("company", "Company", "link", ",\"links\":\"company\""),
+        field("stage", "Sales stage", "choice", stages),
+        field("amount", "Amount", "money"),
+        field("owner", "Seller", "link", ",\"links\":\"member\""),
+        field("place", "Place", "number"),
+        field("chance", "Win probability", "number", r#","shown":{"as":"percent"}"#),
+        field("weighted", "Weighted amount", "number", r#","shown":{"as":"short","measure":"amount"}"#),
+    ]
+    let kinds =
+        "[$A_VIEW,{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let deals =
+        "[${deal(A, "Network", "\"meeting\"", "1", sek(85_000))},${deal(B, "Switches", "\"meeting\"", "2", sek(210_000))},${deal(C, "Cameras", "\"meeting\"", "4")},${deal(K, "Phones", "\"qualification\"", "null", sek(9_000))}]"
     let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
-    web.trial(site, address, [("deal", deals), ("view", views.clone()), ("member", "[]")], kinds: kinds, says: [("total", "{\"groups\":[{\"key\":\"won\",\"count\":64,\"amount\":{\"SEK\":1}},{\"key\":\"lost\",\"count\":61},{\"key\":\"meeting\",\"count\":3}],\"rests\":[]}")])
+    web.trial(site, address, [("deal", deals), ("view", views.clone()), ("member", "[]")], kinds: kinds, says: [
+        (
+            "total",
+            "{\"groups\":[{\"key\":\"won\",\"count\":64,\"amount\":{\"SEK\":1}},{\"key\":\"lost\",\"count\":61},{\"key\":\"meeting\",\"count\":3}],\"rests\":[]}",
+        )
+    ])
 }
-fn put_in(p: web.Trial, name: str, zone: str, before: str = "") -> web.Happened { web.Happened { what: "drop", node: p.node_called("article", name), text: std.json.encode(web.Dropped { zone: zone.clone(), before: before.clone() }) } }
+fn put_in(p: web.Trial, name: str, zone: str, before: str = "") -> web.Happened {
+    web.Happened {
+        what: "drop",
+        node: p.node_called("article", name),
+        text: std.json.encode(web.Dropped { zone: zone.clone(), before: before.clone() }),
+    }
+}
 
 test "a list stands as a board, with a lane for each stage, how many there are and what they come to" {
     let p = a_board("/deal")
@@ -18,7 +43,16 @@ test "a list stands as a board, with a lane for each stage, how many there are a
     p.press("Board")
     assert p.address() == "/deal?looks=board"
     p.settles()
-    assert in_order(p, ["Qualification 1", "9,000\u{a0}kr", "Phones", "Meeting 3", "295 k\u{a0}kr", "Network", "Switches", "Cameras", "Add amount"]) && ends_at(p, "won") && ends_at(p, "lost") && !p.shows("Old")
+    assert in_order(p, [
+        "Qualification 1",
+        "9,000\u{a0}kr",
+        "Phones", "Meeting 3",
+        "295 k\u{a0}kr",
+        "Network", "Switches", "Cameras", "Add amount",
+    ])
+        && ends_at(p, "won")
+        && ends_at(p, "lost")
+        && !p.shows("Old")
     let back = a_board("/deal?looks=board")
     back.press("Display")
     back.press("Table")
@@ -33,7 +67,8 @@ test "a list stands as a board, with a lane for each stage, how many there are a
 test "a card that is let go in another lane has its stage, stands where it was put, and can be taken back" {
     let p = a_board("/deal?looks=board")
     p.happens(put_in(p, "Phones", "\"meeting\"", B))
-    assert p.last().contains("\"id\":\"$K\",\"make\":false,\"set\":{\"stage\":\"meeting\",\"place\":1.5},\"from\":{\"stage\":\"qualification\"}")
+    assert p.last()
+        .contains("\"id\":\"$K\",\"make\":false,\"set\":{\"stage\":\"meeting\",\"place\":1.5},\"from\":{\"stage\":\"qualification\"}")
     assert in_order(p, ["Qualification 0", "Meeting 4", "304 k\u{a0}kr", "Network", "Phones", "Switches"]) && p.focus == "card $K"
     p.settles()
     assert p.shows("1 card moved to Meeting. Undo")
@@ -60,7 +95,8 @@ test "all that are picked go together" {
     for id in [A, C] { p.happens(web.Happened { what: "pick", node: p.node_of("group", "Deals"), text: id.clone() }) }
     p.happens(put_in(p, "Cameras", "\"qualification\""))
     p.settles()
-    assert in_order(p, ["Qualification 3", "Phones", "Network", "Cameras", "Meeting 1", "Switches"]) && p.shows("2 cards moved to Qualification. Undo")
+    assert in_order(p, ["Qualification 3", "Phones", "Network", "Cameras", "Meeting 1", "Switches"])
+        && p.shows("2 cards moved to Qualification. Undo")
 }
 
 test "the arrows go from card to card, and the letters are those of a list" {
@@ -80,16 +116,21 @@ test "a new one is made in the lane that it is asked for in, and stands first th
     p.press("New deal in Meeting")
     p.types("New deal in Meeting", "Lifts")
     p.press("Save")
-    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"stage\":\"meeting\"}") }) && in_order(p, ["Meeting 4", "Lifts", "Network"])
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Lifts\",\"stage\":\"meeting\"}") })
+        && in_order(p, ["Meeting 4", "Lifts", "Network"])
     p.settles()
     p.press("New deal")
     p.types("New deal", "Doors")
     p.press("Save")
-    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Doors\"}") }) && in_order(p, ["Qualification 2", "Doors", "Phones"])
+    assert p.sent.any({ one => one.contains("\"make\":true,\"set\":{\"name\":\"Doors\"}") })
+        && in_order(p, ["Qualification 2", "Doors", "Phones"])
 }
 
 test "a saved view that is a board is one, and what somebody makes a board of is kept as one" {
-    let p = a_board("/deal?view=$C", "[{\"id\":\"$C\",\"name\":\"By stage\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]")
+    let p = a_board(
+        "/deal?view=$C",
+        "[{\"id\":\"$C\",\"name\":\"By stage\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]",
+    )
     assert in_order(p, ["Qualification 1", "Meeting 3", "Won 0", "Lost 0"])
     let mine = a_board("/deal?looks=board")
     mine.press("Save list")
@@ -100,7 +141,10 @@ test "a saved view that is a board is one, and what somebody makes a board of is
 
 test "a board can be by whose they are, and one of nobody has a lane too" {
     let p = a_board("/deal?looks=board&by=owner")
-    p.becomes("deal", "[${deal(A, "Network", "\"meeting\"", "1").replace("\"owner\":null", "\"owner\":{\"id\":\"$B\",\"name\":\"Kim Lind\"}")},${deal(B, "Switches", "\"meeting\"", "2")}]")
+    p.becomes(
+        "deal",
+        "[${deal(A, "Network", "\"meeting\"", "1").replace("\"owner\":null", "\"owner\":{\"id\":\"$B\",\"name\":\"Kim Lind\"}")},${deal(B, "Switches", "\"meeting\"", "2")}]",
+    )
     assert in_order(p, ["Kim Lind 1", "Network", "None 1", "Switches"])
     p.happens(put_in(p, "Switches", "{\"id\":\"$B\",\"name\":\"Kim Lind\"}"))
     assert p.last().contains("\"set\":{\"owner\":\"$B\"") && p.shows("Kim Lind 2")
@@ -113,10 +157,22 @@ test "numbers stand in the order of how much they are" {
 
 test "what nobody may set is not dragged, and a board that is saved in another order keeps it" {
     let site = a_site([web.page<Any, ListAt, ListSaid>("*")])
-    let stage = field("state", "State", "choice", ",\"sets\":false,\"choices\":[{\"is\":\"on\",\"words\":\"On\"},{\"is\":\"off\",\"words\":\"Off\"}]")
-    let p = web.trial(site, "/work?looks=board", [("work", "[{\"id\":\"$A\",\"name\":\"Kim\",\"state\":\"on\"}]")], kinds: "[{\"name\":\"work\",\"words\":\"Work\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},$stage]}]")
-    assert in_order(p, ["On 1", "Kim", "Off 0"]) && !p.app.drawn.attrs.any({ one => one.name == "data-drag" && !one.value.starts_with("pages ") })
-    let by_amount = a_board("/deal?view=$C", "[{\"id\":\"$C\",\"name\":\"Largest\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]")
+    let stage = field(
+        "state", "State", "choice",
+        ",\"sets\":false,\"choices\":[{\"is\":\"on\",\"words\":\"On\"},{\"is\":\"off\",\"words\":\"Off\"}]",
+    )
+    let p = web.trial(
+        site, "/work?looks=board",
+        [("work", "[{\"id\":\"$A\",\"name\":\"Kim\",\"state\":\"on\"}]")],
+        kinds:
+        "[{\"name\":\"work\",\"words\":\"Work\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${field("name", "Name", "text")},$stage]}]",
+    )
+    assert in_order(p, ["On 1", "Kim", "Off 0"])
+        && !p.app.drawn.attrs.any({ one => one.name == "data-drag" && !one.value.starts_with("pages ") })
+    let by_amount = a_board(
+        "/deal?view=$C",
+        "[{\"id\":\"$C\",\"name\":\"Largest\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\",\"order\":[\"-amount\"]},\"columns\":null,\"groups\":{\"by\":\"stage\"}}]",
+    )
     assert in_order(by_amount, ["Meeting 3", "Switches", "Network", "Cameras"])
     let before = by_amount.sent.len()
     by_amount.happens(put_in(by_amount, "Cameras", "\"meeting\"", B))
@@ -129,7 +185,10 @@ test "whoever drags nothing moves a card from its menu" {
     assert p.shows("Move to") && p.shows("Alt ← →")
     p.press("Move to Alt ← →")
     p.press("Qualification")
-    assert p.last().contains("\"set\":{\"stage\":\"qualification\"") && in_order(p, ["Qualification 2", "Network", "Phones", "Meeting 2"]) && p.focus == "card $A" && !p.shows("Move to")
+    assert p.last().contains("\"set\":{\"stage\":\"qualification\"")
+        && in_order(p, ["Qualification 2", "Network", "Phones", "Meeting 2"])
+        && p.focus == "card $A"
+        && !p.shows("Move to")
 }
 
 test "the board can keep the count alone or add a chosen field" {
@@ -175,18 +234,31 @@ test "one's own cards stand in their lane when a board by owner shows only what 
 fn picks_there(mut p: web.Trial, name: str) {
     for i in 0..p.app.drawn.nodes.len() {
         let node = i.to_u32()
-        if (p.app.drawn.attr(node, "role") ?? "") == "option" && p.called(node) == name { p.happens(web.Happened { what: "press", node: p.app.drawn.nodes[i].dom }); return }
+        if (p.app.drawn.attr(node, "role") ?? "") == "option" && p.called(node) == name {
+            p.happens(web.Happened { what: "press", node: p.app.drawn.nodes[i].dom })
+            return
+        }
     }
     assert name == "nothing there is called that"
 }
 test "a lane that somebody has hidden stays hidden, stands where they put it, and comes back with a press" {
-    let p = a_board("/deal?view=$C", "[{\"id\":\"$C\",\"name\":\"In work\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\",\"shown\":[\"meeting\",\"gone\",\"qualification\"],\"width\":200}}]")
+    let p = a_board(
+        "/deal?view=$C",
+        "[{\"id\":\"$C\",\"name\":\"In work\",\"looks\":\"board\",\"ask\":{\"kind\":\"deal\"},\"columns\":null,\"groups\":{\"by\":\"stage\",\"shown\":[\"meeting\",\"gone\",\"qualification\"],\"width\":200}}]",
+    )
     p.settles()
-    assert in_order(p, ["In work 4", "Meeting 3", "Qualification 1"]) && !p.shows("Won 64") && !p.shows("Lost 61") && !p.reads().contains("Save ")
-    assert p.sent.any({ one => one.contains("{\"field\":\"stage\",\"is\":[\"meeting\",\"qualification\"]}") }) && !p.sent.any({ one => one.contains("gone") })
+    assert in_order(p, ["In work 4", "Meeting 3", "Qualification 1"])
+        && !p.shows("Won 64")
+        && !p.shows("Lost 61")
+        && !p.reads().contains("Save ")
+    assert p.sent.any({ one => one.contains("{\"field\":\"stage\",\"is\":[\"meeting\",\"qualification\"]}") })
+        && !p.sent.any({ one => one.contains("gone") })
     p.press("Display")
     picks_there(mut p, "Won")
-    assert p.address() == "/deal?view=$C&by=${web.encoded("stage:meeting,qualification,won")}" && in_order(p, ["Meeting 3", "Qualification 1", "Won 0"]) && !p.shows("Lost 0") && !p.shows("Lost 61")
+    assert p.address() == "/deal?view=$C&by=${web.encoded("stage:meeting,qualification,won")}"
+        && in_order(p, ["Meeting 3", "Qualification 1", "Won 0"])
+        && !p.shows("Lost 0")
+        && !p.shows("Lost 61")
 }
 
 fn ends_at(p: web.Trial, stage: str) -> bool { p.app.drawn.attrs.any({ one => one.name == "data-zone" && one.value.contains("\"$stage") }) }
@@ -194,7 +266,9 @@ test "a lane is hidden on any board, and with all of them there is nothing to ke
     let p = a_board("/deal?looks=board")
     p.press("Display")
     picks_there(mut p, "Lost")
-    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,old,null")}&looks=board" && !ends_at(p, "lost") && ends_at(p, "won")
+    assert p.address() == "/deal?by=${web.encoded("stage:qualification,meeting,won,old,null")}&looks=board"
+        && !ends_at(p, "lost")
+        && ends_at(p, "won")
     picks_there(mut p, "Lost")
     assert p.address() == "/deal?looks=board" && ends_at(p, "lost")
 }
@@ -240,7 +314,14 @@ test "what has a stage that is not offered any more stays when another one is hi
     p.press("Display")
     picks_there(mut p, "Lost")
     p.settles()
-    assert p.shows("Relic") && p.shows("Loose") && p.sent.any({ one => one.contains("\"is\":[\"meeting\",\"old\",\"qualification\",\"won\"]") || one.contains("\"is\":[\"qualification\",\"meeting\",\"won\",\"old\"]") })
+    assert p.shows("Relic")
+        && p.shows("Loose")
+        && p.sent.any(
+            { one =>
+                one.contains("\"is\":[\"meeting\",\"old\",\"qualification\",\"won\"]")
+                    || one.contains("\"is\":[\"qualification\",\"meeting\",\"won\",\"old\"]")
+            },
+        )
     picks_there(mut p, "Old")
     assert p.address().contains(web.encoded("stage:qualification,meeting,won,null"))
     picks_there(mut p, "Old")

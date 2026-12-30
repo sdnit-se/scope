@@ -1,22 +1,33 @@
 namespace part
 
 pub const CHOICE_HUES: [(str, web.Words); 9] = [
-    ("blue", t"Blue"), ("purple", t"Purple"), ("pink", t"Pink"), ("red", t"Red"), ("orange", t"Orange"), ("yellow", t"Yellow"), ("green", t"Green"), ("brown", t"Brown"), ("gray", t"Gray"),
+    ("blue", t"Blue"), ("purple", t"Purple"), ("pink", t"Pink"), ("red", t"Red"), ("orange", t"Orange"), ("yellow", t"Yellow"),
+    ("green", t"Green"), ("brown", t"Brown"), ("gray", t"Gray"),
 ]
 
 struct ChoiceColour { name: str, fill: str, ink: web.Look, ground: web.Look }
 fn choice_colour(hue: web.Hue, fill: str) -> ChoiceColour {
     let name = hue.name().lower()
-    ChoiceColour { name: name.clone(), fill: fill.clone(), ink: web.look("hue-$name", [.Lit(hue)]), ground: web.look("wash-$name", [.Washed(hue), .Round(.Small)]) }
+    ChoiceColour {
+        name: name.clone(),
+        fill: fill.clone(),
+        ink: web.look("hue-$name", [.Lit(hue)]),
+        ground: web.look("wash-$name", [.Washed(hue), .Round(.Small)]),
+    }
 }
 const CHOICE_COLOURS: [ChoiceColour; 9] = [
-    choice_colour(.Blue, "#3b82e6"), choice_colour(.Purple, "#8b5cf0"), choice_colour(.Pink, "#dd4a92"), choice_colour(.Red, "#dc3d35"), choice_colour(.Orange, "#f07a13"), choice_colour(.Yellow, "#f2c21a"), choice_colour(.Green, "#2f9e5a"), choice_colour(.Brown, "#9a6a45"), choice_colour(.Gray, "#8b909a"),
+    choice_colour(.Blue, "#3b82e6"), choice_colour(.Purple, "#8b5cf0"), choice_colour(.Pink, "#dd4a92"), choice_colour(.Red, "#dc3d35"),
+    choice_colour(.Orange, "#f07a13"), choice_colour(.Yellow, "#f2c21a"), choice_colour(.Green, "#2f9e5a"),
+    choice_colour(.Brown, "#9a6a45"), choice_colour(.Gray, "#8b909a"),
 ]
 pub fn hue_of(color: Option<str>) -> str {
     let name = (color ?? "").clone()
     for one in CHOICE_COLOURS { if one.name == name { return name } }
     match name {
-        "tomato" | "ruby" | "crimson" => "red", "plum" | "violet" | "iris" => "purple", "cyan" | "turquoise" | "sky" => "blue", "teal" | "jade" | "grass" | "mint" | "lime" => "green",
+        "tomato" | "ruby" | "crimson" => "red",
+        "plum" | "violet" | "iris" => "purple",
+        "cyan" | "turquoise" | "sky" => "blue",
+        "teal" | "jade" | "grass" | "mint" | "lime" => "green",
         "bronze" | "gold" => "brown", "amber" => "orange", _ => "",
     }
 }
@@ -25,7 +36,13 @@ pub fn hue_dot(mut v: web.View, hue: str, within: bool = false, large: bool = fa
     let size = if large { "width:16px;height:16px" } else { "width:9px;height:9px" }
     for one in CHOICE_COLOURS {
         if one.name != hue { continue }
-        v.leaf("span", HUE_DOT, [.Aria("hidden", "true"), .Attr("style", "$size;background:${one.fill};box-shadow:inset 0 0 0 1px var(--hue-$hue)${if within { ";display:inline-block;margin-right:6px" } else { "" }}")])
+        v.leaf("span", HUE_DOT, [
+            .Aria("hidden", "true"),
+            .Attr(
+                "style",
+                "$size;background:${one.fill};box-shadow:inset 0 0 0 1px var(--hue-$hue)${if within { ";display:inline-block;margin-right:6px" } else { "" }}",
+            ),
+        ])
         return
     }
 }
@@ -33,7 +50,10 @@ const HUE_DOT: web.Look = web.look("hue-dot", [.Keep, .Round(.Full)])
 fn choices_hued(mut v: web.View, f: scope.Field, held: Vec<str>) -> bool {
     let all: Vec<(str, str)> = [(word_for(v.tongue, f, one), hue_for(f, one)) for one in held]
     if !all.any({ one => !one.1.is_empty() }) { return false }
-    for i in 0..all.len() { hue_dot(mut v, all[i].1, true); v.texts("span", web.PLAIN, if i + 1 < all.len() { "${all[i].0}, " } else { all[i].0.clone() }) }
+    for i in 0..all.len() {
+        hue_dot(mut v, all[i].1, true)
+        v.texts("span", web.PLAIN, if i + 1 < all.len() { "${all[i].0}, " } else { all[i].0.clone() })
+    }
     true
 }
 fn hue_for(f: scope.Field, value: str) -> str {
@@ -43,7 +63,9 @@ fn hue_for(f: scope.Field, value: str) -> str {
 
 pub struct Listed { pub now: Vec<scope.Choice>, pub new: Vec<str> = [], pub renamed: Vec<(str, str)> = [], pub let_go: Vec<str> = [] }
 pub fn choice_read(by: web.Tongue, one: scope.Choice) -> str { by.word(scope.in_english(choice_called(one))) }
-pub fn choices_listed(by: web.Tongue, all: Vec<scope.Choice>) -> str { std.text.join([choice_read(by, one) for one in all if one.retired != .Some(true)], "\n") }
+pub fn choices_listed(by: web.Tongue, all: Vec<scope.Choice>) -> str {
+    std.text.join([choice_read(by, one) for one in all if one.retired != .Some(true)], "\n")
+}
 pub fn choices_from(by: web.Tongue, all: Vec<scope.Choice>, text: str) -> Listed {
     let lines = [one.trim().clone() for one in text.lines() if !one.trim().is_empty()]
     let (out, held): (Listed, Vec<Option<u64>>) = (Listed { now: [] }, [])
@@ -56,7 +78,11 @@ pub fn choices_from(by: web.Tongue, all: Vec<scope.Choice>, text: str) -> Listed
             let read = choice_read(by, all[i])
             let mended = line != read && line.lower() == read.lower()
             if mended { out.renamed.push((read, line.clone())) }
-            out.now.push(scope.Choice { retired: .None, words: if mended { .Some(line.clone()) } else { all[i].words.clone() }, ..all[i].clone() })
+            out.now.push(scope.Choice {
+                retired: .None,
+                words: if mended { .Some(line.clone()) } else { all[i].words.clone() },
+                ..all[i].clone()
+            })
             continue
         }
         if [lines[m].lower() for m in 0..n].contains(line.lower()) { continue }
@@ -68,19 +94,28 @@ pub fn choices_from(by: web.Tongue, all: Vec<scope.Choice>, text: str) -> Listed
         out.new.push(line.clone())
         out.now.push(scope.Choice { value: value_for(line, all, out.now), words: .Some(line.clone()) })
     }
-    for one in all { if !out.now.any({ it => it.value == one.value }) {
-        if one.retired != .Some(true) { out.let_go.push(choice_read(by, one)) }
-        out.now.push(scope.Choice { retired: .Some(true), usual: .None, ..one.clone() })
-    } }
+    for one in all {
+        if !out.now.any({ it => it.value == one.value }) {
+            if one.retired != .Some(true) { out.let_go.push(choice_read(by, one)) }
+            out.now.push(scope.Choice { retired: .Some(true), usual: .None, ..one.clone() })
+        }
+    }
     out
 }
-fn in_place(held: Vec<Option<u64>>, offered: Vec<u64>, at: u64) -> bool { for m in 0..held.len() { if m != at && held[m] is .Some(i) && i != offered[m] { return false } }; true }
+fn in_place(held: Vec<Option<u64>>, offered: Vec<u64>, at: u64) -> bool {
+    for m in 0..held.len() { if m != at && held[m] is .Some(i) && i != offered[m] { return false } }
+    true
+}
 fn known_among(by: web.Tongue, all: Vec<scope.Choice>, line: str, taken: Vec<Option<u64>>) -> Option<u64> {
-    for retired in [false, true] { for i in 0..all.len() {
-        if (all[i].retired == .Some(true)) != retired || taken.any({ it => it == .Some(i) }) { continue }
-        let name = choice_called(all[i])
-        for one in [name.clone(), scope.in_english(name), choice_read(by, all[i])] { if one.trim().lower() == line.lower() { return .Some(i) } }
-    } }
+    for retired in [false, true] {
+        for i in 0..all.len() {
+            if (all[i].retired == .Some(true)) != retired || taken.any({ it => it == .Some(i) }) { continue }
+            let name = choice_called(all[i])
+            for one in [name.clone(), scope.in_english(name), choice_read(by, all[i])] {
+                if one.trim().lower() == line.lower() { return .Some(i) }
+            }
+        }
+    }
     .None
 }
 pub fn value_for(words: str, all: Vec<scope.Choice>, more: Vec<scope.Choice> = []) -> str {

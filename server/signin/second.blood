@@ -6,7 +6,9 @@ priv struct Codes { last: i64 = 0, wrong: Vec<i64> = [], known: Vec<Slip> = [], 
 @derive(std.Json)
 priv struct Slip { at: i64, by: str }
 
-priv fn Codes.of(c: Codes, browser: str) -> Vec<i64> { if browser.is_empty() { c.wrong.clone() } else { [one.at for one in c.known if one.by == browser] } }
+priv fn Codes.of(c: Codes, browser: str) -> Vec<i64> {
+    if browser.is_empty() { c.wrong.clone() } else { [one.at for one in c.known if one.by == browser] }
+}
 
 @derive(std.Json, scope.Row)
 priv struct Phone { id: scope.Id, secret: str, codes: Option<Codes>, recovery: Option<Recovery> }
@@ -56,11 +58,19 @@ priv fn codes_of(phone: Phone) -> Codes needs { scope.Records } {
 
 priv const KNOWN: str = "scope-known"
 
-priv fn known_mark(phone: scope.Id, browser: str) -> str needs { scope.Vault } { url_text(scope.Vault.sign("known browser $phone $browser")) }
+priv fn known_mark(phone: scope.Id, browser: str) -> str needs { scope.Vault } {
+    url_text(scope.Vault.sign("known browser $phone $browser"))
+}
 
-priv fn is_in_person(member: scope.Id) -> bool needs { scope.Records } { let by = scope.Records.by(); by.member == .Some(member) && by.in_person() }
+priv fn is_in_person(member: scope.Id) -> bool needs { scope.Records } {
+    let by = scope.Records.by()
+    by.member == .Some(member) && by.in_person()
+}
 
-priv fn this_session() -> str needs { scope.Records } { let pass = scope.Records.by().pass ?? ""; pass[..std.num.min(16, pass.len())].clone() }
+priv fn this_session() -> str needs { scope.Records } {
+    let pass = scope.Records.by().pass ?? ""
+    pass[..std.num.min(16, pass.len())].clone()
+}
 
 priv fn browser_of(visit: scope.Visit, phone: scope.Id, member: scope.Id) -> str needs { scope.Records, scope.Vault } {
     if is_in_person(member) { return this_session() }
@@ -94,7 +104,13 @@ priv fn passes(member: scope.Id, given: str, browser: str, coming_in: bool = fal
     let secret = scope.Vault.open(scope.Secret.found(phone.secret, "second.secret:${phone.id}"))?
     let step = step_of(secret, bare(given), now())
     let good = step is .Some(at) && at > codes.last
-    if step is .Some(at) && good { codes.last = at } else if browser.is_empty() { codes.wrong.push(now()) } else { codes.known.push(Slip { at: now(), by: browser.clone() }) }
+    if step is .Some(at) && good {
+        codes.last = at
+    } else if browser.is_empty() {
+        codes.wrong.push(now())
+    } else {
+        codes.known.push(Slip { at: now(), by: browser.clone() })
+    }
     let tells = !good && browser.is_empty() && wrong.len() + 1 >= scope.WRONG_CODES && codes.told <= minutes_ago(24 * 60)
     if tells { codes.told = now() }
     let _ = scope.Records.put([scope.Change.to("second", phone.id, [scope.to("codes", codes)])])?
@@ -103,7 +119,8 @@ priv fn passes(member: scope.Id, given: str, browser: str, coming_in: bool = fal
     .Some(wrong_code())
 }
 
-priv const TOO_MANY: str = "Too many wrong codes today. Use a browser where you have signed in before, ask a colleague for a recovery code, or wait until tomorrow."
+priv const TOO_MANY: str =
+    "Too many wrong codes today. Use a browser where you have signed in before, ask a colleague for a recovery code, or wait until tomorrow."
 
 priv fn wrong_code() -> scope.Refusal { scope.Refusal.on("code", "That code is wrong, or has been used.") }
 
@@ -168,7 +185,8 @@ pub struct NewSecond {
     pub kept: str,
 }
 
-/// The company comes first, for whoever has several. A colon would end the name there: https://github.com/google/google-authenticator/wiki/Key-Uri-Format#label
+/// The company comes first, for whoever has several. A colon would end the name there:
+/// https://github.com/google/google-authenticator/wiki/Key-Uri-Format#label
 priv fn called_in_app(company: str) -> str {
     let words = [one.clone() for one in company.replace(":", " ").split(" ") if !one.is_empty()]
     words.push("Scope")

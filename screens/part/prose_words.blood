@@ -113,7 +113,17 @@ priv fn line_words(mut out: str, l: Line, prefix: str, cell: bool = false, point
             if !cell && (closing || box || !prefix.is_empty() && l.runs.any({ r => r.text.contains("\n") })) {
                 let body: str = ""
                 inline_words(mut body, l.runs, false)
-                if box && (body is "[ ]" | "[x]" || body.starts_with("[ ] ") || body.starts_with("[x] ") || body.starts_with("[X] ") || body.starts_with("[ ]\n") || body.starts_with("[x]\n")) { out.push("\\") }
+                if box
+                    && (
+                        body is "[ ]" | "[x]"
+                            || body.starts_with("[ ] ")
+                            || body.starts_with("[x] ")
+                            || body.starts_with("[X] ")
+                            || body.starts_with("[ ]\n")
+                            || body.starts_with("[x]\n")
+                    ) {
+                        out.push("\\")
+                    }
                 if closing && body.ends_with("#") && (without_signs(body).ends_with(" ") || without_signs(body).is_empty()) {
                     body = "${body[..body.len() - 1]}\\#"
                 }
@@ -161,7 +171,11 @@ priv fn longest(text: str, sign: u8) -> u64 {
 priv fn code_span(text: str) -> str {
     if text.contains("\n") { return "<code>${literal(text, .Text)}</code>" }
     let ticks = "`".repeat(longest(text, '`') + 1)
-    let pad = if text.starts_with("`") || text.ends_with("`") || text.starts_with(" ") && text.ends_with(" ") && !is_blank(text) { " " } else { "" }
+    let pad = if text.starts_with("`") || text.ends_with("`") || text.starts_with(" ") && text.ends_with(" ") && !is_blank(text) {
+        " "
+    } else {
+        ""
+    }
     "$ticks$pad$text$pad$ticks"
 }
 
@@ -173,7 +187,7 @@ priv fn needs_rows(runs: Vec<Run>, markdown: bool = false) -> bool {
     let last = runs[runs.len() - 1].text
     let join_colours = markdown && runs.len() > 1
     first.is_empty() || last.is_empty() || blank_at(first, 0) > 0 || blank_at(last, last.floor_char_boundary(last.len() - 1)) > 0 ||
-        runs.any({ r => r.text.contains("\n") || join_colours && r.is("textStyle") })
+    runs.any({ r => r.text.contains("\n") || join_colours && r.is("textStyle") })
 }
 
 priv fn hard_blank(blanks: str) -> bool {
@@ -219,7 +233,9 @@ priv fn word_rows(runs: Vec<Run>, saving: bool = false) -> Vec<WordRow> {
             let text = one.runs[end - 1].text
             let (from, to) = nonblank(text)
             if from < to {
-                if to < text.len() && (saving && !one.runs[end - 1].is("code") || hard_blank(text[to..])) { one.runs[end - 1].text = text[..to].clone() }
+                if to < text.len() && (saving && !one.runs[end - 1].is("code") || hard_blank(text[to..])) {
+                    one.runs[end - 1].text = text[..to].clone()
+                }
                 break
             }
             end -= 1
@@ -231,7 +247,13 @@ priv fn word_rows(runs: Vec<Run>, saving: bool = false) -> Vec<WordRow> {
 
 priv fn inline_words(mut out: str, runs: Vec<Run>, cell: bool) {
     if runs.is_empty() { return }
-    let signs: Vec<bool> = if runs.len() == 1 { signs_in(runs[0].text) } else if runs.any({ r => has_signs(r.text) }) { signs_in(text_of(runs)) } else { [] }
+    let signs: Vec<bool> = if runs.len() == 1 {
+        signs_in(runs[0].text)
+    } else if runs.any({ r => has_signs(r.text) }) {
+        signs_in(text_of(runs))
+    } else {
+        []
+    }
     if !needs_rows(runs, true) { inline_row(mut out, runs, cell, signs, 0); return }
     let rows = word_rows(runs)
     for i in 0..rows.len() {
@@ -258,7 +280,7 @@ priv fn inline_row(mut out: str, runs: Vec<Run>, cell: bool, signs: Vec<bool>, s
             let end = i + 1
             while end < runs.len() && runs[end].marks.contains(mark) { end += 1 }
             if safe && end == i + 1 && runs[i].marks.len() == 1 && runs[i].text.len() <= to.len() && title.is_empty() &&
-                address_at(runs[i].text) is .Some(found) && found.0 == runs[i].text.len() && found.1 == to {
+            address_at(runs[i].text) is .Some(found) && found.0 == runs[i].text.len() && found.1 == to {
                 out.push(runs[i].text)
                 offset += runs[i].text.len()
                 i = end
@@ -307,17 +329,31 @@ priv fn marked_words(mut out: str, runs: Vec<Run>, i: u64, cell: bool, linked: b
     }
     if marked {
         let before: Sort = if under || strike || from > 0 || i == 0 { .Blank } else { beside(runs[i - 1], linked, true) }
-        let after: Sort = if under || strike || to < r.text.len() || i + 1 == runs.len() { .Blank } else { beside(runs[i + 1], linked, false) }
+        let after: Sort = if under || strike || to < r.text.len() || i + 1 == runs.len() {
+            .Blank
+        } else {
+            beside(runs[i + 1], linked, false)
+        }
         let inside = before == .Letter || after == .Letter
         let tight = before == .Letter && sort_at(text, 0, false) == .Sign || after == .Letter && sort_at(text, text.len(), true) == .Sign
         let stars = text.starts_with("*") || text.ends_with("*")
         let strong = bold && (tight || !strike && !under && out.ends_with("*") || stars && (!italic || inside))
         if italic {
             text = if !bold && tight { "<em>$text</em>" }
-                else if inside && !strong || !bold && !under && !strike && out.ends_with("_") || text.starts_with("_") || text.ends_with("_") { "*$text*" } else { "_${text}_" }
+            else if inside && !strong || !bold && !under && !strike && out.ends_with("_") || text.starts_with("_") || text.ends_with("_") {
+                "*$text*"
+            } else {
+                "_${text}_"
+            }
         }
         if bold { text = if strong { "<strong>$text</strong>" } else { "**$text**" } }
-        if strike { text = if !under && out.ends_with("~") || text.starts_with("~") || text.ends_with("~") { "<del>$text</del>" } else { "~~$text~~" } }
+        if strike {
+            text = if !under && out.ends_with("~") || text.starts_with("~") || text.ends_with("~") {
+                "<del>$text</del>"
+            } else {
+                "~~$text~~"
+            }
+        }
         if under { text = "<u>$text</u>" }
     }
     out.push(text)
@@ -347,7 +383,7 @@ priv fn block_sign(text: str) -> u64 {
     if text.is_empty() { return 0 }
     let c = text.byte(0)
     if c == '>' || c == '#' && heading_of(text) > 0 || c is '-' | '_' | '*' && is_rule(text) ||
-        c is '`' | '~' && !fence_of(text).is_empty() || c is '-' | '+' | '*' && point_of(text).is_some() { return 0 }
+    c is '`' | '~' && !fence_of(text).is_empty() || c is '-' | '+' | '*' && point_of(text).is_some() { return 0 }
     if std.text.is_ascii_digit(c) && point_of(text).is_some() {
         let n: u64 = 1
         while std.text.is_ascii_digit(text.byte(n)) { n += 1 }
@@ -507,7 +543,13 @@ priv fn percent(mut out: str, c: u8) {
 
 priv fn blank_at(text: str, at: u64) -> u64 {
     let c = std.text.decode_char(text, at)
-    if c.c is 9 | 10 | 11 | 12 | 13 | 32 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff || c.c >= 0x2000 && c.c <= 0x200a { c.len } else { 0 }
+    if c.c is 9 | 10 | 11 | 12 | 13 | 32 | 0xa0 | 0x1680 | 0x2028 | 0x2029 | 0x202f | 0x205f | 0x3000 | 0xfeff
+        || c.c >= 0x2000 && c.c <= 0x200a
+    {
+        c.len
+    } else {
+        0
+    }
 }
 priv fn ends_at(text: str, at: u64) -> bool { at >= text.len() || blank_at(text, at) > 0 }
 priv fn nonblank(text: str) -> (u64, u64) {

@@ -6,7 +6,18 @@ priv struct Standing {
 }
 
 pub fn answered(errand: host.Errand) -> host.Answer
-    needs { host.Database, host.Crypto, host.Alarm, host.Windows, host.Web, host.Kept, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+    needs {
+        host.Database,
+        host.Crypto,
+        host.Alarm,
+        host.Windows,
+        host.Web,
+        host.Kept,
+        host.Settings,
+        std.sys.Clock,
+        std.sys.Random,
+        std.Log,
+    }
 {
     if errand.what is .Outside { job } { return done_outside(job) }
     let standing = try { std.hot.try_box_into_inner<Standing>(host.Kept.kept()) ?? ready()? } catch { e => return refused_answer(e) }
@@ -31,7 +42,9 @@ priv fn asked_of(mut it: Standing, errand: host.Errand) -> host.Answer
     answer
 }
 
-priv fn is_empty() -> bool needs { host.Database } { (host.Database.text("SELECT 1 FROM sqlite_schema WHERE name = 'job'", []) ?? .None).is_none() }
+priv fn is_empty() -> bool needs { host.Database } {
+    (host.Database.text("SELECT 1 FROM sqlite_schema WHERE name = 'job'", []) ?? .None).is_none()
+}
 
 priv fn windows_told(k: Memory) needs { host.Windows } {
     if k.shuts { host.Windows.hang_up() } else if !k.touched.is_empty() { host.Windows.tell(std.text.join(k.touched, " ")) }
@@ -148,12 +161,20 @@ priv fn done_there(book: Book, errand: host.Errand, knows: Knows) -> host.Answer
         .Back { job, got } => {
             let b: Between = std.json.decode_bytes(job) ?? Between {}
             if b.away is .Some(away) && away.job.is_none() {
-                if knows.reply is .Some(no) { given_back(book, away); wake_for_jobs(); return answer_with(Reply { status: no.status, ..ok(no.said) }) }
+                if knows.reply is .Some(no) {
+                    given_back(book, away)
+                    wake_for_jobs()
+                    return answer_with(Reply { status: no.status, ..ok(no.said) })
+                }
                 match gone_on_with(book, away, went_of(got)) {
                     .Away(more) => return goes_out(more),
                     .Replied(reply) => {
                         if Db.ended() is .Goes && takes_something(away.does) {
-                            return host.Answer { end: .Again(in_bytes(Knows { reply: .Some(No { status: reply.status, said: std.text.from_utf8_lossy(reply.body) }) })) }
+                            return host.Answer {
+                                end: .Again(in_bytes(Knows {
+                                    reply: .Some(No { status: reply.status, said: std.text.from_utf8_lossy(reply.body) }),
+                                })),
+                            }
                         }
                         wake_for_jobs()
                         return answer_with(reply)
@@ -190,7 +211,9 @@ priv fn asked_at(book: Book, head: str, body: Vec<u8>) -> host.Answer needs { Db
     let first = head.lines()[0].split(" ")
     let two = first[1].split("?")
     let query = std.text.join(two.slice(1, two.len()), "?")
-    if first[0] == "POST" && two[0] is "/do" | "/mcp" && !(header_in(head, "content-type") ?? "").starts_with(JSON) { return host.Answer { status: 415 } }
+    if first[0] == "POST" && two[0] is "/do" | "/mcp" && !(header_in(head, "content-type") ?? "").starts_with(JSON) {
+        return host.Answer { status: 415 }
+    }
     if two[0] == "/readyz" { return host.Answer { body: std.bytes.of_str("ready") } }
     if first[0] is "GET" | "HEAD" && two[0].starts_with("/next/") {
         if (try next_screen(book, head, two[0][6..].clone())).ok() is .Some(answer) { return answer.clone() }
@@ -208,7 +231,9 @@ priv fn asked_at(book: Book, head: str, body: Vec<u8>) -> host.Answer needs { Db
 }
 
 priv fn answer_with(reply: Reply) -> host.Answer {
-    if reply.body.len() > LARGEST_REPLY { return refused_answer(Refusal.new(.Invalid, "The answer is too large. Ask for fewer rows or fields.")) }
+    if reply.body.len() > LARGEST_REPLY {
+        return refused_answer(Refusal.new(.Invalid, "The answer is too large. Ask for fewer rows or fields."))
+    }
     let head: Vec<(str, str)> = [("content-type", reply.kind.clone())]
     head.append_cloned(reply.head)
     host.Answer { status: reply.status, head, body: reply.body.clone() }
@@ -254,13 +279,19 @@ priv fn commanded(book: Book, words: Vec<str>, comes: str) -> str needs { Db, Va
         "settle" if words.len() == 1 => "The database is this release's.",
         "key" if words.len() == 3 && words[1] == "end" => key_ended(book, words[2])?,
         "key" if words.len() == 3 => way_in(book, [to("name", words[1]), to("role", words[2])])?,
-        "in" if words.len() == 2 => way_in(book, [to("member", works_here_as(book, words[1])?), to("ends_at", moment_after(Db.now(), "$SESSION_DAYS days"))])?,
+        "in" if words.len() == 2 => way_in(book, [
+            to("member", works_here_as(book, words[1])?),
+            to("ends_at", moment_after(Db.now(), "$SESSION_DAYS days")),
+        ])?,
         "erased" if words.len() == 1 => gone_since()?,
         "restored" if words.len() == 1 => restored(book, comes)?,
         "anew" if words.len() == 1 => made_anew(book)?,
         "backup" if words.len() == 2 => backed_up(words[1])?,
         "look" if words.len() == 1 => how_it_stands()?,
-        _ => fail Refusal.new(.Invalid, "What can be done by hand: key NAME ROLE, key end NAME, in EMAIL, settle, anew, look, types, backup BYTES, erased, or restored < WHAT ERASED SAID."),
+        _ => fail Refusal.new(
+            .Invalid,
+            "What can be done by hand: key NAME ROLE, key end NAME, in EMAIL, settle, anew, look, types, backup BYTES, erased, or restored < WHAT ERASED SAID.",
+        ),
     }
 }
 
@@ -273,9 +304,13 @@ priv fn how_it_stands() -> str needs { Db } fails { Refusal } {
 }
 
 priv fn works_here_as(book: Book, address: str) -> Id needs { Db, Vault } fails { Refusal } {
-    let there = Db.ask(sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE lower(m.email) = ${address.lower()} AND m.left_at IS NULL")?
+    let there = Db.ask(
+        sql"SELECT r.uid FROM member m JOIN record r ON r.id = m.id WHERE lower(m.email) = ${address.lower()} AND m.left_at IS NULL",
+    )?
     if !there.is_empty() { return uuid(there)? }
-    if !Db.ask(sql"SELECT 1 FROM member_all LIMIT 1")?.is_empty() { fail Refusal.new(.Unknown, "Nobody who works here has the address $address.") }
+    if !Db.ask(sql"SELECT 1 FROM member_all LIMIT 1")?.is_empty() {
+        fail Refusal.new(.Unknown, "Nobody who works here has the address $address.")
+    }
     let email = mail_address(address) ?? fail Refusal.new(.Invalid, "$address is not an e-mail address.")
     let first = drawn_id()
     put_by_hand(book, [
@@ -299,7 +334,11 @@ priv fn way_in(book: Book, whose: Vec<(str, std.json.Value)>) -> str needs { Db,
 }
 
 priv fn key_ended(book: Book, name: str) -> str needs { Db, Vault } fails { Refusal } {
-    let open: Vec<Id> = decoded(Db.ask(sql"SELECT json_group_array(r.uid) FROM pass p JOIN record r ON r.id = p.id WHERE p.member IS NULL AND p.name = $name AND (p.ends_at IS NULL OR p.ends_at > ${Db.now()})")?)?
+    let open: Vec<Id> = decoded(
+        Db.ask(
+            sql"SELECT json_group_array(r.uid) FROM pass p JOIN record r ON r.id = p.id WHERE p.member IS NULL AND p.name = $name AND (p.ends_at IS NULL OR p.ends_at > ${Db.now()})",
+        )?,
+    )?
     if open.is_empty() { fail Refusal.new(.Unknown, "No key that is called $name opens anything.") }
     put_by_hand(book, [Change.to("pass", id, [to("ends_at", Db.now()), to("why", "ended")]) for id in open])?
     Db.touches(["pass"], true)
@@ -318,7 +357,9 @@ priv fn errand_of(book: Book, method: str, path: str, query: str, head: str, bod
         _ => {
             for door in book.doors {
                 if door.method != method && !(door.method == "GET" && method == "HEAD") { continue }
-                if named_there(door.path, path) is .Some(names) { return .Some(.Visit { does: door.does.clone(), method: method.clone(), names, query: query.clone(), head, body }) }
+                if named_there(door.path, path) is .Some(names) {
+                    return .Some(.Visit { does: door.does.clone(), method: method.clone(), names, query: query.clone(), head, body })
+                }
             }
             .None
         },
@@ -328,7 +369,10 @@ priv fn errand_of(book: Book, method: str, path: str, query: str, head: str, bod
 priv fn named_there(door: str, path: str) -> Option<Vec<str>> {
     let (wants, has, names): (Vec<str>, Vec<str>, Vec<str>) = (door.split("/"), path.split("/"), [])
     for i in 0..wants.len() {
-        if wants[i].starts_with("*") { names.push(std.text.join(has.slice(std.num.min(i, has.len()), has.len()), "/")); return .Some(names) }
+        if wants[i].starts_with("*") {
+            names.push(std.text.join(has.slice(std.num.min(i, has.len()), has.len()), "/"))
+            return .Some(names)
+        }
         if i >= has.len() { return .None }
         if wants[i].starts_with("{") { names.push(has[i].clone()) } else if wants[i] != has[i] { return .None }
     }
