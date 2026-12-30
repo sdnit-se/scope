@@ -1,0 +1,510 @@
+namespace mail
+
+const WAY: str = "00000000-0000-4000-8000-000000000801"
+const A_LABEL: str = "00000000-0000-4000-8000-000000000802"
+const SORTED: str = "00000000-0000-4000-8000-000000000803"
+const TRIP: str = "{\"url\":\"https://accounts.google.com/x\",\"asks\":[\"read\",\"send\",\"sort\"],\"account\":\"sara@aspvik.example\"}"
+fn trip_for(asks: str, apart: str = "") -> str {
+    "{\"url\":\"https://accounts.google.com/x\",\"asks\":[$asks],\"apart\":[$apart],\"account\":\"sara@aspvik.example\"}"
+}
+fn mail_at(address: str, ways: str, labels: str = "[]") -> web.Trial {
+    let site = sample.a_site([web.page<settings.Settings, shared.SettingsAt, shared.SettingsSaid>("settings")])
+    let kinds =
+        "[${settings.staff_kind("connection", "Gmail connections", "account", [sample.field("account", "Account", "email", ",\"sets\":false")])},${settings.staff_kind("label", "Labels in Gmail", "name", [sample.field("name", "Name", "text"), sample.field("asks", "What belongs there", "prose"), sample.field("on", "In use", "flag")])},${settings.staff_kind("note", "Notes", "heading", [sample.field("heading", "Heading", "text")])}]"
+    let entry =
+        "{\"id\":\"$SORTED\",\"at\":\"2026-12-27T08:00:00.000000Z\",\"sender\":\"PayFlow\",\"subject\":\"Receipt\",\"thread\":\"18a\",\"labels\":[\"Finance\"],\"keys\":[\"ekonomi\"],\"left\":false,\"source\":\"incoming\",\"state\":\"unsure\",\"known\":\"\",\"undoable\":false}"
+    let done = entry.replace(SORTED, WAY)
+        .replace("unsure", "done")
+        .replace("Receipt", "Offer")
+        .replace("\"undoable\":false", "\"undoable\":true")
+    web.trial(site, address, [("connection", ways.clone()), ("label", labels.clone())], kinds: kinds, says: [
+        ("gmail.connect", TRIP),
+        ("sort.history", "{\"entries\":[$done,$entry],\"more\":false,\"undoable\":1,\"rests\":[\"sorted\"]}"),
+    ])
+}
+fn sorting_way(more: str) -> str {
+    "[{\"id\":\"$WAY\",\"purpose\":\"sort\",\"account\":\"sara@aspvik.example\",\"changes\":true,\"ended_at\":null,$more}]"
+}
+
+fn way_for(purpose: str, id: str, more: str = "", account: str = "sara@aspvik.example") -> str {
+    "{\"id\":\"$id\",\"purpose\":\"$purpose\",\"account\":\"$account\",\"changes\":${purpose == "sort"},\"ended_at\":null$more}"
+}
+const READ_WAY: str = "00000000-0000-4000-8000-000000000811"
+const SEND_WAY: str = "00000000-0000-4000-8000-000000000812"
+fn asked_with(p: web.Trial, purpose: str) -> u64 {
+    p.sent.filter({ one => one.contains("\"purpose\":\"$purpose\"") && one.contains("gmail.connect") }).len()
+}
+
+test "Gmail is connected once, for all that is on" {
+    let p = mail_at("/settings/mail", "[]")
+    p.settles()
+    assert sample.in_order(p, ["Find customer mail", "Send as me", "Sort my inbox", "Connect Gmail"])
+        && p.has_attr("href", "https://accounts.google.com/x")
+        && !p.shows("Labels")
+    assert asked_with(p, "read send sort") > 0 && asked_with(p, "read") == 0
+    p.press("Send as me")
+    p.settles()
+    assert asked_with(p, "read sort") > 0
+    for one in ["Find customer mail", "Sort my inbox"] { p.press(one) }
+    assert !p.has_attr("href", "https://accounts.google.com/x")
+}
+
+test "one mailbox has what it is used for, each turned on and off by itself, and one way to end it all" {
+    let p = mail_at("/settings/mail", "[${way_for("read", READ_WAY)}]")
+    p.settles()
+    assert sample.in_order(p, ["sara@aspvik.example", "Find customer mail", "Send as me", "Sort my inbox", "Disconnect"])
+        && !p.shows("Connect Gmail")
+    assert asked_with(p, "send") > 0 && asked_with(p, "sort") > 0 && asked_with(p, "read") == 0
+    p.press("Find customer mail")
+    assert p.last().contains("\"do\":\"gmail.disconnect\",\"with\":{\"connection\":\"$READ_WAY\",\"whole\":false}")
+    let q = mail_at(
+        "/settings/mail",
+        "[${way_for("read", READ_WAY)},${way_for("send", SEND_WAY)},${way_for("sort", WAY, ",\"sorts\":true")}]",
+    )
+    q.press("Sort my inbox")
+    assert q.last().contains("\"do\":\"sort.off\"")
+    q.settles()
+    q.press("Disconnect")
+    assert q.shows("Scope deletes its labels, rules and undo history.")
+}
+
+test "what somebody takes away at Google is off and says so, and the others are on" {
+    let p = mail_at("/settings/mail?gmail=without_send_sort", "[${way_for("read", READ_WAY)}]")
+    assert p.reads().split("Not allowed at Google").len() == 3
+    let q = mail_at("/settings/mail?gmail=without_read_send_sort", "[]")
+    q.settles()
+    assert q.reads().split("Not allowed at Google").len() == 4 && !q.has_attr("aria-checked", "true") && to_google_from(q).is_empty()
+    q.press("Send as me")
+    q.settles()
+    assert asked_with(q, "send") > 0 && to_google_from(q).len() == 1
+}
+
+test "one use is ended by itself, also when it ran out, and nothing goes along with it unasked" {
+    let over = "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""
+    for (more, has) in [(",\"sorts\":false", HALDEN), ("|", "[]")] {
+        let sort = if more == "|" { way_for("sort", WAY).replace("\"ended_at\":null", over) } else { way_for("sort", WAY, more) }
+        let p = mail_at("/settings/mail", "[${way_for("read", READ_WAY)},$sort]", has)
+        p.settles()
+        p.press("Disconnect sorting")
+        assert p.shows("Disconnect sorting for sara@aspvik.example?") && !std.text.join(p.sent, "").contains("gmail.disconnect")
+    }
+    assert !mail_at("/settings/mail", "[${way_for("read", READ_WAY)},${way_for("sort", WAY, ",\"sorts\":false")}]")
+        .shows("Disconnect sorting")
+    assert !mail_at("/settings/mail", sorting_way("\"sorts\":false"), HALDEN).shows("Disconnect sorting")
+    let sends = mail_at("/settings/mail", "[${way_for("read", READ_WAY)},${way_for("send", SEND_WAY).replace("\"ended_at\":null", over)}]")
+    sends.press("Send as me")
+    assert sends.last().contains("\"connection\":\"$SEND_WAY\",\"whole\":false")
+    let q = mail_at("/settings/wrong", "[${way_for("read", READ_WAY)}]")
+    q.answers.insert(
+        "mail.keeping",
+        "{\"allowed\":true,\"held\":0,\"on\":true,\"notes\":[],\"stale\":false,\"more\":false,\"former\":[],\"former_mail\":[],\"rests\":[\"note\"]}",
+    )
+    q.answers.insert(
+        "screens.sends",
+        "{\"sends\":true,\"letters\":[\"mail.log\"],\"may\":[\"mail.keeping\",\"mail.automatic\"],\"rests\":[\"setting\"]}",
+    )
+    q.waits(10_000)
+    q.hears("setting")
+    q.goes("/settings/mail")
+    q.settles()
+    q.press("Find customer mail")
+    assert q.shows("Customer mail is no longer kept automatically.") && !std.text.join(q.sent, "").contains("gmail.disconnect")
+    q.press("Turn off")
+    assert q.last().contains("\"connection\":\"$READ_WAY\",\"whole\":false")
+}
+
+test "two addresses are two mailboxes, and two projects at Google two connections" {
+    let p = mail_at(
+        "/settings/mail",
+        "[${way_for("read", READ_WAY)},${way_for("send", SEND_WAY)},${way_for("sort", WAY, ",\"sorts\":false", "own@aspvik.example")}]",
+    )
+    assert sample.in_order(p, [
+        "sara@aspvik.example", "Find customer mail", "Send as me", "Disconnect", "own@aspvik.example", "Sort my inbox", "Disconnect",
+    ])
+    let q = mail_at("/settings/wrong", "[]")
+    q.answers.insert("gmail.connect", trip_for("\"read\",\"send\"", "\"sort\""))
+    q.goes("/settings/mail")
+    q.settles()
+    assert sample.in_order(q, ["Find customer mail", "Send as me", "Connect Gmail", "Sort my inbox", "Connect Gmail"])
+        && asked_with(q, "read send") > 0
+        && asked_with(q, "sort") > 0
+    assert to_google_from(q).len() == 2
+}
+
+test "what ran out at one address is connected again in one trip, and what goes on is left alone" {
+    let over = "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""
+    let p = mail_at(
+        "/settings/mail",
+        "[${way_for("read", READ_WAY).replace("\"ended_at\":null", over)},${way_for("send", SEND_WAY).replace("\"ended_at\":null", over)},${way_for("sort", WAY, ",\"sorts\":true")}]",
+    )
+    assert p.shows("Access expired")
+        && p.shows("Connect again")
+        && asked_with(p, "read send") > 0
+        && asked_with(p, "sort") == 0
+        && !p.shows("Allow label changes")
+}
+
+test "what ran out is connected again as it was, and changing labels is asked for by itself" {
+    let over = "\"ended_at\":\"2026-12-27T10:00:00.000000Z\""
+    let (gone, reads) = (
+        way_for("read", READ_WAY).replace("\"ended_at\":null", over),
+        way_for("sort", WAY).replace("\"changes\":true", "\"changes\":false"),
+    )
+    let p = mail_at("/settings/mail", "[$gone,$reads]")
+    p.settles()
+    assert p.shows("Connect again") && p.shows("Allow label changes") && asked_with(p, "read") > 0 && asked_with(p, "read sort") == 0
+    assert p.sent.any({ one => one.contains("\"purpose\":\"sort\"") && one.contains("\"changes\":true") })
+    let q = mail_at("/settings/mail", "[$gone,${reads.replace("\"ended_at\":null", over)}]")
+    q.settles()
+    assert q.sent.any({ one => one.contains("\"purpose\":\"read sort\"") && !one.contains("\"changes\":true") })
+        && !q.shows("Allow label changes")
+}
+
+test "the first press on sorting makes the labels, called what whoever presses reads, since Gmail shows them so" {
+    let p = mail_at("/settings/mail-sorting?gmail=wrong", sorting_way("\"sorts\":false"))
+    assert p.shows("Choose the Google account you use for Scope.")
+    p.happens(web.Happened { what: "words", key: "sv" }, "Customers = Kunder\nSort my inbox = Sortera min inkorg")
+    p.press("Sortera min inkorg")
+    assert p.last().contains("\"do\":\"sort.on\",\"with\":{\"names\":[\"Kunder\",\"Assignments\"")
+}
+
+test "disconnecting sorting distinguishes Gmail labels from what Scope deletes" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"))
+    p.press("Disconnect")
+    assert p.shows("Gmail's labels stay. Scope deletes its labels, rules and undo history.")
+}
+
+test "Google leads back to the screens and the setting that somebody left, and says which account was needed" {
+    let p = mail_at("/settings/mail", "[]")
+    p.app.d.mount = "/next"
+    p.goes("/settings/wrong")
+    p.goes("/settings/mail")
+    p.settles()
+    assert std.text.join(p.sent, "").contains("\"back\":\"/next/settings/mail\"")
+    let wrong = mail_at("/settings/mail?at=sort&gmail=wrong", sorting_way("\"sorts\":false"))
+    assert wrong.shows("Wrong Google account. Choose sara@aspvik.example.") && !wrong.shows("account you use for Scope")
+    let ended = mail_at("/settings/mail", sorting_way("\"sorts\":false").replace(
+        "\"ended_at\":null",
+        "\"ended_at\":\"2026-12-27T10:00:00.000000Z\"",
+    ))
+    assert ended.shows("Connect again") && !ended.shows("Allow label changes")
+}
+
+test "whoever may not have mail sorted is not led to Google for it, though they may make labels" {
+    let site = sample.a_site([web.page<settings.Settings, shared.SettingsAt, shared.SettingsSaid>("settings")])
+    let kinds =
+        "[${settings.staff_kind("connection", "Gmail connections", "account", [sample.field("account", "Account", "email", ",\"sets\":false")])},${settings.staff_kind("label", "Labels in Gmail", "name", [sample.field("name", "Name", "text")])},${settings.staff_kind("note", "Notes", "heading", [sample.field("heading", "Heading", "text")])}]"
+    let p = web.trial(site, "/settings/mail", [("connection", "[]")], kinds: kinds, says: [
+        ("gmail.connect", trip_for("\"read\"")),
+        ("screens.sends", "{\"sends\":true,\"letters\":[\"mail.log\"],\"may\":[],\"rests\":[\"role\"]}"),
+    ])
+    p.settles()
+    let sent = std.text.join(p.sent, "")
+    assert p.shows("Find customer mail")
+        && !p.shows("Send as me")
+        && !p.shows("Sort my inbox")
+        && !sent.contains("\"purpose\":\"sort\"")
+        && !sent.contains("\"kind\":\"label\"")
+    assert !part.may(p.app.v, "sort.on do") && part.may(p.app.v, "connection see")
+}
+
+test "while a connection is being ended it says so, and nothing can be pressed that leads nowhere" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":false,\"stopped\":\"disconnect\""))
+    assert p.shows("Disconnecting…") && !p.shows("Sorting failed.") && p.node_called("button", "Disconnect") == 0
+    let other = mail_at("/settings/mail", sorting_way("\"sorts\":false,\"stopped\":\"unsure\""))
+    assert other.shows("Sorting failed.") && !other.shows("Disconnecting…")
+}
+
+test "what is being changed in Gmail says so, whether it is sorted or undone" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"state\":\"done\"", "\"state\":\"going\""))
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert sample.in_order(p, ["To review", "Receipt", "The change is unconfirmed. Check Gmail first.", "Offer", "On its way"])
+}
+
+test "mail leaves the inbox only by a rule, and what nobody knows the end of comes first" {
+    let p = mail_at(
+        "/settings/mail",
+        sorting_way("\"sorts\":true,\"checked_at\":\"2026-12-27T10:00:00.000000Z\""),
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]",
+    )
+    assert p.shows("Last looked") && p.shows("1 to review") && p.shows("All about Halden")
+    p.press("Rules")
+    assert p.has_attr("aria-disabled", "true")
+    p.press("Sender")
+    p.types("Sender", "@halden.example")
+    p.keys("Sender", "Enter")
+    assert p.last().contains("\"rules\":[{\"field\":\"from\",\"contains\":\"@halden.example\"}]")
+    p.press("Archive matching mail")
+    p.settles()
+    assert std.text.join(p.sent, "").contains("\"set\":{\"leaves\":true}")
+    let q = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    assert sample.in_order(q, ["Undo all 1", "To review", "Receipt", "The change is unconfirmed. Check Gmail first.", "Finance", "Offer"])
+    q.press("Leave as it is")
+    assert q.last().contains("{\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":false}}")
+}
+
+test "a label that is refused is there to be mended, with what belongs in it" {
+    let p = mail_at(
+        "/settings/mail", sorting_way("\"sorts\":false"),
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"x\"}]",
+    )
+    p.waits(60_000)
+    assert p.sent.filter({ one => one.contains("gmail.check") }).len() == 1
+    p.press("New label")
+    p.types("Label name", "Kunder/Halden")
+    p.types("Mail to include", "All about Halden")
+    p.refuses("A label has a name of its own, without a slash.")
+    p.press("Create label")
+    p.settles()
+    assert p.holds("Label name") == "Kunder/Halden" && p.holds("Mail to include") == "All about Halden"
+}
+
+test "an undo that is refused for now can be tried once more, and what can never be undone says so at once" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    p.refuses("Google has only let Scope read your mail. Allow label changes too.")
+    p.press("Undo it")
+    p.settles()
+    assert std.text.join(p.sent, "").contains("\"do\":\"sort.settle\",\"with\":{\"sorted\":\"$SORTED\",\"undo\":true}")
+    assert p.shows("Google has only let Scope read your mail.") && p.app.d.notices.is_empty()
+    p.press("Undo it")
+    p.settles()
+    assert p.sent.filter({ one => one.contains("sort.settle") }).len() == 2
+    p.answers.insert(
+        "sort.history",
+        (p.answers.lookup("sort.history") ?? "")
+            .replace("\"state\":\"unsure\"", "\"state\":\"unsure\",\"unchecked\":true")
+            .replace("\"undoable\":true", "\"undoable\":false"),
+    )
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert p.shows("Original labels unknown.") && !p.shows("Undo it")
+    p.press("Leave as it is")
+    assert p.last().contains("\"undo\":false")
+}
+
+test "what is still being finished is told in place of what was asked for" {
+    let p = mail_at(
+        "/settings/mail", sorting_way("\"sorts\":true"),
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]",
+    )
+    p.answers.insert("sort.off", "{\"finishing\":\"Sorting is paused. One change in Gmail is still finishing.\"}")
+    p.press("Sort my inbox")
+    p.settles()
+    assert p.shows("One change in Gmail is still finishing.") && !p.shows("New mail stays as it comes.")
+}
+
+test "a name that is emptied to be written anew keeps its form" {
+    let p = mail_at(
+        "/settings/mail", sorting_way("\"sorts\":true"),
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":false,\"rules\":null,\"asks\":\"All about Halden\"}]",
+    )
+    p.press("New label")
+    p.types("Label name", "Tax/2026")
+    p.types("Mail to include", "All about tax")
+    p.refuses("A label has no slash in its name.")
+    p.press("Create label")
+    p.settles()
+    assert p.holds("Label name") == "Tax/2026"
+    p.types("Label name", "")
+    assert p.holds("Label name") == "" && p.shows("Create label")
+    p.types("Label name", "Tax")
+    p.press("Create label")
+    p.settles()
+    assert !p.shows("Create label") && p.shows("New label")
+}
+
+test "what is read stands while earlier ones are on their way" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"more\":false", "\"more\":true"))
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    p.press("Show earlier")
+    assert p.last().contains("\"limit\":300") && p.shows("Receipt") && p.shows("Undo all 1") && !p.shows("Fetching")
+    p.settles()
+    assert p.shows("Receipt")
+}
+
+test "how it went at Google is told until the next thing is done, and not after that" {
+    let p = mail_at("/settings/mail?at=sort&gmail=cancelled", sorting_way("\"sorts\":true"))
+    assert p.shows("Nothing was connected.") && p.address() == "/settings/mail?at=sort"
+    p.press("Sort my inbox")
+    p.settles()
+    assert !p.shows("Nothing was connected.")
+}
+
+test "rules are changed over nobody else's, and a switch that nobody has set is said to be so" {
+    let kept = "[{\"field\":\"from\",\"contains\":\"@halden.example\"}]"
+    let p = mail_at(
+        "/settings/mail", sorting_way("\"sorts\":true"),
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":null,\"leaves\":null,\"rules\":$kept,\"asks\":\"All about Halden\"}]",
+    )
+    p.press("Use Halden")
+    assert p.last().contains("\"from\":{\"on\":null}") && p.last().contains("\"set\":{\"on\":true}")
+    p.settles()
+    p.press("Rules")
+    p.press("Remove the rule")
+    assert p.last().contains("\"set\":{\"rules\":[]}") && p.last().contains("\"from\":{\"rules\":$kept}")
+    p.refuses("Somebody has changed Rules since you opened it.", "moved")
+    p.settles()
+    assert p.shows("Somebody has changed Rules since you opened it.") && p.shows("From @halden.example")
+    p.press("Archive matching mail")
+    assert p.last().contains("\"from\":{\"leaves\":null}")
+    p.becomes(
+        "label",
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":${kept.replace("}", ",\"careful\":true}")},\"asks\":\"\"}]",
+    )
+    assert p.shows("From @halden.example. Known senders stay in the inbox.")
+}
+
+fn to_google_from(p: web.Trial) -> Vec<str> {
+    [
+        there
+        for i in 0..p.app.drawn.nodes.len()
+        if p.app.drawn.attr(i.to_u32(), "href") is .Some(there) && there.starts_with("https://accounts.google.com/")
+    ]
+}
+fn checks_asked(p: web.Trial) -> u64 { p.sent.filter({ one => one.contains("gmail.check") }).len() }
+test "Google is asked again whether it still lets Scope in, and its way in is fetched anew before it is over" {
+    let p = mail_at("/settings/mail", sorting_way("\"sorts\":true"))
+    assert checks_asked(p) == 1
+    p.waits(60_000)
+    assert checks_asked(p) == 1
+    p.waits(600_000)
+    p.settles()
+    assert checks_asked(p) == 2
+    p.answers.insert(
+        "gmail.connect",
+        "{\"url\":\"https://accounts.google.com/first\",\"asks\":[\"read\",\"send\"],\"account\":\"sara@aspvik.example\",\"rests\":[\"connection\",\"clock:${std.time.format_rfc3339(std.time.Timestamp { ns: (p.now.to_i64() + 1_200_000) * 1_000_000 })}\"]}",
+    )
+    p.hears("connection")
+    p.settles()
+    assert to_google_from(p) == ["https://accounts.google.com/first", "https://accounts.google.com/first"]
+    p.answers.insert(
+        "gmail.connect",
+        "{\"url\":\"https://accounts.google.com/second\",\"asks\":[\"read\",\"send\"],\"account\":\"sara@aspvik.example\",\"rests\":[\"connection\"]}",
+    )
+    p.waits(1_260_000)
+    p.settles()
+    assert to_google_from(p) == ["https://accounts.google.com/second", "https://accounts.google.com/second"]
+}
+
+test "a sorted mail opens in the mailbox that it lies in, and the last 500 are the end of it" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    assert p.has_attr("href", "https://mail.google.com/mail/u/?authuser=sara%40aspvik.example#all/18a")
+    p.answers.insert("sort.history", (p.answers.lookup("sort.history") ?? "").replace("\"more\":false", "\"more\":true"))
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    for _ in 0..2 { p.press("Show earlier"); p.settles() }
+    assert p.last().contains("\"limit\":500") && !p.shows("Show earlier") && p.shows("Latest 500 messages")
+}
+
+test "each sorted mail says why it has its label" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    let first = p.answers.lookup("sort.history") ?? ""
+    for (more, says) in [
+        ("\"why\":{\"what\":\"invoice\",\"by\":[{\"key\":\"ekonomi\",\"by\":\"kind\"}]}", "About a payment"),
+        ("\"why\":{\"by\":[{\"key\":\"ekonomi\",\"by\":\"rule\"}]}", "Matches your rule"),
+        ("\"why\":{\"by\":[]},\"source\":\"correction\"", "You chose the label"),
+        (
+            "\"why\":{\"who\":\"customer\",\"what\":\"pitch\",\"by\":[{\"key\":\"kunder\",\"by\":\"kind\"},{\"key\":\"own\",\"by\":\"ask\"}]},\"keys\":[\"kunder\",\"own\"],\"labels\":[\"Customers\",\"Halden\"]",
+            "Customers: From a customer. Halden: Matches your description",
+        ),
+    ] {
+        let told = first.clone()
+        if more.contains("\"source\"") { told = told.replace("\"source\":\"incoming\",", "") }
+        if more.contains("\"keys\"") { told = told.replace("\"labels\":[\"Finance\"],\"keys\":[\"ekonomi\"],", "") }
+        p.answers.insert("sort.history", told.replace("\"known\":\"\"", "$more,\"known\":\"\""))
+        p.waits(10_000)
+        p.hears("sorted")
+        p.settles()
+        assert p.has_attr("title", says)
+    }
+}
+
+test "sorted mail stands by day with its labels, and a press on a label leaves only what has it" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    let first = p.answers.lookup("sort.history") ?? ""
+    let mail =
+        "{\"id\":\"$A_LABEL\",\"at\":\"2026-12-20T08:00:00.000000Z\",\"sender\":\"\\\"Weekly\\\" <news@weekly.example>\",\"subject\":\"Winter\",\"thread\":\"\",\"labels\":[\"Newsletters\"],\"keys\":[\"nyhetsbrev\"],\"left\":true,\"source\":\"incoming\",\"state\":\"undone\",\"known\":\"\",\"undoable\":false}"
+    p.answers.insert("sort.history", first.replace("],\"more\"", ",$mail],\"more\""))
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert sample.in_order(p, ["Offer", "Sun 20 Dec", "Weekly", "Winter", "Undone"])
+        && !p.shows("news@weekly.example")
+        && !p.shows("Archived")
+    p.press("Newsletters 1")
+    assert p.shows("Winter") && !p.shows("Offer") && !p.shows("Receipt") && p.has_attr("aria-pressed", "true")
+    p.answers.insert("sort.history", first)
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert !p.shows("Offer")
+    p.press("Newsletters 0")
+    assert p.shows("Offer") && !p.shows("Newsletters")
+    p.types("Sender, subject or label", "payflow")
+    assert p.shows("Offer") && !p.shows("Winter")
+}
+
+test "what was left alone says so, what was not sorted says why, and what is to be reviewed says its day" {
+    let p = mail_at("/settings/sorted", sorting_way("\"sorts\":true"))
+    let first = (p.answers.lookup("sort.history") ?? "").replace("2026-12-27T08", "2026-12-20T08")
+    for (becomes, says, not) in [
+        ("\"state\":\"kept\"", "Left as it is", "Not sorted"),
+        ("\"state\":\"kept\",\"held\":\"outside\"", "Not sorted", "Left as it is"),
+        ("\"state\":\"done\"", "Archived", "Left as it is"),
+    ] {
+        p.answers.insert("sort.history", first.replace("\"left\":false", "\"left\":true").replace("\"state\":\"done\"", becomes).replace(
+            "\"state\":\"unsure\"", "\"state\":\"undone\"",
+        ))
+        p.waits(10_000)
+        p.hears("sorted")
+        p.settles()
+        assert p.shows(says) && !p.shows(not) && p.shows("Archived") == becomes.contains("done")
+    }
+    p.answers.insert("sort.history", first)
+    p.waits(10_000)
+    p.hears("sorted")
+    p.settles()
+    assert sample.in_order(p, ["To review", "Receipt", "The change is unconfirmed."]) && p.reads().split("20 Dec").len() == 3
+}
+
+test "whoever has lost the right to it still sees by what their mail is sorted, and can change that" {
+    let p = mail_at(
+        "/settings/mail", sorting_way("\"sorts\":true"),
+        "[{\"id\":\"$A_LABEL\",\"key\":\"own\",\"name\":\"Halden\",\"on\":true,\"leaves\":true,\"rules\":[{\"field\":\"from\",\"contains\":\"@halden.example\"}],\"asks\":\"All about Halden\"}]",
+    )
+    p.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[],\"may\":[],\"rests\":[\"role\"]}")
+    p.waits(10_000)
+    p.hears("member")
+    p.settles()
+    assert p.shows("Only disconnecting can stop sorting")
+        && p.has_attr("aria-disabled", "true")
+        && !p.shows("Look now")
+        && p.shows("All about Halden")
+        && p.shows("Disconnect")
+    p.press("Rules")
+    p.press("Archive matching mail")
+    assert p.last().contains("\"set\":{\"leaves\":false}")
+}
+
+test "whoever may only pause it can do that, and not turn it on" {
+    let may = "{\"sends\":true,\"letters\":[],\"may\":[\"sort.off\"],\"rests\":[\"role\"]}"
+    for (on, there) in [("true", "Sort my inbox"), ("false", "Your role cannot turn on sorting.")] {
+        let p = mail_at("/settings/mail", sorting_way("\"sorts\":$on"), HALDEN)
+        p.answers.insert("screens.sends", may.clone())
+        p.waits(10_000)
+        p.hears("member")
+        p.settles()
+        assert p.shows(there)
+            && !p.shows("Look now")
+            && p.has_attr("aria-disabled", "true") == (on == "false")
+            && !p.shows("Sort existing mail")
+    }
+}

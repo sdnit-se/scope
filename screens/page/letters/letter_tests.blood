@@ -1,0 +1,939 @@
+namespace letters
+
+const DRAFT: str = "11111111-1111-4111-8111-111111111111"
+const PAGE_OF_IT: str =
+    r#"{"page":{"width":600},"footer":{"id":"f","cols":[{"id":"fc","share":1,"parts":[{"id":"out","type":"footer","align":"center","size":12}]}]}}"#
+fn written_run(text: str) -> str { "{\"t\":\"text\",\"text\":\"$text\",\"marks\":{\"bold\":false,\"italic\":false,\"link\":null}}" }
+fn body_of(more: str = "") -> str {
+    "{\"subject\":\"On call\",\"preheader\":\"\",\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\",\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]},{\"id\":\"b\",\"type\":\"button\",\"label\":\"Book a time\"}$more]}]}]}"
+}
+fn opened_as(revision: u64, content: str) -> str {
+    "{\"id\":\"$DRAFT\",\"name\":\"January\",\"trashed\":false,\"revision\":$revision,\"content\":$content,\"look\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"draft\"]}"
+}
+fn mail_kinds() -> str {
+    "[${std.text.join(["{\"name\":\"$one\",\"words\":\"$one\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${sample.field("name", "Name", "text")}]}" for one in ["draft", "design", "brand", "mailing", "list"]], ",")}]"
+}
+fn designer(kept: str = "", revision: u64 = 5, late: bool = false) -> web.Trial {
+    let keeps: Map<str, str> = Map.new()
+    if !kept.is_empty() { keeps.insert("unsaved letter $DRAFT ${sample.ME}", kept.clone()) }
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+    web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(revision, body_of())), ("draft.save", "{\"revision\":6}")],
+        begins: web.Begins { kept: keeps },
+        says_no: if late { "It is too late for that." } else { "" },
+        says_code: if late { "late" } else { "" },
+    )
+}
+fn unsaved(name: str, content: str, call: str = "") -> str {
+    "{\"name\":\"$name\",\"call\":\"$call\",\"ask\":{\"kind\":\"draft\",\"id\":\"$DRAFT\",\"revision\":5,\"editor\":\"$DRAFT\",\"sequence\":1,\"name\":\"$name\",\"content\":$content}}"
+}
+fn last_save(t: web.Trial) -> str {
+    let out: str = ""
+    for one in t.sent { if one.contains("\"do\":\"draft.save\"") { out = one.clone() } }
+    out
+}
+
+test "a letter opens as it will look, and what is pressed in it is changed beside it" {
+    let p = designer()
+    assert p.holds("Name") == "January" && p.holds("Subject") == "On call" && p.shows("Saved")
+    p.press("Heading: On site")
+    assert p.holds("Heading") == "On site"
+    p.writes("Heading", " within **two** hours")
+    assert p.shows("Saving ...") && last_save(p).is_empty()
+    p.waits(500)
+    let sent = last_save(p)
+    assert sent.contains("On site within ")
+        && sent.contains("\"text\":\"two\",\"marks\":{\"bold\":true")
+        && sent.contains(" hours")
+        && !sent.contains("**")
+    p.settles()
+    assert p.shows("Saved") && !p.shows("Saving")
+}
+
+test "the words of a text are written with the writer that notes have, and what is taken back outside of it is taken back in it" {
+    let p = designer()
+    p.press("Add a block")
+    p.press("Text")
+    p.writes("Text", "Hi ")
+    p.press("Insert")
+    p.press("First name")
+    p.writes("Text", ", see you")
+    p.waits(500)
+    let sent = last_save(p)
+    assert sent.contains("{\"t\":\"field\",\"field\":\"firstName\",\"fallback\":\"du\"")
+        && sent.contains(", see you")
+        && !sent.contains("{{")
+    p.settles()
+    p.types("First name if missing", "there")
+    p.waits(500)
+    assert last_save(p).contains("\"fallback\":\"there\"") && p.shows("see you")
+    p.settles()
+    for one in ["Text style", "To-do list", "More formatting", "Picture or file", "Mention somebody"] {
+        assert !p.shows(one) && !p.has_attr("title", one)
+    }
+    for _ in 0..3 { p.press("Undo") }
+    p.waits(500)
+    assert !last_save(p).contains("see you") && !p.shows("see you")
+}
+
+test "parts are put in, moved, doubled, taken away and all of it taken back" {
+    let p = designer()
+    p.press("Add a block")
+    p.press("Text")
+    assert p.shows("Letter Section Text")
+    p.press("Button: Book a time")
+    p.hits("Mod+d")
+    p.drops("Heading: On site", "{\"zone\":\"c1\",\"before\":\"\"}")
+    p.hits("Delete")
+    p.waits(500)
+    assert !last_save(p).contains("On site") && last_save(p).contains("Book a time")
+    p.settles()
+    for _ in 0..4 { p.hits("Mod+z") }
+    p.waits(3_000)
+    assert last_save(p).contains("\"sections\":[{\"id\":\"s1\",\"cols\":[{\"id\":\"c1\",\"share\":100,\"parts\":[{\"id\":\"a\"")
+        && !last_save(p).contains("\"type\":\"text\"")
+}
+
+test "what has no room is refused before the server is asked, and says why" {
+    let p = designer()
+    p.press("Section")
+    p.press("Four columns")
+    p.press("Button: Book a time")
+    p.press("Space")
+    p.types("Sides", "48")
+    p.waits(500)
+    assert !last_save(p).contains("\"px\":48") && p.shows("Too narrow")
+}
+
+test "letters that wait are sent as one, and nothing is lost when the line is gone or the tab closes" {
+    let p = designer()
+    p.types("Subject", "On call at")
+    p.waits(100)
+    p.types("Subject", "On call at weekends")
+    assert (p.kept.lookup("unsaved letter $DRAFT ${sample.ME}") ?? "").contains("weekends")
+    p.waits(500)
+    p.loses()
+    p.waits(400)
+    p.loses()
+    assert p.shows("Offline")
+    p.waits(2_000)
+    p.settles()
+    assert p.shows("Saved") && (p.kept.lookup("unsaved letter $DRAFT ${sample.ME}") ?? "").is_empty()
+    let kept = unsaved("January", body_of().replace("On call", "Written on the train"))
+    let again = designer(kept)
+    assert again.holds("Subject") == "Written on the train" && last_save(again).contains("on the train")
+    let late = designer(kept, 9)
+    assert late.holds("Subject") == "On call" && late.shows("Unsaved changes in")
+    late.press("Use them")
+    assert late.holds("Subject") == "Written on the train"
+}
+
+test "a colleague who was first is not written over without a word" {
+    let p = designer()
+    p.types("Subject", "Mine")
+    p.answers.insert("draft.open", opened_as(8, body_of().replace("On call", "Theirs")))
+    p.waits(500)
+    p.refuses("Somebody has saved it since you opened it.", "moved")
+    p.settles()
+    assert p.shows("Somebody else saved this") && p.holds("Subject") == "Mine"
+    p.press("Save mine")
+    p.settles()
+    p.waits(100)
+    assert last_save(p).contains("\"revision\":8") && last_save(p).contains("Mine")
+    p.settles()
+    assert p.shows("Saved")
+}
+
+fn opens_design(mut p: web.Trial) needs { std.test.Asserts } {
+    p.press("More")
+    p.press("Design and language")
+}
+
+test "a letter that has gone is only read" {
+    let p = designer()
+    p.becomes("draft", "[{\"id\":\"$DRAFT\",\"state\":\"sent\"}]")
+    assert p.shows("Already sent or planned") && !p.shows("Add a block")
+    p.types("Subject", "Other")
+    p.waits(500)
+    assert last_save(p).is_empty()
+}
+
+test "what was saved after somebody had left is not offered again as something that was lost" {
+    let p = designer()
+    p.types("Subject", "On call at weekends")
+    p.goes("/deal")
+    p.waits(500)
+    assert last_save(p).contains("weekends")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(9, body_of().replace("On call", "Changed by somebody since")))
+    p.goes("/designer/$DRAFT")
+    p.waits(10_000)
+    p.settles()
+    assert p.holds("Subject") == "Changed by somebody since" && !p.shows("Unsaved changes in")
+}
+
+test "a picture that is dropped in a column stands there once it has come, is cut out of the whole, and says why when it cannot be read" {
+    let p = designer()
+    let sha = "ab".repeat(32)
+    p.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
+    assert !last_save(p).contains("image") && p.app.d.pictures.len() == 1
+    let call = p.app.d.pictures[0].call.clone()
+    p.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"$sha\"}")
+    p.waits(500)
+    assert last_save(p).contains("\"type\":\"image\"") && last_save(p).contains("\"src\":\"$sha\"") && p.shows("Letter Section Picture")
+    p.settles()
+    p.press("Crop")
+    p.press("1:1")
+    assert p.app.d.pictures.len() == 1 && p.app.d.pictures[0].of == sha
+    p.happens(
+        web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 },
+        "{\"src\":\"${"cd".repeat(32)}\",\"crop\":{\"x\":219,\"y\":0,\"w\":563,\"h\":1000}}",
+    )
+    p.waits(500)
+    assert last_save(p).contains("\"of\":\"$sha\"") && last_save(p).contains("\"src\":\"${"cd".repeat(32)}\"")
+    p.settles()
+    p.press("4:3")
+    assert p.app.d.pictures[0].of == sha
+    p.happens(
+        web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 400 },
+        "{\"sentence\":\"Couldn't read the file as a picture.\",\"code\":\"invalid\"}",
+    )
+    assert p.shows("Couldn't read the file as a picture.")
+    p.press("Remove crop")
+    p.waits(500)
+    assert last_save(p).contains("\"src\":\"$sha\"") && !last_save(p).contains("crop")
+}
+
+test "of two cuts of a picture the last one counts, whichever comes first" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of().replace(
+        "{\"id\":\"a\",\"type\":\"heading\",\"level\":1,",
+        "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},{\"id\":\"a\",\"type\":\"heading\",\"level\":1,",
+    )))
+    p.waits(10_000)
+    p.hears("draft")
+    p.settles()
+    p.press("Picture: Winter")
+    p.press("Crop")
+    p.press("1:1")
+    p.press("4:3")
+    let calls = [one.call.clone() for one in p.app.d.pictures]
+    assert calls.len() == 2
+    for (call, sha) in [(calls[1].clone(), "cd"), (calls[0].clone(), "ef")] {
+        p.happens(
+            web.Happened { what: "pictured", text: call.clone(), status: 200 },
+            "{\"src\":\"${sha.repeat(32)}\",\"crop\":{\"x\":0,\"y\":0,\"w\":500,\"h\":1000}}",
+        )
+    }
+    p.waits(500)
+    assert last_save(p).contains("cdcdcd") && !last_save(p).contains("efefef")
+}
+
+test "whoever is in the middle of the name is left alone, and an empty field saves the name that there was" {
+    let p = designer()
+    p.types("Name", "January ")
+    p.answers.insert("draft.open", opened_as(6, body_of()))
+    p.waits(500)
+    p.settles()
+    assert p.holds("Name") == "January " && last_save(p).contains("\"name\":\"January\"")
+    p.types("Name", "")
+    p.answers.insert("draft.open", opened_as(7, body_of()))
+    p.waits(500)
+    p.settles()
+    assert p.holds("Name").is_empty() && last_save(p).contains("\"name\":\"January\"")
+}
+
+test "what was left from before is there until somebody has said what becomes of it, also when only the name was another" {
+    let kept = unsaved("February", body_of())
+    let p = designer(kept, 9)
+    assert p.shows("Unsaved changes in")
+    p.types("Subject", "Something else")
+    p.waits(500)
+    p.settles()
+    assert (p.kept.lookup("unsaved letters left $DRAFT ${sample.ME}") ?? "").contains("February")
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer")])
+    let q = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(9, body_of())), ("draft.draw", "{}"), ("draft.save", "{\"revision\":10}")],
+        begins: web.Begins { kept: p.kept.clone() },
+    )
+    q.press("Use them")
+    q.waits(100)
+    assert q.holds("Name") == "February"
+        && last_save(q).contains("\"name\":\"February\"")
+        && (q.kept.lookup("unsaved letters left $DRAFT ${sample.ME}") ?? "").is_empty()
+}
+
+test "a letter to business contacts says in its foot why they get it, as the one that leaves" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
+    p.waits(10_000)
+    p.hears("draft")
+    p.settles()
+    assert p.app.drawn.attrs.any({ one => one.name == "letter" && one.value.contains("\"business\":true") })
+}
+
+test "a letter counts as begun from the first change until Scope has it" {
+    let p = designer()
+    assert !p.app.v.has_begun()
+    p.types("Subject", "Something else")
+    assert p.app.v.has_begun()
+    p.waits(2_500)
+    p.settles()
+    assert !p.app.v.has_begun()
+}
+
+test "of what was on its way when the tab was closed the server is asked whether it arrived" {
+    let kept = unsaved("January", body_of().replace("On call", "Written on the train"), "33333333-3333-4333-8333-333333333333")
+    let p = designer(kept, 9)
+    assert last_save(p).contains("\"until\":\"2000-")
+        && last_save(p).contains("33333333")
+        && !p.shows("Unsaved changes in")
+        && p.holds("Subject") == "On call"
+    assert (p.kept.lookup("unsaved letter $DRAFT ${sample.ME}") ?? "").is_empty()
+    let q = designer(kept, 9, true)
+    assert q.shows("Unsaved changes in") && q.holds("Subject") == "On call"
+    let r = designer(kept, 5, true)
+    assert r.holds("Subject") == "Written on the train" && !last_save(r).contains("until")
+}
+
+test "a copy is there before anybody goes to it, keeps the kind of mailing, and says why when there is none" {
+    let p = designer()
+    p.answers.insert("draft.open", opened_as(6, body_of()).replace("\"used_by\"", "\"ground\":\"business\",\"used_by\""))
+    p.waits(10_000)
+    p.hears("draft")
+    p.settles()
+    p.press("More")
+    p.press("Make a copy")
+    p.refuses("The design lies in the trash.")
+    p.settles()
+    assert p.shows("Couldn't copy: The design lies in the trash.") && p.address().contains(DRAFT)
+    p.press("Try again")
+    let made = [one.clone() for one in p.sent if one.contains("\"make\":true")]
+    assert made.len() == 2
+    assert made[1].contains("\"ground\":\"business\"")
+    p.settles()
+    assert !p.address().contains(DRAFT) && p.address().starts_with("/designer/")
+}
+
+test "what was written stays until the copy of it is there, also when somebody asks for theirs meanwhile" {
+    let p = designer()
+    p.types("Subject", "Mine")
+    p.waits(500)
+    p.refuses("Somebody has saved it since you opened it.", "moved")
+    p.settles()
+    p.press("Save mine as a copy")
+    assert p.shows("Copying ...") && !p.shows("Show theirs")
+    p.refuses("The design lies in the trash.")
+    p.settles()
+    assert p.shows("Couldn't copy: The design lies in the trash.") && p.holds("Subject") == "Mine" && p.shows("Show theirs")
+    assert (p.kept.lookup("unsaved letter $DRAFT ${sample.ME}") ?? "").contains("Mine")
+}
+
+test "Enter on a part leads to the first of its fields, and to no other" {
+    let p = designer()
+    p.press("Add a block")
+    p.press("Quote")
+    let named = [node.id for node in p.app.drawn.nodes if node.name == "panel first"]
+    assert named.len() == 1 && p.holds("By") == ""
+}
+
+test "a design that is refused leaves the letter as it was, and what is written meanwhile and after is saved" {
+    let p = designer()
+    p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
+    opens_design(mut p)
+    p.press("No design")
+    p.settles()
+    p.refuses("Too narrow in this letter.")
+    p.press("Winter")
+    p.types("Subject", "Written meanwhile")
+    p.waits(500)
+    p.settles()
+    p.waits(500)
+    assert last_save(p).contains("Written meanwhile") && last_save(p).contains("\"revision\":5")
+    p.settles()
+    assert p.shows("Saved") && p.holds("Subject") == "Written meanwhile"
+}
+const OTHER_DESIGN: str = "22222222-2222-4222-8222-222222222222"
+
+test "a picture that was cut before keeps its shape when it is moved or brought closer, whoever cut it and when" {
+    let p = designer()
+    let picture =
+        "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\",\"crop\":{\"of\":\"${"cd".repeat(32)}\",\"x\":219,\"y\":0,\"w\":563,\"h\":1000}},"
+    p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
+    p.waits(10_000)
+    p.hears("draft")
+    p.settles()
+    p.press("Picture: Winter")
+    p.press("Crop")
+    p.press("Bottom")
+    p.press("2×")
+    let asked = p.app.d.pictures[p.app.d.pictures.len() - 1].clone()
+    assert asked.of == "cd".repeat(32)
+    assert asked.cut is .Some(c) && c.own && c.wide == 563 && c.high == 1_000 && c.down == 100 && c.closer == 200
+}
+
+test "a number can be emptied and written anew" {
+    let p = designer()
+    p.press("Heading: On site")
+    p.types("Text size, px", "")
+    assert p.holds("Text size, px") == ""
+    p.types("Text size, px", "18")
+    p.waits(500)
+    assert last_save(p).contains("\"size\":18")
+}
+
+test "a design comes back as it was with its name, and one step takes both back" {
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+    let p = web.trial(site, "/designer/$DRAFT?what=design", [
+        ("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]")
+    ], kinds: mail_kinds(), says: [
+        (
+            "draft.open",
+            "{\"id\":\"$DRAFT\",\"name\":\"Winter\",\"trashed\":false,\"revision\":5,\"content\":$PAGE_OF_IT,\"used_by\":0,\"followers\":[],\"rests\":[\"design\"]}",
+        ),
+        ("draft.save", "{\"revision\":6}"),
+        (
+            "design.history",
+            "{\"versions\":[{\"revision\":4,\"name\":\"Autumn\",\"content\":$PAGE_OF_IT,\"until\":\"2026-12-27T10:00:00Z\"}],\"rests\":[\"design\"]}",
+        ),
+    ])
+    p.press("More")
+    p.press("Earlier versions")
+    p.settles()
+    p.press("Restore")
+    p.waits(500)
+    assert p.holds("Name") == "Autumn" && last_save(p).contains("\"name\":\"Autumn\"")
+    p.settles()
+    p.hits("Mod+z")
+    p.waits(500)
+    assert p.holds("Name") == "Winter" && last_save(p).contains("\"name\":\"Winter\"")
+}
+
+test "a colleague who saves while the design is changed is seen, and not written over without a word" {
+    for writes in [false, true] {
+        let p = designer()
+        p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
+        opens_design(mut p)
+        p.press("No design")
+        p.settles()
+        p.answers.insert("draft.open", opened_as(7, body_of().replace("On site", "Theirs")))
+        p.press("Winter")
+        if writes { p.types("Subject", "Mine") }
+        p.waits(500)
+        p.settles()
+        p.waits(500)
+        p.settles()
+        if writes { assert p.shows("Somebody else saved this") && p.holds("Subject") == "Mine" && last_save(p).is_empty() }
+        else { p.types("Subject", "Next"); p.waits(500); assert last_save(p).contains("Theirs") && last_save(p).contains("\"revision\":7") }
+    }
+}
+
+test "a picture that is on its way is not lost to a cut of the one that stands there" {
+    let p = designer()
+    let picture = "{\"id\":\"i\",\"type\":\"image\",\"src\":\"${"ab".repeat(32)}\",\"alt\":\"Winter\"},"
+    p.answers.insert("draft.open", opened_as(6, body_of().replace("{\"id\":\"a\",", "$picture{\"id\":\"a\",")))
+    p.waits(10_000)
+    p.hears("draft")
+    p.settles()
+    p.press("Picture: Winter")
+    assert p.shows("Crop")
+    p.drops_files("[{\"key\":\"k1\",\"name\":\"summer.png\",\"size\":10}]", "Picture: Winter")
+    assert p.app.d.pictures.len() == 1 && !p.shows("Crop")
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
+    p.waits(500)
+    assert last_save(p).contains("cdcdcd") && p.shows("Crop")
+}
+
+test "a picture that comes while somebody writes takes nothing from under their hands, and finds its letter also when they have left it" {
+    let p = designer()
+    p.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
+    p.press("Heading: On site")
+    p.happens(web.Happened { what: "pictured", text: p.app.d.pictures[0].call.clone(), status: 200 }, "{\"src\":\"${"ab".repeat(32)}\"}")
+    p.waits(500)
+    assert last_save(p).contains("abab") && p.shows("Letter Section Heading")
+    p.settles()
+    let q = designer()
+    q.drops_files("[{\"key\":\"k1\",\"name\":\"winter.png\",\"size\":10}]")
+    let call = q.app.d.pictures[0].call.clone()
+    q.goes("/deal")
+    q.happens(web.Happened { what: "pictured", text: call, status: 200 }, "{\"src\":\"${"cd".repeat(32)}\"}")
+    q.settles()
+    q.goes("/designer/$DRAFT")
+    q.settles()
+    q.waits(500)
+    assert last_save(q).contains("cdcd") && (q.kept.lookup("unsaved letter pictures $DRAFT ${sample.ME}") ?? "").is_empty()
+}
+
+test "on a phone the letter stays over the words, and what leads elsewhere gives way to the keyboard" {
+    let p = designer()
+    p.happens(web.Happened { what: "wide", text: "350", high: 844.0 })
+    p.press("Heading: On site")
+    let under = "max-height:62%"
+    assert p.has_attr("style", under) && !p.has_attr("style", "display:none")
+    let field = [node.dom for node in p.app.drawn.nodes if node.name == "panel first"]
+    p.happens(web.Happened { what: "wide", text: "350", high: 500.0 })
+    assert p.has_attr("style", under) && !p.has_attr("style", "display:none")
+    p.happens(web.Happened { what: "wide", text: "350", high: 500.0, key: "typed" })
+    assert p.has_attr("style", "height:500px") && p.has_attr("style", "display:none") && !p.has_attr("style", under)
+    assert field.len() == 1 && [node.dom for node in p.app.drawn.nodes if node.name == "panel first"] == field
+    p.writes("Heading", "!")
+    p.waits(500)
+    assert last_save(p).contains("On site!")
+}
+
+test "a name that a colleague gives the letter while its design is changed is not written over without a word" {
+    for theirs in [false, true] {
+        let p = designer()
+        p.has.insert("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]")
+        opens_design(mut p)
+        p.press("No design")
+        p.settles()
+        let now = opened_as(7, body_of())
+        p.answers.insert("draft.open", if theirs { now.replace("January", "February") } else { now })
+        p.press("Winter")
+        p.types("Subject", "Mine")
+        p.waits(500)
+        p.settles()
+        p.waits(500)
+        assert p.shows("Somebody else saved this") == theirs && last_save(p).is_empty() == theirs
+        assert p.holds("Subject") == "Mine"
+    }
+}
+
+test "a letter that is only begun has the keyboard in its subject, is called by that, and one step takes back both" {
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+    let empty = body_of().replace("On call", "")
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(5, empty).replace("January", "New mailing")), ("draft.save", "{\"revision\":6}")],
+    )
+    assert p.focus == "subject"
+    p.types("Subject", "Three things")
+    p.types("Subject", "Three things from January")
+    p.waits(500)
+    assert p.holds("Name") == "Three things from January" && last_save(p).contains("\"name\":\"Three things from January\"")
+    p.settles()
+    p.press("Undo")
+    assert p.holds("Name") == "New mailing" && p.holds("Subject") == ""
+    p.types("Name", "February news")
+    p.types("Subject", "Three things")
+    assert p.holds("Name") == "February news"
+}
+
+test "a press on words leads into them, a new part is written in at once, and Escape leads back to the part" {
+    let p = designer()
+    p.press("Heading: On site")
+    assert p.focus == "panel first"
+    p.hits_in("Heading", "Escape")
+    assert p.focus == "box a"
+    p.press("Add a block")
+    p.press("Quote")
+    assert p.focus == "panel first" && p.shows("Write the quote")
+    p.press("Add a block")
+    p.press("Line")
+    assert p.focus.starts_with("box ")
+}
+
+test "a name that somebody has given stays when the subject is taken back, and as many steps as there are change no name wrongly" {
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [
+            ("draft.open", opened_as(5, body_of().replace("On call", "")).replace("January", "New mailing")),
+            ("draft.save", "{\"revision\":6}"),
+        ],
+    )
+    p.types("Subject", "Three things")
+    p.types("Name", "February news")
+    p.waits(1_500)
+    p.press("Undo")
+    assert p.holds("Subject") == "" && p.holds("Name") == "February news"
+    p.types("Name", "")
+    for i in 0..103 { p.types("Subject", "Subject $i"); p.waits(1_500) }
+    p.press("Undo")
+    assert p.holds("Subject") == "Subject 101" && p.holds("Name") == "Subject 101"
+}
+
+test "a step back or on by a key in the words is the letter's, in the order in which things were done" {
+    for sort in ["Text", "Heading"] {
+        let p = designer()
+        p.press("Heading: On site")
+        p.press("Add a block")
+        p.press(sort)
+        assert p.focus == "panel first"
+        p.writes(sort, "New")
+        p.waits(1_500)
+        p.writes(sort, " words")
+        p.waits(1_500)
+        p.settles()
+        p.press("Centre")
+        p.waits(500)
+        assert last_save(p).contains("center")
+        p.settles()
+        p.hits_in(sort, "Mod+z")
+        p.waits(500)
+        assert p.shows("New words") && !last_save(p).contains("center")
+        p.settles()
+        p.hits_in(sort, "Mod+z")
+        assert p.shows("New") && !p.shows("New words")
+        p.hits_in(sort, "Mod+Shift+z")
+        p.hits_in(sort, "Mod+y")
+        p.waits(500)
+        assert p.shows("New words") && last_save(p).contains("center")
+        p.settles()
+        p.writes(sort, "!")
+        assert p.shows("New words!")
+        for _ in 0..5 { if p.focus == "panel first" { p.hits_in(sort, "Mod+z") } }
+        assert p.focus == "box a" && !p.shows("New")
+    }
+}
+
+test "what is deleted by hand comes back with a step back, and a line of a button goes back and on by keys" {
+    let p = designer()
+    p.press("Heading: On site")
+    p.writes("Heading", "!")
+    p.waits(1_500)
+    p.asks("Heading", "deleteContentBackward")
+    p.waits(1_500)
+    p.press("Undo")
+    p.waits(500)
+    assert last_save(p).contains("On site!")
+    p.settles()
+    p.press("Button: Book a time")
+    p.types("Text", "Book now")
+    p.waits(1_500)
+    p.hits_in("Text", "Mod+z")
+    assert p.holds("Text") == "Book a time"
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.holds("Text") == "Book now"
+}
+
+test "one step back is one thing that was done, however soon after another, and the caret stands where it stood" {
+    let p = designer()
+    p.press("Add a block")
+    p.press("Text")
+    p.writes("Text", "One sentence.")
+    p.asks("Text", "insertFromPaste", " The wrong thing")
+    assert p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    assert p.shows("One sentence.") && !p.shows("The wrong thing")
+    p.hits_in("Text", "Mod+Shift+z")
+    assert p.shows("One sentence. The wrong thing")
+    p.hits_in("Text", "Mod+z")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Last")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "- ")
+    p.hits_in("Text", "Mod+z")
+    p.waits(500)
+    assert last_save(p).contains("\"text\":\"- \"")
+    p.settles()
+    p.hits_in("Text", "Mod+z")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "!")
+    assert p.shows("Last!")
+}
+
+fn caret_at(mut p: web.Trial, line: u64, at: u64) {
+    let (dom, lines): (u32, Vec<str>) = (0, [])
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "marked").is_some() { dom = p.app.drawn.nodes[i].dom }
+        if p.app.drawn.attr(i.to_u32(), "data-line") is .Some(id) { lines.push(id.clone()) }
+    }
+    p.happens(web.Happened { what: "tick", focus: dom, marked: "${lines[line]} $at ${lines[line]} $at" })
+}
+
+test "after a step back one goes on in the line and the place where one was" {
+    let p = designer()
+    p.press("Add a block")
+    p.press("Text")
+    p.writes("Text", "First")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "Second")
+    caret_at(mut p, 0, 2)
+    p.press("Bulleted list")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "x")
+    assert p.shows("Fixrst") && p.shows("Second")
+    p.asks("Text", "insertParagraph")
+    p.hits_in("Text", "Mod+z")
+    p.writes("Text", "y")
+    assert p.shows("Fixyrst")
+}
+
+test "nothing is asked for where a field or a later line stands" {
+    let field = "{\"t\":\"field\",\"field\":\"month\",\"fallback\":\"\",\"marks\":{\"bold\":false,\"italic\":false}}"
+    assert !letter.is_unwritten("[$field]") && !letter.is_unwritten("[{\"list\":false,\"inline\":[]},{\"list\":false,\"inline\":[$field]}]")
+    assert letter.is_unwritten("[]") && letter.is_unwritten("null") && letter.is_unwritten("[{\"list\":false,\"inline\":[]}]")
+}
+
+test "where the letter is drawn here its words are written in it, and the side has only what they can be" {
+    let p = designer()
+    p.happens(web.Happened { what: "has", text: "letter" })
+    assert !p.shows("Letter Section") && !p.has_attr("data-writes", "heading")
+    p.press("Heading: On site")
+    assert p.has_attr("data-writes", "heading") && p.focus == "panel first" && p.shows("Letter Section Heading")
+    p.writes("Heading", " now")
+    p.press("Insert a field")
+    p.press("First name")
+    p.writes("Heading", "!")
+    p.types("First name if missing", "you")
+    p.waits(500)
+    assert last_save(p).contains("On site now") && last_save(p).contains("\"fallback\":\"you\"")
+    p.settles()
+    p.press("Add a block")
+    p.press("Text")
+    assert p.has_attr("data-writes", "text") && p.focus == "panel first"
+    p.writes("Text", "Under it")
+    p.waits(500)
+    let save = last_save(p)
+    let (under, button) = ((try save.find("Under it")).ok() ?? 0, (try save.find("Book a time")).ok() ?? 0)
+    assert under > 0 && under < button
+    p.hits_in("Text", "Escape")
+    assert p.focus.starts_with("box ")
+    p.press("Close")
+    assert !p.has_attr("data-writes", "text") && !p.shows("Letter Section")
+}
+
+test "the language of a letter is one quiet choice, and one in Swedish is kept as all were before" {
+    let p = designer()
+    opens_design(mut p)
+    p.press("English")
+    p.waits(500)
+    assert last_save(p).contains("\"lang\":\"en\"")
+    p.settles()
+    p.press("Heading: On site")
+    p.press("Insert")
+    p.press("First name")
+    p.waits(500)
+    assert last_save(p).contains("\"fallback\":\"there\"")
+    p.settles()
+    opens_design(mut p)
+    p.press("Swedish")
+    p.waits(500)
+    assert !last_save(p).contains("lang")
+}
+
+test "nothing can be typed over the letter before it has come" {
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"), ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]")],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(5, body_of()))],
+        waits: true,
+    )
+    assert p.has_attr("readonly", "")
+    p.settles()
+    assert !p.has_attr("readonly", "") && p.holds("Subject") == "On call"
+}
+
+fn sorts_of(p: web.Trial) -> str {
+    let out: Vec<str> = []
+    for one in last_save(p).split("\"type\":\"")[1..] { out.push(one.split("\"")[0].clone()) }
+    std.text.join(out, " ")
+}
+
+test "one writes on under a block with Enter, and the signs of a note begin a heading and a quote" {
+    let p = designer()
+    p.happens(web.Happened { what: "has", text: "letter" })
+    p.press("Heading: On site")
+    p.hits_in("Heading", "Enter")
+    assert p.has_attr("data-writes", "text") && p.focus == "panel first"
+    p.writes("Text", "First")
+    p.asks("Text", "insertParagraph")
+    p.writes("Text", "## ")
+    p.waits(500)
+    assert p.has_attr("data-writes", "heading")
+        && p.focus == "panel first"
+        && sorts_of(p) == "heading text heading button"
+        && !last_save(p).contains("#")
+        && last_save(p).contains("\"level\":2")
+    p.settles()
+    p.writes("Heading", "Next")
+    p.hits_in("Heading", "Enter")
+    p.writes("Text", "> ")
+    p.waits(10)
+    p.writes("Quote", "Well done")
+    p.hits_in("Quote", "Enter")
+    assert p.focus == "who"
+    p.types("By", "Eva")
+    p.hits_in("By", "Enter")
+    p.writes("Text", "Last")
+    p.waits(500)
+    assert sorts_of(p) == "heading text heading quote text button"
+        && last_save(p).contains("Well done")
+        && last_save(p).contains("\"who\":\"Eva\"")
+    p.settles()
+    let q = designer()
+    q.happens(web.Happened { what: "has", text: "letter" })
+    q.press("Add a block")
+    q.press("Text")
+    q.writes("Text", "# ")
+    q.press("Undo")
+    q.waits(500)
+    assert last_save(q).contains("\"text\":\"# \"") || last_save(q).contains("\"text\":\"#\"")
+}
+
+test "Enter on a button leads to its link and from there on, and a heading that is empty below is where one goes" {
+    let p = designer()
+    p.press("Button: Book a time")
+    p.hits_in("Text", "Enter")
+    assert p.focus == "link"
+    p.types("Link", "example.se")
+    p.hits_in("Link", "Enter")
+    assert p.shows("Letter Section Text")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.press("Heading")
+    p.press("Heading: On site")
+    p.waits(500)
+    p.settles()
+    let before = p.sent.len()
+    p.hits_in("Heading", "Enter")
+    p.waits(500)
+    assert p.focus == "panel first" && p.holds("Heading") == "" && p.sent.len() == before
+}
+
+test "the pictures of late are one press away where a block is put in" {
+    let p = designer()
+    p.has_now("picture", "[{\"id\":\"$OTHER_DESIGN\",\"sha\":\"${"ab".repeat(32)}\",\"name\":\"Winter night\"}]")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.settles()
+    p.press("Winter night")
+    p.waits(500)
+    assert sorts_of(p) == "heading image button" && last_save(p).contains("\"src\":\"${"ab".repeat(32)}\"")
+}
+
+fn a_picture(i: u64) -> str { "{\"id\":\"0000000$i-0000-4000-8000-000000000000\",\"sha\":\"${"a$i".repeat(32)}\",\"name\":\"Picture $i\"}" }
+fn strips_in(p: web.Trial) -> u64 {
+    let n = 0u64
+    for one in p.app.v.deeds {
+        if one.on == .Press
+            && p.app.drawn.attr(one.node, "aria-hidden") == .Some("true")
+            && (p.app.drawn.attr(one.node, "class") ?? "").contains("letter-gap")
+        {
+            n += 1
+        }
+    }
+    n
+}
+test "one of many pictures is found where a new one stands, and a line has nothing over it that takes its press" {
+    let p = designer()
+    p.has_now("picture", "[${std.text.join([a_picture(i) for i in 1u64..=6], ",")}]")
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.settles()
+    assert !p.shows("Picture 6")
+    p.press("All pictures")
+    p.settles()
+    p.press("Picture 6")
+    p.waits(500)
+    assert sorts_of(p) == "heading image button" && last_save(p).contains("a6a6a6")
+    p.settles()
+    let before = strips_in(p)
+    p.press("Heading: On site")
+    p.press("Add a block")
+    p.press("Line")
+    assert before == 3 && strips_in(p) == 2
+}
+
+test "the button that leads on asks for the list first, and goes there with it" {
+    let p = designer()
+    p.has_now("list", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Spring list\",\"view\":null,\"people\":{\"count\":12}}]")
+    p.happens(web.Happened { what: "wide", text: "1440", high: 900.0 })
+    p.press("Choose recipients")
+    p.settles()
+    p.press("Spring list 12")
+    assert p.address() == "/mailings/$DRAFT" && p.sent.any({ one => one.contains("\"list\":\"$OTHER_DESIGN\"") })
+}
+
+test "a letter with nothing in it takes the language of the design that it is given, and one that is written keeps its own" {
+    for begun in [false, true] {
+        let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[]}"
+        let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+        let p = web.trial(
+            site, "/designer/$DRAFT",
+            [
+                ("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"),
+                ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"),
+                ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]"),
+            ],
+            kinds: mail_kinds(),
+            says: [("draft.open", opened_as(5, if begun { body_of() } else { empty })), ("draft.save", "{\"revision\":7}")],
+        )
+        opens_design(mut p)
+        p.press("No design")
+        p.settles()
+        p.answers.insert("draft.open", opened_as(6, if begun { body_of() } else { empty }).replace(
+            "\"look\":{",
+            "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{\"lang\":\"en\",",
+        ))
+        p.press("Winter")
+        p.settles()
+        p.waits(500)
+        assert last_save(p).contains("\"lang\":\"en\"") != begun
+    }
+}
+
+test "a design that says no language takes none from a letter in English that has nothing in it yet" {
+    let empty = "{\"subject\":\"Hi\",\"preheader\":\"\",\"sections\":[],\"lang\":\"en\"}"
+    let site = sample.a_site([web.page<Writes, LetterAt, LetterSaid>("designer"), web.page<list.Any, list.ListAt, list.ListSaid>("*")])
+    let p = web.trial(
+        site, "/designer/$DRAFT",
+        [
+            ("brand", "[{\"id\":\"$DRAFT\",\"kit\":${scope.designer.PLAIN_BRAND}}]"),
+            ("draft", "[{\"id\":\"$DRAFT\",\"state\":\"draft\"}]"),
+            ("design", "[{\"id\":\"$OTHER_DESIGN\",\"name\":\"Winter\"}]"),
+        ],
+        kinds: mail_kinds(),
+        says: [("draft.open", opened_as(5, empty)), ("draft.save", "{\"revision\":7}")],
+    )
+    opens_design(mut p)
+    p.press("No design")
+    p.settles()
+    p.answers.insert("draft.open", opened_as(6, empty).replace(
+        "\"look\":{",
+        "\"design\":\"$OTHER_DESIGN\",\"design_name\":\"Winter\",\"look\":{",
+    ))
+    p.press("Winter")
+    p.settles()
+    p.waits(500)
+    assert last_save(p).is_empty()
+    p.types("Subject", "Hello")
+    p.waits(500)
+    assert last_save(p).contains("\"lang\":\"en\"")
+}
+
+test "signs turn the line that they are typed in and no point of a list, and at the side a quote leads to whose it is" {
+    let p = designer()
+    p.press("Add a block")
+    p.press("Quote")
+    p.writes("Quote", "Well done")
+    p.hits_in("Quote", "Enter")
+    assert p.focus == "who" && p.shows("Letter Section Quote")
+    let point = "{\"list\":true,\"inline\":[${written_run("# ")}]}"
+    let line = "{\"list\":false,\"inline\":[${written_run("> ")}]}"
+    let l = letter.Letter.read(
+        false,
+        body_of()
+            .replace("\"type\":\"heading\",\"level\":1,\"text\":[${written_run("On site")}]", "\"type\":\"text\",\"text\":[$point,$line]"),
+        PAGE_OF_IT,
+    )
+    assert l.find("a").is_some()
+    let ids = letter.Ids { from: "n-" }
+    assert l.splits("a", letter.begun_as("quote").with("id", "\"q\""), mut ids)
+    let c = l.content()
+    assert c.contains(point) && !c.contains(line) && ((try c.find("\"id\":\"a\"")).ok() ?? 0) < ((try c.find("\"id\":\"q\"")).ok() ?? 0)
+}

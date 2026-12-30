@@ -1,0 +1,972 @@
+namespace record
+
+test "the record can show only emails in its timeline" {
+    let message = entry("2026-12-24T10:00:00Z", "linked", "message", sample.T2, "Re: offer", "Nora")
+    let p = a_record("/customers/${sample.B}?full=yes&view=all", all_told().replace("\"entries\":[", "\"entries\":[$message,"))
+    assert p.shows("Re: offer") && p.shows("Kim Lind changed City")
+    p.press("Emails 1")
+    assert p.address().contains("told=mail") && p.shows("Re: offer") && !p.shows("Kim Lind changed City")
+}
+
+fn starts_mail() -> web.Trial needs { std.test.Asserts } {
+    let p = much()
+    let sender =
+        "{\"address\":\"sara@example.test\",\"name\":\"Sara\",\"reply_to\":\"\",\"usual\":true,\"signature\":{\"text\":\"Sara\",\"picture\":false,\"stamp\":\"stamp\"}}"
+    let person = "{\"name\":\"Nora\",\"address\":\"nora@example.test\"}"
+    p.answers.insert(
+        "mail.begin",
+        "{\"sends\":\"sara@example.test\",\"senders\":[$sender],\"to\":[\"nora@example.test\"],\"people\":[$person],\"contacts\":[{\"id\":\"${sample.P1}\",\"address\":\"nora@example.test\"}],\"threads\":[],\"unsure\":[],\"rests\":[\"person\",\"company\",\"deal\",\"note\",\"connection\"]}",
+    )
+    writes_as(mut p, "Mail")
+    p.settles()
+    p
+}
+
+test "mail and a note on one customer have their own drafts" {
+    let p = starts_mail()
+    assert p.holds("To") == "nora@example.test"
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.press("Note")
+    p.settles()
+    assert p.holds("Write a note").is_empty()
+    p.writes("Write a note", "They called.")
+    writes_as(mut p, "Mail")
+    p.settles()
+    assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?"
+    p.waits(450)
+    let call = sample.last_call(p)?
+    assert call.steps.len() == 1 && call.steps[0].name == "mail.review"
+    let draft = std.json.decode<scope.mail.Draft>(call.steps[0].input)?
+    assert draft.text == "Tuesday at ten?" && draft.about == scope.Id.parse(sample.B)?
+}
+
+test "the letter is the server’s review, on the chosen records, and a refusal restores the whole draft" {
+    let p = starts_mail()
+    p.press("Copies")
+    p.types("Copies to", "dee@example.test")
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.waits(450)
+    let question = sample.last_call(p)?
+    let .Some(id) = question.id else { assert false; return }
+    let body = question.steps[0].input
+    let mail =
+        "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday at ten? Signed by Sara\",\"signature\":\"stamp\"}"
+    let links =
+        "[{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false},{\"id\":\"${sample.P1}\",\"kind\":\"person\",\"name\":\"Nora\",\"why\":\"in_mail\",\"usual\":false,\"recruiting\":false}]"
+    let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
+    p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+    assert p.shows("Signed by Sara") && p.shows("dee@example.test")
+    p.press("Nora")
+    let preview = sample.last_call(p)?
+    let letter = std.json.decode<scope.mail.Write>(preview.steps[0].input)?
+    assert preview.preview && letter.links == [scope.Id.parse(sample.B)?, scope.Id.parse(sample.P1)?] && letter.seal == "exact"
+    let key = today.looked_at(mut p, "{}")?
+    p.hits_in("Write mail", "Mod+Enter")
+    p.hits_in("Write mail", "Mod+Enter")
+    assert p.shows("Read the review, then press Send.") && !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Send")
+    let send = sample.last_call(p)?
+    assert !send.preview && send.id == preview.id && send.steps[0].input == preview.steps[0].input
+    assert p.shows("Take it back") && !p.shows("Write mail")
+    p.happens(web.Happened { what: "came", text: key, status: 409 }, "{\"code\":\"moved\",\"sentence\":\"Look again.\"}")
+    assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?" && p.holds("Copies to") == "dee@example.test"
+    p.becomes("person", "[{\"id\":\"${sample.C}\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}]")
+    p.goes("/customers/${sample.B}?full=yes&write=mail.${sample.C}")
+    p.settles()
+    p.press("Write to kim@example.test")
+    p.waits(13_000)
+    p.types("Write mail", "Something else")
+    assert !p.shows("Look again.") && p.holds("To") == "kim@example.test"
+    p.press("Continue to nora@example.test")
+    assert p.shows("Look again.") && p.holds("Write mail") == "Tuesday at ten?"
+    p.press("Continue to kim@example.test")
+    assert !p.shows("Look again.") && p.holds("Write mail") == "Something else"
+}
+
+test "leaving personal mail during review gives a way back without sending" {
+    let p = starts_mail()
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.hits_in("Write mail", "Mod+Enter")
+    assert p.shows("Sending…")
+    p.press("Note")
+    p.settles()
+    assert p.shows("Not sent. Your draft is still here.")
+    p.press("Back to draft")
+    p.settles()
+    assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?"
+    assert !p.sent.any({ q => q.contains("\"expect\":") })
+}
+
+test "a personal letter pressed before either review sends only once unless a warning arrives" {
+    for outside in [false, true] {
+        let p = starts_mail()
+        if outside { p.types("To", "someone@example.test") }
+        p.types("Subject", "Visit")
+        p.types("Write mail", "Tuesday at ten?")
+        p.hits_in("Write mail", "Mod+Enter")
+        p.hits_in("Write mail", "Mod+Enter")
+        let question = sample.last_call(p)?
+        assert question.steps[0].name == "mail.review" && p.shows("Sending…")
+        let .Some(id) = question.id else { assert false; return }
+        p.waits(1200)
+        let before = p.sent.filter({ call => call.contains("mail.begin") }).len()
+        p.hears("task")
+        assert p.sent.filter({ call => call.contains("mail.begin") }).len() == before && p.shows("Sending…")
+        p.hears("person")
+        assert p.sent.filter({ call => call.contains("mail.begin") }).len() > before && p.shows("Sending…")
+        let body = question.steps[0].input
+        let mail =
+            "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday at ten? Signed by Sara\",\"signature\":\"stamp\"}"
+        let links =
+            "[{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false},{\"id\":\"${sample.P1}\",\"kind\":\"person\",\"name\":\"Nora\",\"why\":\"in_mail\",\"usual\":false,\"recruiting\":false}]"
+        let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
+        if !outside { p.happens(web.Happened { what: "hidden" }) }
+        p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+        let key = today.looked_at(mut p, "{}")?
+        let writes = p.sent.filter({ call => call.contains("\"expect\":") })
+        if outside {
+            assert writes.is_empty() && p.shows("someone@example.test") && p.holds("Subject") == "Visit"
+        } else { assert writes.len() == 1 && writes[0].contains(key) && writes[0].contains("Tuesday at ten?") }
+    }
+}
+
+test "only the settled version is checked and leaving drops the pending question" {
+    let p = starts_mail()
+    p.types("Write mail", "Wednesday")
+    assert p.shows("Write a subject.")
+    p.types("Subject", "Early")
+    p.waits(300)
+    p.types("Subject", "Later")
+    p.waits(200)
+    assert !p.sent.any({ q => q.contains("mail.review") })
+    p.waits(220)
+    let questions = p.sent.filter({ q => q.contains("mail.review") })
+    assert questions.len() == 1 && questions[0].contains("Later")
+    p.types("Subject", "Even later")
+    p.press("Note")
+    p.waits(500)
+    assert p.sent.filter({ q => q.contains("mail.review") }).len() == 1
+}
+
+test "the owner says what became of uncertain mail only after looking in Sent, with no second send" {
+    for sent in [true, false] {
+        let p = much()
+        p.answers.insert(
+            "mail.begin",
+            "{\"senders\":[],\"to\":[],\"people\":[],\"threads\":[],\"unsure\":[{\"note\":\"${sample.N1}\",\"subject\":\"An estimate\"}]}",
+        )
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert p.shows("An estimate")
+        p.press(if sent { "It’s in Sent" } else { "It was not sent" })
+        assert !p.sent.any({ q => q.contains("mail.settle") || q.contains("mail.write") })
+        p.press("Confirm")
+        let answer = sample.last_call(p)?
+        assert answer.steps[0].name == "mail.settle" && answer.steps[0].input.contains("\"sent\":$sent")
+        assert !p.sent.any({ q => q.contains("mail.write") })
+    }
+}
+
+test "the people offered follow corrections and a chosen To and the rest of the envelope survive an empty letter" {
+    for chose in [false, true] {
+        let p = starts_mail()
+        if chose { p.types("To", "nora@example.test") }
+        p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("nora@example.test", "nora2@example.test"))
+        p.becomes("person", "[]")
+        let expected = if chose { "nora@example.test" } else { "nora2@example.test" }
+        assert p.holds("To") == expected
+        p.press("Copies")
+        p.types("Copies to", "lee@example.test")
+        p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("nora2@example.test", "nora3@example.test"))
+        p.becomes("person", "[]")
+        assert p.holds("To") == expected
+        p.types("Subject", "Visit")
+        p.press("Note")
+        p.settles()
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert p.holds("To") == expected && p.holds("Subject") == "Visit" && p.holds("Copies to") == "lee@example.test"
+        p.types("Copies to", "")
+        assert p.holds("Copies to") == ""
+        p.types("Copies to", "second@example.test")
+        assert p.holds("Copies to") == "second@example.test"
+        p.press("Choose recipients for To")
+        assert p.shows("nora3@example.test")
+    }
+}
+
+fn envelope_link(p: web.Trial, address: str = "nora@example.test") -> str {
+    for i in 0..p.app.drawn.nodes.len() {
+        let node = i.to_u32()
+        if p.called(node) == "Write to $address" { return p.app.drawn.attr(node, "href") ?? "" }
+    }
+    ""
+}
+
+test "the envelope only replaces mailto when Gmail can send and sending is open" {
+    let person = ("person", "[{\"id\":\"${sample.P1}\",\"name\":\"Nora\",\"email\":\"nora@example.test\"}]")
+    let p = a_record("/people/${sample.P1}?full=yes", nothing_told(), [person])
+    let local = "mailto:nora@example.test"
+    let here = part.mail_at(part.address_of("person", sample.P1))
+    assert envelope_link(p) == local
+    p.becomes("connection", "[{\"id\":\"${sample.N1}\",\"purpose\":\"send\",\"ended_at\":null,\"over_at\":null}]")
+    assert envelope_link(p) == here
+    p.answers.insert("screens.sends", "{\"sends\":false}")
+    p.becomes("setting", "[]")
+    assert envelope_link(p) == local
+}
+
+test "personal mail shows what goes, including the destination of a link in an earlier draft" {
+    let link = r#"{"type":"link","attrs":{"href":"https://boats.example"}}"#
+    let old = prose.draft([prose.Line { id: 1, runs: [prose.Run { text: "Here", marks: [link] }] }])
+    assert mail_text(old) == "Here <https://boats.example>"
+    let p = starts_mail()
+    assert !p.shows("Bold") && !p.shows("Text style")
+    p.types("Subject", "Visit")
+    let text = "Here <https://boats.example>\n\n- Tuesday\n- Friday"
+    p.types("Write mail", text)
+    p.waits(450)
+    let call = sample.last_call(p)?
+    assert std.json.decode<scope.mail.Draft>(call.steps[0].input)?.text == text
+}
+
+test "the second check answered on Note is asked anew on returning to Mail" {
+    let p = starts_mail()
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday")
+    p.hits_in("Write mail", "Mod+Enter")
+    let question = sample.last_call(p)?
+    let .Some(id) = question.id else { assert false; return }
+    let body = question.steps[0].input
+    let mail =
+        "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Tuesday\",\"signature\":\"stamp\"}"
+    let links = "[{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}]"
+    let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
+    p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+    let preview = sample.last_call(p)?
+    let .Some(first) = preview.id else { assert false; return }
+    assert preview.preview
+    p.press("Note")
+    p.happens(
+        web.Happened { what: "came", text: "preview:$first", status: 200 },
+        "{\"id\":\"$first\",\"answers\":[{}],\"seen\":\"reviewed\",\"at\":\"2026-12-27T09:00:00Z\"}",
+    )
+    p.press("Back to draft")
+    let again = sample.last_call(p)?
+    assert again.preview && again.id != preview.id && again.steps[0].input == preview.steps[0].input
+    let key = today.looked_at(mut p, "{}")?
+    assert !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Send")
+    assert p.sent.any({ q => q.contains("\"expect\":") && q.contains(key) })
+}
+
+test "the address of a second contact never replaces the recipient of an unfinished letter" {
+    let p = starts_mail()
+    p.becomes(
+        "person",
+        "[{\"id\":\"${sample.P1}\",\"name\":\"Nora\",\"email\":\"nora@example.test\"},{\"id\":\"${sample.C}\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}]",
+    )
+    p.goes("/customers/${sample.B}?full=yes&write=mail.${sample.P1}")
+    p.settles()
+    p.types("Subject", "First")
+    p.types("Write mail", "Hi Nora")
+    p.press("Note")
+    writes_as(mut p, "Mail")
+    p.settles()
+    assert p.holds("To") == "nora@example.test" && p.holds("Write mail") == "Hi Nora"
+    p.goes("/customers/${sample.B}?full=yes&write=call.${sample.C}")
+    writes_as(mut p, "Mail")
+    p.settles()
+    assert p.shows("Continue to nora@example.test") && p.shows("Write to kim@example.test")
+    p.hits_in("Write mail", "Mod+Enter")
+    assert !p.sent.any({ q => q.contains("mail.write") })
+    p.press("Continue to nora@example.test")
+    assert !p.address().contains("mail.${sample.C}") && p.holds("To") == "nora@example.test"
+    p.goes("/customers/${sample.B}?full=yes&write=mail.${sample.C}")
+    p.settles()
+    p.press("Write to kim@example.test")
+    assert p.holds("To") == "kim@example.test" && p.holds("Write mail") == "" && p.holds("Subject") == ""
+    p.types("Write mail", "Hi Kim")
+    p.press("Continue to nora@example.test")
+    assert p.holds("To") == "nora@example.test" && p.holds("Subject") == "First" && p.holds("Write mail") == "Hi Nora"
+    p.press("Continue to kim@example.test")
+    assert p.holds("To") == "kim@example.test" && p.holds("Write mail") == "Hi Kim"
+}
+
+test "the records chosen for a letter survive a correction and the server's trimming does not need a warning" {
+    let p = starts_mail()
+    p.types("Subject", "  Visit  ")
+    for word in ["Tuesday", "Friday"] {
+        p.types("Write mail", "$word \n")
+        p.waits(450)
+        let call = sample.last_call(p)?
+        let .Some(id) = call.id else { assert false; return }
+        let body = call.steps[0].input
+        let draft = std.json.decode<scope.mail.Draft>(body)?
+        assert draft.text == word && draft.subject == "Visit"
+        let mail =
+            "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"$word\",\"signature\":\"stamp\"}"
+        let links =
+            "[{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false},{\"id\":\"${sample.P1}\",\"kind\":\"person\",\"name\":\"Nora\",\"why\":\"in_mail\",\"usual\":false,\"recruiting\":false}]"
+        let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
+        p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+        if word == "Tuesday" { p.press("Nora"); p.press("Here") }
+        let check = sample.last_call(p)?
+        assert check.preview && std.json.decode<scope.mail.Write>(check.steps[0].input)?.links == [scope.Id.parse(sample.P1)?]
+    }
+    let key = today.looked_at(mut p, "{}")?
+    p.hits_in("Write mail", "Mod+Enter")
+    assert p.sent.any({ q => q.contains("\"expect\":") && q.contains(key) })
+}
+
+test "the first words fix To and a vanished or reassigned address needs a review" {
+    for reassigned in [false, true] {
+        let p = starts_mail()
+        if reassigned { p.types("Subject", "Visit") } else { p.types("Write mail", "Hi Nora") }
+        p.press("Note")
+        let different = (p.answers.lookup("mail.begin") ?? "").replace(sample.P1, sample.C)
+        p.answers.insert(
+            "mail.begin",
+            if reassigned { different.clone() } else { different.replace("nora@example.test", "kim@example.test") },
+        )
+        p.becomes("person", "[]")
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert p.holds("To") == "nora@example.test"
+        if reassigned { p.types("Write mail", "Hi Nora") } else { p.types("Subject", "Visit") }
+        p.hits_in("Write mail", "Mod+Enter")
+        let question = sample.last_call(p)?
+        let .Some(id) = question.id else { assert false; return }
+        let body = question.steps[0].input
+        assert std.json.decode<scope.mail.Draft>(body)?.to == ["nora@example.test"]
+        let mail =
+            "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Hi Nora\",\"signature\":\"stamp\"}"
+        let links = "[{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}]"
+        let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[]}"
+        p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+        let _ = today.looked_at(mut p, "{}")?
+        assert p.shows("The contact for nora@example.test has changed") && p.holds("Write mail") == "Hi Nora"
+        p.hits_in("Write mail", "Mod+Enter")
+        assert p.shows("Read the review, then press Send.") && !p.sent.any({ q => q.contains("\"expect\":") })
+    }
+}
+
+fn mail_offered(to: str, contacts: str, people: str = "") -> str {
+    let sender =
+        "{\"address\":\"sara@example.test\",\"name\":\"Sara\",\"reply_to\":\"\",\"usual\":true,\"signature\":{\"text\":\"Sara\",\"picture\":false,\"stamp\":\"stamp\"}}"
+    "{\"sends\":\"sara@example.test\",\"senders\":[$sender],\"to\":[$to],\"people\":[$people],\"contacts\":[$contacts],\"threads\":[],\"unsure\":[],\"rests\":[\"person\",\"company\",\"deal\"]}"
+}
+
+fn shows_review(mut p: web.Trial, links: str) needs { std.test.Asserts } fails { std.json.Bad } {
+    let call = sample.last_call(p)?
+    let .Some(id) = call.id else { assert false; return }
+    assert call.steps[0].name == "mail.review"
+    let body = call.steps[0].input
+    let mail =
+        "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Letter as reviewed\",\"signature\":\"stamp\"}"
+    let review = "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":[$links],\"just_sent\":[],\"no_mailings\":[]}"
+    p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+}
+
+test "To and review on a company, a person and a deal with a named contact or a suggestion" {
+    let nora = "{\"id\":\"${sample.P1}\",\"name\":\"Nora\",\"email\":\"nora@example.test\"}"
+    let kim = "{\"id\":\"${sample.C}\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}"
+    let owner = "{\"id\":\"${sample.P1}\",\"address\":\"nora@example.test\"}"
+    let other = "{\"id\":\"${sample.C}\",\"address\":\"kim@example.test\"}"
+    let two = "{\"name\":\"Nora\",\"address\":\"nora@example.test\"},{\"name\":\"Kim\",\"address\":\"kim@example.test\"}"
+    let link = "{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}"
+    for route in ["/customers/${sample.B}", "/people/${sample.P1}", "/deal/${sample.A}"] {
+        for (whom, stage, change, expected, warn) in [
+            ("", "empty", "same", "nora@example.test", false),
+            ("", "empty", "two", "", false),
+            (".${sample.C}", "empty", "missing", "", false),
+            (".${sample.C}", "empty", "two", "kim@example.test", false),
+            (".${sample.P1}", "empty", "erased", "", false),
+            ("", "begun", "changed", "nora@example.test", true),
+            (".${sample.P1}", "begun", "merged", "nora@example.test", true),
+            (".${sample.P1}", "begun", "erased", "nora@example.test", true),
+            ("", "begun", "two", "nora@example.test", false),
+            (".${sample.P1}", "parked", "changed", "nora@example.test", true),
+        ] {
+            let there = "$route?full=yes&view=all"
+            let p = a_record(there, nothing_told(), [
+                ("person", "[$nora,$kim]"), ("deal", "[{\"id\":\"${sample.A}\",\"name\":\"Launch\"}]"),
+            ])
+            p.answers.insert("mail.begin", mail_offered("\"nora@example.test\"", owner))
+            p.goes("$there&write=mail$whom")
+            p.settles()
+            if stage != "empty" { p.types("Write mail", "Hi Nora") }
+            if stage == "parked" {
+                p.goes("$there&write=mail.${sample.C}")
+                p.settles()
+                p.press("Write to kim@example.test")
+                p.types("Write mail", "Hi Kim")
+            }
+            let rows = "[$nora,$kim]"
+            match change {
+                "two" => p.answers.insert("mail.begin", mail_offered("", "$owner,$other", two)),
+                "changed" => {
+                    rows = rows.replace("nora@example.test", "nora2@example.test")
+                    p.answers.insert("mail.begin", mail_offered("\"nora2@example.test\"", owner.replace("nora@", "nora2@")))
+                },
+                "missing" => rows = rows.replace("\"kim@example.test\"", "null"),
+                "erased" => {
+                    rows = "[$kim]"
+                    p.answers.insert("mail.begin", mail_offered("\"kim@example.test\"", other))
+                },
+                "merged" => {
+                    rows = "[${kim.replace("kim@", "nora@")}]"
+                    p.answers.insert("mail.begin", mail_offered("\"nora@example.test\"", owner.replace(sample.P1, sample.C)))
+                },
+                _ => (),
+            }
+            if route.starts_with("/people") && (change is "erased" | "merged") {
+                rows = "[${nora.replace("\"nora@example.test\"", "null")},$kim]"
+            }
+            p.becomes("person", rows)
+            if stage == "parked" { p.press("Continue to nora@example.test") }
+            assert p.holds("To") == expected
+            if change == "missing" { assert p.shows("Kim has no e-mail address.") }
+            if stage == "empty" { p.types("Write mail", "Hello") }
+            p.types("Subject", "Visit")
+            p.waits(450)
+            if expected.is_empty() {
+                assert !p.sent.any({ q => q.contains("mail.review") })
+            } else {
+                shows_review(mut p, link)?
+                assert p.shows("Letter as reviewed") == warn
+                if warn { p.hits_in("Write mail", "Mod+Enter"); assert !p.sent.any({ q => q.contains("\"expect\":") }) }
+            }
+        }
+    }
+}
+
+test "a hand switches only that record and a changed recipient or copy still follows the new review" {
+    for copies in [true, false] {
+        let p = starts_mail()
+        p.types("Subject", "Visit")
+        p.types("Write mail", "Hi")
+        p.waits(450)
+        let here = "{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}"
+        let nora = "{\"id\":\"${sample.P1}\",\"kind\":\"person\",\"name\":\"Nora\",\"why\":\"in_mail\",\"usual\":true,\"recruiting\":false}"
+        let kim = "{\"id\":\"${sample.C}\",\"kind\":\"person\",\"name\":\"Kim\",\"why\":\"in_mail\",\"usual\":true,\"recruiting\":false}"
+        shows_review(mut p, "$here,$nora")?
+        p.press("Here")
+        if copies { p.press("Copies"); p.types("Copies to", "kim@example.test") }
+        else { p.types("To", "kim@example.test") }
+        p.hits_in("Write mail", "Mod+Enter")
+        let old = if copies { nora.clone() } else { nora.replace("true", "false") }
+        shows_review(mut p, "$here,$old,$kim")?
+        let call = sample.last_call(p)?
+        let check = std.json.decode<scope.mail.Write>(call.steps[0].input)?
+        assert call.preview && check.links.contains(scope.Id.parse(sample.C)?) && !check.links.contains(scope.Id.parse(sample.B)?)
+        assert check.links.contains(scope.Id.parse(sample.P1)?) == copies
+    }
+}
+
+test "a repeat takes a separate decision and a second preview, even with the send key" {
+    let p = starts_mail()
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.waits(450)
+    shows_review(
+        mut p,
+        "{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}",
+    )?
+    let first = sample.last_call(p)?
+    let .Some(id) = first.id else { assert false; return }
+    p.happens(
+        web.Happened { what: "came", text: "preview:$id", status: 409 },
+        "{\"code\":\"taken\",\"field\":\"once_more\",\"sentence\":\"Check Sent first.\"}",
+    )
+    assert p.shows("Check Sent first.")
+    p.press("Review a second send")
+    let next = sample.last_call(p)?
+    assert next.preview && next.id != first.id && std.json.decode<scope.mail.Write>(next.steps[0].input)?.once_more
+    let _ = today.looked_at(mut p, "{}")?
+    p.hits_in("Write mail", "Mod+Enter")
+    assert !p.sent.any({ q => q.contains("\"expect\":") })
+    p.press("Send")
+    let sent = sample.last_call(p)?
+    assert !sent.preview && sent.id == next.id
+}
+
+test "the way to Google from a letter is for what is missing and no more" {
+    for (has, purpose) in [
+        ("\"sends\":\"sara@example.test\",\"no_reading\":\"Not connected.\"", "read"),
+        ("\"reads\":\"sara@example.test\",\"no_sending\":\"Not connected.\"", "send"),
+        ("\"no_sending\":\"Not connected.\",\"no_reading\":\"Not connected.\"", "read send"),
+    ] {
+        let p = much()
+        p.answers.insert(
+            "mail.begin",
+            "{$has,\"senders\":[],\"to\":[],\"people\":[],\"contacts\":[],\"threads\":[],\"unsure\":[],\"rests\":[\"connection\"]}",
+        )
+        p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
+        writes_as(mut p, "Mail")
+        p.settles()
+        let asked = p.sent.filter { q => q.contains("gmail.connect") }
+        assert !asked.is_empty() && asked.all({ q => q.contains("\"purpose\":\"$purpose\"") })
+    }
+}
+
+test "a revoked grant gives a way back to this letter without writing a note" {
+    let p = starts_mail()
+    p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace(
+        "\"senders\"",
+        "\"no_reading\":\"Not connected.\",\"senders\"",
+    ))
+    p.hears("connection")
+    p.settles()
+    p.app.d.mount = "/next"
+    p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.waits(450)
+    let call = sample.last_call(p)?
+    let .Some(id) = call.id else { assert false; return }
+    p.happens(
+        web.Happened { what: "came", text: "$id", status: 403 },
+        "{\"code\":\"forbidden\",\"field\":\"gmail\",\"sentence\":\"Google has ended the connection.\"}",
+    )
+    p.settles()
+    assert p.shows("Connect again") && p.holds("Write mail") == "Tuesday at ten?"
+    assert p.sent.any(
+        { q => q.contains("gmail.connect") && q.contains("/next/customers/${sample.B}") && q.contains("\"purpose\":\"read send\"") },
+    )
+    assert !p.sent.any({ q => q.contains("mail.write") })
+}
+
+test "the first drawing shows the signature, replies and tracking, and a different review stops the key" {
+    let p = much()
+    let owner = "{\"id\":\"${sample.P1}\",\"address\":\"nora@example.test\"}"
+    let box = mail_offered("\"nora@example.test\"", owner)
+        .replace("\"reply_to\":\"\"", "\"reply_to\":\"team@example.test\"")
+        .replace("\"sends\":", "\"reads\":\"sara@example.test\",\"sends\":")
+    p.answers.insert("mail.begin", box)
+    p.answers.insert("mail.tracking", "{\"below\":\"You agreed to tracking.\",\"rests\":[\"consent\"]}")
+    writes_as(mut p, "Mail")
+    p.settles()
+    assert p.shows("Answers go to team@example.test")
+        && p.shows("Sara")
+        && p.shows("You agreed to tracking.")
+        && p.shows("Opens and clicks are counted.")
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.waits(450)
+    shows_review(
+        mut p,
+        "{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}",
+    )?
+    let _ = today.looked_at(mut p, "{}")?
+    p.hits_in("Write mail", "Mod+Enter")
+    assert p.shows("Letter as reviewed") && !p.sent.any({ q => q.contains("\"expect\":") })
+}
+
+test "a call with Nobody does not leave the mail writer waiting for a person" {
+    let p = starts_mail()
+    p.goes("/customers/${sample.B}?full=yes&write=call.nobody")
+    writes_as(mut p, "Mail")
+    p.settles()
+    assert !p.address().contains("mail.nobody") && p.holds("To") == "nora@example.test"
+    p.goes("/customers/${sample.B}?full=yes&write=mail.bad")
+    p.settles()
+    assert p.holds("To") == "nora@example.test"
+}
+
+test "no personal mail actions when only the sending switch is on" {
+    let p = much()
+    p.answers.insert("screens.sends", "{\"sends\":true,\"letters\":[],\"rests\":[\"setting\"]}")
+    p.becomes("setting", "[]")
+    assert !p.shows("Mail")
+    p.goes("/customers/${sample.B}?full=yes&write=mail")
+    p.settles()
+    assert !p.sent.any({ q => q.contains("mail.begin") }) && !p.shows("Write mail")
+}
+
+test "the customer history tells everyone what became of a letter" {
+    for (state, words) in [("sending", "Sending"), ("unsure", "May not have been sent"), ("not_sent", "Not sent")] {
+        let body = "**Sent:** noon\n\n---\n\nOriginal words"
+        let note =
+            "{\"id\":\"${sample.N1}\",\"title\":\"Visit\",\"body\":${std.json.encode(body)},\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"went\":\"$state\",\"made_by\":null}"
+        let p = a_record("/customers/${sample.B}?full=yes&view=all", nothing_told(), [("note", "[$note]")])
+        assert p.shows(words) && !p.shows("Sent: noon")
+    }
+}
+
+test "the people copied stay bound even after To is edited" {
+    let p = starts_mail()
+    let owner = "{\"id\":\"${sample.P1}\",\"address\":\"nora@example.test\"}"
+    let box = mail_offered("\"nora@example.test\"", owner.replace(sample.P1, sample.C))
+    p.press("Copies")
+    p.types("Copies to", "nora@example.test")
+    p.types("To", "someone@example.test")
+    p.types("Write mail", "Hi there")
+    p.answers.insert("mail.begin", box)
+    p.becomes("person", "[]")
+    p.types("Subject", "Visit")
+    p.waits(450)
+    shows_review(
+        mut p,
+        "{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}",
+    )?
+    assert p.shows("The contact for nora@example.test has changed. Check the address.")
+    assert p.shows("Check the address before sending to someone@example.test.")
+}
+
+test "a suggested address follows the next named contact after Copies, From or Keep on without words" {
+    let nora = "{\"id\":\"${sample.P1}\",\"name\":\"Nora\",\"email\":\"nora@example.test\"}"
+    let kim = "{\"id\":\"${sample.C}\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}"
+    let alias = "{\"address\":\"team@example.test\",\"name\":\"Team\",\"reply_to\":\"\",\"usual\":false}"
+    for pressed in ["Copies", "From", "Keep on"] {
+        let p = starts_mail()
+        p.answers.insert("mail.begin", (p.answers.lookup("mail.begin") ?? "").replace("\"senders\":[", "\"senders\":[$alias,"))
+        p.becomes("person", "[$nora,$kim]")
+        p.goes("/customers/${sample.B}?full=yes&write=call.${sample.P1}")
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert p.holds("To") == "nora@example.test"
+        match pressed {
+            "Copies" => p.press("Copies"),
+            "From" => { p.press("From"); p.press("team@example.test") },
+            _ => {
+                let saved = PersonalLetter {
+                    to: .Some("nora@example.test"),
+                    follows: true,
+                    began_for: sample.P1,
+                    keeping: KeepMail { add: [scope.Id.parse(sample.B)?] },
+                }
+                p.happens(web.Happened { what: "kept", key: "mail ${sample.B} ${sample.ME}", text: std.json.encode(saved) })
+            },
+        }
+        p.goes("/customers/${sample.B}?full=yes&write=call.${sample.C}")
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert p.holds("To") == "kim@example.test" && !p.shows("Continue to nora@example.test")
+        p.types("Subject", "Visit")
+        p.types("Write mail", "Hi Kim")
+        p.waits(450)
+        let call = sample.last_call(p)?
+        assert std.json.decode<scope.mail.Draft>(call.steps[0].input)?.to == ["kim@example.test"]
+    }
+}
+
+test "the Swedish warning about a second send keeps the time" {
+    let tongue = web.Tongue {}
+    tongue.other.insert("You already asked to send this at {}. Check Sent in Gmail.", "Kontrollera Skickat. Tid {}.")
+    tongue.other.insert("{} answered this at {}.", "{} svarade på det här kl. {}.")
+    assert part.mail_warning(tongue, "Kim answered this at 09:32.") == "Kim svarade på det här kl. 09:32."
+    assert part.mail_warning(
+        tongue,
+        "You already asked to send this mail at 09:30. Check Sent in Gmail before sending it again.",
+    ) == "Kontrollera Skickat. Tid 09:30."
+}
+
+test "a copy alone keeps the original recipient, and an erased copy leaves the suggestion free" {
+    let nora = "{\"id\":\"${sample.P1}\",\"name\":\"Nora\",\"email\":\"nora@example.test\"}"
+    let kim = "{\"id\":\"${sample.C}\",\"name\":\"Kim\",\"email\":\"kim@example.test\"}"
+    for clear in [true, false] {
+        let p = starts_mail()
+        p.becomes("person", "[$nora,$kim]")
+        p.goes("/customers/${sample.B}?full=yes&write=call.${sample.P1}")
+        writes_as(mut p, "Mail")
+        p.settles()
+        p.press("Copies")
+        p.types("Copies to", "lee@example.test")
+        if clear {
+            p.types("Copies to", "")
+            let kept = std.json.decode<PersonalLetter>(p.kept.lookup("mail ${sample.B} ${sample.ME}") ?? "{}")?
+            assert kept.show_copies && kept.copies.is_empty() && !kept.started()
+        }
+        p.goes("/customers/${sample.B}?full=yes&write=call.${sample.C}")
+        writes_as(mut p, "Mail")
+        p.settles()
+        if clear { assert p.holds("To") == "kim@example.test" && !p.shows("Continue to nora@example.test") }
+        else {
+            p.press("Continue to nora@example.test")
+            assert p.holds("To") == "nora@example.test" && p.holds("Copies to") == "lee@example.test"
+        }
+    }
+    let file = PersonalLetter { files: [scope.Id.parse(sample.B)?] }
+    assert file.started()
+}
+
+test "connecting Gmail to write or log mail returns to these screens with the correct writer" {
+    for mode in ["mail", "log"] {
+        let p = much()
+        p.app.d.mount = "/next"
+        p.answers.insert(
+            "mail.begin",
+            "{\"senders\":[],\"to\":[],\"people\":[],\"contacts\":[],\"threads\":[],\"unsure\":[],\"rests\":[\"connection\"]}",
+        )
+        p.answers.insert("gmail.connect", "{\"url\":\"https://gmail.example.test/\"}")
+        p.goes("/customers/${sample.B}?full=yes&write=$mode")
+        p.settles()
+        assert p.sent.any({ q => q.contains("gmail.connect") && q.contains("/next/customers/${sample.B}") && q.contains("write=$mode") })
+        p.goes("/customers/${sample.B}?full=yes&write=$mode&gmail=connected")
+        p.settles()
+        assert p.address() == "/customers/${sample.B}?full=yes&write=$mode" && p.shows("Gmail connected.")
+    }
+}
+
+test "a letter that Gmail refuses after queuing can be edited without replacing newer work" {
+    for newer in [false, true] {
+        let p = starts_mail()
+        if newer {
+            p.goes("/customers/${sample.B}?full=yes&side=history&write=mail")
+            p.settles()
+            assert p.address().contains("side=history")
+        }
+        let files: Vec<scope.Id> = [scope.Id.parse(sample.C)?]
+        p.happens(web.Happened {
+            what: "kept",
+            key: "mail ${sample.B} ${sample.ME}",
+            text: std.json.encode(PersonalLetter { files, plain: true }),
+        })
+        p.types("To", "nora@example.test")
+        p.press("Copies")
+        p.types("Copies to", "dee@example.test")
+        p.types("Subject", "Visit")
+        p.types("Write mail", "Tuesday at ten?")
+        p.waits(450)
+        let here = "{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}"
+        let nora =
+            "{\"id\":\"${sample.P1}\",\"kind\":\"person\",\"name\":\"Nora\",\"why\":\"in_mail\",\"usual\":false,\"recruiting\":false}"
+        shows_review(mut p, "$here,$nora")?
+        p.press("Nora")
+        let key = today.looked_at(mut p, "{}")?
+        let there = p.address()
+        p.press("Send")
+        assert p.shows("Take it back") && p.shows("Tuesday at ten?") && p.shows("dee@example.test") && p.address() == there
+        p.happens(
+            web.Happened { what: "came", text: key.clone(), status: 200 },
+            "{\"id\":\"$key\",\"answers\":[{\"id\":\"${sample.N1}\"}]}",
+        )
+        p.settles()
+        assert p.has_attr("aria-label", "Write a note")
+            && !p.has_attr("aria-label", "Subject")
+            && !p.shows("Take it back")
+            && p.focus == "record"
+            && !p.address().contains("write=")
+        if newer { writes_as(mut p, "Mail"); p.settles(); assert p.holds("Subject").is_empty(); p.types("Subject", "Another visit") }
+        p.becomes("note", "[{\"id\":\"${sample.N1}\",\"title\":\"Visit\",\"went\":\"not_sent\",\"went_why\":\"Try again in a moment.\"}]")
+        p.settles()
+        if !newer { p.press("Back to draft") }
+        p.settles()
+        assert p.address().ends_with("write=mail") && p.shows("Not sent") && p.shows("Try again in a moment.")
+        if newer {
+            assert p.holds("Subject") == "Another visit" && !p.has("edit failed mail")
+        } else {
+            p.press("Edit")
+            assert p.holds("To") == "nora@example.test" && p.holds("Copies to") == "dee@example.test"
+            assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Tuesday at ten?"
+            let kept = std.json.decode<PersonalLetter>(p.kept.lookup("mail ${sample.B} ${sample.ME}") ?? "")?
+            assert kept.keeping.add == [scope.Id.parse(sample.P1)?] && kept.files == [scope.Id.parse(sample.C)?]
+            assert !p.has("edit failed mail")
+        }
+        assert p.sent.filter({ q => q.contains("\"expect\":") }).len() == 1
+    }
+}
+
+test "the envelope beside another address of somebody leads to that one, and not to a letter to their first" {
+    let person = (
+        "person",
+        "[{\"id\":\"${sample.P1}\",\"name\":\"Nora\",\"email\":\"nora@example.test\",\"berth\":\"nora.home@example.test\"}]",
+    )
+    let p = a_record("/people/${sample.P1}?full=yes", nothing_told(), [person, ("home", "")])
+    p.becomes("connection", "[{\"id\":\"${sample.N1}\",\"purpose\":\"send\",\"ended_at\":null,\"over_at\":null}]")
+    assert envelope_link(p) == part.mail_at(part.address_of("person", sample.P1))
+    p.press("All fields")
+    assert envelope_link(p, "nora.home@example.test") == "mailto:nora.home@example.test"
+}
+
+test "Reply keeps the thread, addresses its sender and parks the unfinished letter" {
+    let p = starts_mail()
+    p.types("Subject", "Other business")
+    p.types("Write mail", "Not for the reply")
+    p.press("Note")
+    p.settles()
+    p.becomes(
+        "note",
+        "[{\"id\":\"${sample.N1}\",\"title\":\"Email: Visit\",\"body\":\"Tuesday?\",\"sort\":\"email\",\"direction\":\"received\",\"sender\":\"kim@example.test\"}]",
+    )
+    p.press("Reply")
+    p.settles()
+    assert p.holds("To") == "kim@example.test" && p.holds("Subject") == "Re: Visit" && p.holds("Write mail").is_empty()
+    p.types("Write mail", "Yes")
+    p.waits(450)
+    let call = sample.last_call(p)?
+    let draft = std.json.decode<scope.mail.Draft>(call.steps[0].input)?
+    assert call.steps[0].name == "mail.review" && draft.answers == .Some(scope.Id.parse(sample.N1)?) && draft.to == ["kim@example.test"]
+    p.press("Continue to nora@example.test")
+    assert p.holds("Write mail") == "Not for the reply" && p.holds("Subject") == "Other business"
+    p.press("Reply")
+    assert p.holds("Write mail") == "Yes" && p.holds("To") == "kim@example.test"
+    p.press("New mail")
+    p.waits(450)
+    let changed = sample.last_call(p)?
+    let free = std.json.decode<scope.mail.Draft>(changed.steps[0].input)?
+    assert free.answers.is_none() && free.text == "Yes"
+}
+
+test "an outgoing letter cannot put the seller in To and an uncertain one cannot be answered" {
+    let p = starts_mail()
+    let sent =
+        "[{\"id\":\"${sample.N1}\",\"title\":\"Email: SV: Visit\",\"body\":\"From: spy@example.test\",\"sort\":\"email\",\"direction\":\"sent\",\"sender\":\"sara@example.test\",\"went\":\"sent\"}]"
+    p.becomes("note", sent.replace("\"went\":\"sent\"", "\"went\":\"unsure\""))
+    assert !p.shows("Reply")
+    p.becomes("note", sent)
+    p.press("Reply")
+    assert p.holds("To").is_empty() && p.holds("Subject") == "SV: Visit"
+}
+
+test "a saved text fills an empty subject and adds to words in the letter without replacing them" {
+    let p = a_record("/customers/${sample.B}?full=yes", nothing_told(), [
+        ("phrase", "[{\"id\":\"${sample.C}\",\"name\":\"Our visit\",\"subject\":\"Visit\",\"text\":\"Tuesday at ten?\"}]")
+    ])
+    p.answers.insert("mail.begin", mail_offered("\"nora@example.test\"", ""))
+    writes_as(mut p, "Mail")
+    p.settles()
+    p.types("Write mail", "Hi Nora, ")
+    p.press("Saved texts")
+    p.settles()
+    p.press("Our visit")
+    assert p.holds("Subject") == "Visit" && p.holds("Write mail") == "Hi Nora, Tuesday at ten?"
+    p.types("Subject", "My subject")
+    p.press("Saved texts")
+    p.settles()
+    p.press("Our visit")
+    assert p.holds("Subject") == "My subject"
+}
+
+test "only a review offering the question can ask to count opens, for that recipient alone" {
+    let p = starts_mail()
+    p.types("Subject", "Visit")
+    p.types("Write mail", "Tuesday at ten?")
+    p.waits(450)
+    let label = "Ask permission to count opens and clicks"
+    assert !p.shows(label)
+    let call = sample.last_call(p)?
+    let .Some(id) = call.id else { assert false; return }
+    let body = call.steps[0].input
+    let mail =
+        "{\"note\":\"${sample.N1}\",\"draft\":$body,\"from\":\"sara@example.test\",\"from_name\":\"Sara\",\"reply_to\":\"\",\"said\":\"Letter as reviewed\",\"signature\":\"stamp\"}"
+    let links = "[{\"id\":\"${sample.B}\",\"kind\":\"company\",\"name\":\"Here\",\"why\":\"open\",\"usual\":true,\"recruiting\":false}]"
+    let review =
+        "{\"mail\":$mail,\"seal\":\"exact\",\"signed\":\"added\",\"links\":$links,\"just_sent\":[],\"no_mailings\":[],\"counted\":\"ask\",\"asked_at\":\"2026-12-24T11:00:00Z\"}"
+    p.happens(web.Happened { what: "came", text: "$id", status: 200 }, "{\"id\":\"$id\",\"answers\":[$review]}")
+    assert p.shows("no answer yet")
+    p.press(label)
+    p.waits(450)
+    let changed = sample.last_call(p)?
+    let draft = std.json.decode<scope.mail.Draft>(changed.steps[0].input)?
+    assert changed.steps[0].name == "mail.review" && draft.asks
+    p.types("To", "other@example.test")
+    p.waits(450)
+    let other = sample.last_call(p)?
+    let next = std.json.decode<scope.mail.Draft>(other.steps[0].input)?
+    assert !next.asks && !p.shows(label)
+}
+
+test "the envelope by a contact opens a letter on the customer only when the seller can send here" {
+    let p = starts_mail()
+    p.press("Note")
+    p.settles()
+    assert p.has_attr("href", "mailto:nora@example.test")
+    p.becomes("connection", "[{\"id\":\"${sample.N1}\",\"purpose\":\"send\",\"ended_at\":null,\"over_at\":null}]")
+    p.press("Write to Nora Nykund")
+    p.settles()
+    assert p.address().contains("/customers/${sample.B}")
+        && p.address().contains("write=mail.${sample.P1}")
+        && p.holds("To") == "nora@example.test"
+}
+
+test "replying to our own letter takes a single addressee from its envelope and nothing from a quote" {
+    let p = starts_mail()
+    let body =
+        "**From:** <sara@example.test>\\\n**To:** <nora@example.test>\\\n**Cc:** <dee@example.test>\\\n**Logged from:** Composed in Scope for Gmail (<sara@example.test>)\n\n---\n\n**To:** <someone@example.test>"
+    p.becomes(
+        "note",
+        "[{\"id\":\"${sample.N1}\",\"title\":\"Email: Visit\",\"body\":${std.json.encode(body)},\"sort\":\"email\",\"direction\":\"sent\",\"sender\":\"sara@example.test\",\"went\":\"sent\"}]",
+    )
+    p.press("Reply")
+    assert p.holds("To") == "nora@example.test"
+    let n = std.json.decode<Note>("{\"id\":\"${sample.N1}\",\"direction\":\"sent\",\"sender\":\"sara@example.test\"}")?
+    for uncertain in [
+        body.replace("sara@", "someone@"), body.replace("nora@", "sara@"),
+        body.replace("**Cc:**", "**To:**"),
+        body.replace("<nora@example.test>", "<nora@example.test>, <kim@example.test>"),
+    ] {
+        assert reply_address(Note { body: .Some(uncertain.clone()), ..n.clone() }).is_none()
+    }
+    assert one_in_envelope("Nora Ek \\<<nora@example.test>\\>") == .Some("nora@example.test")
+    for line in [
+        "<nora@example.test>, <kim@example.test>",
+        "—", "Nora <nora@example.test>",
+        "Nora \\<<nora@example.test>\\>, Kim \\<<kim@example.test>\\>",
+    ] {
+        assert one_in_envelope(line).is_none()
+    }
+}
+
+test "a letter that did not go, or may not have, is said on every visit until somebody has seen it" {
+    for (went, words, leads) in [
+        ("not_sent", "Not sent", "Back to draft"),
+        ("unsure", "May not have been sent", "Look at it"),
+        ("sending", "", ""), ("sent", "", ""),
+    ] {
+        let p = much()
+        p.answers.insert(
+            "mail.begin",
+            "{\"sends\":\"sara@example.test\",\"senders\":[],\"to\":[],\"people\":[],\"contacts\":[],\"threads\":[],\"unsure\":[]}",
+        )
+        p.happens(web.Happened {
+            what: "kept",
+            key: "queued mail ${sample.B} ${sample.ME}",
+            text:
+            "{\"note\":\"${sample.N1}\",\"letter\":${std.json.encode(PersonalLetter { subject: "Visit", text: "Tuesday at ten?", plain: true })}}",
+        })
+        p.becomes("note", "[{\"id\":\"${sample.N1}\",\"title\":\"Visit\",\"went\":\"$went\",\"went_why\":\"\"}]")
+        p.settles()
+        if leads.is_empty() {
+            assert !p.shows("Back to draft") && !p.shows("Look at it")
+            assert (p.kept.lookup("queued mail ${sample.B} ${sample.ME}") is .Some("null")) == (went == "sent")
+            continue
+        }
+        assert p.shows(words) && p.shows(leads)
+        p.press("Got it")
+        assert !p.shows(leads)
+        writes_as(mut p, "Mail")
+        p.settles()
+        assert if went == "unsure" { p.shows("It’s in Sent") } else { p.shows("Not sent") && p.has("edit failed mail") }
+    }
+}
+
+test "what was said in a mail stays as it was on its page, and one that somebody wrote down is a note like others" {
+    for (way, body, writes) in [
+        ("\"received\"", "Can you come at ten?", false),
+        ("\"sent\"", "Tuesday at ten?", false),
+        ("null", "They wrote that ten is fine", true),
+    ] {
+        let row =
+            "{\"id\":\"${sample.N1}\",\"title\":\"Visit\",\"body\":${std.json.encode(body)},\"blocks\":null,\"at\":\"2026-12-24T10:00:00Z\",\"sort\":\"email\",\"direction\":$way,\"made_by\":null}"
+        let p = a_record("/note/${sample.N1}?full=yes&view=all", nothing_told(), [("note", "[$row]")])
+        p.settles()
+        assert p.shows("Visit") && (if writes { p.holds("Text") == body } else { p.shows(body) })
+        assert p.has_attr("contenteditable", "true") == writes
+        p.press("More")
+        std.test.assert_msg(p.shows("Add a file") != writes, "a file, $way")
+        for (name, stays) in [("title", !writes), ("at", !writes), ("sort", !writes), ("about", false)] {
+            std.test.assert_msg(part.was_said("note", name, web.Record { id: sample.N1.clone(), raw: row.clone() }) == stays, "$name, $way")
+        }
+    }
+    assert !part.was_said("company", "title", web.Record { id: sample.N1, raw: "{\"direction\":\"sent\"}" })
+}
+
+fn writes_as(mut p: web.Trial, what: str) needs { std.test.Asserts } {
+    if !p.has_attr("aria-label", what) { p.press("Activity type") }
+    p.press(what)
+}

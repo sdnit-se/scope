@@ -1,0 +1,548 @@
+namespace recruitment
+
+fn applied_for(id: str, name: str, stage: str, more: str) -> str {
+    "{\"id\":\"$id\",\"name\":\"$name\",\"stage\":\"$stage\",\"opening\":{\"id\":\"${sample.B}\",\"name\":\"Network engineer\"},\"made_at\":\"2026-12-20T09:00:00Z\"$more}"
+}
+fn recruits(address: str, wide: u64 = 1440, may_change: bool = true, settings: bool = false, rows: str = "") -> web.Trial {
+    let stages =
+        ",\"choices\":[{\"is\":\"application\",\"words\":\"Application\"},{\"is\":\"interview\",\"words\":\"Interview 1\"},{\"is\":\"hired\",\"words\":\"Hired\"},{\"is\":\"lost\",\"words\":\"Lost\"}]"
+    let keeping =
+        ",\"sets\":false,\"choices\":[{\"is\":\"kept\",\"words\":\"Kept as evidence\"},{\"is\":\"over\",\"words\":\"Its time is over: erase it\"}]"
+    let why = ",\"choices\":[{\"is\":\"not_a_fit\",\"words\":\"Not a fit\"},{\"is\":\"declined\",\"words\":\"Declined\"}]"
+    let application: Vec<str> = [
+        sample.field("name", "Name", "text"),
+        sample.field("person", "Person", "link", ",\"links\":\"person\""),
+        sample.field("opening", "Job", "link", ",\"links\":\"opening\""),
+        sample.field("stage", "Stage", "choice", stages),
+        sample.field("review", "Next review", "time"),
+        sample.field("owner", "Owner", "link", ",\"links\":\"member\""),
+        sample.field("why_not", "Why not?", "choice", why),
+        sample.field("keeping", "Retention", "choice", keeping),
+        sample.field("kept_until", "Evidence kept until", "date", ",\"sets\":false"),
+        sample.field("closed_at", "Case closed", "time", ",\"sets\":false"),
+        sample.field("made_at", "Made", "time", ",\"sets\":false"),
+        sample.field("place", "Place", "number"),
+    ]
+    let person: Vec<str> = [
+        sample.field("name", "Name", "text"),
+        sample.field(
+            "pool", "Talent pool", "choice",
+            ",\"sets\":false,\"choices\":[{\"is\":\"in\",\"words\":\"In the talent pool\"},{\"is\":\"expired\",\"words\":\"The year is over: ask again or erase\"}]",
+        ),
+        sample.field("pool_consent", "Talent pool consent given", "date"),
+        sample.field("pool_until", "Talent pool consent expires", "date", ",\"sets\":false"),
+    ]
+    let opening: Vec<str> = [
+        sample.field("name", "Name", "text"),
+        sample.field(
+            "state", "Status", "choice",
+            ",\"choices\":[{\"is\":\"draft\",\"words\":\"Draft\"},{\"is\":\"open\",\"words\":\"Open now\"},{\"is\":\"on_hold\",\"words\":\"On hold\"}]",
+        ),
+        sample.field(
+            "applications", "Applications", "links",
+            ",\"sets\":false,\"links\":\"application\",\"reads\":[\"application.opening\"]",
+        ),
+        sample.field("owner", "Owner", "link", ",\"links\":\"member\""),
+    ]
+    let kinds: Vec<str> = []
+    for (name, words, fields) in [
+        ("application", "Applications", application),
+        ("person", "People", person), ("opening", "Jobs", opening),
+    ] {
+        kinds.push(
+            "{\"name\":\"$name\",\"words\":\"$words\",\"single\":\"$name\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"erase\"],\"fields\":[${std.text.join(fields, ",")}]}",
+        )
+    }
+    if settings {
+        kinds.push(
+            "{\"name\":\"setting\",\"words\":\"Settings\",\"single\":\"Setting\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${sample.field("name", "Name", "text")}]}",
+        )
+    }
+    if !may_change { kinds[0] = kinds[0].replace("\"change\",", "") }
+    let kim = applied_for(
+        sample.A,
+        "Kim Ek <kim@example.test> · nobody has that address · Apply",
+        "application",
+        ",\"person\":null,\"keeping\":\"kept\",\"kept_until\":\"2027-03-01\"",
+    )
+    let nora = applied_for(
+        sample.B, "Nora N · Apply", "interview",
+        ",\"person\":{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"},\"keeping\":\"over\"",
+    )
+    let people =
+        "[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\",\"pool\":\"in\",\"pool_consent\":\"2026-12-01\",\"pool_until\":\"2027-12-01\"},{\"id\":\"${sample.C}\",\"name\":\"Bo Alm\",\"pool\":\"expired\",\"pool_consent\":\"2025-11-01\",\"pool_until\":\"2026-11-01\"}]"
+    let site = sample.a_site([
+        web.page<Recruitment, list.ListAt, list.ListSaid>("application"),
+        web.page<list.Any, list.ListAt, list.ListSaid>("*"),
+    ])
+    let moved =
+        "{\"moves\":[{\"n\":1,\"at\":\"2026-12-24T11:00:00Z\",\"application\":\"${sample.A}\",\"name\":null,\"was\":null,\"now\":\"application\",\"who\":null}],\"rests\":[\"application\"]}"
+    web.trial(
+        site, address,
+        [
+            ("application", if rows.is_empty() { "[$kim,$nora]" } else { rows.clone() }),
+            ("person", people),
+            (
+                "opening",
+                "[{\"id\":\"${sample.B}\",\"name\":\"Network engineer\",\"state\":\"open\",\"applications\":{\"count\":2,\"first\":[]}}]",
+            ),
+        ],
+        kinds: "[${std.text.join(kinds, ",")}]",
+        begins: web.Begins { wide },
+        says: [
+            ("application.moves", moved),
+            ("timeline", "{\"entries\":[],\"more\":null,\"rests\":[\"note\"]}"),
+            ("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}"),
+        ],
+    )
+}
+
+test "applications stand under their stages, by who has applied and for what, and never by what a machine called them" {
+    let p = recruits("/application")
+    assert sample.in_order(p, [
+        "Open 2", "Closed 2", "Jobs", "Talent pool", "All", "Application 1", "Kim Ek", "Who is it?", "Network engineer", "Interview 1 1",
+        "Nora Nykund",
+    ])
+    assert !p.shows("example.test") && !p.shows("Apply") && !p.shows("Nora N ·")
+    assert p.sent.any({ one => one.contains("\"person\"") && one.contains("\"opening\"") && one.contains("\"made_at\"") })
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "a stage is a key and a press, and turning somebody down says why in the same breath" {
+    let p = recruits("/application")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "1 ${sample.A}" })
+    p.hits("s")
+    p.press("Hired")
+    assert p.last().contains("\"id\":\"${sample.A}\",\"make\":false,\"set\":{\"stage\":\"hired\"},\"from\":{\"stage\":\"application\"}")
+    let q = recruits("/application")
+    q.happens(web.Happened { what: "enter", node: q.node_of("grid"), text: "1 ${sample.A}" })
+    q.hits("t")
+    q.press("Not a fit")
+    assert q.last().contains("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}")
+    q.settles()
+    assert q.shows("1 application closed.") && q.shows("Undo")
+}
+
+test "what is closed stands under what somebody has to do with it" {
+    let p = recruits("/application?view=closed")
+    assert sample.in_order(p, ["How it ended", "To be erased 1 Erase", "Nora Nykund", "Kept as evidence 1", "Kim Ek", "Mon 1 Mar"])
+        && !p.shows("No reason")
+}
+
+test "the talent pool says of whom to ask again, and jobs are a list beside" {
+    let p = recruits("/application?view=pool")
+    assert sample.in_order(p, ["Consent expired: ask again or erase 1", "Bo Alm", "In the talent pool 1", "Nora Nykund"])
+        && p.sent.any({ one => one.contains("\"kind\":\"person\"") && one.contains("{\"field\":\"pool\",\"empty\":false}") })
+    assert p.has_attr("href", "/application?view=jobs")
+    p.goes("/application?view=jobs")
+    p.settles()
+    assert sample.in_order(p, ["New job", "Open now 1", "Network engineer", "2"]) && !p.shows("Bo Alm")
+    p.press("2 applications")
+    p.settles()
+    assert p.address().starts_with("/application?view=all&only=")
+        && p.sent.any({ one => one.contains("{\"field\":\"opening\",\"is\":\"${sample.B}\"}") })
+        && p.shows("Nora Nykund")
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "several whose time is over are erased at once, and it says how many go before it is done" {
+    let p = recruits("/application?view=closed")
+    p.press("Erase")
+    assert p.shows("Erase 1 application for good?") && !p.shows("2 applications")
+    p.press("Erase for good")
+    assert p.last().contains("{\"do\":\"erase\",\"with\":{\"id\":\"${sample.B}\",\"also\":[]}}")
+    for address in ["/application?view=closed", "/application?view=all"] {
+        let q = recruits(address)
+        for id in [sample.A, sample.B] { q.happens(web.Happened { what: "pick", node: q.node_of("grid"), text: id.clone() }) }
+        assert q.shows("2 picked") && q.reads().split("Erase").len() == (if address.contains("closed") { 2 } else { 1 })
+    }
+}
+
+test "a list of jobs that is kept stands with the lists of jobs, and what is open closes among those of another kind" {
+    let p = recruits("/application/${sample.A}?view=closed")
+    assert p.shows("Kim Ek")
+    assert p.has_attr("href", "/application?view=jobs")
+    p.goes("/application?view=jobs")
+    p.settles()
+    assert p.address() == "/application?view=jobs" && !p.shows("Gone, or closed to you")
+    p.press("Name")
+    p.press("Save list")
+    p.types("Save list", "Jobs by name")
+    p.press("Save")
+    assert p.address().starts_with("/opening?view=")
+}
+
+test "the stage is asked for also where it is no column, so that a key can change it" {
+    let p = recruits("/application?view=all&columns=name,opening")
+    assert p.sent.any({ one => one.contains("\"stage\"") && one.contains("\"kind\":\"application\"") && one.contains("\"fields\"") })
+}
+
+test "several are turned down only when all of them are open" {
+    let p = recruits("/application")
+    for id in [sample.A, sample.B] { p.happens(web.Happened { what: "pick", node: p.node_of("grid"), text: id.clone() }) }
+    p.press("Turn down")
+    p.press("Not a fit")
+    assert p.last().split("\"set\":{\"stage\":\"lost\",\"why_not\":\"not_a_fit\"}").len() == 3
+    p.settles()
+    assert p.shows("2 picked") && !p.shows("Turn down")
+}
+
+test "a new application begins with who applies, who is found or made with it" {
+    let p = recruits("/application")
+    p.press("New application")
+    p.settles()
+    p.press("Bo Alm")
+    assert p.sent.any({ one => one.contains("\"set\":{\"name\":\"Bo Alm\",\"stage\":\"application\",\"person\":\"${sample.C}\"}") })
+    let q = recruits("/application")
+    q.press("New application")
+    q.settles()
+    q.types("New application", "Ada Lind")
+    let many = q.sent.len()
+    q.keys("New application", "Enter")
+    assert !q.sent.any({ one => one.contains("\"do\":\"change\"") }) && q.sent.len() == many
+    q.settles()
+    q.press("New: Ada Lind")
+    assert q.sent.any(
+        { sent =>
+            sent.contains("\"kind\":\"person\"")
+                && sent.contains("\"set\":{\"given\":\"Ada\",\"family\":\"Lind\"}")
+                && sent.contains("\"name\":\"Ada Lind\",\"stage\":\"application\",\"person\":")
+        },
+    )
+}
+
+test "under their stages the rows do not say the stage once more, and a list asked for with that column does" {
+    let p = recruits("/application")
+    assert sample.in_order(p, ["Applicant", "Job", "Next review"]) && !sample.in_order(p, ["Applicant", "Job", "Stage", "Next review"])
+    assert sample.in_order(recruits("/application?columns=name,opening,stage,review"), ["Applicant", "Job", "Stage", "Next review"])
+}
+
+test "the arrows come to how many have applied for a job, and Enter leads to them" {
+    let p = recruits("/application?view=jobs")
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 ${sample.B}" })
+    p.keys("2 applications", "Enter")
+    p.settles()
+    assert p.address().starts_with("/application?view=all&only=")
+}
+
+test "the arrows go past a job that nobody has applied for, to whose it is and back" {
+    let p = recruits("/application?view=jobs")
+    p.becomes(
+        "opening",
+        "[{\"id\":\"${sample.B}\",\"name\":\"Technician\",\"state\":\"open\",\"applications\":{\"count\":0,\"first\":[]}}]",
+    )
+    p.happens(web.Happened { what: "enter", node: p.node_of("grid"), text: "0 ${sample.B}" })
+    let (went, dom): (Vec<str>, u32) = ([], 0)
+    for key in ["ArrowRight", "ArrowRight", "ArrowRight", "ArrowLeft"] {
+        p.happens(web.Happened { what: "keys", node: p.node_of("grid"), key: key.clone(), focus: dom })
+        let at = [one.dom for one in p.app.drawn.nodes if one.name == p.focus]
+        assert at.len() == 1
+        dom = at[0]
+        went.push(p.focus.split(" ")[2].clone())
+    }
+    assert went == ["name", "applications", "owner", "applications"]
+}
+
+test "jobs stand under their status, open ones first, also under one that a company has added, and none is taken for closed" {
+    let p = recruits("/application?view=jobs")
+    let rows =
+        "[{\"id\":\"${sample.A}\",\"name\":\"Technician\",\"state\":null},{\"id\":\"${sample.B}\",\"name\":\"Project lead\",\"state\":\"open\"},{\"id\":\"${sample.C}\",\"name\":\"Analyst\",\"state\":\"on_hold\"},{\"id\":\"${sample.K}\",\"name\":\"Developer\",\"state\":\"draft\"}]"
+    p.becomes("opening", rows)
+    p.settles()
+    assert sample.in_order(p, ["Open now 1", "Project lead", "Draft 1", "Developer", "On hold 1", "Analyst", "None 1", "Technician"])
+    assert !column_heads(p).contains("Status")
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.contains("Id,Name,Status,")
+        && p.downloaded.contains(",Project lead,open,")
+        && p.downloaded.contains(",Analyst,on_hold,")
+    p.hits("Escape")
+    p.hits("Mod+a")
+    p.hits("Mod+c")
+    assert p.copied.contains("Project lead\t") && p.copied.contains("\tOpen now") && p.copied.contains("\tOn hold")
+    let q = recruits("/application?view=jobs&by=owner")
+    q.becomes("opening", rows)
+    q.settles()
+    assert column_heads(q).contains("Status") && q.shows("On hold")
+}
+
+test "a board keeps the order that somebody has dragged its cards to, also where nobody is looked at again" {
+    let rows = no_job(7)
+    for i in 0..6 { rows = rows.replace("\"name\":\"Applicant $i\"", "\"name\":\"Applicant $i\",\"place\":${20 - i}") }
+    rows = rows.replace("\"name\":\"The last one\"", "\"name\":\"The last one\",\"place\":1")
+    let p = recruits("/application?view=open&looks=board", 1440, true, false, rows)
+    p.settles()
+    assert sample.in_order(p, ["The last one", "Applicant 5", "Applicant 1", "Applicant 0"])
+}
+
+test "a list goes by the day they came also where that is none of its columns" {
+    let rows = no_job(7)
+        .replace(
+            "\"name\":\"The last one\",\"opening\":null,\"stage\":\"application\",\"person\":null,\"review\":null,\"made_at\":\"2026-12-20",
+            "\"name\":\"The last one\",\"opening\":null,\"stage\":\"application\",\"person\":null,\"review\":null,\"made_at\":\"2026-12-23",
+        )
+    let p = recruits("/application?view=open&columns=name,review", 1440, true, false, rows)
+    p.settles()
+    assert !column_heads(p).contains("Came") && sample.in_order(p, ["The last one", "Applicant 0", "Applicant 5"])
+    let q = recruits("/application?view=open&columns=name,owner", 1440, true, false, rows)
+    q.settles()
+    assert sample.in_order(q, ["The last one", "Applicant 0", "Applicant 5"])
+}
+
+test "a list goes by the next review again as soon as somebody has one, while it is open" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    assert sample.in_order(p, ["Applicant 0", "Applicant 5", "The last one"]) && !column_heads(p).contains("Next review")
+    let i = no_job(7).split("\"name\":\"The last one\"")
+    p.becomes("application", "${i[0]}\"name\":\"The last one\"${i[1].replace("\"review\":null", "\"review\":\"2027-01-08T08:00:00Z\"")}")
+    p.settles()
+    assert sample.in_order(p, ["The last one", "Applicant 0", "Applicant 5"]) && column_heads(p).contains("Next review")
+}
+
+test "applicants stand by the name that one reads, and the server is asked for that when they are many" {
+    assert sample.in_order(recruits("/application?view=all&sort=name"), ["Kim Ek", "Nora Nykund"])
+    let (k, lay) = (
+        scope.Kind {
+            name: "application",
+            words: "Applications",
+            label: "name",
+            may: [],
+            fields: [
+                scope.Field.plain("name", "Name", .Text),
+                scope.Field.plain("person", "Person", .Link),
+                scope.Field.plain("review", "Next review", .Time),
+            ],
+        },
+        list.Lay { page: "application", kind: "application", whose: "person" },
+    )
+    assert list.whose_order(lay, k, "-name") == .Some(["-person", "-name"]) && list.whose_order(lay, k, "review") == .Some(["review"])
+}
+
+test "a new one has what the list is filtered by, and what the page gives only besides" {
+    let p = recruits("/application?view=jobs&only=${web.encoded("[{\"field\":\"state\",\"is\":\"draft\"}]")}")
+    p.press("New job")
+    p.types("New job", "Technician")
+    p.hits_in("New job", "Enter")
+    assert p.sent.any({ one => one.contains("\"state\":\"draft\"") && one.contains("Technician") })
+        && !p.sent.any({ one => one.contains("\"state\":\"open\"") })
+}
+
+test "on a board of stages one thing changes them, by the key that does it in a list" {
+    let p = recruits("/application?view=all&looks=board&by=stage")
+    p.happens(web.Happened { what: "menu", node: p.node_of("group", "Applications"), text: sample.A })
+    assert p.shows("Move to Alt ← →") && !p.shows("Change stage")
+}
+
+test "what is open beside the list closes when all under its heading is erased" {
+    let p = recruits("/application/${sample.B}?view=closed")
+    p.press("Erase")
+    p.press("Erase for good")
+    p.settles()
+    assert p.address() == "/application?view=closed"
+}
+
+test "a lane asks who applies too, and whoever is new is made with it, at that stage" {
+    let p = recruits("/application?view=open&looks=board")
+    p.press("New application in Interview 1")
+    p.types("New application in Interview 1", "Bo")
+    p.settles()
+    p.press("Bo Alm")
+    assert p.sent.any(
+        { one => one.contains("\"make\":true") && one.contains("\"person\":\"${sample.C}\"") && one.contains("\"stage\":\"interview\"") },
+    )
+    let q = recruits("/application?view=open&looks=board")
+    q.press("New application in Interview 1")
+    q.types("New application in Interview 1", "Ada Ny")
+    q.settles()
+    q.press("New: Ada Ny")
+    assert q.sent.any(
+        { one =>
+            one.contains("\"given\":\"Ada\",\"family\":\"Ny\"") && one.contains("\"stage\":\"interview\"") && one.contains("\"person\":")
+        },
+    )
+}
+
+fn column_heads(p: web.Trial) -> str {
+    std.text.join([
+        p.reads_in(i.to_u32()).trim()
+        for i in 0..p.app.drawn.nodes.len()
+        if p.app.drawn.attr(i.to_u32(), "role") == .Some("columnheader")
+    ], "|")
+}
+fn no_job(n: u64, last: str = "null") -> str {
+    let (row, all): (str, str) = (
+        "\"stage\":\"application\",\"person\":null,\"review\":null,\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null",
+        "",
+    )
+    for i in 0..n - 1 {
+        all.push("{\"id\":\"00000000-0000-4000-8000-0000000001${10 + i}\",\"name\":\"Applicant $i\",\"opening\":null,$row},")
+    }
+    "[$all{\"id\":\"00000000-0000-4000-8000-000000000199\",\"name\":\"The last one\",\"opening\":$last,$row}]"
+}
+
+test "a column that nothing stands in is left out, and the columns stay as they are for as long as the list is open" {
+    let p = recruits("/application?view=all", 1440, true, false, no_job(7))
+    assert column_heads(p).contains("Applicant")
+        && column_heads(p).contains("Stage")
+        && !column_heads(p).contains("Job")
+        && !column_heads(p).contains("Next review")
+    let before = column_heads(p)
+    p.becomes("application", no_job(7, "{\"id\":\"${sample.B}\",\"name\":\"Network engineer\"}"))
+    p.settles()
+    assert column_heads(p) == before
+    assert column_heads(recruits("/application?view=all", 1440, true, false, no_job(
+        7,
+        "{\"id\":\"${sample.B}\",\"name\":\"Network engineer\"}",
+    )))
+        .contains("Job")
+    assert column_heads(recruits("/application?view=all&columns=name,opening,stage", 1440, true, false, no_job(7))).contains("Job")
+    assert column_heads(recruits("/application?view=all&sort=opening", 1440, true, false, no_job(7))).contains("Job")
+    assert column_heads(recruits("/application?view=all", 1440, true, false, no_job(3))).contains("Job")
+    p.press("Display")
+    p.settles()
+    let offered = [
+        i.to_u32()
+        for i in 0..p.app.drawn.nodes.len()
+        if p.app.drawn.attr(i.to_u32(), "on").is_some() && p.called(i.to_u32()).trim() == "Job"
+    ]
+    std.test.assert_msg(offered.len() == 2, "${offered.len()} are called Job")
+    let job = offered[offered.len() - 1]
+    assert !["aria-checked", "aria-pressed", "aria-selected"].any({ name => p.app.drawn.attr(job, name) == .Some("true") })
+}
+
+test "which columns are empty is found in the rows of the list itself, not in those of the one before" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    p.goes("/application?view=closed")
+    p.has_now("application", no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"closed_at\":\"2026-12-21T09:00:00Z\""))
+    p.settles()
+    assert column_heads(p).contains("Closed on") && !column_heads(p).contains("Job")
+}
+
+test "other rows by what the list is grouped by are asked anew which columns are empty" {
+    let p = recruits("/application?view=all&by=stage:application", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Job")
+    p.goes("/application?view=all&by=stage:interview")
+    p.has_now("application", no_job(7, "{\"id\":\"${sample.B}\",\"name\":\"Network engineer\"}").replace(
+        "\"stage\":\"application\"", "\"stage\":\"interview\"",
+    ))
+    p.settles()
+    assert column_heads(p).contains("Job")
+}
+
+test "how it ended is there when it says something, and that no day is known is a heading only beside others" {
+    let lost = no_job(7).replace("\"stage\":\"application\"", "\"stage\":\"lost\",\"why_not\":null,\"keeping\":\"check\"")
+    let p = recruits("/application?view=closed", 1440, true, false, lost)
+    assert !column_heads(p).contains("How it ended") && !p.shows("No reason") && !p.shows("No closing date") && p.shows("Applicant 0")
+    assert !column_heads(p).contains("Kept until")
+        && [p.called(i.to_u32()) for i in 0..p.app.drawn.nodes.len() if p.app.drawn.attr(i.to_u32(), "aria-sort") == .Some("ascending")]
+            .any({ one => one.contains("Applicant") })
+    let one = lost.replace("\"name\":\"The last one\"", "\"name\":\"Kim Ek\"")
+    let hired =
+        "${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[0]}{\"id\":\"00000000-0000-4000-8000-000000000199\"${one.split("{\"id\":\"00000000-0000-4000-8000-000000000199\"")[1].replace("\"stage\":\"lost\"", "\"stage\":\"hired\"").replace("\"keeping\":\"check\"", "\"keeping\":\"over\"")}"
+    let q = recruits("/application?view=closed", 1440, true, false, hired)
+    assert column_heads(q).contains("How it ended") && q.shows("Hired") && q.shows("To be erased") && q.shows("No closing date")
+}
+
+test "applications that nobody looks at again go by the day they came, and by the next review as soon as there is one" {
+    let p = recruits("/application?view=open", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Next review")
+    let sorted = [
+        p.called(i.to_u32())
+        for i in 0..p.app.drawn.nodes.len()
+        if p.app.drawn.attr(i.to_u32(), "aria-sort") == .Some("descending")
+    ]
+    std.test.assert_msg(sorted.len() == 1 && sorted[0].contains("Came"), "it goes by ${std.text.join(sorted, ", ")}")
+    assert column_heads(recruits(
+        "/application?view=open", 1440, true, false,
+        no_job(7)
+            .replace("\"name\":\"The last one\"", "\"name\":\"The last one\",\"review\":\"2027-01-08T08:00:00Z\"")
+            .replace(
+                ",\"review\":null,\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null}]",
+                ",\"made_at\":\"2026-12-20T09:00:00Z\",\"owner\":null}]",
+            ),
+    ))
+        .contains("Next review")
+    assert column_heads(recruits("/application?view=open&sort=review", 1440, true, false, no_job(7))).contains("Next review")
+}
+
+test "a list that is kept has the columns too that nothing stands in just now" {
+    let p = recruits("/application?view=all&by=stage", 1440, true, false, no_job(7))
+    assert !column_heads(p).contains("Job")
+    p.press("Save list")
+    p.types("Save list", "Mine")
+    p.keys("Save list", "Enter")
+    assert p.sent.any({ q => q.contains("\"kind\":\"view\"") && q.contains("opening") && q.contains("review") })
+}
+
+test "opening a job shows all its applicants by stage, the time in that stage and a way to its history" {
+    let p = recruits("/application/${sample.B}?view=jobs&full=yes", 950)
+    assert sample.in_order(p, [
+        "Applications 2", "Closed 0", "History", "Application 1", "Kim Ek", "3 days", "Interview 1 1", "Nora Nykund", "Hired", "Lost",
+    ])
+        && !p.shows("Hired 0")
+        && !p.shows("Lost 0")
+    assert !p.shows("example.test") && !p.shows("Apply")
+    assert p.sent.any({ q => q.contains("application.moves") && q.contains("\"opening\":\"${sample.B}\"") })
+    p.press("History")
+    p.settles()
+    assert !p.shows("Kim Ek")
+    p.press("Applications 2")
+    p.settles()
+    assert p.shows("Kim Ek")
+    provide { std.sys.Host } { p.with_server()? }
+}
+
+test "a job beside the list or on a phone begins with the applicants and keeps the empty list there" {
+    for width in [390u64, 950u64] {
+        let p = recruits("/opening/${sample.B}", width)
+        assert sample.in_order(p, ["Applications 2", "Closed 0", "Kim Ek", "Nora Nykund"])
+        p.becomes("application", "[]")
+        assert p.shows("No applications yet") && !p.shows("Kim Ek")
+        p.press("More parts")
+        p.press("Details")
+        p.settles()
+        assert !p.shows("No applications yet")
+    }
+}
+
+test "a row moves to another stage with the old stage as seen and a reader cannot drag it" {
+    let p = recruits("/application/${sample.B}?view=jobs&full=yes", 950)
+    assert p.has_attr("data-drag", "applicants ${sample.A}")
+    p.happens(list.put_in(p, "Kim Ek", "interview"))
+    assert p.last().contains("\"id\":\"${sample.A}\",\"make\":false,\"set\":{\"stage\":\"interview\"},\"from\":{\"stage\":\"application\"}")
+    let q = recruits("/opening/${sample.B}", 950, false)
+    assert q.shows("Kim Ek") && !q.has_attr("data-drag", "applicants ${sample.A}")
+}
+
+test "Closed stays in sight from Recruitment and shows who was turned down for just this job" {
+    let list = recruits("/application", 390)
+    assert list.shows("Closed 2")
+    let p = recruits("/application/${sample.B}?view=jobs&full=yes", 950)
+    let kim = applied_for(sample.A, "Kim Ek", "application", "")
+    let bo = applied_for(sample.C, "Bo Alm", "lost", "")
+    p.becomes("application", "[$kim,$bo]")
+    assert sample.in_order(p, ["Applications 2", "Closed 1", "Kim Ek", "Lost 1", "Bo Alm"])
+    p.press("Closed 1")
+    p.settles()
+    assert p.shows("Bo Alm") && !p.shows("Kim Ek")
+}
+
+test "on a short head the other lists are still there, with their count" {
+    let p = recruits("/application/${sample.A}", 640)
+    assert p.shows("Open 2") && p.shows("Closed 2")
+}
+
+test "applications without a time limit lead to where one is set, for whoever may set it" {
+    let p = recruits("/application?view=closed")
+    p.becomes(
+        "application",
+        "[${applied_for(sample.B, "Nora N", "lost", ",\"person\":{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"},\"keeping\":\"unset\"")}]",
+    )
+    assert p.shows("No time limit set 1") && !p.shows("Set time limit")
+    let may = recruits("/application?view=closed", 1440, true, true)
+    may.becomes(
+        "application",
+        "[${applied_for(sample.B, "Nora N", "lost", ",\"person\":{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"},\"keeping\":\"unset\"")}]",
+    )
+    may.press("Set time limit")
+    assert may.address().starts_with("/settings/company")
+}

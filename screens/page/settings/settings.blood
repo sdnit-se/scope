@@ -1,0 +1,474 @@
+namespace settings
+
+@derive(std.Json)
+pub struct Settings {
+    me: web.Asked<web.Record> = web.Asked.none(),
+    filled: web.Asked<web.Record> = web.Asked.none(),
+    colleagues: web.Asked<shared.Colleague> = web.Asked.none(),
+    told: web.Asked<Reported> = web.Asked.none(),
+    pauses: web.Asked<Pause> = web.Asked.none(),
+    mine: mail.Mine = mail.Mine {},
+    ways: Ways = Ways {},
+    jobs: web.Learnt<scope.Jobs> = web.Learnt.none(),
+    stands: web.Learnt<scope.production.Standing> = web.Learnt.none(),
+}
+impl web.Page<shared.SettingsAt, shared.SettingsSaid> for Settings {
+    fn asks(mut s: Self, at: shared.SettingsAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut _at: shared.SettingsAt, what: shared.SettingsSaid, mut d: web.Data) { s.handle(mut _at, what, mut d) }
+    fn view(s: Self, at: shared.SettingsAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Settings.fetch(mut s: Settings, at: shared.SettingsAt, mut d: web.Data) {
+    if d.flights.any({ f => f.id == s.mine.keeping.month.call && !f.own }) { s.mine.keeping.month = mail.LastMonth {} }
+    match at.open {
+        "signing-in" => s.ways.asks(at, mut d),
+        "company" | "connections" | "entry" => {
+            if at.open == "entry" { s.ways.asks(at, mut d) }
+            s.asks_filled(mut d)
+        },
+        "mail" | "mail-sorting" | "app-preferences" | "sorted" | "inbox" => s.mine.asks(at, mut d),
+        "health" => {
+            d.find(mut s.told, scope.Find {
+                kind: "wrong",
+                order: .Some(["-made_at"]),
+                limit: .Some(50),
+                fits: .Some(shared.empty_field("looked_at", true)),
+            })
+            d.find(mut s.pauses, scope.Find {
+                kind: "pause",
+                order: .Some(["starts_at"]),
+                limit: .Some(1),
+                fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }),
+            })
+            d.asks(mut s.jobs, "jobs", scope.Nothing {})
+            d.asks(mut s.stands, "production.look", scope.Nothing {})
+        },
+        "look" | "everything" => (),
+        _ => { if d.member is .Some(me) { d.find(mut s.me, web.only("member", me)) } },
+    }
+}
+
+priv fn Settings.handle(mut s: Settings, mut _at: shared.SettingsAt, what: shared.SettingsSaid, mut d: web.Data) {
+    match what {
+        .Without(purpose) => s.mine.without(purpose),
+        .Keep(it) => s.mine.keeping.on(it, mut d),
+        .Earlier => s.mine.many = std.num.min(s.mine.many + 200, 500),
+        .Undoes(sorted) => s.mine.undoes(sorted, mut d),
+        .Sorts(ask) => s.mine.inbox.sorts(ask, mut d),
+        .Looks => s.mine.inbox.anew(mut d),
+        .MoreMail => s.mine.inbox.shown += mail.MORE_MAIL,
+        .Takes(yes) => {
+            let kinds = if yes { all_kinds(d.kinds) } else { [] }
+            d.takes_all(kinds)
+        },
+    }
+}
+
+priv fn Settings.render(s: Settings, at: shared.SettingsAt, mut v: web.View) {
+    if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
+    match at.open {
+        "look" => set_looks(mut v, at),
+        "company" => set_company(mut v, s, at),
+        "connections" => set_connections(mut v, s, at),
+        "health" => set_health(mut v, s, at),
+        "signing-in" => set_ways(mut v, s.ways, at),
+        "entry" => set_entry(mut v, s, at),
+        "wrong" => set_wrong(mut v),
+        "mail" | "mail-sorting" | "app-preferences" => mail.set_mail(mut v, s.mine, at),
+        "sorted" => mail.set_sorted(mut v, s.mine),
+        "inbox" => mail.set_inbox(mut v, s.mine),
+        "everything" => set_everything(mut v),
+        _ => set_you(mut v, s, at),
+    }
+}
+
+const SET_LOGO: web.Look = web.look("set-logo", [.Square(.Who), .Keep, .Is("drawn", [.Fits, .Round(.Tile)])])
+const FULL_NAME: web.Look = web.look("full-name", [.Row(.S2)])
+fn set_you(mut v: web.View, s: Settings, at: shared.SettingsAt) {
+    part.settings_page(mut v, "/settings/you", t"Your profile") { v =>
+        if s.me.len() == 0 { part.stands(mut v, s.me.state(), 0, t"Your profile cannot be shown."); return }
+        let r = s.me.row(0).to_owned()
+        v.el("div", part.LINES, []) { v =>
+            part.setting(mut v, "name", t"Name", .None, at.at is "picture" | "given" | "family") { v =>
+                if v.me.member is .Some(me) {
+                    let to = web.Link { id: me, name: .Some(r.text("name")) }
+                    let image = r.link("picture")
+                    if v.kind("file") is .Some(files) && files.may.contains("make") {
+                        part.picture(mut v, me, image.is_some()) { v => part.face(mut v, "member", to, image) }
+                    } else { part.face(mut v, "member", to, image) }
+                }
+                v.el("div", FULL_NAME, []) { v => for name in ["given", "family"] { own_value(mut v, r, name) } }
+            }
+            for name in ["title", "email", "zone"] {
+                let .Some(f) = part.field_of(v, "member", name) else { continue }
+                let opens = if name == "email" { "" } else { "${r.id} $name" }
+                part.setting_row(mut v, name, web.Words { key: f.words.clone() }, .None, at.at == name, opens) { v =>
+                    if name == "email" { v.texts("span", part.TAB_NAME, part.said(v.tongue, f, r.field(name))) }
+                    else { own_value(mut v, r, name) }
+                }
+            }
+        }
+    }
+}
+
+fn own_value(mut v: web.View, r: web.Record, name: str) {
+    let .Some(f) = part.field_of(v, "member", name) else { return }
+    part.value(mut v, "member", scope.Field { sets: true, ..f.clone() }, r, mine: true, setting: true)
+}
+
+fn set_looks(mut v: web.View, at: shared.SettingsAt) {
+    part.settings_page(mut v, "/settings/look", t"Look and language") { v =>
+        part.settings_group(mut v, t"In this browser") { v =>
+            part.setting(mut v, "language", t"Language", .None, at.at == "language") { v =>
+                let now = if v.tongue.language == .Swedish { "sv" } else { "en" }
+                part.preference(mut v, t"Language", [
+                    part.Item {
+                        words: web.Words { key: one.1.clone() },
+                        act: web.Act { steps: [.Speak(one.0.clone())] }
+                            .and(also(v, "language", if one.0 == "sv" { "sv-SE" } else { "en" })),
+                        on: now == one.0,
+                    }
+                    for one in [("en", "English"), ("sv", "Svenska")]
+                ])
+            }
+            part.setting(mut v, "look", t"Light or dark", .None, at.at == "look") { v =>
+                let look = v.kept("look", "")
+                let all: [(str, web.Words); 3] = [("", t"As the computer"), ("light", t"Light"), ("dark", t"Dark")]
+                part.preference(mut v, t"Light or dark", [
+                    part.Item { words: one.1.clone(), act: look.set(one.0.clone()).and(also(v, "look", one.0)), on: look.now == one.0 }
+                    for one in all
+                ])
+            }
+            part.setting(mut v, "shortcuts", t"Character shortcuts", .None, at.at == "shortcuts") { v =>
+                part.character_switch(mut v)
+            }
+            if !v.narrow {
+                part.setting(mut v, "opens", t"Records open", .None, at.at == "opens") { v =>
+                    let (whole, opens) = (part.opens_whole(mut v), v.kept("opens", ""))
+                    let all: [(str, web.Words); 2] = [("beside", t"Beside the list"), ("page", t"On a separate page")]
+                    part.preference(mut v, t"Records open", [
+                        part.Item { words: one.1.clone(), act: opens.set(one.0.clone()), on: whole == (one.0 == "page") }
+                        for one in all
+                    ])
+                }
+            }
+        }
+        let likes = v.tongue.likes.clone()
+        let numbers = if !likes.numbers.is_empty() {
+            likes.numbers.clone()
+        } else if v.tongue.language == .Swedish {
+            "space_comma"
+        } else {
+            "comma_dot"
+        }
+        let a_year_ago = std.time.add_days(v.tongue.today(), -365)
+        part.settings_group(mut v, t"All devices") { v =>
+            liked(mut v, at, "size", t"Display size", likes.size, [
+                ("smaller", t"Smaller"), ("", t"As usual"), ("large", t"Large"), ("larger", t"Larger"),
+            ])
+            liked(mut v, at, "dates", t"Dates", if likes.dates.is_empty() { "day_first" } else { likes.dates }, [
+                (one.clone(), web.Words {
+                    key: web.Tongue { likes: web.Likes { dates: one.clone() }, ..v.tongue.clone() }.day_alone(a_year_ago),
+                })
+                for one in ["year_first", "day_first", "month_first"]
+            ])
+            liked(mut v, at, "times", t"Times", if likes.times.is_empty() { "24" } else { likes.times }, [
+                ("24", web.Words { key: "14:30" }),
+                ("12", web.Words { key: "2:30 PM" }),
+            ])
+            liked(mut v, at, "numbers", t"Numbers", numbers, [
+                ("space_comma", web.Words { key: "1 250,5" }),
+                ("dot_comma", web.Words { key: "1.250,5" }),
+                ("comma_dot", web.Words { key: "1,250.5" }),
+                ("apostrophe_dot", web.Words { key: "1'250.5" }),
+            ])
+            liked(mut v, at, "week", t"Week starts on", if likes.week.is_empty() { "monday" } else { likes.week }, [
+                ("monday", t"Monday"), ("saturday", t"Saturday"), ("sunday", t"Sunday"),
+            ])
+        }
+    }
+}
+fn liked(mut v: web.View, at: shared.SettingsAt, field: str, words: web.Words, now: str, all: Vec<(str, web.Words)>) {
+    if part.field_of(v, "member", field).is_none() { return }
+    part.setting(mut v, field, words, .None, at.at == field) { v =>
+        part.preference(mut v, words, [part.Item { words: one.1.clone(), act: also(v, field, one.0), on: now == one.0 } for one in all])
+    }
+}
+
+fn also(v: web.View, field: str, is: str) -> web.Act {
+    if v.me.member is .Some(me) { web.writes("member", "$me", field, "").with(is) } else { web.nothing() }
+}
+
+struct Filled {
+    name: str, words: web.Words, secret: Option<web.Words> = .None,
+    alone: bool = false,
+}
+fn set_company(mut v: web.View, s: Settings, at: shared.SettingsAt) {
+    part.settings_page(mut v, "/settings/company", t"Company details") { v =>
+        v.el("div", part.LINES, []) { v =>
+            filled_rows(mut v, s, at, [
+                Filled { name: "logo", words: t"Logo" },
+                Filled { name: "company", words: t"Name" },
+                Filled { name: "zone", words: t"Time zone" },
+                Filled { name: "country", words: t"Country" },
+                Filled { name: "privacy", words: t"Privacy policy" },
+            ])
+            if v.first.hiring || at.at == "recruitment.months" {
+                filled_rows(mut v, s, at, [Filled { name: "recruitment.months", words: t"Closed applications" }])
+            }
+        }
+    }
+}
+fn set_connections(mut v: web.View, s: Settings, at: shared.SettingsAt) {
+    part.settings_page(mut v, "/settings/connections", t"Connections") { v =>
+        v.el("div", part.LINES, []) { v =>
+            set_filled(mut v, s, at, t"Outgoing mail", [
+                Filled { name: "mail", words: t"Mail server", secret: .Some(t"Secret key") },
+                Filled { name: "mail.from", words: t"Default sender" },
+                Filled { name: "mail.senders", words: t"Other addresses or domains" },
+                Filled { name: "mail.pause", words: t"Send interval (seconds)" },
+                Filled { name: "mail.set", words: t"Amazon SES configuration set" },
+                Filled { name: "reports.word", words: t"Amazon report URL token", alone: true },
+                Filled { name: "reports.queue", words: t"Undelivered report queues" },
+                Filled { name: "reports.key", words: t"Queue access key ID", secret: .Some(t"Secret key") },
+            ])
+            set_filled(mut v, s, at, t"Mailings", [
+                Filled { name: "mailings.tests", words: t"Additional test recipients" },
+                Filled { name: "mailings.domains", words: t"Company domains" },
+                Filled { name: "measuring.key", words: t"Links in older mail", alone: true },
+            ])
+            set_filled(mut v, s, at, t"Shared mailboxes", [
+                Filled { name: "resend", words: t"Resend", alone: true },
+                Filled { name: "resend.domain", words: t"Resend forwarding domain" },
+                Filled { name: "delivery.key", words: t"Delivery signature", alone: true },
+            ])
+            if v.me.roles.contains("owner") {
+                set_filled(mut v, s, at, t"Mail with customers", [
+                    Filled { name: "mail.automatic", words: t"Let colleagues opt in" },
+                ])
+            }
+            set_filled(mut v, s, at, t"Gmail", [
+                Filled { name: "gmail.client", words: t"Gmail client ID", secret: .Some(t"Client secret") },
+                Filled { name: "gmail.topic", words: t"Topic for new mail", secret: .Some(t"URL token") },
+                Filled { name: "sorting", words: t"Cloudflare account ID for sorting", secret: .Some(t"Token") },
+            ])
+            if v.kind("night").is_some() {
+                v.el("a", part.SET_FOLD, [.To("/bookkeeping")]) { v =>
+                    v.says("span", part.SET_TOPIC, t"Bookkeeping")
+                    let (state, value) = connection_state(s, of_kleer())
+                    part.state_of_setting(mut v, state, value)
+                    part.sign(mut v, .Right)
+                }
+            }
+            form_keys(mut v, s, at)
+            let others = [Filled { name: one.clone(), words: t"$one", secret: .Some(t"Secret value") } for one in s.unnamed()]
+            if !others.is_empty() { set_filled(mut v, s, at, t"Others", others) }
+        }
+    }
+}
+fn of_kleer() -> Vec<Filled> {
+    [
+        Filled { name: "kleer", words: t"Company number in Kleer", secret: .Some(t"Key") },
+        Filled { name: "kleer.sets_customer", words: t"Active 12 months after invoicing" },
+        Filled { name: "kleer.makes_tasks", words: t"Create follow-up tasks" },
+        Filled { name: "kleer.member", words: t"Assignee for unowned companies" },
+        Filled { name: "kleer.ended", words: t"Possible end of assignment" },
+        Filled { name: "kleer.newcomer", words: t"New customer task" },
+    ]
+}
+const ELSEWHERE: Vec<str> = ["signin.second", "google.client", "screens.for", "screens.sends", "kleer.names", "mailings"]
+fn Settings.unnamed(s: Settings) -> Vec<str> {
+    let source =
+        "logo company zone country privacy recruitment.months mail mail.from mail.senders mail.pause mail.set reports.word reports.queue reports.key mailings.tests mailings.domains measuring.key resend resend.domain delivery.key mail.automatic gmail.client gmail.topic sorting kleer kleer.sets_customer kleer.makes_tasks kleer.member kleer.ended kleer.newcomer"
+    let (known, out): (Vec<str>, Vec<str>) = (source.split(" "), [])
+    for i in 0..s.filled.len() {
+        let name = s.filled.row(i).text("name")
+        if !known.contains(name) && !ELSEWHERE.contains(name) && !name.starts_with("form.key.") { out.push(name) }
+    }
+    out
+}
+fn form_keys(mut v: web.View, s: Settings, at: shared.SettingsAt) {
+    let may = v.kind("setting") is .Some(k) && k.may.contains("make") && k.fields.any({ f => f.name == "secret" && f.sets })
+    if !may { return }
+    let any = (
+        for i in 0..s.filled.len() {
+            if s.filled.row(i).text("name").starts_with("form.key.") && s.filled.row(i).field("secret") == "true" { break true }
+        } else {
+            false
+        }
+    )
+    part.folded_settings(
+        mut v, "forms", t"Website forms",
+        if any { .Ready } else { .Empty },
+        if any { t"Configured" } else { t"Not set" },
+        at.at == "forms" || at.at.starts_with("form.key."),
+    ) { v =>
+        let (name, secret, hash) = (part.begun(mut v, "website"), v.own("secret", ""), v.own("hash", ""))
+        for i in 0..s.filled.len() {
+            let r = s.filled.row(i).to_owned()
+            let full = r.text("name")
+            if !full.starts_with("form.key.") { continue }
+            let key: str = full[9..].clone()
+            let made = !secret.now.is_empty() && r.text("words") == part.signs_with(hash.now)
+            part.setting(mut v, full, t"$key", .None, at.at == full) { v =>
+                if made || r.field("secret") == "true" {
+                    part.state_of_setting(mut v, .Ready, t"Signing key set")
+                } else {
+                    part.state_of_setting(mut v, .Check, t"No signing key")
+                }
+                v.leaf("span", part.GAP, [])
+                part.surely(
+                    mut v,
+                    "anew ${r.id}",
+                    t"Replace key",
+                    t"Replace the key for $key? Forms signed with the old key will be rejected.",
+                    web.chance(web.digest(web.TYPED, secret.set(web.TYPED).and(hash.set(web.HASHED)).and(web.does(part.Do.Runs {
+                        said: part.Runs.FormKeyAnew { id: r.id.clone(), secret: web.TYPED, hash: web.HASHED },
+                    })))),
+                    true, .Some(t"Replace key"), .Redo,
+                )
+                part.button(
+                    mut v, t"Remove key",
+                    web.does(part.Do.Trash { kind: "setting", ids: [r.id.clone()] }),
+                    kind: .Bare, sign: .Trash, alone: true,
+                )
+            }
+            if made { shown_once(mut v, t"Copy key", secret.now) }
+        }
+        if v.kind("form").is_some() { part.bar(mut v) { v => part.button(mut v, t"Manage forms", web.go("/form?view=all")) } }
+        part.setting(mut v, "forms", t"New signing key", .None, at.at == "forms") { v =>
+            let full = part.form_key(name.text)
+            let there = full == "form.key."
+                || (for i in 0..s.filled.len() { if s.filled.row(i).text("name") == full { break true } } else { false })
+            part.field(mut v, t"Website name", name.text, name.types())
+            part.button(
+                mut v, t"Create key",
+                web.chance(web.digest(web.TYPED, secret.set(web.TYPED).and(hash.set(web.HASHED)).and(name.goes(web.does(part.Do.Runs {
+                    said: part.Runs.FormKey { name: name.text.clone(), secret: web.TYPED, hash: web.HASHED },
+                }))))),
+                off: there, sign: .New, alone: v.narrow,
+            )
+        }
+        part.sorry(mut v, name.sorry)
+    }
+}
+fn Settings.asks_filled(mut s: Settings, mut d: web.Data) {
+    d.find(mut s.filled, scope.Find {
+        kind: "setting",
+        fields: .Some(["name", "words", "type", "value", "secret"]),
+        order: .Some(["name"]),
+        limit: .Some(200),
+    })
+    d.find(mut s.colleagues, scope.Find { kind: "member", order: .Some(["name"]), limit: .Some(200) })
+}
+
+fn set_filled(mut v: web.View, s: Settings, at: shared.SettingsAt, name: web.Words, all: Vec<Filled>) {
+    if at.open != "connections" {
+        part.settings_group(mut v, name) { v => filled_rows(mut v, s, at, all) }
+        return
+    }
+    let found = all.any({ item => item.name == at.at })
+    let (state, value) = connection_state(s, all)
+    part.folded_settings(mut v, all[0].name, name, state, value, found) { v => filled_rows(mut v, s, at, all) }
+}
+
+fn connection_state(s: Settings, all: Vec<Filled>) -> (part.Status, web.Words) {
+    let key = all[0].name.clone()
+    if s.filled.state() is .Sorry(_) { return (.Check, t"Unavailable") }
+    if s.filled.len() == 0 && s.filled.state() is .Waits { return (.Empty, t"Checking…") }
+    for i in 0..s.filled.len() {
+        let r = s.filled.row(i)
+        let name = r.text("name")
+        if !all.any({ item => item.name == name }) { continue }
+        let secret = r.field("secret") == "true"
+        let value = !(r.field("value") is "null" | "\"\"" | "false" | "[]" | "0")
+        if !(key is "mail" | "resend" | "gmail.client" | "kleer") {
+            if secret || value { return (.Ready, t"Configured") }
+        } else if key == name {
+            if secret && (value || all[0].alone) { return (.Ready, t"Configured") }
+            if secret || value { return (.Check, t"Incomplete") }
+        }
+    }
+    (.Empty, t"Not set")
+}
+
+fn filled_rows(mut v: web.View, s: Settings, at: shared.SettingsAt, all: Vec<Filled>) {
+    if s.filled.len() == 0 { part.stands(mut v, s.filled.state(), 0, t"No settings available"); return }
+    for one in all {
+        for i in 0..s.filled.len() {
+            if s.filled.row(i).text("name") == one.name {
+                let r = s.filled.row(i).to_owned()
+                let holds: scope.Holds = (try std.json.decode<scope.Holds>(r.field("type"))).ok() ?? .Text
+                let field = scope.Field {
+                    links: if holds is .Link { .Some("member") } else { .None },
+                    ..scope.Field.plain("value", one.words.key, holds)
+                }
+                if !one.alone {
+                    let opens = if one.name == "logo" || holds is .Flag || !part.may(v, "setting change") { "" } else { "${r.id} value" }
+                    part.setting_row(mut v, one.name, one.words, .None, at.at == one.name, opens) { v =>
+                        if one.name == "logo" {
+                            if (try scope.Id.parse(r.id)).ok() is .Some(of) {
+                                part.picture(mut v, of, r.field("value") != "null") { v => part.our_logo(mut v, SET_LOGO) }
+                            }
+                        } else if holds is .Flag && part.may(v, "setting change") {
+                            let before = r.field("value")
+                            let after = "${before != "true"}"
+                            part.switch(
+                                mut v, one.words, before == "true",
+                                web.writes("setting", r.id, "value", before).with_value(after, after),
+                            )
+                        } else {
+                            part.value(mut v, "setting", field, s.named(r, holds), setting: true)
+                            if one.name == "recruitment.months" {
+                                v.says(
+                                    "span", part.TAB_NAME,
+                                    if opens == v.open {
+                                        t"1–120 months"
+                                    } else if r.field("value") == "null" {
+                                        t"No automatic deletion"
+                                    } else {
+                                        t"months"
+                                    },
+                                )
+                            }
+                        }
+                    }
+                }
+                if one.name == "mail.automatic" { v.says("p", part.QUIET_LINES, t"Each colleague opts in separately.") }
+                if one.name == "recruitment.months" && v.open == "${r.id} value" {
+                    v.says("p", part.QUIET_LINES, t"Check legal requirements first.")
+                }
+                if one.alone { secret_row(mut v, one, r, one.words, at.at == one.name) }
+                else if one.secret is .Some(words) { secret_row(mut v, one, r, words, false) }
+            }
+        }
+    }
+}
+
+fn secret_row(mut v: web.View, one: Filled, r: web.Record, words: web.Words, found: bool) {
+    part.setting_row(
+        mut v,
+        "secret ${one.name}",
+        words, .None, found,
+        if part.may(v, "setting change") { "${r.id} secret" } else { "" },
+    ) { v =>
+        part.value(mut v, "setting", scope.Field.plain("secret", words.key, .Secret), r, setting: true)
+        if r.field("secret") == "true" {
+            part.surely(
+                mut v,
+                "take ${r.id}",
+                t"Remove ${v.tongue.says(one.words)}",
+                t"Remove the secret for ${v.tongue.says(one.words)}? This disables the connection.",
+                web.writes("setting", r.id, "secret", "", v.tongue.says(t"The secret is removed.")).with_value("null", "null"),
+                true,
+            )
+        }
+    }
+}
+
+fn Settings.named(s: Settings, r: web.Record, holds: scope.Holds) -> web.Record {
+    if !(holds is .Link) { return r.clone() }
+    let id = (try scope.Id.parse(r.text("value"))).ok() ?? return r.clone()
+    let who: Option<str> = if s.colleagues.by(id) is .Some(it) { it.name.clone() } else { .None }
+    web.Record { id: r.id.clone(), raw: "{\"value\":${std.json.encode(web.Link { id, name: who, kind: .Some("member") })}}" }
+}

@@ -1,0 +1,27 @@
+namespace shared
+
+fn take_mail_back(ask: scope.mail.RemoveAuto, mut d: web.Data) {
+    let steps: Vec<scope.Step> = [scope.Step { name: "mail.remove", input: std.json.encode(ask) }]
+    let encoded = std.json.encode(steps)
+    if d.flights.any({ f => f.steps == encoded }) { return }
+    let id = d.fresh()
+    let undo: Vec<scope.Step> = [scope.Step { name: "mail.restore", input: std.json.encode(scope.mail.Removal { ticket: id }) }]
+    d.other_ways.push(web.Pair { name: "$id", value: std.json.encode(undo) })
+    let says = if ask.all {
+        t"The automatic copies will be removed in 15 seconds."
+    } else {
+        t"This conversation will be made private in 15 seconds."
+    }
+    d.flights.push(web.Flight { id: "$id", steps: encoded, says: std.json.encode(says), turn: d.turn })
+}
+
+const ADDRESS: web.Look = web.look("today-envelope", [.Row(.S4), .Wrap, .Type(.Small), .Lines, .Shrink])
+
+const SIGNED: web.Look = web.look("today-signature", [.Type(.Small), .Ink(.Soft), .Lines, .Shrink])
+
+fn envelope(mut v: web.View, label: web.Words, value: str) {
+    v.el("span", part.PROSE, []) { v =>
+        v.says("span", part.QUIET, label)
+        v.text(" $value")
+    }
+}

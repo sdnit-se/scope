@@ -1,0 +1,156 @@
+namespace record
+
+@derive(std.Json)
+pub enum AnswerSaid {
+    Words { swedish: bool },
+    Turn { on: bool },
+    Try,
+}
+
+const ANSWER_HEAD: web.Look = web.look("answer-head", [.Row(.S4), .Keep])
+const ANSWER_SAYS: web.Look = web.look("answer-says", [.Grow, .Stack(.S1), .AtLeast(.Name)])
+const ANSWER_LETTER: web.Look = web.look("answer-letter", [.Stack(.S4), .Keep, .Round(.Large), .Back(.Well), .Pad(.S5, .S5)])
+const ANSWER_LINES: web.Look = web.look("answer-lines", [.Stack(.S1), .Keep, .Type(.Small)])
+const ANSWER_WIDE: u64 = 330
+const ANSWER_FIELDS: Vec<str> = ["answers", "answer_from", "answer_subject", "answer_text"]
+
+fn letter_of(r: web.Record, name: str) -> scope.forms.FormLetter {
+    scope.forms.FormLetter {
+        form: (try scope.Id.parse(r.id)).ok(),
+        subject: r.text("answer_subject"),
+        text: r.text("answer_text"),
+        name: name.clone(),
+    }
+}
+
+const NOT_YET: web.Words = t"Forms cannot answer yet, since sending from here is not open."
+
+fn Open.answers_form(s: Open, id: scope.Id, what: AnswerSaid, mut d: web.Data) {
+    let .Some(r) = s.whole.at("$id") else { return }
+    match what {
+        .Words { swedish } => {
+            let (subject, text) = if swedish {
+                ("Tack, vi har fått ditt meddelande", "Hej {{firstName|där}}!\n\nVi har fått ditt meddelande och svarar så snart vi kan.")
+            } else {
+                ("Thank you, we have your message", "Hi {{firstName|there}},\n\nWe have your message and will answer as soon as we can.")
+            }
+            d.change([web.set("form", id, [web.put("answer_subject", subject), web.put("answer_text", text)])], t"Saved.")
+        },
+        .Turn { on } => {
+            if on && !d.may_send() { d.tell(NOT_YET.key, true); return }
+            d.change(
+                [web.set("form", id, [web.put("answers", on)])],
+                if on { t"The form answers at once from now on." } else { t"The form does not answer any more." },
+            )
+        },
+        .Try => {
+            if !d.may_send() { d.tell(NOT_YET.key, true); return }
+            let _ = d.sends_here(
+                [scope.Step { name: "form.try", input: std.json.encode(letter_of(r.to_owned(), "")) }],
+                t"It is on its way to you.",
+            )
+        },
+    }
+}
+
+fn form_answer(mut v: web.View, s: Open, k: scope.Kind, r: web.Record) {
+    if !s.has_come(r.id) || !ANSWER_FIELDS.all({ name => k.fields.any({ f => f.name == name }) }) { return }
+    let (on, may) = (r.field("answers") == "true", k.may.contains("change"))
+    let (ask, application) = (letter_of(r, ""), r.field("sort") == "\"application\"")
+    let (empty, whole) = (
+        ask.subject.trim().is_empty() && ask.text.trim().is_empty(),
+        (application || on || r.field("answer_from") != "null") && !ask.subject.trim().is_empty() && !ask.text.trim().is_empty(),
+    )
+    let not = if on
+        && whole
+        && v.answer<scope.forms.FormLetter, scope.forms.FormLetterLooks>("form.letter", scope.forms.FormLetter {
+            name: "Anna",
+            ..ask.clone()
+        }) is .Sorry(why) {
+            v.tongue.word(why)
+        } else {
+            ""
+        }
+    v.el("section", SECTION, [.Key("answer"), .Label(t"An answer at once")]) { v =>
+        v.el("div", ANSWER_HEAD, []) { v =>
+            v.el("div", ANSWER_SAYS, []) { v =>
+                v.says("h2", web.PLAIN, t"An answer at once")
+                if !not.is_empty() { v.el("p", part.PROSE, [.Role("alert")]) { v => v.say(t"Nobody is answered. $not") } }
+                if may && !on && !whole {
+                    v.says("p", part.QUIET, if application { t"Add words first." } else { t"Add an address and words first." })
+                }
+            }
+            if may { part.switch(mut v, t"Answer at once", on, one(.Answer(.Turn { on: !on })), !on && !whole) }
+        }
+        for (name, words) in [("answer_from", "Goes from"), ("answer_subject", "Subject"), ("answer_text", "Text")] {
+            if name != "answer_from" || !application { part.told(mut v, k.name, name, r, false, words) }
+        }
+        if may && "${ask.subject}${ask.text}".contains("{{firstName") {
+            v.says("p", part.QUIET, t"{{firstName|there}} is their first name.")
+        }
+        if empty && may {
+            part.buttons(mut v) { v =>
+                v.says("span", part.QUIET, t"Words to begin with")
+                part.button(mut v, t"In Swedish", one(.Answer(.Words { swedish: true })))
+                part.button(mut v, t"In English", one(.Answer(.Words { swedish: false })))
+            }
+        }
+        if application { v.says("p", part.QUIET, t"Answers come to the owner of the form, not to the shared inbox.") }
+        if whole { answer_as_it_looks(mut v, ask) }
+    }
+}
+
+fn answer_as_it_looks(mut v: web.View, ask: scope.forms.FormLetter) {
+    let nameless = v.own("nameless", false)
+    let to = if nameless.now { "" } else { "Anna" }
+    v.el("div", ANSWER_LETTER, [.Key("letter")]) { v =>
+        part.either(mut v, t"How it looks", [
+            part.Item { words: t"To Anna", act: nameless.set(false), on: !nameless.now },
+            part.Item { words: t"To somebody without a name", act: nameless.set(true), on: nameless.now },
+        ])
+        match v.answer<scope.forms.FormLetter, scope.forms.FormLetterLooks>("form.letter", scope.forms.FormLetter {
+            name: to,
+            ..ask.clone()
+        }) {
+            .Waits => part.empty(mut v, t"Fetching ..."),
+            .Sorry(why) => v.el("p", part.PROSE, [.Role("alert")]) { v => v.text(v.tongue.word(why)) },
+            .Here(it) => {
+                v.el("div", ANSWER_LINES, []) { v =>
+                    v.texts("span", part.QUIET, "${it.from.name} <${it.from.address}>")
+                    v.texts("span", part.STRONG, it.subject)
+                }
+                let page = it.html.replace("<body style=\"margin:0;", "<body style=\"margin:0;padding:16px;")
+                v.el("div", shared.SHELL, [.Key("shell")]) { v =>
+                    v.el("div", shared.LETTER_PAPER, []) { v =>
+                        shared.page_of_it(mut v, "", ANSWER_WIDE, t"The answer as it looks", page)
+                        v.leaf("div", shared.OVER, [])
+                    }
+                }
+            },
+        }
+        part.bar(mut v) { v => part.button(mut v, t"Send it to me", one(.Answer(.Try)), sign: .Mail) }
+    }
+}
+
+fn how_answered(v: web.View, state: str, why: str) -> str {
+    if !why.is_empty() { return v.tongue.word(why) }
+    match state {
+        "" => "",
+        "sent" => v.tongue.says(t"It has gone"),
+        "waiting" | "sending" => v.tongue.says(t"On its way"),
+        "unsure" => v.tongue.says(t"Nobody knows whether it has gone"),
+        _ => v.tongue.says(t"It did not leave"),
+    }
+}
+fn answered_at_once(mut v: web.View, r: web.Record) {
+    part.fact(mut v, t"Answer at once", how_answered(v, r.text("answer_state"), r.text("unanswered")))
+    if r.link("thread") is .Some(it) {
+        part.bar(mut v) { v =>
+            part.button(
+                mut v, t"Open the conversation",
+                web.go(web.to("today", shared.TodayAt { tray: "team", open: "thread:${it.id}" })),
+                sign: .Mail,
+            )
+        }
+    }
+}
