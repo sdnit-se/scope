@@ -69,13 +69,13 @@ test "what somebody has made of a list is kept as a view" {
 test "it is not filtered by what leads to records whose names are kept from whoever asks" {
     let fields: Vec<str> = [field("name", "Name", "text"), field("mail", "What the address has said", "link", ",\"links\":\"address\""), field("firm", "Company", "link", ",\"links\":\"company\"")]
     let p = a_list("/consent?view=all&words=x", "[]", "2026-12-25", ",{\"name\":\"address\",\"words\":\"Addresses\",\"single\":\"Address\",\"label\":\"key\",\"may\":[\"see\"],\"fields\":[${field("blocked", "Blocked", "flag")}]},{\"name\":\"consent\",\"words\":\"Consents\",\"single\":\"Consent\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${std.text.join(fields, ",")}]}")
-    p.press("Filter by")
-    assert p.reads().contains("Consents 0 Name Company Cancel") && p.reads().contains("What the address has said")
+    p.press("Filter")
+    assert p.reads().contains("Filter Name Company") && p.reads().contains("What the address has said")
 }
 
 test "a list is filtered by a sum as people write one" {
     let p = a_list("/deal?view=all")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Amount")
     p.types("At least", "250 tkr")
     p.leaves_("At least", "250 tkr")
@@ -114,7 +114,7 @@ test "each colleague is one group, however their rows came to be theirs, and two
 
 test "it is filtered by any field, and that stands in the address" {
     let p = a_list("/customers?view=all")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Account owner")
     p.settles()
     p.press("Åsa Ek")
@@ -122,10 +122,10 @@ test "it is filtered by any field, and that stands in the address" {
     assert p.sent.any({ one => one.contains("\"field\":\"owner\",\"is\":\"$B\"") }) && p.address().contains("only=")
     p.press("Remove")
     assert p.address() == "/customers?view=all"
-    p.press("Filter by")
+    p.press("Filter")
     p.press("City")
     p.types("City", "umeå")
-    p.press("Save")
+    p.press("Apply")
     p.settles()
     assert p.shows("City: umeå") && p.sent.any({ one => one.contains("\"field\":\"city\",\"has\":\"umeå\"") })
 }
@@ -325,7 +325,7 @@ test "a filter that is emptied is none" {
 
 test "a moment is asked for until the end of a day" {
     let p = a_list("/customers?view=all")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Last in touch")
     p.types("From", "2026-11-27")
     p.keys("From", "Enter")
@@ -445,7 +445,7 @@ test "a heading goes when nothing stands under it" {
     p.types("Search", "net")
     assert !p.shows("Meeting") && p.shows("Won 1")
     p.types("Search", "")
-    p.press("Filter by")
+    p.press("Filter")
     assert p.shows("Meeting 2") && p.shows("Won 1")
 }
 
@@ -542,7 +542,8 @@ test "a list that is kept has the words that it was filtered by" {
 
 test "nobody is an answer when one filters by whose they are" {
     let p = a_list("/company?only=${web.encoded("[{\"field\":\"owner\",\"is\":\"$A\"}]")}")
-    p.press("Account owner: Kim Lind")
+    p.press("Filter")
+    p.press("Account owner")
     p.settles()
     p.press("Nobody")
     p.settles()
@@ -703,7 +704,7 @@ test "a saved list keeps this month while its two calendar dates follow the cloc
 test "Filter by opens the calendar even for an exact time, and changing Until replaces it" {
     let tests = r#"[{"field":"starts","before":"now"}]"#
     let p = a_list("/deal?view=all&only=${web.encoded(tests)}")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Starts")
     assert p.shows("Until")
     p.leaves_("Until", "2026-12-29")
@@ -871,10 +872,10 @@ test "of two rules both have to fit, or one of them is enough, and that is a pre
     p.press("Meeting")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"any\":[{\"field\":\"stage\",\"is\":[\"won\",\"meeting\"]},{\"field\":\"company\",\"empty\":true}]}") })
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Name")
     p.types("Name", "Net")
-    p.press("Save")
+    p.press("Apply")
     p.settles()
     assert p.sent.any({ one => one.contains("{\"all\":[{\"any\":[") && one.contains("]},{\"field\":\"name\",\"has\":\"Net\"}]}") }) && in_order(p, ["or", "Company: nothing", "and", "Name: Net"])
     p.press("Remove")
@@ -943,7 +944,7 @@ test "one's own come beside what is joined, and whatever stands in a rule it can
     let beside = "${two[..two.len() - 1]},{\"field\":\"owner\",\"is\":\"$A\"}]"
     assert rules_in(ListAt { only: two.clone() }, all).alone("owner").is_none() && rules_in(ListAt { only: beside }, all).alone("owner") == .Some(2)
     let p = a_list("/customers?view=all&only=${web.encoded(two)}")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Account owner")
     p.settles()
     p.press("Åsa Ek")
@@ -1083,10 +1084,8 @@ test "one search finds fields across Display and the chosen group stays in sight
     assert p.shows("Group by: Sales stage") && p.address().contains("by=stage")
     p.press("Remove Group by: Sales stage")
     assert !p.shows("Group by: Sales stage") && !p.address().contains("by=")
-    p.press("Display")
-    p.types("Find a field", "amount")
-    p.keys("Find a field", "ArrowUp")
-    p.keys("Find a field", "Enter")
+    p.press("Sort by Name")
+    p.press("Amount")
     assert p.address().contains("sort=amount")
 }
 
@@ -1170,12 +1169,13 @@ test "the field of a new one asks for its name, under the button that says what 
     assert p.has_attr("aria-label", "New deal") && p.has_attr("placeholder", "Name")
 }
 
-test "a heading that one sorts by has room for its sign, also where nobody knows what stands under it" {
+test "a heading that one sorts by moves none of the columns" {
     let p = a_list("/customers?view=all")
     let owner = part.letters_wide("Owner", true) + 12
-    assert !tracks_of(p).contains(" ${owner + 24}px")
+    let tracks = tracks_of(p)
+    assert tracks.contains(" ${owner + 24}px")
     p.goes("/customers?view=all&sort=owner")
-    assert tracks_of(p).contains(" ${owner + 24}px")
+    assert tracks_of(p) == tracks
 }
 
 fn eight_people(address: str) -> web.Trial {

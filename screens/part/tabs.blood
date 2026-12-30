@@ -5,14 +5,14 @@ pub struct Tab {
     pub counts: bool = false,
     pub items: Vec<Item> = [], pub foot: Option<web.Words> = .None, pub menu: str = "tab",
     pub key: str = "", pub drop: web.Act = web.Act {},
-    pub does: web.Act = web.Act {}, pub aside: bool = false,
+    pub does: web.Act = web.Act {}, pub aside: bool = false, pub most: u64 = 0,
 }
 
-pub const TABS: web.Look = web.look("tabs", [.Row(.S1), .Shrink, .Is("signs", [.Keep]), .Is("quiet", [.Back(.None), .Pad(.None, .None)])])
+pub const TABS: web.Look = web.look("tabs", [.Row(.S1), .Shrink, .Slides, .Is("signs", [.Keep]), .Is("quiet", [.Back(.None), .Pad(.None, .None)])])
 const FITTED: web.Look = web.look("fitted", [.Row(.S3), .Keep])
 pub const TAB_NAME: web.Look = web.look("tab-name", [.OneLine])
 pub const TAB: web.Look = web.look("tab", [
-    .Row(.S3), .High(.Tab), .Pad(.None, .S4), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .Catch, .Shrink, .AtMost(.Menu), .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press), .Ink(.Ink)]),
+    .Row(.S3), .High(.Tab), .Pad(.None, .S4), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .Catch, .Keep, .AtMost(.Menu), .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press), .Ink(.Ink)]),
     .Is("on", [.Back(.Chosen), .Ink(.Ink), .Hover([.Back(.Chosen), .Ink(.Ink)])]),
     .Is("sign", [.Pad(.None, .S3), .Keep]),
     .Is("quiet", [.Pad(.None, .S3), .Type(.Small)]),
@@ -57,7 +57,7 @@ pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = fals
     }
     v.el("nav", TABS, [.Label(label.clone()), .IsIf("quiet", quiet), if list.is_empty() { .None } else { web.zone(list, "tabs", 1) }]) { v => for one in all {
         let has_menu = one.on && !one.items.is_empty()
-        let set: Vec<web.Set> = [.Attr("data-step", one.words.key.clone()), .IsIf("on", one.on), .IsIf("quiet", quiet), if one.on { .Aria("current", "page") } else { .None }]
+        let set: Vec<web.Set> = [.Attr("data-step", one.words.key.clone()), .IsIf("on", one.on), .IsIf("quiet", quiet), if one.on { .Aria("current", "page") } else { .None }, .Flag("data-reveal", one.on)]
         if !one.drop.is_nothing() { set.append_move([.Attr("draggable", "false"), .Rides { list: list.clone(), key: one.key.clone() }, web.drags(list: list.clone(), key: one.key.clone(), called: v.tongue.says(one.words), drop: one.drop.clone())]) }
         if !one.does.is_nothing() { set.append_move([.Attr("type", "button"), .Press(one.does.clone().and(web.go(one.to)))]); v.el("button", TAB, set) { v => tab_said(mut v, one, false) }; continue }
         if !has_menu { set.push(.To(one.to.clone())); v.el("a", TAB, set) { v => tab_said(mut v, one, false) }; continue }
@@ -73,7 +73,13 @@ pub fn tabs(mut v: web.View, label: web.Words, all: Vec<Tab>, quiet: bool = fals
 const TAB_AROUND: web.Look = web.look("tab-around", [.Holds, .Row(.None), .Shrink])
 fn tab_said(mut v: web.View, one: Tab, opens: bool) {
     v.says("span", TAB_NAME, one.words)
-    if one.count is .Some(n) { v.says("span", HINT, t"$n") } else if one.counts { v.el("span", HINT, [.Aria("hidden", "true")]) { v => v.text("\u{2007}\u{2007}") } }
+    if one.count is .Some(n) {
+        let short = "${one.most}".len().to_i64() - "$n".len().to_i64()
+        v.el("span", HINT, []) { v =>
+            v.say(t"$n")
+            if short > 0 { v.text("\u{2007}".repeat(short.to_u64())) }
+        }
+    } else if one.counts { v.el("span", HINT, [.Aria("hidden", "true")]) { v => v.text("\u{2007}\u{2007}") } }
     if opens { sign(mut v, .Down, same: true) }
 }
 fn tabs_shown(mut v: web.View) {

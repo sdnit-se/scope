@@ -149,6 +149,13 @@ pub fn menu(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, sign
         menu_of(mut v, what, label, items, .None, list)
     }
 }
+pub fn menu_named(mut v: web.View, what: str, label: web.Words, said: web.Words, items: Vec<Item>, of: Sign) {
+    v.el("div", AROUND, []) { v =>
+        let (open, whole) = (v.open == what, "${v.tongue.says(label)} ${v.tongue.says(said)}")
+        v.el("button", BUTTON, [.Attr("type", "button"), .Is("bare"), .Name(what.clone()), .Called(whole.clone()), .Attr("title", whole), .Aria("haspopup", "true"), .Aria("expanded", "$open"), .Press(if open { web.shuts() } else { web.opens(what) })]) { v => { sign(mut v, of, same: true); v.say(said) } }
+        menu_of(mut v, what, label, items)
+    }
+}
 const MENU_FOOT: web.Look = web.look("menu-foot", [.Pad(.S3, .S5), .PadSide(.Bottom, .S4), .Ink(.Faint), .Type(.Small)])
 fn menu_of(mut v: web.View, what: str, label: web.Words, items: Vec<Item>, foot: Option<web.Words> = .None, list: str = "") {
     let (harmless, bad): (Vec<Item>, Vec<Item>) = ([one.clone() for one in items if !one.bad], [one.clone() for one in items if one.bad])
@@ -226,7 +233,7 @@ pub fn finds(mut v: web.View, label: web.Words, typed: web.Own<str>, found: Vec<
                 for i in 0..found.len() { option_at(mut v, found[i], i, i == now, i == now) }
             }
             if found.is_empty() && !waits_ { v.el("p", EMPTY, [.Role("status")]) { v => v.say(t"Nothing found") } }
-            button(mut v, t"Cancel", shuts, kind: .Bare)
+            if v.narrow || v.touch { button(mut v, t"Cancel", shuts, kind: .Bare) }
         }
     }
 }
@@ -252,7 +259,7 @@ fn option_at(mut v: web.View, item: Item, i: u64, active: bool, selected: bool) 
     v.el("div", ITEM, [.Role("option"), .Key("$i"), .Attr("id", "found-$i"), .Aria("selected", "$selected"), .IsIf("on", active), .Press(item.act.clone())]) { v => inside(mut v, item) }
 }
 
-const FIELD_CHOICES: web.Look = web.look("field-choices", [.Stack(.S4), .Wide(.Dialog), .AtMost(.Whole), .Pad(.S4, .S4)])
+const FIELD_CHOICES: web.Look = web.look("field-choices", [.Stack(.S4), .Wide(.Panel), .AtMost(.Whole), .Pad(.S4, .S4)])
 const CHOICES_BESIDE: web.Look = web.look("choices-beside", [.Row(.S4), .Across(.Start)])
 const ONE_CHOICE: web.Look = web.look("one-choice", [.Stack(.S2), .Grow])
 pub fn side_by_side(mut v: web.View, choices: Vec<Item>) {
