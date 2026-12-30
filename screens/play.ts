@@ -545,16 +545,16 @@ const desk = async () => {
     is('one step back takes away all of the filter', (await page.getByRole('textbox', { name: 'Search' }).inputValue()) === '' && !new URL(page.url()).searchParams.has('words'))
   })
   await tells(page, 'the columns', async () => {
-    await page.getByRole('button', { name: 'City' }).click()
+    await page.getByRole('columnheader').getByRole('button', { name: 'City' }).click()
     is('a press on a heading sorts', new URL(page.url()).searchParams.get('sort') === 'city' && (await page.locator('[aria-sort=ascending]').textContent())!.includes('City'))
-    const [city, relation] = [await middle(page, 'button:has-text("City")'), await middle(page, 'button:has-text("Type of customer")')]
+    const [city, relation] = [await middle(page, '[role=columnheader] button:has-text("City")'), await middle(page, '[role=columnheader] button:has-text("Type of customer")')]
     await page.mouse.move(city.x, city.y); await page.mouse.down(); await page.mouse.move(city.x - 60, city.y, { steps: 3 }); await page.mouse.move(relation.x - 10, relation.y, { steps: 5 })
     const cell = await page.$eval('[data-rides="company-all city"][role=gridcell]', (one) => getComputedStyle(one).translate)
     is(`the whole column goes along while it is dragged (${cell})`, parseFloat(cell) < -100)
     await page.mouse.up()
     is(`a column is dropped where it is let go (${await heads(page)})`, (await heads(page)).join() === 'Name,City,Type of customer,Last in touch,Owner')
     is('letting go does not sort', new URL(page.url()).searchParams.get('sort') === 'city')
-    await page.getByRole('button', { name: 'City' }).focus(); await page.keyboard.press('Alt+ArrowRight')
+    await page.getByRole('columnheader').getByRole('button', { name: 'City' }).focus(); await page.keyboard.press('Alt+ArrowRight')
     is('Alt and an arrow moves it by one', (await heads(page)).join() === 'Name,Type of customer,City,Last in touch,Owner')
     is('and it keeps the keyboard', (await page.evaluate(() => document.activeElement?.textContent)) === 'City')
     const edge = await middle(page, '[role=separator][aria-label="Width of Name"]'), wide = async () => (await page.locator('[role=gridcell]').first().boundingBox())!.width, was = await wide()
@@ -784,7 +784,7 @@ const lists = async () => {
     await row(1).focus(); await page.keyboard.press('ArrowDown'); await page.keyboard.press('a'); await page.waitForSelector('[role=combobox]'); await page.keyboard.type('xana'); await painted(page)
     is(`a name can be typed in what a row has opened (${await page.getByRole('combobox').inputValue()})`, (await page.getByRole('combobox').inputValue()) === 'xana' && new URL(page.url()).pathname === '/customers'); await page.keyboard.press('Escape')
     await row(1).focus(); await page.keyboard.press('a'); await page.waitForSelector('[role=option] >> nth=3').catch(() => {}); is('a letter does what one does most', (await page.locator('[role=option]').count()) > 3); await page.keyboard.press('Escape')
-    await page.getByRole('button', { name: 'Filter by' }).click(); await page.waitForSelector('[role=option]'); await reads(page, 'what one can filter by')
+    await page.getByRole('button', { name: 'Filter', exact: true }).click(); await page.waitForSelector('[role=option]'); await reads(page, 'what one can filter by')
     await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover=auto] input'); await page.keyboard.type('umeå'); await page.keyboard.press('Enter')
     await page.waitForFunction(() => document.querySelectorAll('[role=row][tabindex]').length < 25); is('a filter stands as a chip and in the address', (await page.getByRole('group', { name: 'Filter by' }).innerText()).includes('City: umeå') && page.url().includes('only='))
   })
@@ -1459,7 +1459,7 @@ const finger = async () => {
     await page.locator('[role=menuitem]').first().waitFor()
     is('holding a face still opens the row menu', !await page.getByRole('tooltip').count())
     await page.keyboard.press('Escape'); await gone(page, '[role=menu]')
-    const [title, name] = [await middle(page, 'button:has-text("Job title")'), await middle(page, 'button:has-text("Name")')]
+    const [title, name] = [await middle(page, '[role=columnheader] button:has-text("Job title")'), await middle(page, '[role=columnheader] button:has-text("Name")')]
     await touch('touchStart', title.x, title.y); await page.locator('[data-lifted]').first().waitFor()
     is('what is held is lifted', !!(await page.$('[data-lifted]')))
     for (let i = 1; i <= 6; i++) await touch('touchMove', title.x + (name.left - title.x) * (i / 6), title.y)
@@ -1662,8 +1662,7 @@ const firsts = async () => {
     await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside')
     const name = page.locator('header nav [aria-current=page] .tab-name')
     is('Open still has room beside the applicant at double size', await name.evaluate(el => el.textContent === 'Open' && el.clientWidth >= el.scrollWidth))
-    await page.getByRole('button', { name: 'More lists' }).click()
-    await page.getByRole('menuitem', { name: /^Closed/ }).waitFor()
+    await page.getByRole('navigation', { name: 'Lists' }).getByRole('link', { name: /^Closed/ }).waitFor()
   })
   await close(page.context())
 }
@@ -1759,17 +1758,18 @@ const rooms = async () => {
           await page.setViewportSize({ width, height: 900 })
           await painted(page)
           const now = await page.evaluate(() => {
-            const head = document.querySelector('header')!, box = head.getBoundingClientRect(), out: string[] = []; let right = box.left, foot = box.top
-            for (const one of head.children) {
-              const { left, right: end, width, top, bottom } = one.getBoundingClientRect(); if (one.tagName === 'H1' || !width) continue
-              if (top >= foot) right = box.left
-              foot = Math.max(foot, bottom)
-              if (left < right - 0.5 || end > box.right + 0.5) out.push(`${one.textContent || one.className} from ${Math.round(left)} to ${Math.round(end)} of ${Math.round(box.right)}, after ${Math.round(right)}`)
-              right = end
+            const out: string[] = []
+            for (const row of document.querySelectorAll<HTMLElement>('header, .bar-row')) {
+              const box = row.getBoundingClientRect(); let right = box.left
+              for (const one of row.children) {
+                const { left, right: end, width } = one.getBoundingClientRect(); if (!width) continue
+                if (left < right - 4.5 || end > box.right + 0.5) out.push(`${one.textContent || one.className} from ${Math.round(left)} to ${Math.round(end)} of ${Math.round(box.right)}, after ${Math.round(right)}`)
+                right = end
+              }
+              for (const one of row.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
             }
-            for (const one of head.querySelectorAll<HTMLElement>('nav span')) if (one.scrollWidth > one.clientWidth + 1) out.push(`${one.textContent} is cut`)
             for (const word of document.querySelectorAll<HTMLElement>('[role=columnheader][aria-sort=none] button span')) if (word.scrollWidth > word.clientWidth + 1) out.push(`${word.textContent} is cut`)
-            const field = head.querySelector('input')!; if (!field.closest('[data-is~=alone]') && field.clientWidth < 56) out.push(`the filter has ${field.clientWidth}`)
+            const field = document.querySelector<HTMLInputElement>('header input, .bar-row input')!; if (field.clientWidth < 56) out.push(`the search has ${field.clientWidth}`)
             return out
           })
           wrong.push(...now.map((one) => `${width}: ${one}`))
@@ -1777,15 +1777,11 @@ const rooms = async () => {
         is(`nothing in the head is cut or squeezed${open ? ' beside a customer' : ''}${sv ? ' in Swedish' : ''} (${wrong.slice(0, 4).join('; ')})`, !wrong.length)
       }
       await page.goto(`${at}/customers`); await page.waitForSelector('[role=row][tabindex]')
-      is('more than three colleagues stand there', (await page.locator('header [role=group] button').count()) > 3)
-      await looks(false); await page.setViewportSize({ width: 950, height: 900 }); await page.locator('header').getByRole('button', { name: sv ? 'Fler listor' : 'More lists' }).click()
-      is('a list that has no room stands behind a press', (await page.getByRole('menuitem').count()) > 0); await page.keyboard.press('Escape')
+      is('more than three colleagues stand there', (await page.locator('.bar-row .owners button').count()) > 3)
+      await looks(false)
       await page.locator('[role=row] a').first().click(); await page.waitForSelector('aside'); await looks(true)
-      await page.setViewportSize({ width: 950, height: 900 }); await painted(page)
-      const field = page.locator('header input'); await page.locator('header .finds').click(); await field.waitFor()
-      is('the sign of the filter opens it over the head', (await field.boundingBox())!.width > 300); await page.keyboard.type('bygg')
-      await reads(page, 'the filter over the head'); await page.locator('aside h2, aside [data-is~=title]').first().click(); await page.locator('header .finds[data-is~=alone][data-is~=on]').waitFor()
-      is('and says that it is on when it has closed', (await page.locator('header .finds').boundingBox())!.width < 40 && (await page.locator('header .finds[data-is~=alone][data-is~=on]').count()) === 1 && (await rows(page)).every((one) => /bygg/i.test(one!)))
+      await page.setViewportSize({ width: 950, height: 900 }); await painted(page); await page.locator('header input, .bar-row input').first().click(); await page.keyboard.type('bygg'); await painted(page)
+      is('a search beside a customer keeps to those that fit', (await rows(page)).every((one) => /bygg/i.test(one!)))
     })
     await page.unrouteAll({ behavior: 'wait' })
     if (sv) await tells(page, 'the columns beside a record', async () => {
@@ -1881,7 +1877,7 @@ const covered = async () => {
       if (!reply.ok()) throw Error(`Making ${count} deals gave ${reply.status()}`)
     }
     await page.goto(`${at}/deal?view=all&only=${encodeURIComponent(JSON.stringify([{ field: 'name', has: name }]))}`)
-    const grid = page.locator(`main [role=grid][aria-rowcount="${count + 1}"]`)
+    const grid = page.locator(`main [role=grid][aria-rowcount="${count}"]`)
     await grid.waitFor()
     if (count === 200) await grid.evaluate((el) => { el.scrollTop = Math.floor(el.scrollHeight / 2) })
     const line = grid.locator(`[aria-rowindex="${count === 8 ? 4 : 105}"] a`).first()
@@ -1906,25 +1902,55 @@ const covered = async () => {
   await close(page.context())
 }
 
+const jumps = async () => {
+  for (const width of [390, 950, 1440]) {
+    const page = await opens('/customers?view=all', { width })
+    await tells(page, `what stands still at ${width}`, async () => {
+      await page.waitForSelector('[role=row][tabindex]'); await page.waitForTimeout(400)
+      const places = () => page.evaluate(() => {
+        const out: Record<string, number[]> = {}
+        for (const one of document.querySelectorAll<HTMLElement>('header a, header button, header label, .bar-row button, [role=columnheader]')) {
+          const box = one.getBoundingClientRect(), name = `${one.getAttribute('role') ?? one.tagName} ${(one.getAttribute('aria-label') ?? one.textContent ?? '').replace(/[\d\u2007]+/g, '').trim()}`
+          if (box.width && !/Sort by|Save|Clear|Remove/.test(name) && !one.closest('[popover]')) out[name] ??= [Math.round(box.left), Math.round(box.top)]
+        }
+        return out
+      })
+      let was = await places()
+      const stays = async (what: string) => {
+        await page.waitForTimeout(400)
+        const now = await places(), moved = Object.keys(now).filter((one) => was[one] && now[one]!.some((n, i) => Math.abs(n - was[one]![i]!) > 1)); was = now
+        is(`${what} moves nothing (${moved.map((one) => `${one} ${JSON.stringify(now[one])}`).slice(0, 4).join('; ')})`, !moved.length)
+      }
+      if (width > 600) {
+        const heading = page.locator('[role=columnheader] button').filter({ hasText: 'City' }).first()
+        await heading.click(); await stays('a press on a heading'); await heading.click(); await stays('and another')
+      }
+      await page.getByRole('button', { name: /^Sort by/ }).click(); await page.getByRole('menuitem', { name: 'Owner' }).click(); await stays('to sort by another field')
+      await page.getByRole('button', { name: 'Filter', exact: true }).click(); await page.getByRole('option', { name: 'City' }).click(); await page.waitForSelector('[popover=auto] input'); await stays('to begin a filter')
+      await page.keyboard.type('umeå'); await page.keyboard.press('Enter'); await page.waitForURL(/only=/); await stays('a filter')
+      await page.locator('input[name=words], .finds input').first().click(); await page.keyboard.type('an'); await stays('a search')
+    })
+    await close(page.context())
+  }
+}
+
 const narrow = async () => {
   const page = await opens('/customers', { width: 390 })
   await tells(page, 'a phone', async () => {
     await firstDrawings(page)
     await reads(page, 'Companies at 390')
     is('the list fits a phone', await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth))
-    const display = page.getByRole('button', { name: 'Display' }), sort = page.getByRole('menuitem', { name: 'Sort by' })
+    const display = page.getByRole('button', { name: 'Display' }), sort = page.getByRole('button', { name: /^Sort by/ })
     await page.goto(`${at}/task?view=all`); await page.waitForSelector('[role=row][tabindex]'); await display.tap(); await page.getByRole('menuitem', { name: 'Columns' }).waitFor()
     await still(page)
     is('what a list can be comes from below, as wide as the phone', await page.evaluate(() => { const box = document.querySelector('[data-sheet]')!.getBoundingClientRect(); return box.width > innerWidth - 20 && innerHeight - box.bottom < 20 }))
     await reads(page, 'what a list can be, on a phone')
     const tall = page.viewportSize()!.height; await page.setViewportSize({ width: 390, height: 240 })
     is('and leaves room over it to press, however low the window is', (await page.locator('[data-sheet]').boundingBox())!.y > 30); await page.setViewportSize({ width: 390, height: tall })
-    await sort.tap(); await page.waitForTimeout(460); await page.getByRole('option', { name: 'Title' }).tap(); await page.waitForURL(/sort=title/)
-    await page.keyboard.press('Escape'); await painted(page)
-    is('Escape returns to Sort by in Display', await sort.evaluate((row) => row === document.activeElement))
     await page.keyboard.press('Escape'); await gone(page, '[data-sheet]')
-    is('the next Escape returns to Display and keeps the sort', await display.evaluate((button) => button === document.activeElement) && new URL(page.url()).searchParams.get('sort') === 'title')
-    await display.tap(); await sort.waitFor(); await page.goBack(); await gone(page, '[data-sheet]')
+    is('Escape returns to Display', await display.evaluate((button) => button === document.activeElement))
+    await sort.tap(); await page.waitForTimeout(460); await page.getByRole('menuitem', { name: 'Title' }).tap(); await page.waitForURL(/sort=title/); await gone(page, '[data-sheet]')
+    await display.tap(); await page.getByRole('menuitem', { name: 'Columns' }).waitFor(); await page.goBack(); await gone(page, '[data-sheet]')
     is('Back closes Display even within the same list', !new URL(page.url()).searchParams.has('sort'))
     await page.goForward(); await page.waitForURL(/sort=title/)
     await display.tap(); await page.getByRole('menuitem', { name: 'Save list' }).tap(); await page.getByRole('textbox', { name: 'Save list' }).fill('From a phone'); await page.keyboard.press('Enter')
@@ -2897,6 +2923,7 @@ await first.close()
 const began = performance.now()
 const light = () => looks(false), dark = () => looks(true)
 const named = Object.entries({
+  jumps,
   figures,
   mailings, people_lists,
   clocks,

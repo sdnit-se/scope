@@ -59,7 +59,7 @@ pub struct List {
     pub searched: str = "",
     pub one: Open = Open {},
     pub order: Vec<u64> = [], pub groups: Vec<Grouped> = [], priv stamp: str = "",
-    pub sums: str = "", pub summed: str = "", pub owners: Vec<web.Link> = [],
+    pub sums: str = "", pub summed: str = "", pub owners: Vec<web.Link> = [], pub owners_of: str = "",
     pub chips: Vec<u64> = [], pub next_chip: u64 = 0, pub parted: Option<Parted> = .None,
     pub picked: Vec<str> = [], pub last: str = "",
     pub makes: Vec<str> = [],
@@ -474,7 +474,7 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
     s.stamp = stamp
     if !s.picked.is_empty() { let there = [s.rows.key(i) for i in s.shown.rows]; s.picked.retain({ one => there.contains(one) }) }
     s.groups = []
-    s.counts_owners(known, d.member)
+    s.counts_owners(lay.kind, known, d.member)
     let own = by.is_empty() && !lay.heads.is_empty() && headed
     if by.is_empty() && !own { s.order = s.shown.rows.clone(); return }
     let (keys, field): (Vec<(str, str)>, Option<scope.Field>) = ([], named_in(known, by))
@@ -496,13 +496,15 @@ fn List.stands(mut s: List, by: str, per: scope.Per, down: bool, more: str, lay:
         }
     }
 }
-fn List.counts_owners(mut s: List, known: Vec<scope.Field>, me: Option<scope.Id>) {
+fn List.counts_owners(mut s: List, kind: str, known: Vec<scope.Field>, me: Option<scope.Id>) {
+    if s.owners_of != kind { s.owners_of = kind.clone(); s.owners = [] }
     let owners: Vec<(web.Link, u64)> = []
     if known.any({ f => f.name == "owner" }) { for i in s.shown.rows {
         if web.link_in(s.rows.row(i).field("owner")) is .Some(who) { if owners.find_index({ one => one.0.id == who.id }) is .Some(at) { owners[at].1 += 1 } else { owners.push((who, 1)) } }
     } }
     owners.sort_by { a, b => if (me == .Some(a.0.id)) != (me == .Some(b.0.id)) { (me == .Some(b.0.id)).cmp(me == .Some(a.0.id)) } else { b.1.cmp(a.1) } }
-    owners.truncate(5)
-    s.owners = [one.0.clone() for one in owners]
+    let came = [one.0.clone() for one in owners if !s.owners.any({ it => it.id == one.0.id })]
+    s.owners.append_move(came)
+    s.owners.truncate(5)
 }
 pub fn List.row(s: List, i: u64) -> view web.Record { s.rows.row(s.order[i]) }

@@ -256,7 +256,6 @@ impl web.Page<TodayAt, TodaySaid> for Today {
         v.el("section", TODAY, keys) { v =>
             v.says("h1", part.ONLY_SAID, t"Today")
             if !v.narrow || here.is_none() && !overview && !outside {
-                let alone = here.is_none() && !overview && !outside
                 v.el("div", QUEUE, []) { v =>
                     if reviewing {
                         v.el("header", part.TOP, []) { v =>
@@ -265,7 +264,7 @@ impl web.Page<TodayAt, TodaySaid> for Today {
                             v.says("span", part.QUIET, t"${rows.len()}")
                         }
                     }
-                    else { filters(mut v, at, box, s.team.count(v.tongue.now), !alone) }
+                    else { filters(mut v, at, box, s.team.count(v.tongue.now)) }
                     v.el("div", QUEUED, []) { v =>
                         if ordinary && !reviewing && (v.narrow || !preview && home(at)) { the_day(mut v, s.day) }
                         if !reviewing && at.tray != "forms" { narrowed(mut v, at) }
@@ -428,9 +427,9 @@ const ABOUT_TEXT: web.Look = web.look("today-context", [.Lines, .Weight(.Strong)
 const TODAY_ABOUT: web.Look = web.look("today-about", [.Grow, .Row(.S4)])
 const UPCOMING: web.Look = web.look("today-upcoming", [.Grow, .Row(.S4), .Narrow([.Stack(.S2), .Across(.Stretch)])])
 
-fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, beside: bool) {
+fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64) {
     let all = TodayAt { only: "", ..at.closed() }
-    if at.tray == "forms" { archive_filters(mut v, at, beside); return }
+    if at.tray == "forms" { archive_filters(mut v, at); return }
     let team = team_tray(at)
     let tabs: Vec<part.Tab> = [part.Tab { words: t"Mine", to: "/today", on: !team, count: .Some(box.unread) }]
     if v.kind("thread").is_some() || v.kind("letter").is_some() { tabs.push(part.Tab { words: t"Shared inbox", to: "/today?tray=team", on: team && at.tray != "archive", count: .Some(count) }) }
@@ -455,15 +454,13 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, 
         items.push(part.Item { words: t"All submissions", act: web.go("/today?tray=forms"), sign: .Web, apart: true })
     }
     items.push(part.Item { words: t"Refresh", apart: true, act: web.say(TodaySaid.Refresh) })
-    let wide = part.list_wide(mut v, false) * 100 / v.tongue.likes.scale()
-    let room = room_of(v, if beside { wide / 2 } else { wide }, false, tabs)
     v.el("header", part.TOP, []) { v =>
-        list_names(mut v, t"Today", tabs, room.lists)
+        part.tabs(mut v, t"Today", tabs)
         v.leaf("div", part.GAP, [])
-        if !v.narrow { finds(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED)), room.has_field) }
-        part.menu(mut v, "categories", t"Filter", items, .Filter)
+        if !v.narrow { finds(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED))) }
+        if !v.narrow { part.menu(mut v, "categories", t"Filter", items, .Filter) }
     }
-    if v.narrow { finds(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED)), true, t"Search the list") }
+    finds_below(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED)), t"Search the list") { v => part.menu(mut v, "categories", t"Filter", items, .Filter) }
 }
 fn narrowed(mut v: web.View, at: TodayAt) {
     let all = TodayAt { only: "", ..at.closed() }

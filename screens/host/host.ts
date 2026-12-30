@@ -123,7 +123,7 @@ const changes = (text: string) => {
   if (!text) return
   const { page, css, then, wake } = JSON.parse(text) as Said, opened: HTMLElement[] = [], focused: HTMLElement[] = [], lists: HTMLElement[] = []
   let points = ''
-  let reveal: HTMLElement | undefined, row: ReturnType<typeof closing>
+  const reveals: HTMLElement[] = []; let row: ReturnType<typeof closing>
   if (css) sheet.append(css)
   for (let i = 0; i < page.length; ) {
     const what = page[i] as number, dom = page[i + 1] as number
@@ -138,7 +138,7 @@ const changes = (text: string) => {
       if (name === 'data-rows') row = closing(node, page[i + 3] as string)
       if (row && name === 'data-key') row.leaves(node)
       attribute(node, name, page[i + 3] as string); i += 4
-      if (name === 'data-reveal') reveal = node
+      if (name === 'data-reveal') reveals.push(node)
       if (name === 'aria-activedescendant') points = page[i - 1] as string
       if (name === 'popover') opened.push(node); else if (name === 'autofocus') focused.push(node); else if (name === 'on' && hears.get(node)?.has('scroll')) lists.push(node)
     } else if (what === 3) { attribute(nodes.get(dom) as Element, page[i + 2] as string, undefined); i += 3 }
@@ -156,7 +156,7 @@ const changes = (text: string) => {
   const title = (mail ? '✉ ' : '') + ((nodes.get(0) as HTMLElement).firstElementChild?.getAttribute('data-title') ?? 'Scope')
   if (document.title !== title) document.title = title
   for (const [node, top] of places) { node.scrollTop = top; if (!node.isConnected || node.scrollTop > top - 1) places.delete(node) }
-  if (reveal?.isConnected) reveal.scrollIntoView({ block: reveal.getAttribute('data-reveal') === 'start' ? 'start' : 'nearest', inline: 'nearest' })
+  for (const reveal of reveals) if (reveal.isConnected) reveal.scrollIntoView({ block: reveal.getAttribute('data-reveal') === 'start' ? 'start' : 'nearest', inline: 'nearest' })
   for (const one of lists) {
     const range = windowOf(one)
     if (range && !range[0] && (!range[1] || range[1] >= innerHeight) && !places.has(one)) continue

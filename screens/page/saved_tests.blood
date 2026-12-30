@@ -35,7 +35,7 @@ test "what a saved list is filtered by stands there, and is saved again only whe
     p.press("Save")
     let sent = p.last()
     assert sent.contains("\"id\":\"$MY_LIST\",\"make\":false,\"set\":{\"ask\":{\"kind\":\"deal\",\"where\":{\"field\":\"name\",\"has\":\"s\"},\"order\":[\"-amount\",\"name\"]}}") && sent.contains("\"from\":{\"ask\":$ITS_ASK}")
-    assert p.address() == "/deal?view=$MY_LIST" && !p.shows("not Won") && p.shows("Name: s") && !p.reads().contains("Save ")
+    assert p.address() == "/deal?view=$MY_LIST" && !p.shows("not Won") && p.shows("Name: s") && p.node_called("button", "Save") == 0
     p.settles()
     assert p.shows("Saved. Undo")
 }
@@ -50,22 +50,22 @@ test "all that it is filtered by can be taken away, and what is put back is no o
     assert p.address() == "/deal?view=$MY_LIST" && p.shows("not Won")
     p.press("Amount")
     p.press("Amount")
-    assert p.address().contains("sort=-amount") && !p.reads().contains("Save ")
+    assert p.address().contains("sort=-amount") && p.node_called("button", "Save") == 0
 }
 
 test "how wide its columns are and what stands below them stays, and their order is a part of it" {
     let p = with_saved("/deal?view=$MY_LIST")
     p.drops("Amount", "name")
-    assert p.address() == "/deal?view=$MY_LIST" && in_order(p, ["Save", "Name: s", "Amount", "Name", "Sales stage"])
+    assert p.address() == "/deal?view=$MY_LIST" && in_order(p, ["Name: s", "Save", "Amount", "Name", "Sales stage"])
     p.press("Save")
     assert p.last().contains("\"set\":{\"columns\":[{\"field\":\"amount\",\"width\":120,\"total\":\"sum\"},{\"field\":\"name\",\"width\":240},{\"field\":\"stage\"}]}") && p.last().contains("\"from\":{\"columns\":$ITS_COLUMNS}")
-    assert !p.reads().contains("Save ")
+    assert p.node_called("button", "Save") == 0
 }
 
 test "in a list that everybody sees each has the columns in an order of their own, until somebody saves it for all" {
     let p = with_saved("/deal?view=$ALL_LIST")
     p.drops("Amount", "name")
-    assert !p.reads().contains("Save ")
+    assert p.node_called("button", "Save") == 0
     p.press("Won")
     p.settles()
     p.press("More lists")
@@ -88,7 +88,7 @@ test "in a list that everybody sees each has the columns in an order of their ow
 
 test "a stretch of days in which one end is picked anew has two days, and stands still" {
     let p = with_saved("/deal?view=all")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Closes")
     p.press("Last 30 days")
     p.press("Closes: Last 30 days")
@@ -153,7 +153,7 @@ test "a calendar of today's screens stays one when its filter is saved here" {
 
 test "whoever may not change what everybody sees saves another one of their own" {
     let p = with_saved("/deal?view=$ALL_LIST&sort=name", "\"see\",\"make\",\"change\",\"trash\"")
-    assert !p.reads().contains("Save ")
+    assert !p.reads().contains("Save Save as another list")
     p.press("Save as another list")
     p.types("Save as another list", "My own")
     p.keys("Save as another list", "Enter")
@@ -229,7 +229,7 @@ test "a list that asks for what is closed to somebody is not offered" {
 
 test "the last 30 days in a saved list are those before whoever opens it" {
     let p = with_saved("/deal?view=$MY_LIST&only=%5B%5D")
-    p.press("Filter by")
+    p.press("Filter")
     p.press("Closes")
     p.press("Last 30 days")
     assert p.shows("Closes: Last 30 days") && p.address().contains(web.encoded("\"from\":\"today-29d\",\"before\":\"today+1d\""))
@@ -249,11 +249,10 @@ test "whatever today's screens can ask is said in words" {
     ] { std.test.assert_msg(chip_of(asked).contains(said), "$said is not in ${chip_of(asked)}") }
 }
 
-test "a phone shows view buttons beside Search and keeps the list from Display" {
+test "a phone sorts beside Search, and has the shapes and what keeps the list under Display" {
     let p = with_saved("/deal?view=all")
     p.wide(390)
-    p.press("Display")
-    p.press("Sort by")
+    p.press("Sort by Name")
     p.press("Amount")
     p.press("Display")
     p.press("Save list")
@@ -263,9 +262,8 @@ test "a phone shows view buttons beside Search and keeps the list from Display" 
     p.settles()
     let one = with_saved("/deal?view=$MY_LIST&sort=name")
     one.wide(390)
-    assert one.has_attr("aria-label", "Board") && one.has_attr("aria-label", "Table")
     one.press("Display")
-    assert one.shows("Columns") && one.shows("Group by") && !one.shows("Board")
+    assert one.shows("Columns") && one.shows("Group by") && one.shows("Board")
     one.press("Save")
     assert one.last().contains("\"order\":[\"name\"]")
 }
@@ -283,7 +281,7 @@ test "one's own come first and say so, and in a list that everybody sees they ar
     p.press("Mine")
     p.settles()
     assert !p.shows("Owner")
-    assert p.sent.any({ one => one.contains("{\"field\":\"owner\",\"is\":\"me\"}") }) && p.shows("Account owner: me")
+    assert p.sent.any({ one => one.contains("{\"field\":\"owner\",\"is\":\"me\"}") }) && p.has_attr("aria-pressed", "true")
     p.press("Mine")
     assert p.shows("Owner") && p.address() == "/customers?view=all"
 }
@@ -357,7 +355,7 @@ test "whatever a list keeps of its groups besides stays, and a length of time is
     let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}")
     let p = with_saved("/deal?view=$MY_LIST&per=week")
     p.becomes("view", "[${one.replace("\"groups\":null", "\"groups\":$groups")}]")
-    assert !p.reads().contains("Save ")
+    assert p.node_called("button", "Save") == 0
     let days = with_saved("/deal?view=$MY_LIST&per=week")
     days.becomes("view", "[${one.replace("\"looks\":\"table\"", "\"looks\":\"calendar\"").replace("\"groups\":null", "\"groups\":{\"by\":\"closes\",\"per\":\"month\",\"hide_empty\":true}")}]")
     days.press("Save")
@@ -368,7 +366,7 @@ test "which lanes show is saved with the list, and what else today's screens kee
     let p = with_saved("/deal?view=$MY_LIST")
     let one = a_saved(MY_LIST, "Mine", ",\"owner\":{\"id\":\"00000000-0000-4000-8000-0000000000ff\"}", "{\"kind\":\"deal\"}").replace("\"looks\":\"table\"", "\"looks\":\"board\"").replace("\"groups\":null", "\"groups\":{\"by\":\"stage\",\"shown\":[\"won\"],\"width\":200}")
     p.becomes("view", "[$one]")
-    assert !p.reads().contains("Save ")
+    assert p.node_called("button", "Save") == 0
     p.press("Display")
     picks_there(mut p, "Meeting")
     p.shuts()
@@ -396,10 +394,9 @@ test "on a phone Mine leads from one's own in one status to all of one's own, an
     let owner = web.encoded("[{\"field\":\"owner\",\"is\":\"me\"}]")
     let p = a_list("/customers?view=prospects&only=$owner")
     p.wide(390)
-    p.press("More lists")
     p.press("Mine")
     p.settles()
-    assert p.address() == "/customers?view=all&only=$owner" && p.shows("Account owner: me")
+    assert p.address() == "/customers?view=all&only=$owner"
     p.press("Mine 3")
     p.settles()
     assert !p.address().contains("only=")
@@ -411,11 +408,11 @@ test "All leaves Mine for everybody, on a phone too" {
         p.happens(web.Happened { what: "wide", text: "$wide" })
         p.press("Mine")
         p.settles()
-        assert p.shows("Account owner: me") && !p.shows("All 3")
+        assert p.address().contains("only=") && !p.shows("All 3")
         if !p.shows("All") { p.press("More lists") }
         p.press("All")
         p.settles()
-        assert p.address() == "/customers?view=all" && p.shows("All 3") && !p.shows("Account owner: me")
+        assert p.address() == "/customers?view=all" && p.shows("All 3")
     }
 }
 
@@ -440,13 +437,13 @@ test "choosing a column while Mine is on keeps the owner for the whole list" {
     let p = a_list("/customers?view=all")
     p.hits("m")
     p.settles()
-    assert p.shows("Account owner: me") && !p.shows("Owner")
+    assert p.has_attr("aria-pressed", "true") && !p.shows("Owner")
     p.press("Display")
     p.press("Domain name")
     p.shuts()
     p.hits("m")
     p.settles()
-    assert p.address().contains("columns=") && p.shows("Owner") && !p.shows("Account owner: me")
+    assert p.address().contains("columns=") && p.shows("Owner") && !p.has_attr("aria-pressed", "true")
 }
 
 test "Display stays open when saving columns needs room beside an open deal" {
