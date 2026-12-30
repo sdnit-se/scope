@@ -22,66 +22,72 @@ pub struct Colleague { pub id: scope.Id, pub name: Option<str> }
 @derive(std.Json)
 pub enum SettingsSaid { Earlier, Undoes(str), Sorts(scope.sorting.SortMail), Looks, MoreMail, Takes(bool), Keep(KeepSaid), Without(str) }
 impl web.Page<SettingsAt, SettingsSaid> for Settings {
-    fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) {
-        if d.flights.any({ f => f.id == s.mine.keeping.month.call && !f.own }) { s.mine.keeping.month = LastMonth {} }
-        match at.open {
-            "signing-in" => s.ways.asks(at, mut d),
-            "company" | "connections" | "entry" => {
-                if at.open == "entry" { s.ways.asks(at, mut d) }
-                s.asks_filled(mut d)
-            },
-            "mail" | "mail-sorting" | "app-preferences" | "sorted" | "inbox" => s.mine.asks(at, mut d),
-            "health" => {
-                d.find(mut s.told, scope.Find {
-                    kind: "wrong",
-                    order: .Some(["-made_at"]),
-                    limit: .Some(50),
-                    fits: .Some(empty_field("looked_at", true)),
-                })
-                d.find(mut s.pauses, scope.Find {
-                    kind: "pause",
-                    order: .Some(["starts_at"]),
-                    limit: .Some(1),
-                    fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }),
-                })
-                d.asks(mut s.jobs, "jobs", scope.Nothing {})
-                d.asks(mut s.stands, "production.look", scope.Nothing {})
-            },
-            "look" | "everything" => (),
-            _ => { if d.member is .Some(me) { d.find(mut s.me, web.only("member", me)) } },
-        }
+    fn asks(mut s: Self, at: SettingsAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) { s.handle(mut _at, what, mut d) }
+    fn view(s: Self, at: SettingsAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Settings.fetch(mut s: Settings, at: SettingsAt, mut d: web.Data) {
+    if d.flights.any({ f => f.id == s.mine.keeping.month.call && !f.own }) { s.mine.keeping.month = LastMonth {} }
+    match at.open {
+        "signing-in" => s.ways.asks(at, mut d),
+        "company" | "connections" | "entry" => {
+            if at.open == "entry" { s.ways.asks(at, mut d) }
+            s.asks_filled(mut d)
+        },
+        "mail" | "mail-sorting" | "app-preferences" | "sorted" | "inbox" => s.mine.asks(at, mut d),
+        "health" => {
+            d.find(mut s.told, scope.Find {
+                kind: "wrong",
+                order: .Some(["-made_at"]),
+                limit: .Some(50),
+                fits: .Some(empty_field("looked_at", true)),
+            })
+            d.find(mut s.pauses, scope.Find {
+                kind: "pause",
+                order: .Some(["starts_at"]),
+                limit: .Some(1),
+                fits: .Some(scope.Where { field: .Some("ends_at"), from: .Some(.Str { value: d.moment()[..10].clone() }) }),
+            })
+            d.asks(mut s.jobs, "jobs", scope.Nothing {})
+            d.asks(mut s.stands, "production.look", scope.Nothing {})
+        },
+        "look" | "everything" => (),
+        _ => { if d.member is .Some(me) { d.find(mut s.me, web.only("member", me)) } },
     }
-    fn on(mut s: Self, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) {
-        match what {
-            .Without(purpose) => s.mine.without(purpose),
-            .Keep(it) => s.mine.keeping.on(it, mut d),
-            .Earlier => s.mine.many = std.num.min(s.mine.many + 200, 500),
-            .Undoes(sorted) => s.mine.undoes(sorted, mut d),
-            .Sorts(ask) => s.mine.inbox.sorts(ask, mut d),
-            .Looks => s.mine.inbox.anew(mut d),
-            .MoreMail => s.mine.inbox.shown += MORE_MAIL,
-            .Takes(yes) => {
-                let kinds = if yes { all_kinds(d.kinds) } else { [] }
-                d.takes_all(kinds)
-            },
-        }
+}
+
+priv fn Settings.handle(mut s: Settings, mut _at: SettingsAt, what: SettingsSaid, mut d: web.Data) {
+    match what {
+        .Without(purpose) => s.mine.without(purpose),
+        .Keep(it) => s.mine.keeping.on(it, mut d),
+        .Earlier => s.mine.many = std.num.min(s.mine.many + 200, 500),
+        .Undoes(sorted) => s.mine.undoes(sorted, mut d),
+        .Sorts(ask) => s.mine.inbox.sorts(ask, mut d),
+        .Looks => s.mine.inbox.anew(mut d),
+        .MoreMail => s.mine.inbox.shown += MORE_MAIL,
+        .Takes(yes) => {
+            let kinds = if yes { all_kinds(d.kinds) } else { [] }
+            d.takes_all(kinds)
+        },
     }
-    fn view(s: Self, at: SettingsAt, mut v: web.View) {
-        if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
-        match at.open {
-            "look" => set_looks(mut v, at),
-            "company" => set_company(mut v, s, at),
-            "connections" => set_connections(mut v, s, at),
-            "health" => set_health(mut v, s, at),
-            "signing-in" => set_ways(mut v, s.ways, at),
-            "entry" => set_entry(mut v, s, at),
-            "wrong" => set_wrong(mut v),
-            "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
-            "sorted" => set_sorted(mut v, s.mine),
-            "inbox" => set_inbox(mut v, s.mine),
-            "everything" => set_everything(mut v),
-            _ => set_you(mut v, s, at),
-        }
+}
+
+priv fn Settings.render(s: Settings, at: SettingsAt, mut v: web.View) {
+    if v.narrow && at.open.is_empty() { part.settings_places(mut v, "", true); return }
+    match at.open {
+        "look" => set_looks(mut v, at),
+        "company" => set_company(mut v, s, at),
+        "connections" => set_connections(mut v, s, at),
+        "health" => set_health(mut v, s, at),
+        "signing-in" => set_ways(mut v, s.ways, at),
+        "entry" => set_entry(mut v, s, at),
+        "wrong" => set_wrong(mut v),
+        "mail" | "mail-sorting" | "app-preferences" => set_mail(mut v, s.mine, at),
+        "sorted" => set_sorted(mut v, s.mine),
+        "inbox" => set_inbox(mut v, s.mine),
+        "everything" => set_everything(mut v),
+        _ => set_you(mut v, s, at),
     }
 }
 

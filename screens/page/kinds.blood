@@ -64,55 +64,59 @@ fn kinds_lay(s: Shapes, at: ListAt) -> Lay {
 }
 
 impl web.Page<ListAt, ListSaid> for Shapes {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        s.list.asks(at, kinds_lay(s, at), mut d)
-        let ask = scope.Find { kind: "field", order: .Some(["id"]), limit: .Some(2_000) }
-        d.find(mut s.fields, ask.clone())
-        if at.open.starts_with("new") { d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() }) }
-        if at.open == "new" {
-            d.find(mut s.rights, scope.Find {
-                kind: "rights",
-                limit: .Some(200),
-                fits: .Some(scope.Where { field: .Some("kind"), equals: .Some(.Str { value: "company" }) }),
-            })
-        }
-        let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
-        d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() })
-        if s.field_at(at.open).is_none() {
-            d.find(mut s.one, web.only("kind", id))
-            if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { trashed: true, ..web.only("kind", id) }) }
-        }
-        if s.field_at(at.open) is .Some((f, is_off)) {
-            if is_off {
-                s.uses = web.Learnt.none()
-            } else if !f.is_scopes() {
-                d.asks(mut s.uses, "uses", scope.shape.Uses { kind: web.or_empty(f.kind), field: f.name.clone() })
-            }
-        } else if s.one.at(at.open) is .Some(k) {
-            let name = k.text("name")
-            d.asks(mut s.uses, "uses", scope.shape.Uses { kind: name })
-        }
-    }
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.fetch(at, mut d) }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = kinds_lay(s, at); s.list.on(mut at, lay, what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) {
-        let lay = kinds_lay(s, at)
-        s.list.beside(at, lay, mut v, { v, r, key =>
-            if key == "words" {
-                part.named(mut v, v.tongue.word(r.text("words")))
-            } else if key == "records" {
-                if records_of(mut v, r.text("name")) is .Some(n) { v.say(t"$n") }
-            } else {
-                let n = s.of(r.text("name")).len()
-                v.say(t"$n")
-            }
-        }) { v, shuts =>
-            if at.open == "new" {
-                new_kind(mut v, s, at, lay, shuts)
-            } else if at.open.starts_with("new-") {
-                new_field(mut v, s, at, lay)
-            } else {
-                shaped(mut v, s, at, lay, shuts)
-            }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Shapes.fetch(mut s: Shapes, at: ListAt, mut d: web.Data) {
+    s.list.asks(at, kinds_lay(s, at), mut d)
+    let ask = scope.Find { kind: "field", order: .Some(["id"]), limit: .Some(2_000) }
+    d.find(mut s.fields, ask.clone())
+    if at.open.starts_with("new") { d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() }) }
+    if at.open == "new" {
+        d.find(mut s.rights, scope.Find {
+            kind: "rights",
+            limit: .Some(200),
+            fits: .Some(scope.Where { field: .Some("kind"), equals: .Some(.Str { value: "company" }) }),
+        })
+    }
+    let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
+    d.find(mut s.off, scope.Find { trashed: true, ..ask.clone() })
+    if s.field_at(at.open).is_none() {
+        d.find(mut s.one, web.only("kind", id))
+        if s.one.len() == 0 && s.one.state() is .Here { d.find(mut s.gone, scope.Find { trashed: true, ..web.only("kind", id) }) }
+    }
+    if s.field_at(at.open) is .Some((f, is_off)) {
+        if is_off {
+            s.uses = web.Learnt.none()
+        } else if !f.is_scopes() {
+            d.asks(mut s.uses, "uses", scope.shape.Uses { kind: web.or_empty(f.kind), field: f.name.clone() })
+        }
+    } else if s.one.at(at.open) is .Some(k) {
+        let name = k.text("name")
+        d.asks(mut s.uses, "uses", scope.shape.Uses { kind: name })
+    }
+}
+
+priv fn Shapes.render(s: Shapes, at: ListAt, mut v: web.View) {
+    let lay = kinds_lay(s, at)
+    s.list.beside(at, lay, mut v, { v, r, key =>
+        if key == "words" {
+            part.named(mut v, v.tongue.word(r.text("words")))
+        } else if key == "records" {
+            if records_of(mut v, r.text("name")) is .Some(n) { v.say(t"$n") }
+        } else {
+            let n = s.of(r.text("name")).len()
+            v.say(t"$n")
+        }
+    }) { v, shuts =>
+        if at.open == "new" {
+            new_kind(mut v, s, at, lay, shuts)
+        } else if at.open.starts_with("new-") {
+            new_field(mut v, s, at, lay)
+        } else {
+            shaped(mut v, s, at, lay, shuts)
         }
     }
 }

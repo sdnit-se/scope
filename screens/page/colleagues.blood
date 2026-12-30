@@ -191,53 +191,57 @@ fn staff_lay(s: Staff, at: ListAt) -> Lay {
 }
 
 impl web.Page<ListAt, ListSaid> for Staff {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        s.sees = d.kind("holds").is_some()
-        s.sees_ways = d.kind("pass").is_some()
-        if s.sees {
-            d.find(mut s.holds, scope.Find { kind: "holds", limit: .Some(2_000) })
-            d.asks(mut s.roles, "roles", scope.Nothing {})
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = staff_lay(s, at); s.list.on(mut at, lay, what, mut d) }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Staff.fetch(mut s: Staff, at: ListAt, mut d: web.Data) {
+    s.sees = d.kind("holds").is_some()
+    s.sees_ways = d.kind("pass").is_some()
+    if s.sees {
+        d.find(mut s.holds, scope.Find { kind: "holds", limit: .Some(2_000) })
+        d.asks(mut s.roles, "roles", scope.Nothing {})
+    }
+    if at.kind != "roles" && s.sees_ways {
+        d.find(mut s.used, scope.Find { kind: "pass", order: .Some(["-used_at"]), limit: .Some(1_000) })
+    }
+    if s.asks_for != at.open { s.asks_for = at.open.clone(); s.recovered = false; s.sorry = "" }
+    if d.hears("recovers ${at.open}") is .Some(it) {
+        s.sorry = why_not(it.status, it.text)
+        s.recovered = s.sorry.is_empty()
+    }
+    let lay = staff_lay(s, at)
+    s.list.asks(at, lay.clone(), mut d)
+    let after = staff_lay(s, at)
+    if after.stamp != lay.stamp { s.list.asks(at, after, mut d) }
+    if (try scope.Id.parse(at.open)).ok() is .Some(id) {
+        d.find(mut s.one, web.only(lay.kind, id))
+        if lay.kind == "member" && d.kind("invitation").is_some() {
+            d.find(mut s.asked, scope.Find {
+                kind: "invitation",
+                fields: .Some(["email", "role", "ends_at"]),
+                order: .Some(["-made_at"]),
+                limit: .Some(1_000),
+                fits: .Some(scope.Where { all: .Some([web.is("made_by", id), empty_field("came", true)]) }),
+            })
         }
-        if at.kind != "roles" && s.sees_ways {
-            d.find(mut s.used, scope.Find { kind: "pass", order: .Some(["-used_at"]), limit: .Some(1_000) })
-        }
-        if s.asks_for != at.open { s.asks_for = at.open.clone(); s.recovered = false; s.sorry = "" }
-        if d.hears("recovers ${at.open}") is .Some(it) {
-            s.sorry = why_not(it.status, it.text)
-            s.recovered = s.sorry.is_empty()
-        }
-        let lay = staff_lay(s, at)
-        s.list.asks(at, lay.clone(), mut d)
-        let after = staff_lay(s, at)
-        if after.stamp != lay.stamp { s.list.asks(at, after, mut d) }
-        if (try scope.Id.parse(at.open)).ok() is .Some(id) {
-            d.find(mut s.one, web.only(lay.kind, id))
-            if lay.kind == "member" && d.kind("invitation").is_some() {
-                d.find(mut s.asked, scope.Find {
-                    kind: "invitation",
-                    fields: .Some(["email", "role", "ends_at"]),
-                    order: .Some(["-made_at"]),
-                    limit: .Some(1_000),
-                    fits: .Some(scope.Where { all: .Some([web.is("made_by", id), empty_field("came", true)]) }),
-                })
-            }
-            if at.kind == "roles" {
-                d.find(mut s.rights, scope.Find { kind: "rights", limit: .Some(2_000) })
-                d.find(mut s.closed, scope.Find {
-                    kind: "field",
-                    limit: .Some(2_000),
-                    order: .Some(["words"]),
-                    fits: .Some(scope.Where { field: .Some("closed"), equals: .Some(.Bool { value: true }) }),
-                })
-            }
+        if at.kind == "roles" {
+            d.find(mut s.rights, scope.Find { kind: "rights", limit: .Some(2_000) })
+            d.find(mut s.closed, scope.Find {
+                kind: "field",
+                limit: .Some(2_000),
+                order: .Some(["words"]),
+                fits: .Some(scope.Where { field: .Some("closed"), equals: .Some(.Bool { value: true }) }),
+            })
         }
     }
-    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = staff_lay(s, at); s.list.on(mut at, lay, what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) {
-        let lay = staff_lay(s, at)
-        s.list.beside(at, lay, mut v, { v, r, key => staff_cell(mut v, s, r, key) }) { v, shuts =>
-            if at.open == "new" { invites(mut v, s, shuts) } else { staffed(mut v, s, at, lay, shuts) }
-        }
+}
+
+priv fn Staff.render(s: Staff, at: ListAt, mut v: web.View) {
+    let lay = staff_lay(s, at)
+    s.list.beside(at, lay, mut v, { v, r, key => staff_cell(mut v, s, r, key) }) { v, shuts =>
+        if at.open == "new" { invites(mut v, s, shuts) } else { staffed(mut v, s, at, lay, shuts) }
     }
 }
 

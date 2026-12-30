@@ -63,118 +63,122 @@ fn Doubles.preview(mut s: Doubles, kind: str, ids: Vec<str>, mut d: web.Data) {
 }
 
 impl web.Page<DoublesAt, DoublesSaid> for Doubles {
-    fn asks(mut s: Self, at: DoublesAt, mut d: web.Data) {
-        let .Some(k) = d.kind(at.open) else { return }
-        if !part.may_merge(k) { return }
-        let ids = at.chosen()
-        if ids.len() > scope.many.MOST_MERGED { return }
-        if ids.len() == 1 { d.find(mut s.picked, scope.Find { kind: at.open.clone(), fits: one_of("id", ids.clone()), limit: .Some(1) }) }
-        if ids.len() < 2 {
-            s.saving = false
-            if at.open is "company" | "person" {
-                let one: Option<scope.Id> = if ids.is_empty() { .None } else { (try scope.Id.parse(ids[0])).ok() }
-                d.asks(mut s.pairs, "alike", scope.many.Alike { kind: at.open.clone(), id: one })
-            }
-            if ids.len() == 1 && !s.words.trim().is_empty() {
-                d.find(mut s.matches, scope.Find {
-                    kind: at.open.clone(),
-                    fits: .Some(scope.Where { words: .Some(s.words.trim().clone()) }),
-                    limit: .Some(12),
-                })
-            }
-            s.asked = ""
+    fn asks(mut s: Self, at: DoublesAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut at: DoublesAt, what: DoublesSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
+    fn view(s: Self, at: DoublesAt, mut v: web.View) { s.draw(at, mut v) }
+}
+
+priv fn Doubles.fetch(mut s: Doubles, at: DoublesAt, mut d: web.Data) {
+    let .Some(k) = d.kind(at.open) else { return }
+    if !part.may_merge(k) { return }
+    let ids = at.chosen()
+    if ids.len() > scope.many.MOST_MERGED { return }
+    if ids.len() == 1 { d.find(mut s.picked, scope.Find { kind: at.open.clone(), fits: one_of("id", ids.clone()), limit: .Some(1) }) }
+    if ids.len() < 2 {
+        s.saving = false
+        if at.open is "company" | "person" {
+            let one: Option<scope.Id> = if ids.is_empty() { .None } else { (try scope.Id.parse(ids[0])).ok() }
+            d.asks(mut s.pairs, "alike", scope.many.Alike { kind: at.open.clone(), id: one })
+        }
+        if ids.len() == 1 && !s.words.trim().is_empty() {
+            d.find(mut s.matches, scope.Find {
+                kind: at.open.clone(),
+                fits: .Some(scope.Where { words: .Some(s.words.trim().clone()) }),
+                limit: .Some(12),
+            })
+        }
+        s.asked = ""
+        return
+    }
+    let target = "${at.open}/${at.ids}"
+    if s.asked != target {
+        s.asked = target
+        s.before = []
+        s.after = .None
+        s.take = []
+        s.same = false
+        s.keeper = ids[0].clone()
+        s.saving = false
+        s.preview(at.open, ids, mut d)
+    }
+    let .Some(reply) = d.now_here.receipt else { return }
+    if reply.call != s.call { return }
+    s.refusal = reply.refusal.clone()
+    if s.saving {
+        if s.refusal.is_empty() { d.go(part.address_of(at.open, s.keeper)) }
+        s.saving = false
+        s.after = .None
+        return
+    }
+    if !s.refusal.is_empty() { return }
+    if !reply.seen.is_empty() && reply.answers.len() == 3 + s.counting.len()
+        && (try std.json.decode<Compared>(reply.answers[0])).ok() is .Some(before)
+        && before.rows.len() == ids.len() && ids.all({ id => before.rows.any({ r => r.id == id }) })
+        && (try std.json.decode<Compared>(reply.answers[2])).ok() is .Some(after)
+        && after.rows.len() == 1 && after.rows[0].id == s.keeper
+    {
+        if !s.before.is_empty() && s.before != before.rows {
+            s.refusal = "The records have changed. Review them again."
             return
         }
-        let target = "${at.open}/${at.ids}"
-        if s.asked != target {
-            s.asked = target
+        s.before = before.rows.clone()
+        if s.keeper != s.before[0].id {
+            s.keeper = s.before[0].id.clone()
+            s.preview(at.open, ids, mut d)
+            return
+        }
+        s.counts = []
+        for i in 0..s.counting.len() {
+            let counted = (try std.json.decode<Counts>(reply.answers[3 + i])).ok() ?? Counts {}
+            s.counts.push(if counted.groups.is_empty() { 0 } else { counted.groups[0].count })
+        }
+        s.after = .Some(after.rows[0].clone())
+        s.seen = reply.seen.clone()
+    } else { s.refusal = "Couldn't show the merged record." }
+}
+
+priv fn Doubles.handle(mut s: Doubles, mut at: DoublesAt, what: DoublesSaid, mut d: web.Data) {
+    let .Some(k) = d.kind(at.open) else { return }
+    if !part.may_merge(k) || s.saving { return }
+    let ids = at.chosen()
+    match what {
+        .Search(words) => s.words = words.clone(),
+        .Apart { one, other } => {
+            if !(d.kind("unlike") is .Some(unlike) && unlike.may.contains("make")) { return }
+            let a = (try scope.Id.parse(one)).ok() ?? return
+            let b = (try scope.Id.parse(other)).ok() ?? return
+            let id = d.fresh()
+            d.change([web.make("unlike", id, [web.put("one", a), web.put("other", b)])], t"Marked as different.")
+        },
+        .Take { id, field } if ids.contains(id) && s.after.is_some() && s.refusal.is_empty() => {
+            let .Some(i) = s.before.find_index({ row => row.id == id }) else { return }
+            let record = (try scope.Id.parse(id)).ok() ?? return
+            for f in merge_fields(k) {
+                if !field.is_empty() && field != f.name || !f.differs(s.before) || !f.offered_by(s.before[i], ids) { continue }
+                s.take.retain({ one => one.field != f.name })
+                s.take.push(scope.many.Source { field: f.name.clone(), record })
+            }
+            s.preview(at.open, ids, mut d)
+        },
+        .Same => s.same = !s.same,
+        .Again => {
             s.before = []
             s.after = .None
-            s.take = []
-            s.same = false
-            s.keeper = ids[0].clone()
-            s.saving = false
             s.preview(at.open, ids, mut d)
-        }
-        let .Some(reply) = d.now_here.receipt else { return }
-        if reply.call != s.call { return }
-        s.refusal = reply.refusal.clone()
-        if s.saving {
-            if s.refusal.is_empty() { d.go(part.address_of(at.open, s.keeper)) }
-            s.saving = false
-            s.after = .None
-            return
-        }
-        if !s.refusal.is_empty() { return }
-        if !reply.seen.is_empty() && reply.answers.len() == 3 + s.counting.len()
-            && (try std.json.decode<Compared>(reply.answers[0])).ok() is .Some(before)
-            && before.rows.len() == ids.len() && ids.all({ id => before.rows.any({ r => r.id == id }) })
-            && (try std.json.decode<Compared>(reply.answers[2])).ok() is .Some(after)
-            && after.rows.len() == 1 && after.rows[0].id == s.keeper
-        {
-            if !s.before.is_empty() && s.before != before.rows {
-                s.refusal = "The records have changed. Review them again."
-                return
-            }
-            s.before = before.rows.clone()
-            if s.keeper != s.before[0].id {
-                s.keeper = s.before[0].id.clone()
-                s.preview(at.open, ids, mut d)
-                return
-            }
-            s.counts = []
-            for i in 0..s.counting.len() {
-                let counted = (try std.json.decode<Counts>(reply.answers[3 + i])).ok() ?? Counts {}
-                s.counts.push(if counted.groups.is_empty() { 0 } else { counted.groups[0].count })
-            }
-            s.after = .Some(after.rows[0].clone())
-            s.seen = reply.seen.clone()
-        } else { s.refusal = "Couldn't show the merged record." }
+        },
+        .Merge if s.after.is_some() && !s.seen.is_empty() && ids.contains(s.keeper) && s.refusal.is_empty() => {
+            s.saving = true
+            d.flights.push(web.Flight {
+                id: s.call.clone(),
+                steps: s.steps.clone(),
+                expect: s.seen.clone(),
+                report: true,
+                says: std.json.encode(t"Merged."),
+                turn: d.turn,
+            })
+        },
+        _ => (),
     }
-    fn on(mut s: Self, mut at: DoublesAt, what: DoublesSaid, mut d: web.Data) {
-        let .Some(k) = d.kind(at.open) else { return }
-        if !part.may_merge(k) || s.saving { return }
-        let ids = at.chosen()
-        match what {
-            .Search(words) => s.words = words.clone(),
-            .Apart { one, other } => {
-                if !(d.kind("unlike") is .Some(unlike) && unlike.may.contains("make")) { return }
-                let a = (try scope.Id.parse(one)).ok() ?? return
-                let b = (try scope.Id.parse(other)).ok() ?? return
-                let id = d.fresh()
-                d.change([web.make("unlike", id, [web.put("one", a), web.put("other", b)])], t"Marked as different.")
-            },
-            .Take { id, field } if ids.contains(id) && s.after.is_some() && s.refusal.is_empty() => {
-                let .Some(i) = s.before.find_index({ row => row.id == id }) else { return }
-                let record = (try scope.Id.parse(id)).ok() ?? return
-                for f in merge_fields(k) {
-                    if !field.is_empty() && field != f.name || !f.differs(s.before) || !f.offered_by(s.before[i], ids) { continue }
-                    s.take.retain({ one => one.field != f.name })
-                    s.take.push(scope.many.Source { field: f.name.clone(), record })
-                }
-                s.preview(at.open, ids, mut d)
-            },
-            .Same => s.same = !s.same,
-            .Again => {
-                s.before = []
-                s.after = .None
-                s.preview(at.open, ids, mut d)
-            },
-            .Merge if s.after.is_some() && !s.seen.is_empty() && ids.contains(s.keeper) && s.refusal.is_empty() => {
-                s.saving = true
-                d.flights.push(web.Flight {
-                    id: s.call.clone(),
-                    steps: s.steps.clone(),
-                    expect: s.seen.clone(),
-                    report: true,
-                    says: std.json.encode(t"Merged."),
-                    turn: d.turn,
-                })
-            },
-            _ => (),
-        }
-    }
-    fn view(s: Self, at: DoublesAt, mut v: web.View) { s.draw(at, mut v) }
 }
 const DOUBLES: web.Look = web.look("doubles", [
     .Grow, .Stack(.S5), .Pad(.None, .Line), .PadSide(.Bottom, .S5), .Scrolls,

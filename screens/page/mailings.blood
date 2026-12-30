@@ -91,291 +91,297 @@ fn is_test(yes: bool) -> scope.Where {
 fn read_in(r: web.Record, field: str) -> str { r.text(field) }
 fn number_in(r: web.Record, field: str) -> u64 { (std.num.parse_f64(r.field(field)) ?? 0.0).to_u64() }
 impl web.Page<MailingsAt, MailingsSaid> for Mailings {
-    fn asks(mut s: Self, at: MailingsAt, mut d: web.Data) {
-        if d.bars("mailing") { return }
-        let me = d.kind("draft").is_some()
-        if me {
-            d.find(mut s.drafts, scope.Find {
-                kind: "draft",
-                fields: .Some(DRAFTED.split(" ")),
-                order: .Some(["-changed_at"]),
-                limit: .Some(MOST),
-                fits: .Some(is_so("state", "draft")),
-            })
-        }
-        d.find(mut s.went, scope.Find {
-            kind: "mailing",
-            fields: .Some(WENT.split(" ")),
-            order: .Some(["-goes_at"]),
+    fn asks(mut s: Self, at: MailingsAt, mut d: web.Data) { s.fetch(at, mut d) }
+
+    fn on(mut s: Self, mut at: MailingsAt, what: MailingsSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
+
+    fn view(s: Self, at: MailingsAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Mailings.fetch(mut s: Mailings, at: MailingsAt, mut d: web.Data) {
+    if d.bars("mailing") { return }
+    let me = d.kind("draft").is_some()
+    if me {
+        d.find(mut s.drafts, scope.Find {
+            kind: "draft",
+            fields: .Some(DRAFTED.split(" ")),
+            order: .Some(["-changed_at"]),
             limit: .Some(MOST),
-            fits: .Some(is_test(false)),
+            fits: .Some(is_so("state", "draft")),
         })
-        s.arrange(at)
-        if !s.turns.is_empty() {
-            match d.fate(s.turns) {
-                .Goes | .Late => (),
-                .Done => {
-                    s.turns = ""
-                    s.turns_to = ""
-                },
-                .No { why, code } => {
-                    s.turns = ""
-                    if code != "moved" { s.turns_to = ""; d.tell(why, true) } else if !s.turns_to.is_empty() { s.asks_first = why }
-                }
+    }
+    d.find(mut s.went, scope.Find {
+        kind: "mailing",
+        fields: .Some(WENT.split(" ")),
+        order: .Some(["-goes_at"]),
+        limit: .Some(MOST),
+        fits: .Some(is_test(false)),
+    })
+    s.arrange(at)
+    if !s.turns.is_empty() {
+        match d.fate(s.turns) {
+            .Goes | .Late => (),
+            .Done => {
+                s.turns = ""
+                s.turns_to = ""
+            },
+            .No { why, code } => {
+                s.turns = ""
+                if code != "moved" { s.turns_to = ""; d.tell(why, true) } else if !s.turns_to.is_empty() { s.asks_first = why }
             }
         }
-        if d.kind("design").is_some() {
-            d.find(mut s.designs, scope.Find {
-                kind: "design",
-                fields: .Some(["name", "content"]),
-                order: .Some(["name"]),
-                limit: .Some(200),
-            })
-        }
-        if d.kind("brand").is_some() { d.find(mut s.brand, scope.Find { kind: "brand", fields: .Some(["kit"]), limit: .Some(1) }) }
-        if me {
-            d.find(mut s.sent, scope.Find {
-                kind: "draft",
-                fields: .Some(["design"]),
-                limit: .Some(MOST),
-                fits: .Some(scope.Where { none: .Some([is_so("state", "draft")]) }),
-            })
-        }
-        s.sketches_them()
-        if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
-        if s.of != at.open {
-            s.of = at.open.clone()
-            s.reader = 0
-            s.sends = ""
-            s.unsent = ""
-            s.late = false
-            s.from = ""
-            s.when = ""
-            s.unknown = ""
-            s.last = .None
-            s.reads = .None
-        }
-        if !at.open.is_empty() && d.member.is_some() {
-            let chosen = (try std.json.decode<FromWhen>(d.kept("mailing ${at.open}"))).ok() ?? FromWhen {}
-            s.from = chosen.from
-            s.when = chosen.when
-        }
-        if !s.sends.is_empty() {
-            match d.fate(s.sends) {
-                .Goes => (),
-                .Late => s.late = true,
-                .Done => {
-                    s.sends = ""
-                    s.late = false
-                },
-                .No { why, .. } => {
-                    s.sends = ""
-                    s.late = false
-                    s.unsent = why
-                },
-            }
-        }
-        let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
-        if me { d.find(mut s.draft, web.only("draft", id)) }
-        let either = scope.Where { any: .Some([web.is("id", id), web.is("draft", id)]) }
-        d.find(mut s.mailing, scope.Find {
-            kind: "mailing",
-            order: .Some(["-made_at"]),
-            limit: .Some(1),
-            fits: .Some(scope.Where { all: .Some([either, is_test(false)]) }),
-        })
-        if s.draft.at(at.open) is .Some(mail) && read_in(mail, "state") == "sent" { d.keep("mailing ${at.open}", "") }
-        if s.live() is .Some(r) {
-            let (mailing, of) = (scope.Id.parse(r.id) catch { std.Malformed { .. } => return }, r.link("draft"))
-            d.asks(mut s.got, "mailing.shown", scope.mailings.Mailing { mailing })
-            if me && of is .Some(of) {
-                d.find(mut s.source, web.only("draft", of.id))
-                d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id: of.id })
-            } else {
-                s.source = web.Asked.none()
-            }
-            return
-        }
-        if s.draft.at(at.open).is_none() { return }
-        d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id })
-        d.find(mut s.tried, scope.Find {
-            kind: "mailing",
-            fields: .Some(["goes_at", "state", "gone"]),
-            order: .Some(["-goes_at"]),
-            limit: .Some(1),
-            fits: .Some(scope.Where { all: .Some([web.is("draft", id), is_test(true)]) }),
-        })
-        d.find(mut s.lists, scope.Find {
-            kind: "list",
-            fields: .Some(["name", "view", "people"]),
+    }
+    if d.kind("design").is_some() {
+        d.find(mut s.designs, scope.Find {
+            kind: "design",
+            fields: .Some(["name", "content"]),
             order: .Some(["name"]),
-            limit: .Some(MOST),
+            limit: .Some(200),
         })
-        let at_ = if web.moment(s.when) is .Some(it) && it.ms > d.now + s.ahead { s.when.clone() } else { "" }
-        s.asked = Looks { draft: "$id", at: at_, from: if s.from == s.unknown { "" } else { s.from.clone() } }
+    }
+    if d.kind("brand").is_some() { d.find(mut s.brand, scope.Find { kind: "brand", fields: .Some(["kit"]), limit: .Some(1) }) }
+    if me {
+        d.find(mut s.sent, scope.Find {
+            kind: "draft",
+            fields: .Some(["design"]),
+            limit: .Some(MOST),
+            fits: .Some(scope.Where { none: .Some([is_so("state", "draft")]) }),
+        })
+    }
+    s.sketches_them()
+    if d.kind("mailing").is_some() { d.asks(mut s.standing, "mailings.standing", scope.Nothing {}) }
+    if s.of != at.open {
+        s.of = at.open.clone()
+        s.reader = 0
+        s.sends = ""
+        s.unsent = ""
+        s.late = false
+        s.from = ""
+        s.when = ""
+        s.unknown = ""
+        s.last = .None
+        s.reads = .None
+    }
+    if !at.open.is_empty() && d.member.is_some() {
+        let chosen = (try std.json.decode<FromWhen>(d.kept("mailing ${at.open}"))).ok() ?? FromWhen {}
+        s.from = chosen.from
+        s.when = chosen.when
+    }
+    if !s.sends.is_empty() {
+        match d.fate(s.sends) {
+            .Goes => (),
+            .Late => s.late = true,
+            .Done => {
+                s.sends = ""
+                s.late = false
+            },
+            .No { why, .. } => {
+                s.sends = ""
+                s.late = false
+                s.unsent = why
+            },
+        }
+    }
+    let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
+    if me { d.find(mut s.draft, web.only("draft", id)) }
+    let either = scope.Where { any: .Some([web.is("id", id), web.is("draft", id)]) }
+    d.find(mut s.mailing, scope.Find {
+        kind: "mailing",
+        order: .Some(["-made_at"]),
+        limit: .Some(1),
+        fits: .Some(scope.Where { all: .Some([either, is_test(false)]) }),
+    })
+    if s.draft.at(at.open) is .Some(mail) && read_in(mail, "state") == "sent" { d.keep("mailing ${at.open}", "") }
+    if s.live() is .Some(r) {
+        let (mailing, of) = (scope.Id.parse(r.id) catch { std.Malformed { .. } => return }, r.link("draft"))
+        d.asks(mut s.got, "mailing.shown", scope.mailings.Mailing { mailing })
+        if me && of is .Some(of) {
+            d.find(mut s.source, web.only("draft", of.id))
+            d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id: of.id })
+        } else {
+            s.source = web.Asked.none()
+        }
+        return
+    }
+    if s.draft.at(at.open).is_none() { return }
+    d.asks(mut s.whole, "draft.open", scope.designer.OpenMail { kind: .Draft, id })
+    d.find(mut s.tried, scope.Find {
+        kind: "mailing",
+        fields: .Some(["goes_at", "state", "gone"]),
+        order: .Some(["-goes_at"]),
+        limit: .Some(1),
+        fits: .Some(scope.Where { all: .Some([web.is("draft", id), is_test(true)]) }),
+    })
+    d.find(mut s.lists, scope.Find {
+        kind: "list",
+        fields: .Some(["name", "view", "people"]),
+        order: .Some(["name"]),
+        limit: .Some(MOST),
+    })
+    let at_ = if web.moment(s.when) is .Some(it) && it.ms > d.now + s.ahead { s.when.clone() } else { "" }
+    s.asked = Looks { draft: "$id", at: at_, from: if s.from == s.unknown { "" } else { s.from.clone() } }
+    d.asks(mut s.look, "mailing.look", s.asked)
+    let plain = web.step("mailing.look", Looks { draft: "$id", at: s.asked.at.clone() })
+    if s.look.now.is_none() && !s.look.sorry.is_empty() && !s.asked.from.is_empty() {
+        s.unknown = s.from.clone()
+        s.asked.from = ""
+        let _ = d.known.modify(plain, { mut k => k.old = true })
         d.asks(mut s.look, "mailing.look", s.asked)
-        let plain = web.step("mailing.look", Looks { draft: "$id", at: s.asked.at.clone() })
-        if s.look.now.is_none() && !s.look.sorry.is_empty() && !s.asked.from.is_empty() {
-            s.unknown = s.from.clone()
-            s.asked.from = ""
-            let _ = d.known.modify(plain, { mut k => k.old = true })
-            d.asks(mut s.look, "mailing.look", s.asked)
-        } else if !s.unknown.is_empty()
-            && s.look.now is .Some(look)
-            && look.senders.any({ one => one.address == s.unknown })
-            && d.known.get_view(plain) is .Some(k)
-            && !k.old
-            && !k.flies
-        {
-            s.unknown = ""
-        }
-        if s.look.now is .Some(look) {
-            if !(s.last is .Some(it) && it.seen == look.seen) { s.last = .Some(look.clone()) }
-            let ask = web.step("mailing.look", s.asked)
-            let came = if d.known.get_view(ask) is .Some(k) { k.came } else { d.now }
-            s.ahead = (std.num.parse_i64(look.seen.split(".")[0]) ?? came / 1_000) * 1_000 - came
-            if d.now - came > 600_000 { let _ = d.known.modify(ask, { mut k => k.old = true }) }
-            let values: Option<scope.designer.Values> = if look.first is .Some(first) { .Some(first.values.clone()) } else { .None }
-            let gets = mail_gets(look)
-            if s.reader > 0 && s.reader < gets.len() && look.people[gets[s.reader]].id is .Some(who) && values is .Some(first) {
-                d.find(mut s.person, scope.Find { fields: .Some(["given", "title", "company", "responsible"]), ..web.only("person", who) })
-                let .Some(r) = s.person.by(who) else { return }
-                let theirs = first.clone()
-                values = .Some(scope.designer.Values {
-                    first_name: said_or_none(read_in(r, "given")),
-                    title: said_or_none(read_in(r, "title")),
-                    company: said_or_none(web.name_of(r.link("company"))),
-                    owner_name: said_or_none(web.name_of(r.link("responsible"))),
-                    ..theirs
-                })
-            }
-            let reads = scope.designer.DrawMail { kind: .Draft, id, values }
-            d.asks(mut s.letter, "draft.draw", reads)
-            s.reads = .Some(reads)
-        }
+    } else if !s.unknown.is_empty()
+        && s.look.now is .Some(look)
+        && look.senders.any({ one => one.address == s.unknown })
+        && d.known.get_view(plain) is .Some(k)
+        && !k.old
+        && !k.flies
+    {
+        s.unknown = ""
     }
+    if s.look.now is .Some(look) {
+        if !(s.last is .Some(it) && it.seen == look.seen) { s.last = .Some(look.clone()) }
+        let ask = web.step("mailing.look", s.asked)
+        let came = if d.known.get_view(ask) is .Some(k) { k.came } else { d.now }
+        s.ahead = (std.num.parse_i64(look.seen.split(".")[0]) ?? came / 1_000) * 1_000 - came
+        if d.now - came > 600_000 { let _ = d.known.modify(ask, { mut k => k.old = true }) }
+        let values: Option<scope.designer.Values> = if look.first is .Some(first) { .Some(first.values.clone()) } else { .None }
+        let gets = mail_gets(look)
+        if s.reader > 0 && s.reader < gets.len() && look.people[gets[s.reader]].id is .Some(who) && values is .Some(first) {
+            d.find(mut s.person, scope.Find { fields: .Some(["given", "title", "company", "responsible"]), ..web.only("person", who) })
+            let .Some(r) = s.person.by(who) else { return }
+            let theirs = first.clone()
+            values = .Some(scope.designer.Values {
+                first_name: said_or_none(read_in(r, "given")),
+                title: said_or_none(read_in(r, "title")),
+                company: said_or_none(web.name_of(r.link("company"))),
+                owner_name: said_or_none(web.name_of(r.link("responsible"))),
+                ..theirs
+            })
+        }
+        let reads = scope.designer.DrawMail { kind: .Draft, id, values }
+        d.asks(mut s.letter, "draft.draw", reads)
+        s.reads = .Some(reads)
+    }
+}
 
-    fn on(mut s: Self, mut at: MailingsAt, what: MailingsSaid, mut d: web.Data) {
-        match what {
-            .Filter(words) => at.words = words.clone(),
-            .Unfold => s.unfolds = !s.unfolds,
-            .Reads(by) => s.reader = by,
-            .From(address) => { s.from = address.clone(); s.keeps_chosen(at.open, mut d) },
-            .At(when) => { s.when = when.clone(); s.keeps_chosen(at.open, mut d) },
-            .Subject { draft, text } => {
-                let .Some(r) = s.draft.by(draft) else { return }
-                let was = std.json.decode<std.json.Value>(r.field("content")) ?? return
-                let .Object { keys, values } = was else { return }
-                let now = std.json.object()
-                for i in 0..keys.len() { if keys.get(i) != "subject" { now.push(keys.get(i), values.get(i).clone()) } }
-                now.push("subject", .Str { value: text.trim().clone() })
-                d.change([web.set("draft", draft, [web.put("content", now.finish()).from(was)])], t"The subject is saved.")
-            },
-            .New { name, design } => {
-                let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [web.put("name", name), web.shows_as("state", "draft")])
-                let (begins, lang): (str, str) = ("[]", letter.lang_of(if s.brand.len() > 0 { s.brand.row(0).field("kit") } else { "{}" }))
-                if design is .Some(of) && s.designs.by(of) is .Some(it) {
-                    puts.push(web.put_link("design", web.Link { id: of, name: .Some(read_in(it, "name")) }))
-                    lang = letter.lang_of(it.field("content"))
-                    begins = mail_new_ids(part_of_json(it.field("content"), "starter"), "$id")
-                }
-                puts.push(web.put("content", content_of(letter.in_lang(
-                    "{\"subject\":\"\",\"preheader\":\"\",\"sections\":$begins}",
-                    lang,
-                ))))
-                d.change([web.make("draft", id, puts)], t"$name added.")
-                d.go(web.to("designer", LetterAt { open: "$id" }))
-            },
-            .Copy { of, name } => {
-                let there: Option<web.Record> = if s.draft.by(of) is .Some(it) {
-                    .Some(it.to_owned())
-                } else if s.source.by(of) is .Some(it) {
-                    .Some(it.to_owned())
-                } else {
-                    .None
-                }
-                let .Some(r) = there else { return }
-                if r.link("design").is_none() && s.whole.now is .Some(it) && it.design.is_some() {
-                    let no = t"Couldn't copy. The design ${web.or_empty(it.design_name)} is in the trash."
-                    d.tell(no.key, true, "", no.holds)
-                    return
-                }
-                let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [
-                    web.put("name", name), web.shows_as("state", "draft"),
-                    web.put("content", std.json.decode<std.json.Value>(r.field("content")) ?? .Null),
-                ])
-                for field in ["design", "list"] { if r.link(field) is .Some(to) { puts.push(web.put_link(field, to)) } }
-                if r.field("ground") != "null" { puts.push(web.put("ground", read_in(r, "ground"))) }
-                d.change([web.make("draft", id, puts)], t"$name added.")
-                at.open = "$id"
-            },
-            .Send { draft, from, at: when, seen } => {
-                if !d.may_send() { d.tell(web.not_open().key, true); return }
-                if !s.sends.is_empty() { return }
-                s.unsent = ""
-                let ask = scope.mailings.WriteMailing {
-                    draft,
-                    from: from.clone(),
-                    at: .Some(
-                        if when.is_empty() {
-                            std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + s.ahead + BRAKE) * 1_000_000 })
-                        } else {
-                            when.clone()
-                        },
-                    ),
-                    seen: seen.clone(),
-                }
-                s.sends = d.sends_here([scope.Step { name: "mailing.write", input: std.json.encode(ask) }], t"Mailing planned.", true)
-            },
-            .Test { draft, from, to } => if !d.may_send() {
-                d.tell(web.not_open().key, true)
+priv fn Mailings.handle(mut s: Mailings, mut at: MailingsAt, what: MailingsSaid, mut d: web.Data) {
+    match what {
+        .Filter(words) => at.words = words.clone(),
+        .Unfold => s.unfolds = !s.unfolds,
+        .Reads(by) => s.reader = by,
+        .From(address) => { s.from = address.clone(); s.keeps_chosen(at.open, mut d) },
+        .At(when) => { s.when = when.clone(); s.keeps_chosen(at.open, mut d) },
+        .Subject { draft, text } => {
+            let .Some(r) = s.draft.by(draft) else { return }
+            let was = std.json.decode<std.json.Value>(r.field("content")) ?? return
+            let .Object { keys, values } = was else { return }
+            let now = std.json.object()
+            for i in 0..keys.len() { if keys.get(i) != "subject" { now.push(keys.get(i), values.get(i).clone()) } }
+            now.push("subject", .Str { value: text.trim().clone() })
+            d.change([web.set("draft", draft, [web.put("content", now.finish()).from(was)])], t"The subject is saved.")
+        },
+        .New { name, design } => {
+            let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [web.put("name", name), web.shows_as("state", "draft")])
+            let (begins, lang): (str, str) = ("[]", letter.lang_of(if s.brand.len() > 0 { s.brand.row(0).field("kit") } else { "{}" }))
+            if design is .Some(of) && s.designs.by(of) is .Some(it) {
+                puts.push(web.put_link("design", web.Link { id: of, name: .Some(read_in(it, "name")) }))
+                lang = letter.lang_of(it.field("content"))
+                begins = mail_new_ids(part_of_json(it.field("content"), "starter"), "$id")
+            }
+            puts.push(web.put("content", content_of(letter.in_lang(
+                "{\"subject\":\"\",\"preheader\":\"\",\"sections\":$begins}",
+                lang,
+            ))))
+            d.change([web.make("draft", id, puts)], t"$name added.")
+            d.go(web.to("designer", LetterAt { open: "$id" }))
+        },
+        .Copy { of, name } => {
+            let there: Option<web.Record> = if s.draft.by(of) is .Some(it) {
+                .Some(it.to_owned())
+            } else if s.source.by(of) is .Some(it) {
+                .Some(it.to_owned())
             } else {
-                let _ = d.sends_here(
-                    [scope.Step {
-                        name: "mailing.test",
-                        input: std.json.encode(scope.mailings.TestMailing { draft, to: to.clone(), from: from.clone() }),
-                    }],
-                    t"Sending a test to $to.",
-                )
-            },
-            .Forget => { s.asks_first = ""; s.turns_to = "" },
-            .Turn { to, waiting } => {
-                let up = to == "on" || to == "test" && !(s.standing.now is .Some(now) && now.mode == "on")
-                if up && !d.may_send() { d.tell(web.not_open().key, true); return }
-                s.asks_first = ""
-                s.turns_to = to.clone()
-                s.turns = d.sends_here([scope.Step {
-                    name: "mailings.turn",
-                    input: std.json.encode(scope.mailings.Turn { to: to.clone(), waiting: said_or_none(waiting) }),
-                }], t"Mailings changed.", true)
-            },
-            .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"Mailing stopped.", true),
-            .Move { mailing, at: when, was } => {
-                if !d.may_send() { d.tell(web.not_open().key, true); return }
-                let ask = Moves { mailing, at: when.clone(), from: was.clone() }
-                let _ = d.sends_here([scope.Step { name: "mailing.move", input: std.json.encode(ask) }], t"Time changed.")
-            },
-        }
-    }
-
-    fn view(s: Self, at: MailingsAt, mut v: web.View) {
-        if !at.open.is_empty() && s.live().is_none() && s.is_draft(at.open) { mail_writes(mut v, s, at); return }
-        let shuts = web.go(web.to("mailings", MailingsAt { open: "", ..at.clone() }))
-        let keys: Vec<web.Set> = [.Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]
-        if s.place_of(at.open) is .Some(i) {
-            let (before, after): (str, str) = ("", "")
-            for n in 0..s.lines.all.len() {
-                if !s.lines.all[n].draft {
-                    let to = web.to("mailings", MailingsAt { open: s.lines.all[n].id.clone(), ..at.clone() })
-                    if n < i { before = to } else if n > i && after.is_empty() { after = to }
-                }
+                .None
             }
-            keys.append_move(keys_between(before, after))
-        } else if at.open.is_empty() { keys.push(.Keys("j", web.focus(web.NOW))) }
-        part.beside(mut v, keys) { v =>
-            all_of_them(mut v, s, at)
-            if !at.open.is_empty() { mail_came_of(mut v, s, at) }
+            let .Some(r) = there else { return }
+            if r.link("design").is_none() && s.whole.now is .Some(it) && it.design.is_some() {
+                let no = t"Couldn't copy. The design ${web.or_empty(it.design_name)} is in the trash."
+                d.tell(no.key, true, "", no.holds)
+                return
+            }
+            let (id, puts): (scope.Id, Vec<web.Put>) = (d.fresh(), [
+                web.put("name", name), web.shows_as("state", "draft"),
+                web.put("content", std.json.decode<std.json.Value>(r.field("content")) ?? .Null),
+            ])
+            for field in ["design", "list"] { if r.link(field) is .Some(to) { puts.push(web.put_link(field, to)) } }
+            if r.field("ground") != "null" { puts.push(web.put("ground", read_in(r, "ground"))) }
+            d.change([web.make("draft", id, puts)], t"$name added.")
+            at.open = "$id"
+        },
+        .Send { draft, from, at: when, seen } => {
+            if !d.may_send() { d.tell(web.not_open().key, true); return }
+            if !s.sends.is_empty() { return }
+            s.unsent = ""
+            let ask = scope.mailings.WriteMailing {
+                draft,
+                from: from.clone(),
+                at: .Some(
+                    if when.is_empty() {
+                        std.time.format_rfc3339(std.time.Timestamp { ns: (d.now + s.ahead + BRAKE) * 1_000_000 })
+                    } else {
+                        when.clone()
+                    },
+                ),
+                seen: seen.clone(),
+            }
+            s.sends = d.sends_here([scope.Step { name: "mailing.write", input: std.json.encode(ask) }], t"Mailing planned.", true)
+        },
+        .Test { draft, from, to } => if !d.may_send() {
+            d.tell(web.not_open().key, true)
+        } else {
+            let _ = d.sends_here(
+                [scope.Step {
+                    name: "mailing.test",
+                    input: std.json.encode(scope.mailings.TestMailing { draft, to: to.clone(), from: from.clone() }),
+                }],
+                t"Sending a test to $to.",
+            )
+        },
+        .Forget => { s.asks_first = ""; s.turns_to = "" },
+        .Turn { to, waiting } => {
+            let up = to == "on" || to == "test" && !(s.standing.now is .Some(now) && now.mode == "on")
+            if up && !d.may_send() { d.tell(web.not_open().key, true); return }
+            s.asks_first = ""
+            s.turns_to = to.clone()
+            s.turns = d.sends_here([scope.Step {
+                name: "mailings.turn",
+                input: std.json.encode(scope.mailings.Turn { to: to.clone(), waiting: said_or_none(waiting) }),
+            }], t"Mailings changed.", true)
+        },
+        .Stop(mailing) => d.does("mailing.stop", scope.mailings.Mailing { mailing }, t"Mailing stopped.", true),
+        .Move { mailing, at: when, was } => {
+            if !d.may_send() { d.tell(web.not_open().key, true); return }
+            let ask = Moves { mailing, at: when.clone(), from: was.clone() }
+            let _ = d.sends_here([scope.Step { name: "mailing.move", input: std.json.encode(ask) }], t"Time changed.")
+        },
+    }
+}
+
+priv fn Mailings.render(s: Mailings, at: MailingsAt, mut v: web.View) {
+    if !at.open.is_empty() && s.live().is_none() && s.is_draft(at.open) { mail_writes(mut v, s, at); return }
+    let shuts = web.go(web.to("mailings", MailingsAt { open: "", ..at.clone() }))
+    let keys: Vec<web.Set> = [.Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]
+    if s.place_of(at.open) is .Some(i) {
+        let (before, after): (str, str) = ("", "")
+        for n in 0..s.lines.all.len() {
+            if !s.lines.all[n].draft {
+                let to = web.to("mailings", MailingsAt { open: s.lines.all[n].id.clone(), ..at.clone() })
+                if n < i { before = to } else if n > i && after.is_empty() { after = to }
+            }
         }
+        keys.append_move(keys_between(before, after))
+    } else if at.open.is_empty() { keys.push(.Keys("j", web.focus(web.NOW))) }
+    part.beside(mut v, keys) { v =>
+        all_of_them(mut v, s, at)
+        if !at.open.is_empty() { mail_came_of(mut v, s, at) }
     }
 }
 

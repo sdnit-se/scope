@@ -63,101 +63,107 @@ struct NightAsk { trial: bool }
 
 const NIGHTS: u64 = 30
 impl web.Page<BooksAt, BooksSaid> for Bookkeeping {
-    fn asks(mut s: Self, _at: BooksAt, mut d: web.Data) {
-        if d.kind("night").is_none() { return }
-        d.find(mut s.night, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(1) })
-        d.find(mut s.nights, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(NIGHTS) })
-        d.find(mut s.companies, scope.Find { kind: "company", order: .Some(["name"]), limit: .Some(2_000) })
-        d.find(mut s.real, scope.Find {
-            kind: "night",
-            order: .Some(["-made_at"]),
-            limit: .Some(1),
-            fits: .Some(scope.Where { none: .Some([scope.Where { field: .Some("trial"), equals: .Some(.Bool { value: true }) }]) }),
+    fn asks(mut s: Self, _at: BooksAt, mut d: web.Data) { s.fetch(_at, mut d) }
+    fn on(mut s: Self, mut _at: BooksAt, what: BooksSaid, mut d: web.Data) { s.handle(mut _at, what, mut d) }
+    fn view(s: Self, at: BooksAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Bookkeeping.fetch(mut s: Bookkeeping, _at: BooksAt, mut d: web.Data) {
+    if d.kind("night").is_none() { return }
+    d.find(mut s.night, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(1) })
+    d.find(mut s.nights, scope.Find { kind: "night", order: .Some(["-made_at"]), limit: .Some(NIGHTS) })
+    d.find(mut s.companies, scope.Find { kind: "company", order: .Some(["name"]), limit: .Some(2_000) })
+    d.find(mut s.real, scope.Find {
+        kind: "night",
+        order: .Some(["-made_at"]),
+        limit: .Some(1),
+        fits: .Some(scope.Where { none: .Some([scope.Where { field: .Some("trial"), equals: .Some(.Bool { value: true }) }]) }),
+    })
+    if !d.kind("company").is_none() {
+        d.find(mut s.numbered, scope.Find {
+            kind: "company",
+            order: .Some(["name"]),
+            limit: .Some(2_000),
+            fits: .Some(scope.Where { field: .Some("kleer_numbers"), empty: .Some(false) }),
         })
-        if !d.kind("company").is_none() {
-            d.find(mut s.numbered, scope.Find {
-                kind: "company",
-                order: .Some(["name"]),
-                limit: .Some(2_000),
-                fits: .Some(scope.Where { field: .Some("kleer_numbers"), empty: .Some(false) }),
-            })
-        }
-        if d.kind("setting").is_some() {
-            s.set.asks_filled(mut d)
-        }
-        let held: Vec<HeldBack> = if s.night.len() > 0 { s.night.row(0).held.clone() ?? [] } else { [] }
-        for (kind, n) in [("person", 0u64), ("deal", 1u64), ("assignment", 2u64), ("month", 3u64), ("company", 4u64), ("month", 5u64)] {
-            let ids: Vec<str> = []
-            for one in held {
-                if one.kind == kind && !one.make && (n != 5 || one.trash == .Some(false)) && ids.len() < 2_000 && one.id is .Some(id) {
-                    ids.push("$id")
-                }
-                let at = if n == 4 { has_set(one, "company") } else { "" }
-                if !at.is_empty() && !ids.contains(at) && ids.len() < 2_000 { ids.push(at) }
+    }
+    if d.kind("setting").is_some() {
+        s.set.asks_filled(mut d)
+    }
+    let held: Vec<HeldBack> = if s.night.len() > 0 { s.night.row(0).held.clone() ?? [] } else { [] }
+    for (kind, n) in [("person", 0u64), ("deal", 1u64), ("assignment", 2u64), ("month", 3u64), ("company", 4u64), ("month", 5u64)] {
+        let ids: Vec<str> = []
+        for one in held {
+            if one.kind == kind && !one.make && (n != 5 || one.trash == .Some(false)) && ids.len() < 2_000 && one.id is .Some(id) {
+                ids.push("$id")
             }
-            if ids.is_empty() { continue }
-            let ask = scope.Find { kind: kind.clone(), limit: .Some(2_000), fits: one_of("id", ids), trashed: n == 5 }
-            if n == 0 {
-                d.find(mut s.people, ask)
-            } else if n == 1 {
-                d.find(mut s.deals, ask)
-            } else if n == 2 {
-                d.find(mut s.assignments, ask)
-            } else if n == 3 {
-                d.find(mut s.months, ask)
-            } else if n == 4 {
-                d.find(mut s.spoken, ask)
-            } else {
-                d.find(mut s.back, ask)
-            }
+            let at = if n == 4 { has_set(one, "company") } else { "" }
+            if !at.is_empty() && !ids.contains(at) && ids.len() < 2_000 { ids.push(at) }
+        }
+        if ids.is_empty() { continue }
+        let ask = scope.Find { kind: kind.clone(), limit: .Some(2_000), fits: one_of("id", ids), trashed: n == 5 }
+        if n == 0 {
+            d.find(mut s.people, ask)
+        } else if n == 1 {
+            d.find(mut s.deals, ask)
+        } else if n == 2 {
+            d.find(mut s.assignments, ask)
+        } else if n == 3 {
+            d.find(mut s.months, ask)
+        } else if n == 4 {
+            d.find(mut s.spoken, ask)
+        } else {
+            d.find(mut s.back, ask)
         }
     }
-    fn on(mut s: Self, mut _at: BooksAt, what: BooksSaid, mut d: web.Data) {
-        match what {
-            .Read(trial) => d.does("kleer.night", NightAsk { trial }, if trial { t"Preparing preview…" } else { t"Reading Kleer…" }, true),
-            .Pair { number, company } => {
-                let id = scope.Id.parse(web.text_in(std.json.encode(company))) catch { std.Malformed { .. } => return }
-                let had = s.numbers_of(id)
-                let all = had.clone()
-                all.push("$number")
-                let was: Option<Vec<str>> = if had.is_empty() { .None } else { .Some(had) }
-                d.change([web.set("company", id, [web.put("kleer_numbers", all).from(was)])], t"Customer linked.")
-            },
-            .Make { number, name } => {
-                let (id, numbers): (scope.Id, Vec<str>) = (d.fresh(), ["$number"])
-                d.change(
-                    [web.make("company", id, [web.put("name", name.trim()), web.put("kleer_numbers", numbers)])],
-                    t"${name.trim()} added.",
-                )
-            },
-            .Unpair { number, company } => {
-                let had = s.numbers_of(company)
-                d.change(
-                    [web.set("company", company, [web.put("kleer_numbers", [one.clone() for one in had if one != "$number"]).from(had)])],
-                    t"Customer unlinked.",
-                )
-            },
-        }
+}
+
+priv fn Bookkeeping.handle(mut s: Bookkeeping, mut _at: BooksAt, what: BooksSaid, mut d: web.Data) {
+    match what {
+        .Read(trial) => d.does("kleer.night", NightAsk { trial }, if trial { t"Preparing preview…" } else { t"Reading Kleer…" }, true),
+        .Pair { number, company } => {
+            let id = scope.Id.parse(web.text_in(std.json.encode(company))) catch { std.Malformed { .. } => return }
+            let had = s.numbers_of(id)
+            let all = had.clone()
+            all.push("$number")
+            let was: Option<Vec<str>> = if had.is_empty() { .None } else { .Some(had) }
+            d.change([web.set("company", id, [web.put("kleer_numbers", all).from(was)])], t"Customer linked.")
+        },
+        .Make { number, name } => {
+            let (id, numbers): (scope.Id, Vec<str>) = (d.fresh(), ["$number"])
+            d.change(
+                [web.make("company", id, [web.put("name", name.trim()), web.put("kleer_numbers", numbers)])],
+                t"${name.trim()} added.",
+            )
+        },
+        .Unpair { number, company } => {
+            let had = s.numbers_of(company)
+            d.change(
+                [web.set("company", company, [web.put("kleer_numbers", [one.clone() for one in had if one != "$number"]).from(had)])],
+                t"Customer unlinked.",
+            )
+        },
     }
-    fn view(s: Self, at: BooksAt, mut v: web.View) {
-        part.settings_page(mut v, "/bookkeeping", t"Bookkeeping") { v =>
-            if v.kind("night").is_none() { if !v.kinds.is_empty() { part.empty(mut v, t"No access to bookkeeping.") }; return }
-            if s.night.len() == 0 && s.night.state() is .Waits { part.stands(mut v, .Waits, 0, t"Fetching ..."); return }
-            v.el("div", part.LINES, []) { v =>
-                last_night(mut v, s)
-                if s.night.len() > 0 {
-                    let night = s.night.row(0).to_owned()
-                    pairs(mut v, s, night.unpaired.clone() ?? [])
-                    names_there(mut v, s, night.unknown.clone() ?? [])
-                    held_back(mut v, s, night)
-                }
-                if part.may(v, "setting change") {
-                    v.el("div", web.PLAIN, [.Key("connection")]) { v =>
-                        set_filled(mut v, s.set, SettingsAt { open: "connections", at: at.at.clone() }, t"The connection", of_kleer())
-                    }
-                }
-                each_night(mut v, s)
+}
+
+priv fn Bookkeeping.render(s: Bookkeeping, at: BooksAt, mut v: web.View) {
+    part.settings_page(mut v, "/bookkeeping", t"Bookkeeping") { v =>
+        if v.kind("night").is_none() { if !v.kinds.is_empty() { part.empty(mut v, t"No access to bookkeeping.") }; return }
+        if s.night.len() == 0 && s.night.state() is .Waits { part.stands(mut v, .Waits, 0, t"Fetching ..."); return }
+        v.el("div", part.LINES, []) { v =>
+            last_night(mut v, s)
+            if s.night.len() > 0 {
+                let night = s.night.row(0).to_owned()
+                pairs(mut v, s, night.unpaired.clone() ?? [])
+                names_there(mut v, s, night.unknown.clone() ?? [])
+                held_back(mut v, s, night)
             }
+            if part.may(v, "setting change") {
+                v.el("div", web.PLAIN, [.Key("connection")]) { v =>
+                    set_filled(mut v, s.set, SettingsAt { open: "connections", at: at.at.clone() }, t"The connection", of_kleer())
+                }
+            }
+            each_night(mut v, s)
         }
     }
 }

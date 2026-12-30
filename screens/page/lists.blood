@@ -31,94 +31,100 @@ pub enum ListsSaid {
 struct ListAdds { list: scope.Id, from: scope.Id }
 
 impl web.Page<ListsAt, ListsSaid> for Lists {
-    fn asks(mut s: Self, at: ListsAt, mut d: web.Data) {
-        d.find(mut s.lists, scope.Find {
-            kind: "list",
-            fields: .Some(["name", "description", "view", "people", "changed_at"]),
-            order: .Some(["name"]),
-            limit: .Some(MOST),
-        })
-        d.asks(mut s.follows, "list.follows", scope.Nothing {})
-        if d.kind("brand").is_some() { d.find(mut s.brand, BRAND.clone()) }
-        let sort = if at.sort.is_empty() { "name" } else { at.sort.clone() }
-        s.shown.picks(
-            s.lists, sort, at.words,
-            { r, field =>
-                if field == "people" {
-                    "${1_000_000 + on_it(r)}"
-                } else if field == "changed_at" {
-                    read_in(r, field)
-                } else {
-                    part.sorts_as(read_in(r, "name"))
-                }
-            },
-            { r => "${read_in(r, "name")} ${read_in(r, "description")} ${web.name_of(r.link("view"))}" },
-        )
-        if s.of != at.open { s.of = at.open.clone(); s.words = ""; s.many = 50 }
-        let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
-        d.find(mut s.whole, web.only("list", id))
-        d.asks(mut s.people, "audience", scope.audience.AskAudience { list: id })
-        d.find(mut s.placed, scope.Find { kind: "listed", limit: .Some(MOST), fits: .Some(web.is("list", id)) })
-        d.find(mut s.views, scope.Find { kind: "view", order: .Some(["name"]), limit: .Some(200), fits: .Some(is_so("kind", "person")) })
-    }
+    fn asks(mut s: Self, at: ListsAt, mut d: web.Data) { s.fetch(at, mut d) }
 
-    fn on(mut s: Self, mut at: ListsAt, what: ListsSaid, mut d: web.Data) {
-        match what {
-            .Filter(words) => at.words = words.clone(),
-            .Among(words) => { s.words = words.clone(); s.many = 50 },
-            .More => s.many += 200,
-            .ToPeople => { d.go("/people"); d.tell(t"Search or filter, and then press Save list.".key) },
-            .New(name) => {
-                let id = d.fresh()
-                d.change([web.make("list", id, [web.put("name", name.trim())])], t"${name.trim()} added.")
-                at.open = "$id"
-            },
-            .AddFrom { list, from } => {
-                if (try scope.Id.parse(from)).ok() is .Some(other) { d.does("list.add", ListAdds { list, from: other }, t"People added.") }
-            },
-            .Copy { list, name } => {
-                let .Some(r) = s.lists.by(list) else { return }
-                let (id, view) = (d.fresh(), r.link("view"))
-                let puts: Vec<web.Put> = [web.put("name", name), web.put("description", read_in(r, "description"))]
-                if view is .Some(to) { puts.push(web.put_link("view", to)) }
-                d.change([web.make("list", id, puts)], t"$name added.")
-                if view.is_none() && !s.is_closed(list) {
-                    let last = d.flights.len() - 1
-                    let steps = d.flights[last].steps
-                    d.flights[last].steps = "${steps[..steps.len() - 1]},${web.step("list.add", ListAdds { list: id, from: list })}]"
-                }
-                at.open = "$id"
-            },
-            .TakeOff(placed) => d.change([web.trash("listed", placed)], t"Removed from the list."),
-            .Follow { list, view, name, was } => {
-                let put = if view is .Some(to) {
-                    web.put_link("view", web.Link { id: to, name: .Some(name.clone()) })
-                } else {
-                    web.put<Option<scope.Id>>("view", .None)
-                }
-                d.change(
-                    [web.set("list", list, [put.from(was)])],
-                    if view.is_some() { t"People now come from $name." } else { t"People are now picked by hand." },
-                )
-            },
-            .WriteTo { list, name } => {
-                let (id, lang) = (d.fresh(), letter.lang_of(if s.brand.len() > 0 { s.brand.row(0).field("kit") } else { "{}" }))
-                d.change([web.make("draft", id, [
-                    web.put("name", name), web.shows_as("state", "draft"),
-                    web.put("content", content_of(letter.in_lang("{\"subject\":\"\",\"preheader\":\"\",\"sections\":[]}", lang))),
-                    web.put_link("list", web.Link { id: list, name: .Some(name.clone()) }),
-                ])], t"$name added.")
-                d.go(web.to("mailings", MailingsAt { open: "$id" }))
-            },
-        }
-    }
+    fn on(mut s: Self, mut at: ListsAt, what: ListsSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
 
-    fn view(s: Self, at: ListsAt, mut v: web.View) {
-        let shuts = web.go(web.to("lists", ListsAt { open: "", ..at.clone() }))
-        part.beside(mut v, [.Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]) { v =>
-            lists_of(mut v, s, at)
-            if !at.open.is_empty() { on_the_list(mut v, s, at) }
-        }
+    fn view(s: Self, at: ListsAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Lists.fetch(mut s: Lists, at: ListsAt, mut d: web.Data) {
+    d.find(mut s.lists, scope.Find {
+        kind: "list",
+        fields: .Some(["name", "description", "view", "people", "changed_at"]),
+        order: .Some(["name"]),
+        limit: .Some(MOST),
+    })
+    d.asks(mut s.follows, "list.follows", scope.Nothing {})
+    if d.kind("brand").is_some() { d.find(mut s.brand, BRAND.clone()) }
+    let sort = if at.sort.is_empty() { "name" } else { at.sort.clone() }
+    s.shown.picks(
+        s.lists, sort, at.words,
+        { r, field =>
+            if field == "people" {
+                "${1_000_000 + on_it(r)}"
+            } else if field == "changed_at" {
+                read_in(r, field)
+            } else {
+                part.sorts_as(read_in(r, "name"))
+            }
+        },
+        { r => "${read_in(r, "name")} ${read_in(r, "description")} ${web.name_of(r.link("view"))}" },
+    )
+    if s.of != at.open { s.of = at.open.clone(); s.words = ""; s.many = 50 }
+    let .Some(id) = (try scope.Id.parse(at.open)).ok() else { return }
+    d.find(mut s.whole, web.only("list", id))
+    d.asks(mut s.people, "audience", scope.audience.AskAudience { list: id })
+    d.find(mut s.placed, scope.Find { kind: "listed", limit: .Some(MOST), fits: .Some(web.is("list", id)) })
+    d.find(mut s.views, scope.Find { kind: "view", order: .Some(["name"]), limit: .Some(200), fits: .Some(is_so("kind", "person")) })
+}
+
+priv fn Lists.handle(mut s: Lists, mut at: ListsAt, what: ListsSaid, mut d: web.Data) {
+    match what {
+        .Filter(words) => at.words = words.clone(),
+        .Among(words) => { s.words = words.clone(); s.many = 50 },
+        .More => s.many += 200,
+        .ToPeople => { d.go("/people"); d.tell(t"Search or filter, and then press Save list.".key) },
+        .New(name) => {
+            let id = d.fresh()
+            d.change([web.make("list", id, [web.put("name", name.trim())])], t"${name.trim()} added.")
+            at.open = "$id"
+        },
+        .AddFrom { list, from } => {
+            if (try scope.Id.parse(from)).ok() is .Some(other) { d.does("list.add", ListAdds { list, from: other }, t"People added.") }
+        },
+        .Copy { list, name } => {
+            let .Some(r) = s.lists.by(list) else { return }
+            let (id, view) = (d.fresh(), r.link("view"))
+            let puts: Vec<web.Put> = [web.put("name", name), web.put("description", read_in(r, "description"))]
+            if view is .Some(to) { puts.push(web.put_link("view", to)) }
+            d.change([web.make("list", id, puts)], t"$name added.")
+            if view.is_none() && !s.is_closed(list) {
+                let last = d.flights.len() - 1
+                let steps = d.flights[last].steps
+                d.flights[last].steps = "${steps[..steps.len() - 1]},${web.step("list.add", ListAdds { list: id, from: list })}]"
+            }
+            at.open = "$id"
+        },
+        .TakeOff(placed) => d.change([web.trash("listed", placed)], t"Removed from the list."),
+        .Follow { list, view, name, was } => {
+            let put = if view is .Some(to) {
+                web.put_link("view", web.Link { id: to, name: .Some(name.clone()) })
+            } else {
+                web.put<Option<scope.Id>>("view", .None)
+            }
+            d.change(
+                [web.set("list", list, [put.from(was)])],
+                if view.is_some() { t"People now come from $name." } else { t"People are now picked by hand." },
+            )
+        },
+        .WriteTo { list, name } => {
+            let (id, lang) = (d.fresh(), letter.lang_of(if s.brand.len() > 0 { s.brand.row(0).field("kit") } else { "{}" }))
+            d.change([web.make("draft", id, [
+                web.put("name", name), web.shows_as("state", "draft"),
+                web.put("content", content_of(letter.in_lang("{\"subject\":\"\",\"preheader\":\"\",\"sections\":[]}", lang))),
+                web.put_link("list", web.Link { id: list, name: .Some(name.clone()) }),
+            ])], t"$name added.")
+            d.go(web.to("mailings", MailingsAt { open: "$id" }))
+        },
+    }
+}
+
+priv fn Lists.render(s: Lists, at: ListsAt, mut v: web.View) {
+    let shuts = web.go(web.to("lists", ListsAt { open: "", ..at.clone() }))
+    part.beside(mut v, [.Keys("/", web.focus("words")), if at.open.is_empty() { .None } else { .Keys("Escape", shuts) }]) { v =>
+        lists_of(mut v, s, at)
+        if !at.open.is_empty() { on_the_list(mut v, s, at) }
     }
 }
 fn on_it(r: web.Record) -> u64 { ((try std.json.decode<HowMany>(r.field("people"))).ok() ?? HowMany {}).count }

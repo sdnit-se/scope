@@ -123,48 +123,52 @@ fn Recruitment.lay(s: Recruitment, at: ListAt) -> Lay {
 }
 
 impl web.Page<ListAt, ListSaid> for Recruitment {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        s.list.asks(at, s.lay(at), mut d)
-        let now = "${at.view} ${s.list.rows.stamp()}"
-        if s.stood != now && !headed_by(at.view).is_empty() { s.stood = now; s.list.asks(at, s.lay(at), mut d) }
-    }
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.fetch(at, mut d) }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { let lay = s.lay(at); s.list.on(mut at, lay, what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) {
-        let kind = kind_there(at.view)
-        let lay = s.lay(at)
-        if at.view != "closed" && part.field_of(v, "application", "stage").is_some() {
-            for tab in mut lay.tabs {
-                if tab.key == "closed"
-                    && v.answer<scope.Total, Counts>("total", scope.Total { kind: "application", fits: tab.fits.clone() }) is .Here(all)
-                {
-                    tab.count = .Some(if all.groups.is_empty() { 0 } else { all.groups[0].count })
-                }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Recruitment.fetch(mut s: Recruitment, at: ListAt, mut d: web.Data) {
+    s.list.asks(at, s.lay(at), mut d)
+    let now = "${at.view} ${s.list.rows.stamp()}"
+    if s.stood != now && !headed_by(at.view).is_empty() { s.stood = now; s.list.asks(at, s.lay(at), mut d) }
+}
+
+priv fn Recruitment.render(s: Recruitment, at: ListAt, mut v: web.View) {
+    let kind = kind_there(at.view)
+    let lay = s.lay(at)
+    if at.view != "closed" && part.field_of(v, "application", "stage").is_some() {
+        for tab in mut lay.tabs {
+            if tab.key == "closed"
+                && v.answer<scope.Total, Counts>("total", scope.Total { kind: "application", fits: tab.fits.clone() }) is .Here(all)
+            {
+                tab.count = .Some(if all.groups.is_empty() { 0 } else { all.groups[0].count })
             }
         }
-        s.list.draws(at, lay, mut v) { v, r, key =>
-            match key {
-                "name" => part.applicant(mut v, r),
-                "made_at" => { if web.moment(r.text(key)) is .Some(when) { v.says("span", part.QUIET, t"$when") } },
-                "why_not" => {
-                    if part.field_of(v, kind, if r.field("stage") == "\"hired\"" { "stage" } else { key.clone() }) is .Some(f) {
-                        part.value(mut v, kind, f, r, place: .Cell)
-                    }
-                },
-                "applications" => {
-                    let n = (try std.json.decode<Counted_>(r.field(key))).ok() ?? Counted_ {}
-                    let only_its = "[${std.json.encode(web.is("opening", scope.Id.parse(r.id) ?? return))}]"
-                    let to = web.to("application", ListAt { view: "all", only: only_its })
-                    v.el("a", COUNTED, [
-                        .To(to.clone()),
-                        .Name("cell ${r.id} $key"),
-                        .Keys("Enter", web.go(to)), .Attr("tabindex", "-1"),
-                        .Label(t"${n.count} [application|applications]"),
-                    ]) { v =>
-                        v.say(t"${n.count}")
-                    }
-                },
-                _ => { if part.field_of(v, kind, key) is .Some(f) { part.value(mut v, kind, f, r, place: .Cell, short: key == "owner") } },
-            }
+    }
+    s.list.draws(at, lay, mut v) { v, r, key =>
+        match key {
+            "name" => part.applicant(mut v, r),
+            "made_at" => { if web.moment(r.text(key)) is .Some(when) { v.says("span", part.QUIET, t"$when") } },
+            "why_not" => {
+                if part.field_of(v, kind, if r.field("stage") == "\"hired\"" { "stage" } else { key.clone() }) is .Some(f) {
+                    part.value(mut v, kind, f, r, place: .Cell)
+                }
+            },
+            "applications" => {
+                let n = (try std.json.decode<Counted_>(r.field(key))).ok() ?? Counted_ {}
+                let only_its = "[${std.json.encode(web.is("opening", scope.Id.parse(r.id) ?? return))}]"
+                let to = web.to("application", ListAt { view: "all", only: only_its })
+                v.el("a", COUNTED, [
+                    .To(to.clone()),
+                    .Name("cell ${r.id} $key"),
+                    .Keys("Enter", web.go(to)), .Attr("tabindex", "-1"),
+                    .Label(t"${n.count} [application|applications]"),
+                ]) { v =>
+                    v.say(t"${n.count}")
+                }
+            },
+            _ => { if part.field_of(v, kind, key) is .Some(f) { part.value(mut v, kind, f, r, place: .Cell, short: key == "owner") } },
         }
     }
 }

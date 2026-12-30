@@ -57,51 +57,55 @@ fn doors_lay(at: ListAt) -> Lay {
 }
 
 impl web.Page<ListAt, ListSaid> for Doors {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        let lay = doors_lay(at)
-        s.list.asks(at, lay.clone(), mut d)
-        d.asks(mut s.roles, "roles", scope.Nothing {})
-        if at.kind == "mailboxes" {
-            if d.kind("setting").is_some() {
-                d.find(mut s.filled, scope.Find {
-                    kind: "setting",
-                    fields: .Some(["name", "value"]),
-                    limit: .Some(1),
-                    fits: .Some(is_named("resend.domain")),
-                })
-            }
-        }
-        if (try scope.Id.parse(at.open)).ok() is .Some(id) { d.find(mut s.one, web.only(lay.kind, id)) }
-    }
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.fetch(at, mut d) }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.list.on(mut at, doors_lay(at), what, mut d) }
-    fn view(s: Self, at: ListAt, mut v: web.View) {
-        let lay = doors_lay(at)
-        s.list.beside(
-            at, lay, mut v,
-            { v, r, key =>
-                if key == "address" { part.named(mut v, r.text("address")) } else { v.text(s.role_called(v.tongue, r.text("role"))) }
-            },
-        ) { v, shuts =>
-            match at.open {
-                "new" => if lay.kind == "pass" { new_key(mut v, s, shuts) } else { new_mailbox(mut v, s, shuts) },
-                "agents" => agents(mut v, shuts),
-                _ => {
-                    let r = s.list.opened(s.one, at.open)
-                    let name = r.text(if lay.kind == "pass" { "name" } else { "address" })
-                    part.panel(mut v, r.id, name, shuts) { v =>
-                        opened_top(mut v, name, shuts, .None)
-                        if r.raw == "{}" {
-                            if s.one.state() is .Here {
-                                part.gone(mut v, shuts)
-                            } else {
-                                part.stands(mut v, s.one.state(), 0, t"Fetching ...")
-                            }
-                            return
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Doors.fetch(mut s: Doors, at: ListAt, mut d: web.Data) {
+    let lay = doors_lay(at)
+    s.list.asks(at, lay.clone(), mut d)
+    d.asks(mut s.roles, "roles", scope.Nothing {})
+    if at.kind == "mailboxes" {
+        if d.kind("setting").is_some() {
+            d.find(mut s.filled, scope.Find {
+                kind: "setting",
+                fields: .Some(["name", "value"]),
+                limit: .Some(1),
+                fits: .Some(is_named("resend.domain")),
+            })
+        }
+    }
+    if (try scope.Id.parse(at.open)).ok() is .Some(id) { d.find(mut s.one, web.only(lay.kind, id)) }
+}
+
+priv fn Doors.render(s: Doors, at: ListAt, mut v: web.View) {
+    let lay = doors_lay(at)
+    s.list.beside(
+        at, lay, mut v,
+        { v, r, key =>
+            if key == "address" { part.named(mut v, r.text("address")) } else { v.text(s.role_called(v.tongue, r.text("role"))) }
+        },
+    ) { v, shuts =>
+        match at.open {
+            "new" => if lay.kind == "pass" { new_key(mut v, s, shuts) } else { new_mailbox(mut v, s, shuts) },
+            "agents" => agents(mut v, shuts),
+            _ => {
+                let r = s.list.opened(s.one, at.open)
+                let name = r.text(if lay.kind == "pass" { "name" } else { "address" })
+                part.panel(mut v, r.id, name, shuts) { v =>
+                    opened_top(mut v, name, shuts, .None)
+                    if r.raw == "{}" {
+                        if s.one.state() is .Here {
+                            part.gone(mut v, shuts)
+                        } else {
+                            part.stands(mut v, s.one.state(), 0, t"Fetching ...")
                         }
-                        if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, s, r, name) }
+                        return
                     }
-                },
-            }
+                    if lay.kind == "pass" { key_open(mut v, s, r, name) } else { mailbox_open(mut v, s, r, name) }
+                }
+            },
         }
     }
 }

@@ -86,22 +86,24 @@ fn Consultants.unanswered(s: Consultants) -> scope.Where {
 fn is_answered(r: web.Record) -> bool { r.field("until") != "null" || r.field("runs_on") == "true" }
 
 impl web.Page<ListAt, ListSaid> for Consultants {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        if !s.is_asking(at) { s.asked = [] }
-        s.list.asks(at, s.lay(at), mut d)
-        if !s.is_asking(at) { return }
-        let more = [
-            s.list.rows.key(i)
-            for i in 0..s.list.rows.len()
-            if !is_answered(s.list.rows.row(i)) && !s.asked.contains(s.list.rows.key(i))
-        ]
-        if !more.is_empty() { s.asked.append_move(more); s.list.asks(at, s.lay(at), mut d) }
-    }
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.fetch(at, mut d) }
     fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
         let lay = Consultants {}.lists()
         s.list.on(mut at, lay, what, mut d)
     }
     fn view(s: Self, at: ListAt, mut v: web.View) { s.list.draws(at, s.dated(at, v), mut v) { v, r, key => of_work(mut v, r, key) } }
+}
+
+priv fn Consultants.fetch(mut s: Consultants, at: ListAt, mut d: web.Data) {
+    if !s.is_asking(at) { s.asked = [] }
+    s.list.asks(at, s.lay(at), mut d)
+    if !s.is_asking(at) { return }
+    let more = [
+        s.list.rows.key(i)
+        for i in 0..s.list.rows.len()
+        if !is_answered(s.list.rows.row(i)) && !s.asked.contains(s.list.rows.key(i))
+    ]
+    if !more.is_empty() { s.asked.append_move(more); s.list.asks(at, s.lay(at), mut d) }
 }
 
 fn of_work(mut v: web.View, r: web.Record, key: str) {

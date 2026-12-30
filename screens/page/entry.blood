@@ -266,69 +266,73 @@ pub struct AuthorizeAt {
 @derive(std.Json)
 pub struct Authorize { says: web.Learnt<scope.agents.AgentSays> = web.Learnt.none(), sorry: str = "" }
 impl web.Page<AuthorizeAt, str> for Authorize {
-    fn asks(mut s: Self, at: AuthorizeAt, mut d: web.Data) {
-        if at.client_id.is_empty() { return }
-        d.asks(mut s.says, "agent.asks", scope.agents.AgentAsks {
-            client_id: at.client_id.clone(),
-            redirect_uri: at.redirect_uri.clone(),
-            resource: if at.resource.is_empty() { .None } else { .Some(at.resource.clone()) },
-        })
-        if d.hears("lets") is .Some(it) {
-            if it.status == 200 && (try std.json.decode<scope.agents.GoThere>(it.text)).ok() is .Some(there) {
-                d.leave(there.to)
-            } else {
-                s.sorry = why_of(it.text)
-            }
+    fn asks(mut s: Self, at: AuthorizeAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut _s: Self, mut _at: AuthorizeAt, _what: str, mut _d: web.Data) {}
+    fn view(s: Self, at: AuthorizeAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Authorize.fetch(mut s: Authorize, at: AuthorizeAt, mut d: web.Data) {
+    if at.client_id.is_empty() { return }
+    d.asks(mut s.says, "agent.asks", scope.agents.AgentAsks {
+        client_id: at.client_id.clone(),
+        redirect_uri: at.redirect_uri.clone(),
+        resource: if at.resource.is_empty() { .None } else { .Some(at.resource.clone()) },
+    })
+    if d.hears("lets") is .Some(it) {
+        if it.status == 200 && (try std.json.decode<scope.agents.GoThere>(it.text)).ok() is .Some(there) {
+            d.leave(there.to)
+        } else {
+            s.sorry = why_of(it.text)
         }
     }
-    fn on(mut _s: Self, mut _at: AuthorizeAt, _what: str, mut _d: web.Data) {}
-    fn view(s: Self, at: AuthorizeAt, mut v: web.View) {
-        part.door(mut v, false) { v =>
-            let .Some(one) = s.says.now else {
-                if at.client_id.is_empty() || !s.says.sorry.is_empty() {
-                    part.sorry(mut v, if s.says.sorry.is_empty() { t"Unknown agent. Start again.".key } else { s.says.sorry })
-                } else {
-                    part.waits(mut v)
-                }
-                return
+}
+
+priv fn Authorize.render(s: Authorize, at: AuthorizeAt, mut v: web.View) {
+    part.door(mut v, false) { v =>
+        let .Some(one) = s.says.now else {
+            if at.client_id.is_empty() || !s.says.sorry.is_empty() {
+                part.sorry(mut v, if s.says.sorry.is_empty() { t"Unknown agent. Start again.".key } else { s.says.sorry })
+            } else {
+                part.waits(mut v)
             }
-            let (name, host, looks) = (one.name.clone(), one.host.clone(), v.own("looks", false))
-            v.says("h1", part.DOOR_NAME, t"Let $name in?")
-            if ["localhost", "127.0.0.1", "[::1]"].any({ it => host == it || host.starts_with("$it:") }) {
-                v.says("p", part.PROSE, t"Another local app could impersonate this agent. Continue only if you started this request.")
+            return
+        }
+        let (name, host, looks) = (one.name.clone(), one.host.clone(), v.own("looks", false))
+        v.says("h1", part.DOOR_NAME, t"Let $name in?")
+        if ["localhost", "127.0.0.1", "[::1]"].any({ it => host == it || host.starts_with("$it:") }) {
+            v.says("p", part.PROSE, t"Another local app could impersonate this agent. Continue only if you started this request.")
+        }
+        for (is, words, why) in [
+            (false, t"My permissions", t"Read, edit and send as you. History identifies the agent."),
+            (true, t"Read only", t"Read everything you can see."),
+        ] {
+            v.el("button", ROLE_LINE, [
+                .Key("$is"), .Attr("type", "button"), .Role("radio"),
+                .Aria("checked", "${looks.now == is}"),
+                .IsIf("on", looks.now == is), .Press(looks.set(is)),
+            ]) { v =>
+                v.says("span", part.STRONG, words)
+                v.says("span", part.QUIET_LINES, why)
             }
-            for (is, words, why) in [
-                (false, t"My permissions", t"Read, edit and send as you. History identifies the agent."),
-                (true, t"Read only", t"Read everything you can see."),
-            ] {
-                v.el("button", ROLE_LINE, [
-                    .Key("$is"), .Attr("type", "button"), .Role("radio"),
-                    .Aria("checked", "${looks.now == is}"),
-                    .IsIf("on", looks.now == is), .Press(looks.set(is)),
-                ]) { v =>
-                    v.says("span", part.STRONG, words)
-                    v.says("span", part.QUIET_LINES, why)
-                }
-            }
-            v.says("p", part.QUIET_LINES, t"Redirect to $host. Revoke access anytime in Settings.")
-            part.sorry(mut v, s.sorry)
-            part.buttons(mut v) { v =>
-                part.button(
-                    mut v, t"Allow access",
-                    opens_door(.LetIn {
-                        ask: scope.agents.AgentLet {
-                            client_id: one.client_id.clone(),
-                            redirect_uri: at.redirect_uri.clone(),
-                            code_challenge: at.code_challenge.clone(),
-                            code_challenge_method: at.code_challenge_method.clone(),
-                            state: if at.state.is_empty() { .None } else { .Some(at.state.clone()) },
-                            looks: looks.now,
-                        },
-                    }),
-                    kind: .Main,
-                )
-                part.button(mut v, t"No", web.go("/"))
-            }
+        }
+        v.says("p", part.QUIET_LINES, t"Redirect to $host. Revoke access anytime in Settings.")
+        part.sorry(mut v, s.sorry)
+        part.buttons(mut v) { v =>
+            part.button(
+                mut v, t"Allow access",
+                opens_door(.LetIn {
+                    ask: scope.agents.AgentLet {
+                        client_id: one.client_id.clone(),
+                        redirect_uri: at.redirect_uri.clone(),
+                        code_challenge: at.code_challenge.clone(),
+                        code_challenge_method: at.code_challenge_method.clone(),
+                        state: if at.state.is_empty() { .None } else { .Some(at.state.clone()) },
+                        looks: looks.now,
+                    },
+                }),
+                kind: .Main,
+            )
+            part.button(mut v, t"No", web.go("/"))
         }
     }
 }

@@ -76,59 +76,63 @@ fn Line.finds(s: Line, words: str, lately: Vec<scope.Id>, only: str = "") -> Vec
 }
 
 impl web.Page<web.Over, str> for Line {
-    fn asks(mut s: Self, at: web.Over, mut d: web.Data) {
-        if !at.cover.is_empty() { s.file.asks(at.cover, at.trashed, mut d); return }
-        if !s.file.id.is_empty() { s.file = FileView {} }
-        if !is_line(at.open) { return }
-        if s.lists.is_empty() { s.lists = [Names { kind: one.0.clone(), about: one.1.clone() } for one in part.HELD] }
-        let stamp: str = ""
-        s.waiting = false
-        for i in 0..s.lists.len() {
-            let has: Vec<str> = if d.kind(part.HELD[i].0) is .Some(k) {
-                [f.name.clone() for f in k.fields if f.name == part.HELD[i].1 || f.name == part.HELD[i].2 || f.name == "name"]
-            } else {
-                []
-            }
-            if has.is_empty() { continue }
-            d.find(mut s.lists[i].rows, scope.Find {
-                kind: part.HELD[i].0.clone(),
-                fields: .Some(has),
-                order: .Some(["name"]),
-                limit: .Some(MOST),
-            })
-            if s.lists[i].rows.state() is .Waits { s.waiting = true }
-            stamp.push("${s.lists[i].rows.stamp()} ")
+    fn asks(mut s: Self, at: web.Over, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut at: web.Over, what: str, mut d: web.Data) { let _ = (s.stamp.len(), at.open.len(), what.len(), d.now) }
+    fn view(s: Self, at: web.Over, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Line.fetch(mut s: Line, at: web.Over, mut d: web.Data) {
+    if !at.cover.is_empty() { s.file.asks(at.cover, at.trashed, mut d); return }
+    if !s.file.id.is_empty() { s.file = FileView {} }
+    if !is_line(at.open) { return }
+    if s.lists.is_empty() { s.lists = [Names { kind: one.0.clone(), about: one.1.clone() } for one in part.HELD] }
+    let stamp: str = ""
+    s.waiting = false
+    for i in 0..s.lists.len() {
+        let has: Vec<str> = if d.kind(part.HELD[i].0) is .Some(k) {
+            [f.name.clone() for f in k.fields if f.name == part.HELD[i].1 || f.name == part.HELD[i].2 || f.name == "name"]
+        } else {
+            []
         }
-        if stamp == s.stamp { return }
-        s.stamp = stamp
-        s.things = []
-        for list in s.lists {
-            for i in 0..list.rows.len() {
-                let r = list.rows.row(i)
-                let (name, beside) = (r.text("name"), r.field(list.about))
-                let about = beside_said(beside)
-                let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => continue }
-                if !name.is_empty() {
-                    s.things.push(Findable {
-                        to: web.Link { id, name: .Some(name.clone()), kind: .Some(list.kind.clone()) },
-                        name: " ${plainly(name)}",
-                        beside: " ${plainly(about)}",
-                        about,
-                        mark: r.link("logo"),
-                    })
-                }
+        if has.is_empty() { continue }
+        d.find(mut s.lists[i].rows, scope.Find {
+            kind: part.HELD[i].0.clone(),
+            fields: .Some(has),
+            order: .Some(["name"]),
+            limit: .Some(MOST),
+        })
+        if s.lists[i].rows.state() is .Waits { s.waiting = true }
+        stamp.push("${s.lists[i].rows.stamp()} ")
+    }
+    if stamp == s.stamp { return }
+    s.stamp = stamp
+    s.things = []
+    for list in s.lists {
+        for i in 0..list.rows.len() {
+            let r = list.rows.row(i)
+            let (name, beside) = (r.text("name"), r.field(list.about))
+            let about = beside_said(beside)
+            let id = scope.Id.parse(r.id) catch { std.Malformed { .. } => continue }
+            if !name.is_empty() {
+                s.things.push(Findable {
+                    to: web.Link { id, name: .Some(name.clone()), kind: .Some(list.kind.clone()) },
+                    name: " ${plainly(name)}",
+                    beside: " ${plainly(about)}",
+                    about,
+                    mark: r.link("logo"),
+                })
             }
         }
     }
-    fn on(mut s: Self, mut at: web.Over, what: str, mut d: web.Data) { let _ = (s.stamp.len(), at.open.len(), what.len(), d.now) }
-    fn view(s: Self, at: web.Over, mut v: web.View) {
-        if !at.cover.is_empty() {
-            s.file.draws(at.under, mut v)
-        } else if at.open == "keys" {
-            keys(mut v)
-        } else if is_line(at.open) {
-            drawn(mut v, s, at.address)
-        }
+}
+
+priv fn Line.render(s: Line, at: web.Over, mut v: web.View) {
+    if !at.cover.is_empty() {
+        s.file.draws(at.under, mut v)
+    } else if at.open == "keys" {
+        keys(mut v)
+    } else if is_line(at.open) {
+        drawn(mut v, s, at.address)
     }
 }
 fn is_line(open: str) -> bool { open == "line" || open.starts_with("line ") }

@@ -178,57 +178,63 @@ fn Customers.of(s: Customers, id: str) -> Option<view Stood> {
 }
 
 impl web.Page<ListAt, ListSaid> for Customers {
-    fn asks(mut s: Self, at: ListAt, mut d: web.Data) {
-        if d.bars("company") { return }
-        if has_headings(at, d.kinds, d.first.groups()) {
-            d.updates(mut s.standing, "customers.standing", updated_standings, { answer => answer.revision })
-        }
-        let lay = customers(s, at, d.kinds, d.first.groups(), clock_of(d))
-        s.list.asks(at, lay, mut d)
+    fn asks(mut s: Self, at: ListAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn view(s: Self, at: ListAt, mut v: web.View) { s.render(at, mut v) }
+    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
+}
+
+priv fn Customers.fetch(mut s: Customers, at: ListAt, mut d: web.Data) {
+    if d.bars("company") { return }
+    if has_headings(at, d.kinds, d.first.groups()) {
+        d.updates(mut s.standing, "customers.standing", updated_standings, { answer => answer.revision })
     }
-    fn view(s: Self, at: ListAt, mut v: web.View) {
-        let lay = customers(s, at, v.kinds, v.first.groups(), v.tongue)
-        let filled = if has_headings(at, v.kinds, v.first.groups()) { lay.fills.clone() } else { [] }
-        s.list.draws(at, lay, mut v) { v, r, key =>
-            let one: Option<view Stood> = if filled.contains(key) { s.of(r.id) } else { .None }
-            cell_of(mut v, one, r, key)
+    let lay = customers(s, at, d.kinds, d.first.groups(), clock_of(d))
+    s.list.asks(at, lay, mut d)
+}
+
+priv fn Customers.render(s: Customers, at: ListAt, mut v: web.View) {
+    let lay = customers(s, at, v.kinds, v.first.groups(), v.tongue)
+    let filled = if has_headings(at, v.kinds, v.first.groups()) { lay.fills.clone() } else { [] }
+    s.list.draws(at, lay, mut v) { v, r, key =>
+        let one: Option<view Stood> = if filled.contains(key) { s.of(r.id) } else { .None }
+        cell_of(mut v, one, r, key)
+    }
+}
+
+priv fn Customers.handle(mut s: Customers, mut at: ListAt, what: ListSaid, mut d: web.Data) {
+    let lay = customers(s, at, d.kinds, d.first.groups(), clock_of(d))
+    let headed = has_headings(at, d.kinds, d.first.groups())
+    if match what {
+        .Export { which, .. } => which != "one" && headed,
+        .Copy { .. } => headed || s.standing.now.is_some(),
+        _ => false,
+    } {
+        let .Some(all) = s.standing.now else {
+            d.tell(
+                if what is .Copy { .. } {
+                    "Wait for the customer columns to load before copying."
+                } else {
+                    "Wait for the customer columns to load before exporting."
+                },
+                true,
+            )
+            return
+        }
+        for one in all.customers {
+            let last = one.heard
+            lay.for_file.insert(one.id.clone(), ExtraCells {
+                heard: if last is .Some(h) { h.line.clone() } else { "" },
+                latest: if last is .Some(h) { h.at.clone() } else { "" },
+                placed: std.text.join([who.name.clone() for who in one.placed], ", "),
+                months: if one.months is .Some(sums) {
+                    std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2)
+                } else {
+                    ""
+                },
+            })
         }
     }
-    fn on(mut s: Self, mut at: ListAt, what: ListSaid, mut d: web.Data) {
-        let lay = customers(s, at, d.kinds, d.first.groups(), clock_of(d))
-        let headed = has_headings(at, d.kinds, d.first.groups())
-        if match what {
-            .Export { which, .. } => which != "one" && headed,
-            .Copy { .. } => headed || s.standing.now.is_some(),
-            _ => false,
-        } {
-            let .Some(all) = s.standing.now else {
-                d.tell(
-                    if what is .Copy { .. } {
-                        "Wait for the customer columns to load before copying."
-                    } else {
-                        "Wait for the customer columns to load before exporting."
-                    },
-                    true,
-                )
-                return
-            }
-            for one in all.customers {
-                let last = one.heard
-                lay.for_file.insert(one.id.clone(), ExtraCells {
-                    heard: if last is .Some(h) { h.line.clone() } else { "" },
-                    latest: if last is .Some(h) { h.at.clone() } else { "" },
-                    placed: std.text.join([who.name.clone() for who in one.placed], ", "),
-                    months: if one.months is .Some(sums) {
-                        std.text.fmt_f64_fixed(sums.fold(0.0, { total, amount => total + amount }), 2)
-                    } else {
-                        ""
-                    },
-                })
-            }
-        }
-        s.list.on(mut at, lay, what, mut d)
-    }
+    s.list.on(mut at, lay, what, mut d)
 }
 
 const HEARD: web.Look = web.look("heard", [.Row(.S4), .Shrink])

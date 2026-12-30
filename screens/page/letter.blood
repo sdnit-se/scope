@@ -76,68 +76,72 @@ fn Writes.is_locked(s: Writes) -> bool {
 fn plain_json(text: str) -> str { std.json.encode(std.json.decode<std.json.Value>(text) ?? .Null) }
 
 impl web.Page<LetterAt, LetterSaid> for Writes {
-    fn asks(mut s: Self, at: LetterAt, mut d: web.Data) {
-        if s.id != at.open || s.what != at.what { s = Writes { id: at.open.clone(), what: at.what.clone(), editor: "${d.fresh()}" } }
-        let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
-        if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, part.Rows>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() {
-            s.brand = all.rows[0].field("kit")
-        }
-        if s.what == "draft" {
-            d.find(mut s.sending, scope.Find {
-                kind: "draft",
-                fields: .Some(["state", "list"]),
-                fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }),
-            })
-        }
-        s.hears_saved(mut d)
-        s.hears_of_it(mut d)
-        s.hears_copy(mut d)
-        s.looks_back(mut d)
-        s.takes_pictures(mut d)
-        let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
-        if !d.is_new("draft.open", ask, mut s.heard) && !s.waits || s.dirty && s.here && !s.rebases { s.waits = s.waits || s.dirty; return }
-        let (waits, now) = d.look<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask)
-        s.waits = waits
-        if now is .Some(it) && !waits { s.hears(it, mut d) }
-        s.looks_back(mut d)
-        s.takes_pictures(mut d)
-    }
+    fn asks(mut s: Self, at: LetterAt, mut d: web.Data) { s.fetch(at, mut d) }
 
-    fn on(mut s: Self, mut at: LetterAt, what: LetterSaid, mut d: web.Data) {
-        let _ = at
-        s.no = ""
-        if what is .Do { what: press, id } {
-            match press {
-                .On => { s.on = id.clone(); return },
-                .Theirs => {
-                    if s.copy.is_some() { return }
-                    s = Writes {
-                        id: s.id.clone(),
-                        what: s.what.clone(),
-                        editor: "${d.fresh()}",
-                        asked: true,
-                        left: s.left.clone(),
-                        sending: std.mem.replace(mut s.sending, web.Asked.none()),
-                    }
-                    d.keep("letter ${s.id}", "")
-                    d.touched([s.what.clone()])
-                    return
-                },
-                .Drop => { let _ = try s.left.pop(); s.keeps_left(mut d); return },
-                .Untrash => {
-                    if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.turned(mut d, [web.restore(s.what, it)], t"It is back.") }
-                    return
-                },
-                .Copy => { if s.here { s.copies(mut d) }; return },
-                _ => (),
-            }
-        }
-        if !s.here { return }
-        if s.is_locked() { return }
-        s.does(what, mut d)
-    }
+    fn on(mut s: Self, mut at: LetterAt, what: LetterSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
 
     fn view(s: Self, at: LetterAt, mut v: web.View) { s.draws(at, mut v) }
+}
+
+priv fn Writes.fetch(mut s: Writes, at: LetterAt, mut d: web.Data) {
+    if s.id != at.open || s.what != at.what { s = Writes { id: at.open.clone(), what: at.what.clone(), editor: "${d.fresh()}" } }
+    let id = scope.Id.parse(s.id) catch { std.Malformed { .. } => return }
+    if d.is_new("find", BRAND, mut s.branded) && d.look<scope.Find, part.Rows>("find", BRAND).1 is .Some(all) && !all.rows.is_empty() {
+        s.brand = all.rows[0].field("kit")
+    }
+    if s.what == "draft" {
+        d.find(mut s.sending, scope.Find {
+            kind: "draft",
+            fields: .Some(["state", "list"]),
+            fits: .Some(scope.Where { field: .Some("id"), equals: .Some(.Str { value: s.id.clone() }) }),
+        })
+    }
+    s.hears_saved(mut d)
+    s.hears_of_it(mut d)
+    s.hears_copy(mut d)
+    s.looks_back(mut d)
+    s.takes_pictures(mut d)
+    let ask = scope.designer.OpenMail { kind: if s.what == "design" { .Design } else { .Draft }, id }
+    if !d.is_new("draft.open", ask, mut s.heard) && !s.waits || s.dirty && s.here && !s.rebases { s.waits = s.waits || s.dirty; return }
+    let (waits, now) = d.look<scope.designer.OpenMail, scope.designer.Opened>("draft.open", ask)
+    s.waits = waits
+    if now is .Some(it) && !waits { s.hears(it, mut d) }
+    s.looks_back(mut d)
+    s.takes_pictures(mut d)
+}
+
+priv fn Writes.handle(mut s: Writes, mut at: LetterAt, what: LetterSaid, mut d: web.Data) {
+    let _ = at
+    s.no = ""
+    if what is .Do { what: press, id } {
+        match press {
+            .On => { s.on = id.clone(); return },
+            .Theirs => {
+                if s.copy.is_some() { return }
+                s = Writes {
+                    id: s.id.clone(),
+                    what: s.what.clone(),
+                    editor: "${d.fresh()}",
+                    asked: true,
+                    left: s.left.clone(),
+                    sending: std.mem.replace(mut s.sending, web.Asked.none()),
+                }
+                d.keep("letter ${s.id}", "")
+                d.touched([s.what.clone()])
+                return
+            },
+            .Drop => { let _ = try s.left.pop(); s.keeps_left(mut d); return },
+            .Untrash => {
+                if (try scope.Id.parse(s.id)).ok() is .Some(it) { s.turned(mut d, [web.restore(s.what, it)], t"It is back.") }
+                return
+            },
+            .Copy => { if s.here { s.copies(mut d) }; return },
+            _ => (),
+        }
+    }
+    if !s.here { return }
+    if s.is_locked() { return }
+    s.does(what, mut d)
 }
 const BRAND: scope.Find = scope.Find { kind: "brand", fields: .Some(["kit"]), limit: .Some(1) }
 

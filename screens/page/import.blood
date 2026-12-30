@@ -38,77 +38,83 @@ fn importing(what: ImportSaid) -> web.Act { web.say(what) }
 fn Import.preview(s: Import) -> bool { !s.sheets.is_empty() && s.saving.whole.is_empty() }
 fn Import.displacing(s: Import, kind: str) -> bool { s.preview() && (s.kind != kind || s.replacement.is_some()) }
 impl web.Page<ImportAt, ImportSaid> for Import {
-    fn asks(mut s: Self, at: ImportAt, mut d: web.Data) {
-        if s.replacement is .Some(next) && next.name != at.open { s.replacement = .None }
-        if s.displacing(at.open) { return }
-        if at.open != s.kind {
-            if s.saving.busy() { d.resolve(ImportAt { open: s.kind.clone() }) }
-            else { s = Import { kind: at.open.clone() }; d.sheet(.None) }
-        }
-        if s.preview() && d.now_here.returned {
-            s.dirty = true
-            s.checking = true
-            s.error = ""
-        }
-        s.receives(mut d)
-        s.prepare(mut d)
-        s.progress(mut d)
-        if !s.sheets.is_empty() {
-            let saved = s.saving.parts.fold(0u64, { total, part => total + part.rows.len() })
-            let to = web.to("import", ImportAt { open: s.kind.clone(), back: at.back.clone() })
-            d.sheet(.Some(web.Importing {
-                whole: s.saving.whole.clone(),
-                to,
-                busy: s.saving.busy(),
-                stopped: s.saving.stopped,
-                saved,
-                total: if s.saving.whole.is_empty() { 0 } else { s.total() },
-            }))
-        }
+    fn asks(mut s: Self, at: ImportAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut at: ImportAt, what: ImportSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
+    fn view(s: Self, at: ImportAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Import.fetch(mut s: Import, at: ImportAt, mut d: web.Data) {
+    if s.replacement is .Some(next) && next.name != at.open { s.replacement = .None }
+    if s.displacing(at.open) { return }
+    if at.open != s.kind {
+        if s.saving.busy() { d.resolve(ImportAt { open: s.kind.clone() }) }
+        else { s = Import { kind: at.open.clone() }; d.sheet(.None) }
     }
-    fn on(mut s: Self, mut at: ImportAt, what: ImportSaid, mut d: web.Data) {
-        if s.preview() && what is .File { picked } {
-            s.replacement = .Some(web.Pair { name: at.open.clone(), value: picked.clone() })
-        } else if s.displacing(at.open) {
-            if what is .Keep && d.importing is .Some(it) {
-                let to = it.to.clone()
-                s.replacement = .None
-                d.now_here.returned = true
-                d.go(to)
-            } else if what is .Discard {
-                let next = std.mem.take(mut s.replacement)
-                s = Import { kind: at.open.clone() }
-                d.sheet(.None)
-                if next is .Some(file) { s.accept(at.open, .File { picked: file.value.clone() }, mut d) }
+    if s.preview() && d.now_here.returned {
+        s.dirty = true
+        s.checking = true
+        s.error = ""
+    }
+    s.receives(mut d)
+    s.prepare(mut d)
+    s.progress(mut d)
+    if !s.sheets.is_empty() {
+        let saved = s.saving.parts.fold(0u64, { total, part => total + part.rows.len() })
+        let to = web.to("import", ImportAt { open: s.kind.clone(), back: at.back.clone() })
+        d.sheet(.Some(web.Importing {
+            whole: s.saving.whole.clone(),
+            to,
+            busy: s.saving.busy(),
+            stopped: s.saving.stopped,
+            saved,
+            total: if s.saving.whole.is_empty() { 0 } else { s.total() },
+        }))
+    }
+}
+
+priv fn Import.handle(mut s: Import, mut at: ImportAt, what: ImportSaid, mut d: web.Data) {
+    if s.preview() && what is .File { picked } {
+        s.replacement = .Some(web.Pair { name: at.open.clone(), value: picked.clone() })
+    } else if s.displacing(at.open) {
+        if what is .Keep && d.importing is .Some(it) {
+            let to = it.to.clone()
+            s.replacement = .None
+            d.now_here.returned = true
+            d.go(to)
+        } else if what is .Discard {
+            let next = std.mem.take(mut s.replacement)
+            s = Import { kind: at.open.clone() }
+            d.sheet(.None)
+            if next is .Some(file) { s.accept(at.open, .File { picked: file.value.clone() }, mut d) }
+        }
+    } else { s.accept(at.open, what, mut d) }
+}
+
+priv fn Import.render(s: Import, at: ImportAt, mut v: web.View) {
+    if at.open.is_empty() && v.knows {
+        let kinds = ["company", "person", "deal", "task", "assignment", "opening", "application"]
+        part.of_which(mut v, t"Import a spreadsheet", [name.clone() for name in kinds if part.may(v, "$name make")], "/import")
+        return
+    }
+    let .Some(kind) = v.kind(at.open) else {
+        if v.knows { part.shut(mut v, at.open) } else { part.empty(mut v, t"Fetching ...") }
+        return
+    }
+    let k = kind.to_owned()
+    if !k.may.contains("make") && !k.may.contains("change") { part.empty(mut v, t"Your role can't import here."); return }
+    if s.displacing(k.name) {
+        let file = s.name
+        v.el("section", IMPORT, [.Label(t"Import a spreadsheet")]) { v =>
+            v.says("h1", part.TOP_NAME, t"Discard the preview of $file?")
+            v.say(t"Your corrections will be lost.")
+            v.el("div", part.WRAPS, []) { v =>
+                part.button(mut v, t"Keep preview", importing(.Keep), kind: .Main)
+                part.button(mut v, t"Discard preview", importing(.Discard))
             }
-        } else { s.accept(at.open, what, mut d) }
+        }
+        return
     }
-    fn view(s: Self, at: ImportAt, mut v: web.View) {
-        if at.open.is_empty() && v.knows {
-            let kinds = ["company", "person", "deal", "task", "assignment", "opening", "application"]
-            part.of_which(mut v, t"Import a spreadsheet", [name.clone() for name in kinds if part.may(v, "$name make")], "/import")
-            return
-        }
-        let .Some(kind) = v.kind(at.open) else {
-            if v.knows { part.shut(mut v, at.open) } else { part.empty(mut v, t"Fetching ...") }
-            return
-        }
-        let k = kind.to_owned()
-        if !k.may.contains("make") && !k.may.contains("change") { part.empty(mut v, t"Your role can't import here."); return }
-        if s.displacing(k.name) {
-            let file = s.name
-            v.el("section", IMPORT, [.Label(t"Import a spreadsheet")]) { v =>
-                v.says("h1", part.TOP_NAME, t"Discard the preview of $file?")
-                v.say(t"Your corrections will be lost.")
-                v.el("div", part.WRAPS, []) { v =>
-                    part.button(mut v, t"Keep preview", importing(.Keep), kind: .Main)
-                    part.button(mut v, t"Discard preview", importing(.Discard))
-                }
-            }
-            return
-        }
-        s.draws(k, if at.back.starts_with("/") && !at.back.starts_with("//") { at.back.clone() } else { part.list_of(k.name) }, mut v)
-    }
+    s.draws(k, if at.back.starts_with("/") && !at.back.starts_with("//") { at.back.clone() } else { part.list_of(k.name) }, mut v)
 }
 
 fn destinations(k: scope.Kind, kinds: Vec<scope.Kind>, other: Map<str, str>) -> Vec<Destination> {

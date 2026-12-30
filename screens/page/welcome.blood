@@ -30,49 +30,55 @@ fn why_not(status: u64, text: str) -> str {
 }
 
 impl web.Page<WelcomeAt, WelcomeSaid> for Welcome {
-    fn asks(mut s: Self, at: WelcomeAt, mut d: web.Data) {
-        if at.step.is_empty() && d.member.is_some() {
-            if !at.sorry.is_empty() { d.tell(told_why(at.sorry), true) }
-            d.go("/")
-            return
-        }
-        if !s.asked { s.asked = true; d.knock("privacy", "/privacy", "") }
-        if d.hears("privacy") is .Some(it) { s.policy = it.status == 302 }
-        if at.step == "enrol" && !s.begun { s.begun = true; d.knock("new", "/auth/enrol", "{}") }
-        if d.hears("new") is .Some(it) {
-            if it.status == 200 { s.new = (try std.json.decode<scope.signin.NewSecond>(it.text)).ok() } else { s.sorry = why_of(it.text) }
-        }
-        if d.hears("code") is .Some(it) {
-            s.waits = false
-            if it.status == 200 {
-                d.leave((std.json.decode<Entered>(it.text) catch { std.json.Bad { .. } => Entered {} }).back)
-            } else {
-                s.code = ""
-                s.sorry = why_of(it.text)
-                d.focus("code")
-            }
+    fn asks(mut s: Self, at: WelcomeAt, mut d: web.Data) { s.fetch(at, mut d) }
+    fn on(mut s: Self, mut at: WelcomeAt, what: WelcomeSaid, mut d: web.Data) { s.handle(mut at, what, mut d) }
+    fn view(s: Self, at: WelcomeAt, mut v: web.View) { s.render(at, mut v) }
+}
+
+priv fn Welcome.fetch(mut s: Welcome, at: WelcomeAt, mut d: web.Data) {
+    if at.step.is_empty() && d.member.is_some() {
+        if !at.sorry.is_empty() { d.tell(told_why(at.sorry), true) }
+        d.go("/")
+        return
+    }
+    if !s.asked { s.asked = true; d.knock("privacy", "/privacy", "") }
+    if d.hears("privacy") is .Some(it) { s.policy = it.status == 302 }
+    if at.step == "enrol" && !s.begun { s.begun = true; d.knock("new", "/auth/enrol", "{}") }
+    if d.hears("new") is .Some(it) {
+        if it.status == 200 { s.new = (try std.json.decode<scope.signin.NewSecond>(it.text)).ok() } else { s.sorry = why_of(it.text) }
+    }
+    if d.hears("code") is .Some(it) {
+        s.waits = false
+        if it.status == 200 {
+            d.leave((std.json.decode<Entered>(it.text) catch { std.json.Bad { .. } => Entered {} }).back)
+        } else {
+            s.code = ""
+            s.sorry = why_of(it.text)
+            d.focus("code")
         }
     }
-    fn on(mut s: Self, mut at: WelcomeAt, what: WelcomeSaid, mut d: web.Data) {
-        match what {
-            .Code(text) => {
-                s.code = if s.lost { text.clone() } else { digits(text) }
-                s.sorry = ""
-                if !s.lost && s.code.len() == 6 && !s.waits { s.sends(at, mut d) }
-            },
-            .Send => if !s.waits && !s.code.trim().is_empty() { s.sends(at, mut d) },
-            .Lost => { s.lost = true; s.code = ""; s.sorry = ""; d.focus("code") },
-            .Phone => { s.lost = false; s.code = ""; s.sorry = ""; d.focus("code") },
-            .Square => { s.new = .None; s.code = ""; s.sorry = ""; d.knock("new", "/auth/enrol", "{}") },
-        }
+}
+
+priv fn Welcome.handle(mut s: Welcome, mut at: WelcomeAt, what: WelcomeSaid, mut d: web.Data) {
+    match what {
+        .Code(text) => {
+            s.code = if s.lost { text.clone() } else { digits(text) }
+            s.sorry = ""
+            if !s.lost && s.code.len() == 6 && !s.waits { s.sends(at, mut d) }
+        },
+        .Send => if !s.waits && !s.code.trim().is_empty() { s.sends(at, mut d) },
+        .Lost => { s.lost = true; s.code = ""; s.sorry = ""; d.focus("code") },
+        .Phone => { s.lost = false; s.code = ""; s.sorry = ""; d.focus("code") },
+        .Square => { s.new = .None; s.code = ""; s.sorry = ""; d.knock("new", "/auth/enrol", "{}") },
     }
-    fn view(s: Self, at: WelcomeAt, mut v: web.View) {
-        part.door(mut v, s.policy) { v =>
-            match at.step {
-                "second" => asks_code(mut v, s),
-                "enrol" => enrols(mut v, s),
-                _ => part.with_google(mut v, at.back, told_why(at.sorry)),
-            }
+}
+
+priv fn Welcome.render(s: Welcome, at: WelcomeAt, mut v: web.View) {
+    part.door(mut v, s.policy) { v =>
+        match at.step {
+            "second" => asks_code(mut v, s),
+            "enrol" => enrols(mut v, s),
+            _ => part.with_google(mut v, at.back, told_why(at.sorry)),
         }
     }
 }
