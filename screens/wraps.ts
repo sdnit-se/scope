@@ -25,7 +25,7 @@ const talked = (await does('find', { kind: 'about', fields: ['item', 'target'], 
 type Ctx = { page: Page; touch: boolean; sv: boolean }
 const press = (c: Ctx, what: any) => c.touch ? what.tap() : what.click(), row = (c: Ctx, n = 0) => c.page.locator('main [role=row][tabindex]').nth(n)
 const button = (c: Ctx, name: string | RegExp) => c.page.getByRole('button', { name }).filter({ visible: true }).first()
-const finds = async (c: Ctx, words: string) => { await press(c, c.page.locator('nav button, nav a').filter({ hasText: /^(Search|Sök)/ }).filter({ visible: true }).first()); await c.page.waitForTimeout(300); await c.page.keyboard.type(words) }
+const finds = async (c: Ctx, words: string) => { await press(c, c.page.locator('nav').getByRole('button', { name: /^(Search|Sök)/ }).filter({ visible: true }).first()); await c.page.waitForTimeout(300); await c.page.keyboard.type(words) }
 const dots = async (c: Ctx) => { for (const one of await c.page.getByRole('button', { name: /^(More|Actions|Mer|Åtgärder|Fler)/ }).all()) if (await one.isVisible() && (await one.boundingBox())!.y < 130) return press(c, one) }
 const ago = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString(), uid = (n: number) => `7e000000-0000-4000-8000-${String(n).padStart(12, '0')}`
 const box = { id: uid(900), name: 'Info', address: 'info@example.test' }, ours = { id: uid(700), name: 'Sigge Säljare' }
