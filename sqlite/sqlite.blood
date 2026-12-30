@@ -1,22 +1,5 @@
 namespace sqlite
 
-@derive(Copy)
-@repr(transparent)
-pub struct Handle { priv raw: u64 }
-
-pub shareable extern service Kept {
-    priv fn open(path: std.ffi.CStr) -> Option<Handle> = "kept_open"
-    priv fn close(at: Handle) = "kept_close"
-    priv fn ask(at: Handle, text: [u8], values: [u8], whole: i32) -> i32 = "kept_ask"
-    priv fn reads(at: Handle, text: [u8]) -> i32 = "kept_reads"
-    priv fn read(at: Handle) -> i64 = "kept_read"
-    priv fn left(at: Handle) -> std.ffi.CSize = "kept_left"
-    priv fn size(at: Handle) -> i64 = "kept_size"
-    priv fn take(at: Handle, mut into: [u8]) = "kept_take"
-    priv fn own(at: Handle, text: std.ffi.CStr) -> i32 = "kept_own"
-    priv fn copied(at: Handle, from: std.ffi.CStr) -> i32 = "kept_copied"
-}
-
 pub shareable service Around {
     fn begins() fails { host.Refused };
     fn ends(stays: bool) fails { host.Refused };
@@ -25,65 +8,153 @@ pub shareable service Around {
     fn put_back(path: str) fails { host.Refused };
 }
 
-priv const NOTHING: i32 = -1
-priv const REFUSED: i32 = -2
+priv const OPEN_READONLY: i32 = 1
+priv const OPEN_READWRITE: i32 = 2
+priv const OPEN_CREATE: i32 = 4
+priv const OPEN_NOMUTEX: i32 = 0x8000
+priv const LIMIT_FUNCTION_ARG: i32 = 6
+priv const LIMIT_ATTACHED: i32 = 7
 
-priv fn taken(at: Handle) -> Vec<u8> needs { Kept } {
-    let out: Vec<u8> = Vec.filled(Kept.left(at).to_u64(), 0)
-    let length = out.len()
-    Kept.take(at, mut out.items.slice_mut(0, length))
-    out
+priv struct Connection {
+    db: Handle
+    policy: u64
+    trial: bool
+    bill: Option<Bill>
+    within: bool = false
+    read: i64 = 0
+    ready: Map<str, Ready> = Map.new()
+    bytes: u64 = 0
+    clock: u64 = 0
 }
 
-priv fn why(at: Handle) -> host.Refused needs { Kept } { host.Refused.of(std.text.from_utf8_lossy(taken(at))) }
+priv struct Ready { stmt: Statement, reads: str, used: u64, whole: Option<str> = .None }
 
-priv fn opened(path: str, from: str) -> Handle needs { Kept } fails { host.Refused } {
+priv fn file_name(path: str) -> std.ffi.CStr needs { std.mem.Arena } fails { host.Refused } {
+    std.ffi.CStr.from_str(path) catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }
+}
+
+@derive(Copy)
+priv struct Error { code: i32 }
+
+priv fn open_db(path: std.ffi.CStr, flags: i32) -> Handle needs { Kept } fails { Error } {
+    let raw: u64 = 0
+    let code = Kept.open(path, mut raw, flags, 0)
+    if code != 0 {
+        if raw != 0 { let _ = Kept.close(Handle { raw }) }
+        fail Error { code }
+    }
+    Handle { raw }
+}
+
+priv fn opened(path: str, from: str) -> std.sync.Mutex<Connection> needs { Kept } fails { host.Refused } {
     provide { std.mem.Arena } {
-        let (name, like) = (std.ffi.CStr.from_str(path) catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }, std.ffi.CStr.from_str(from) catch { _ => fail host.Refused { why: .Wrong, said: "$from is no name of a file" } })
-        let .Some(at) = Kept.open(name) else { fail host.Refused { why: .Wrong, said: "$path cannot be used as a database" } }
-        if !from.is_empty() && Kept.copied(at, like) != 0 {
-            let e = why(at)
-            Kept.close(at)
-            fail e
+        let name = file_name(path)?
+        let like = file_name(from)?
+        let trial = path.is_empty()
+        let refused = host.Refused { why: .Wrong, said: "$path cannot be used as a database" }
+        let db = open_db(if trial { c":memory:" } else { name }, OPEN_READWRITE | OPEN_CREATE | OPEN_NOMUTEX) catch { _ => fail refused }
+        let .Ok(policy) = std.hot.try_box_new_shared(Access {}) else {
+            let _ = Kept.close(db)
+            fail refused
         }
-        at
+        let c = Connection { db, policy, trial, bill: Kept.bill() }
+        errdefer close(move c)
+        let _ = Kept.extended(db, 1)
+        let _ = Kept.timeout(db, 5000)
+        if Kept.configure(db, policy) != 0 { fail refused }
+        let _ = Kept.limit(db, LIMIT_FUNCTION_ARG, 32)
+        own(mut c, c"PRAGMA journal_mode = WAL; PRAGMA synchronous = FULL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -32768; PRAGMA mmap_size = 268435456") catch { _ => fail refused }
+        as_object(mut c) catch { _ => fail refused }
+        if !from.is_empty() { copied(mut c, like)? }
+        std.sync.Mutex.new(move c)
     }
 }
 
-priv fn shut(at: Handle) needs { Kept } { Kept.close(at) }
+priv fn close(move c: Connection) needs { Kept } {
+    for entry in c.ready.values_view() { let _ = Kept.finalize(entry.stmt) }
+    if c.bill is .Some(bill) { let _ = Kept.end(bill) }
+    let _ = Kept.close(c.db)
+    let _ = std.hot.try_box_drop<Access>(c.policy)
+}
+
+priv fn shut(move at: std.sync.Mutex<Connection>) needs { Kept } {
+    close(std.sync.Mutex.into_inner(move at))
+}
+
+priv fn as_object(mut c: Connection) needs { Kept } fails { host.Refused } {
+    if c.trial { own(mut c, c"CREATE TABLE IF NOT EXISTS _cf_METADATA (key INTEGER PRIMARY KEY, value BLOB)")? }
+}
+
+priv fn copy_db(db: Handle, from: std.ffi.CStr) needs { Kept } fails { Error } {
+    let other = open_db(from, OPEN_READONLY)?
+    defer { let _ = Kept.close(other) }
+    let .Some(copy) = Kept.backup(db, c"main", other, c"main") else { fail Error { code: 1 } }
+    let _ = Kept.copy(copy, -1)
+    let code = Kept.finish(copy)
+    if code != 0 { fail Error { code } }
+}
+
+priv fn copied(mut c: Connection, from: std.ffi.CStr) needs { Kept } fails { host.Refused } {
+    if (try copy_db(c.db, from)) is .Err(error) { fail host.Refused.of(Kept.reason(error.code).to_str() ?? "refused") }
+    as_object(mut c)?
+}
+
+@derive(Copy)
+priv enum Transaction { Begin, Rollback, Other }
+
+priv fn own(mut c: Connection, text: std.ffi.CStr, how: Transaction = .Other) needs { Kept } fails { host.Refused } {
+    if how is .Rollback && Kept.autocommit(c.db) != 0 { c.within = false; return }
+    let _ = access(c.policy, .Own)
+    defer { let _ = access(c.policy) }
+    let before = Kept.limit(c.db, LIMIT_ATTACHED, 1)
+    defer { let _ = Kept.limit(c.db, LIMIT_ATTACHED, before) }
+    let code = Kept.exec(c.db, text, 0, 0, 0)
+    c.within = if how is .Begin { code == 0 } else { c.within && Kept.autocommit(c.db) == 0 }
+    if code != 0 { fail refused(c.db, 0) }
+}
+
+priv fn size_of(c: Connection) -> u64 needs { Kept } {
+    let _ = access(c.policy, .Own)
+    defer { let _ = access(c.policy) }
+    let (raw, used): (u64, u64) = (0, 0)
+    if Kept.prepare(c.db, "SELECT page_count * page_size FROM pragma_page_count, pragma_page_size", 0, mut raw, mut used) != 0 || raw == 0 { return 0 }
+    let stmt = Statement { raw }
+    defer { let _ = Kept.finalize(stmt) }
+    if Kept.step(stmt) == ROW { Kept.integer(stmt, 0).to_u64() } else { 0 }
+}
 
 pub layer Database.File(path: str, from: str): host.Database, Around needs { Kept } fails { host.Refused } {
-    let at: Handle = opened(path, from)?
-    defer shut(at)
+    let at: std.sync.Mutex<Connection> = opened(path, from)?
+    defer shut(move at)
 
     fn text(text: str, values: [sql.Val]) -> Option<str> fails { host.Refused } {
-        let length = Kept.ask(at, text, host.packed(values), 0)
-        if length == NOTHING { return .None }
-        if length == REFUSED { fail why(at) }
-        .Some(std.text.from_utf8(taken(at)) ?? fail host.Refused { why: .Wrong, said: "The database sent text that is not UTF-8." })
+        at.with({ mut c => try ask(mut c, text, values, false) })?.first
     }
     fn rows(text: str, values: [sql.Val]) -> sql.Rows fails { host.Refused } {
-        if Kept.ask(at, text, host.packed(values), 1) == REFUSED { fail why(at) }
-        host.unpacked(taken(at))
+        at.with({ mut c => try ask(mut c, text, values, true) })?.rows
     }
-    fn size() -> u64 { Kept.size(at).to_u64() }
+    fn size() -> u64 { at.with { mut c => size_of(c) } }
     fn reads(text: str) -> Vec<str> fails { host.Refused } {
-        if Kept.reads(at, text) == REFUSED { fail why(at) }
-        std.text.from_utf8_lossy(taken(at)).lines()
+        at.with({ mut c => try {
+            let i = made_ready(mut c, text)?
+            c.ready.values_view()[i].reads.lines()
+        } })?
     }
-    fn begins() fails { host.Refused } { if Kept.own(at, c"BEGIN IMMEDIATE") != 0 { fail why(at) } }
-    fn read() -> u64 { Kept.read(at).to_u64() }
-    fn ends(stays: bool) fails { host.Refused } { if Kept.own(at, if stays { c"COMMIT" } else { c"ROLLBACK" }) != 0 { fail why(at) } }
+    fn begins() fails { host.Refused } { at.with({ mut c => try own(mut c, c"BEGIN IMMEDIATE", .Begin) })? }
+    fn read() -> u64 { at.with { mut c => c.read.to_u64() } }
+    fn ends(stays: bool) fails { host.Refused } {
+        at.with({ mut c => if stays { try own(mut c, c"COMMIT") } else { try own(mut c, c"ROLLBACK", .Rollback) } })?
+    }
     fn saved(path: str) fails { host.Refused } {
         provide { std.mem.Arena } {
             let text = std.ffi.CStr.from_str("VACUUM INTO '${path.replace("'", "''")}'") catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }
-            if Kept.own(at, text) != 0 { fail why(at) }
+            at.with({ mut c => try own(mut c, text) })?
         }
     }
     fn put_back(path: str) fails { host.Refused } {
         provide { std.mem.Arena } {
-            let from = std.ffi.CStr.from_str(path) catch { _ => fail host.Refused { why: .Wrong, said: "$path is no name of a file" } }
-            if Kept.copied(at, from) != 0 { fail why(at) }
+            let from = file_name(path)?
+            at.with({ mut c => try copied(mut c, from) })?
         }
     }
 }

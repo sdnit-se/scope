@@ -1,0 +1,210 @@
+namespace sqlite
+
+priv const ROWS_READ: i32 = 1025
+priv const ROWS_WRITTEN: i32 = 1026
+priv const FULLSCAN_STEP: i32 = 1
+priv const AUTOINDEX: i32 = 3
+priv const PREPARE_PERSISTENT: u32 = 1
+priv const ROW: i32 = 100
+priv const DONE: i32 = 101
+
+priv fn refused(db: Handle, code: i32) -> host.Refused needs { Kept } {
+    let suffix = match code {
+        2067 | 1555 | 2579 => ": SQLITE_CONSTRAINT_UNIQUE",
+        787 => ": SQLITE_CONSTRAINT_FOREIGNKEY",
+        275 | 3091 => ": SQLITE_CONSTRAINT_CHECK",
+        1299 => ": SQLITE_CONSTRAINT_NOTNULL",
+        1811 => ": SQLITE_CONSTRAINT_TRIGGER",
+        18 | 13 | 7 | 3082 => ": SQLITE_TOOBIG",
+        _ => "",
+    }
+    let why = Kept.message(db)
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(copied_bytes(why.as_ptr(), std.num.min(why.len(), 511)))
+    bytes.push_str(suffix)
+    bytes.truncate(511)
+    host.Refused.of(std.text.from_utf8_lossy(bytes))
+}
+
+priv fn copied_bytes(data: u64, n: u64) -> Vec<u8> needs { Kept } {
+    let bytes: Vec<u8> = Vec.filled(n, 0)
+    if n > 0 { let _ = Kept.copy_bytes(mut bytes.items.slice_mut(0, n), data, n) }
+    bytes
+}
+
+priv fn made_ready(mut c: Connection, text: str) -> u64 needs { Kept } fails { host.Refused } {
+    c.clock += 1
+    if c.ready.index_of_str_opt(text) is .Some(i) {
+        let entries = c.ready.values_view_mut()
+        entries[i].used = c.clock
+        return i
+    }
+    let (raw, used): (u64, u64) = (0, 0)
+    let _ = access(c.policy, .Reading)
+    let code = Kept.prepare(c.db, text, PREPARE_PERSISTENT, mut raw, mut used)
+    let reads = access(c.policy)
+    if code != 0 { fail refused(c.db, Kept.code(c.db)) }
+    if raw == 0 { fail host.Refused.of("This asks nothing") }
+    let stmt = Statement { raw }
+    errdefer { let _ = Kept.finalize(stmt) }
+    for i in used..text.len() {
+        let b = text.byte(i)
+        if b != ' ' && b != '\n' && b != ';' { fail host.Refused.of("One statement at a time") }
+    }
+    while !c.ready.is_empty() && (c.ready.len() >= 512 || c.bytes + text.len() > 1_048_576) {
+        let oldest: u64 = 0
+        for i in 1..c.ready.len() {
+            if c.ready.values_view()[i].used < c.ready.values_view()[oldest].used { oldest = i }
+        }
+        let key = c.ready.keys_view()[oldest].clone()
+        c.bytes -= key.len()
+        if c.ready.remove(key) is .Some(entry) { let _ = Kept.finalize(entry.stmt) }
+    }
+    c.bytes += text.len()
+    c.ready.put(text.clone(), Ready { stmt, reads, used: c.clock })
+}
+
+priv struct Answer { first: Option<str> = .None, rows: sql.Rows = sql.Rows { columns: [], items: [] } }
+
+priv const EXACT: i64 = 9_007_199_254_740_992
+priv const TRANSIENT: i64 = -1
+priv const NULL: i32 = 5
+priv const INTEGER: i32 = 1
+priv const FLOAT: i32 = 2
+priv const TEXT: i32 = 3
+
+priv fn bind_text(stmt: Statement, nr: i32, text: str) -> i32 needs { Kept } {
+    if text.is_empty() { return Kept.bind_text(stmt, nr, b"\x00", 0, TRANSIENT) }
+    Kept.bind_text(stmt, nr, text, text.len().to_i32(), TRANSIENT)
+}
+
+priv fn bind(db: Handle, stmt: Statement, values: [sql.Val]) needs { Kept } fails { host.Refused } {
+    let nr: i32 = 0
+    for value in values {
+        nr += 1
+        let code = match value {
+            .Null | .Ext { .. } => Kept.bind_null(stmt, nr),
+            .Bool(yes) => Kept.bind_int(stmt, nr, if yes { 1 } else { 0 }),
+            .Int(n) => if n > EXACT || n < -EXACT { bind_text(stmt, nr, "$n") } else { Kept.bind_int(stmt, nr, n) },
+            .Real(n) => Kept.bind_real(stmt, nr, n),
+            .Text(s) => bind_text(stmt, nr, s),
+            .Bytes(b) => if b.is_empty() { Kept.bind_blob(stmt, nr, b"\x00", 0, TRANSIENT) } else { Kept.bind_blob(stmt, nr, b, b.len().to_i32(), TRANSIENT) },
+        }
+        if code != 0 { fail refused(db, Kept.code(db)) }
+    }
+    if nr != Kept.parameters(stmt) { fail host.Refused.of("Wrong number of values") }
+}
+
+priv fn column_text(data: u64, n: u64, lossy: bool) -> str needs { Kept } fails { std.Malformed } {
+    if n == 0 { return "" }
+    if n <= 64 {
+        let local: [u8; 64] = [0; 64]
+        let _ = Kept.copy_bytes(mut local, data, n)
+        return if lossy { std.text.from_utf8_lossy(local[..n]) } else { std.text.from_utf8_slice(local[..n])? }
+    }
+    let bytes = copied_bytes(data, n)
+    if lossy { std.text.from_utf8_lossy(bytes) } else { std.text.from_utf8(bytes)? }
+}
+
+priv fn value(stmt: Statement, i: i32, mut length: u64) -> sql.Val needs { Kept } {
+    length += 1
+    match Kept.kind(stmt, i) {
+        NULL => .Null,
+        INTEGER => { length += 8; .Int(Kept.integer(stmt, i).to_f64().to_i64()) },
+        FLOAT => {
+            length += 8
+            let d = Kept.real(stmt, i)
+            if d < EXACT.to_f64() && d > -EXACT.to_f64() && d.trunc() == d { .Int(d.to_i64()) } else { .Real(d) }
+        },
+        kind => {
+            let data = if kind == TEXT { Kept.text(stmt, i) } else { Kept.blob(stmt, i) }
+            let n = Kept.length(stmt, i).to_u64()
+            length += 4 + n
+            if kind == TEXT { .Text(column_text(data, n, true) ?? "") } else { .Bytes(copied_bytes(data, n)) }
+        },
+    }
+}
+
+priv fn ask(mut c: Connection, text: str, values: [sql.Val], whole: bool) -> Answer needs { Kept } fails { host.Refused } {
+    if text.len() > 100_000 { fail host.Refused.of("statement too long: SQLITE_TOOBIG") }
+    if c.within && Kept.autocommit(c.db) != 0 { fail host.Refused.of("all of this was taken back already") }
+    let i = made_ready(mut c, text)?
+    let stmt = c.ready.values_view()[i].stmt
+    let columns = Kept.columns(stmt)
+    let rows: u64 = 0
+    let bound = false
+    defer {
+        let _ = Kept.reset(stmt)
+        let _ = Kept.clear(stmt)
+        if bound {
+            let read = Kept.status(stmt, ROWS_READ, 1)
+            c.read += read.to_i64()
+            if c.bill is .Some(bill) { billed(mut c, bill, i, text, read, rows) }
+        }
+    }
+    bind(c.db, stmt, values)?
+    bound = true
+    let answer = Answer {}
+    let length: u64 = 8
+    if whole {
+        for col in 0..columns {
+            let name = Kept.name(stmt, col)
+            length += 4 + name.len()
+            answer.rows.columns.push(name.to_str() ?? std.text.from_utf8_lossy(copied_bytes(name.as_ptr(), name.len())))
+        }
+    }
+    let invalid = false
+    loop {
+        let step = Kept.step(stmt)
+        if step == DONE { break }
+        if step != ROW { fail refused(c.db, Kept.code(c.db)) }
+        if whole && length <= 0x7fffffff {
+            let vals: Vec<sql.Val> = Vec.with_capacity(columns.to_u64())
+            for col in 0..columns { vals.push(value(stmt, col, mut length)) }
+            answer.rows.items.push(sql.Record { vals })
+        } else if !whole && rows == 0 && columns != 0 && Kept.kind(stmt, 0) != NULL {
+            let data = Kept.text(stmt, 0)
+            answer.first = (try column_text(data, Kept.length(stmt, 0).to_u64(), false)).ok()
+            invalid = answer.first.is_none()
+        }
+        rows += 1
+    }
+    if invalid { fail host.Refused { why: .Wrong, said: "The database sent text that is not UTF-8." } }
+    if length > 0x7fffffff { fail host.Refused.of("The answer is too large: SQLITE_TOOBIG") }
+    answer
+}
+
+priv fn read_whole(db: Handle, policy: u64, text: str) -> str needs { Kept } {
+    let _ = access(policy, .Own)
+    defer { let _ = access(policy) }
+    let (raw, used): (u64, u64) = (0, 0)
+    if Kept.prepare(db, "EXPLAIN QUERY PLAN $text", 0, mut raw, mut used) != 0 || raw == 0 { return "" }
+    let stmt = Statement { raw }
+    defer { let _ = Kept.finalize(stmt) }
+    let out = ""
+    while Kept.step(stmt) == ROW {
+        let data = Kept.text(stmt, 3)
+        let plan = std.text.from_utf8_lossy(copied_bytes(data, Kept.length(stmt, 3).to_u64()))
+        if plan.contains("TEMP B-TREE") { out.push(" +sorts") }
+        if plan.contains("VIRTUAL TABLE") || plan.contains("CONSTANT ROW") { continue }
+        let start: u64 = if plan.starts_with("SCAN ") { 5 } else if plan.contains("AUTOMATIC") { 7 } else { continue }
+        if plan.byte(start) == '(' { continue }
+        let end = plan.find_from(" ", start) ?? plan.len()
+        out.push(" ")
+        out.push(plan[start..end])
+    }
+    out
+}
+
+priv fn billed(mut c: Connection, bill: Bill, i: u64, text: str, read: i32, rows: u64) needs { Kept } {
+    let entries = c.ready.values_view_mut()
+    let stmt = entries[i].stmt
+    let written = Kept.status(stmt, ROWS_WRITTEN, 1)
+    let steps = Kept.status(stmt, FULLSCAN_STEP, 1) + Kept.status(stmt, AUTOINDEX, 1)
+    if entries[i].whole.is_none() { entries[i].whole = .Some(read_whole(c.db, c.policy, text)) }
+    if entries[i].whole is .Some(plan) {
+        let line = "$read\t$written\t$rows\t$steps\t$plan\t$text".replace("\n", " ")
+        line.push("\n")
+        let _ = Kept.write(line, 1, line.len(), bill)
+    }
+}

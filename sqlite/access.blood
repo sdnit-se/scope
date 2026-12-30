@@ -1,0 +1,88 @@
+namespace sqlite
+
+@derive(Copy)
+priv enum Mode { Checking, Reading, Own }
+
+priv struct Access { mode: Mode = .Checking, reads: str = "" }
+
+priv fn access(raw: u64, mode: Mode = .Checking) -> str {
+    let was = std.hot.try_with_box_mut<Access, str>(raw, { mut how =>
+        how.mode = mode
+        std.mem.take(mut how.reads)
+    })
+    assert was.is_some()
+    was ?? ""
+}
+
+priv const CREATE_INDEX: i32 = 1
+priv const CREATE_TABLE: i32 = 2
+priv const CREATE_TRIGGER: i32 = 7
+priv const CREATE_VIEW: i32 = 8
+priv const DELETE: i32 = 9
+priv const DROP_INDEX: i32 = 10
+priv const DROP_TABLE: i32 = 11
+priv const DROP_TRIGGER: i32 = 16
+priv const DROP_VIEW: i32 = 17
+priv const INSERT: i32 = 18
+priv const PRAGMA: i32 = 19
+priv const READ: i32 = 20
+priv const SELECT: i32 = 21
+priv const UPDATE: i32 = 23
+priv const ALTER_TABLE: i32 = 26
+priv const REINDEX: i32 = 27
+priv const ANALYZE: i32 = 28
+priv const CREATE_VTABLE: i32 = 29
+priv const DROP_VTABLE: i32 = 30
+priv const FUNCTION: i32 = 31
+priv const RECURSIVE: i32 = 33
+
+@c_fn("kept_allowed")
+pub fn allowed(raw: u64, action: i32, one: Option<std.ffi.CStr>, two: Option<std.ffi.CStr>, database: Option<std.ffi.CStr>, trigger: Option<std.ffi.CStr>) -> i32 needs { Kept } {
+    let own = std.hot.try_with_box_mut<Access, bool>(raw, { mut how =>
+        if how.mode is .Reading && action == READ {
+            let line = "${word(one)} ${word(two)} ${word(trigger)}\n"
+            how.reads.push(line)
+        }
+        how.mode is .Own
+    })
+    let .Some(trusted) = own else { return 1 }
+    if trusted { return 0 }
+    if database is .Some(db) && Kept.compare(db, c"temp") == 0 { return if action == READ || action == UPDATE { 0 } else { 1 } }
+    if action != FUNCTION && (reserved(one) || action != READ && action != UPDATE && reserved(two)) { return 1 }
+    let yes = match action {
+        SELECT | READ | INSERT | UPDATE | DELETE | RECURSIVE => true,
+        CREATE_TABLE | DROP_TABLE | ALTER_TABLE | CREATE_INDEX | DROP_INDEX | REINDEX | ANALYZE => true,
+        CREATE_VIEW | DROP_VIEW | CREATE_TRIGGER | DROP_TRIGGER => true,
+        PRAGMA => one is .Some(name) && pragma_allowed(name, two),
+        FUNCTION => two is .Some(name) && Kept.function(name) != 0,
+        CREATE_VTABLE | DROP_VTABLE => two is .Some(name) && Kept.module(name) != 0,
+        _ => false,
+    }
+    if yes { 0 } else { 1 }
+}
+
+priv fn word(value: Option<std.ffi.CStr>) -> str {
+    if value is .Some(s) { s.to_str() ?? "" } else { "" }
+}
+
+priv fn reserved(value: Option<std.ffi.CStr>) -> bool needs { Kept } {
+    value is .Some(name) && Kept.prefix(name, c"_cf_", 4) == 0
+}
+
+priv fn pragma_allowed(name: std.ffi.CStr, arg: Option<std.ffi.CStr>) -> bool needs { Kept } {
+    if Kept.compare(name, c"table_list") == 0 { return true }
+    match Kept.signature(name) {
+        0 => arg.is_none(),
+        1 => arg.is_none() || arg is .Some(s) && Kept.boolean(s) != 0,
+        2 => arg.is_some(),
+        3 | 5 => true,
+        4 => arg.is_none() || is_number(word(arg)),
+        _ => false,
+    }
+}
+
+priv fn is_number(text: str) -> bool {
+    let start: u64 = if text.starts_with("-") { 1 } else { 0 }
+    for i in start..text.len() { if !std.text.is_ascii_digit(text.byte(i)) { return false } }
+    start < text.len()
+}

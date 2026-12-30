@@ -1,0 +1,69 @@
+namespace sqlite
+
+@derive(Copy)
+@repr(transparent)
+priv struct Handle { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct Statement { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct Backup { priv raw: u64 }
+
+@derive(Copy)
+@repr(transparent)
+priv struct Bill { priv raw: u64 }
+
+pub shareable extern service Kept {
+    priv fn open(path: std.ffi.CStr, mut db: u64, flags: i32, vfs: u64) -> i32 = "sqlite3_open_v2"
+    priv fn close(db: Handle) -> i32 = "sqlite3_close_v2"
+    priv fn configure(db: Handle, access: u64) -> i32 = "kept_configure"
+    priv fn extended(db: Handle, yes: i32) -> i32 = "sqlite3_extended_result_codes"
+    priv fn timeout(db: Handle, ms: i32) -> i32 = "sqlite3_busy_timeout"
+    priv fn limit(db: Handle, which: i32, value: i32) -> i32 = "sqlite3_limit"
+    priv fn autocommit(db: Handle) -> i32 = "sqlite3_get_autocommit"
+    priv fn exec(db: Handle, text: std.ffi.CStr, callback: u64, arg: u64, err: u64) -> i32 = "sqlite3_exec"
+    priv fn backup(db: Handle, dest: std.ffi.CStr, other: Handle, source: std.ffi.CStr) -> Option<Backup> = "sqlite3_backup_init"
+    priv fn copy(copy: Backup, pages: i32) -> i32 = "sqlite3_backup_step"
+    priv fn finish(copy: Backup) -> i32 = "sqlite3_backup_finish"
+    priv fn message(db: Handle) -> std.ffi.CStr = "sqlite3_errmsg"
+    priv fn code(db: Handle) -> i32 = "sqlite3_extended_errcode"
+    priv fn reason(code: i32) -> std.ffi.CStr = "sqlite3_errstr"
+
+    priv fn prepare(db: Handle, text: [u8], flags: u32, mut stmt: u64, mut used: u64) -> i32 = "kept_prepare"
+    priv fn finalize(stmt: Statement) -> i32 = "sqlite3_finalize"
+    priv fn step(stmt: Statement) -> i32 = "sqlite3_step"
+    priv fn reset(stmt: Statement) -> i32 = "sqlite3_reset"
+    priv fn clear(stmt: Statement) -> i32 = "sqlite3_clear_bindings"
+    priv fn status(stmt: Statement, which: i32, reset: i32) -> i32 = "sqlite3_stmt_status"
+
+    priv fn parameters(stmt: Statement) -> i32 = "sqlite3_bind_parameter_count"
+    priv fn bind_null(stmt: Statement, nr: i32) -> i32 = "sqlite3_bind_null"
+    priv fn bind_int(stmt: Statement, nr: i32, n: i64) -> i32 = "sqlite3_bind_int64"
+    priv fn bind_real(stmt: Statement, nr: i32, n: f64) -> i32 = "sqlite3_bind_double"
+    priv fn bind_text(stmt: Statement, nr: i32, @ptr data: [u8], length: i32, destroy: i64) -> i32 = "sqlite3_bind_text"
+    priv fn bind_blob(stmt: Statement, nr: i32, @ptr data: [u8], length: i32, destroy: i64) -> i32 = "sqlite3_bind_blob"
+
+    priv fn columns(stmt: Statement) -> i32 = "sqlite3_column_count"
+    priv fn name(stmt: Statement, i: i32) -> std.ffi.CStr = "sqlite3_column_name"
+    priv fn kind(stmt: Statement, i: i32) -> i32 = "sqlite3_column_type"
+    priv fn integer(stmt: Statement, i: i32) -> i64 = "sqlite3_column_int64"
+    priv fn real(stmt: Statement, i: i32) -> f64 = "sqlite3_column_double"
+    priv fn text(stmt: Statement, i: i32) -> u64 = "sqlite3_column_text"
+    priv fn blob(stmt: Statement, i: i32) -> u64 = "sqlite3_column_blob"
+    priv fn length(stmt: Statement, i: i32) -> i32 = "sqlite3_column_bytes"
+    priv fn copy_bytes(@ptr mut out: [u8], data: u64, n: u64) -> u64 = "memcpy"
+
+    priv fn compare(a: std.ffi.CStr, b: std.ffi.CStr) -> i32 = "sqlite3_stricmp"
+    priv fn prefix(a: std.ffi.CStr, b: std.ffi.CStr, n: i32) -> i32 = "sqlite3_strnicmp"
+    priv fn signature(name: std.ffi.CStr) -> i32 = "kept_signature"
+    priv fn boolean(name: std.ffi.CStr) -> i32 = "kept_boolean"
+    priv fn function(name: std.ffi.CStr) -> i32 = "kept_function"
+    priv fn module(name: std.ffi.CStr) -> i32 = "kept_module"
+
+    priv fn bill() -> Option<Bill> = "kept_bill"
+    priv fn write(@ptr data: [u8], size: u64, count: u64, bill: Bill) -> u64 = "fwrite"
+    priv fn end(bill: Bill) -> i32 = "fclose"
+}
