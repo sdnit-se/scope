@@ -8,23 +8,23 @@ fn tab_width(v: web.View, one: part.Tab) -> i64 {
     wide += if one.count is .Some(n) { 6 + 8 * "$n".len().to_i64() } else if one.on { 22 } else { 0 }
     std.num.min(248, wide)
 }
-fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_lists: u64 = 0, new: u64 = 0, keeps: i64 = 0, owners: u64 = 0, mine: i64 = 0, looks: bool = false) -> Room {
+fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_lists: u64 = 0, new: u64 = 0, keeps: i64 = 0, owners: u64 = 0, mine: i64 = 0, looks: bool = false, aside: bool = false) -> Room {
     let is_phone = v.narrow
     let widths = [tab_width(v, one) for one in all]
     let (every, own) = (widths.fold(4i64, { sum, one => sum + one }), [widths[i] for i in 0..all.len() if all[i].on].fold(4i64, { sum, one => sum + one }))
-    let has_words = wide >= 800
+    let (has_words, arrow) = (wide >= 800, if aside { 36i64 } else { 0 })
     let room = wide - 40 - (if new == 0 { 0 } else if has_words { 52 + 8 * new.to_i64() } else { 36 }) - keeps
     let has_filter = looks && (!is_phone || room - 72 >= own + 36)
     room -= if has_filter { 72 } else { 36 }
-    let has_field = !is_phone && room - 120 >= (if is_beside { std.num.min(400, every) } else { own + 36 })
+    let has_field = !is_phone && room - 120 >= (if is_beside { std.num.min(400, every + arrow) } else { own + 36 })
     room -= if is_phone { 0 } else if has_field { 120 } else { 40 }
     let ours: i64 = 4
     for i in 0..all.len() { if i < own_lists || all[i].on { ours += widths[i] } }
-    let many = (room - ours - (if every > ours { 36 } else { 0 }) - 8 - mine) / 30
+    let many = (room - ours - (if every > ours || aside { 36 } else { 0 }) - 8 - mine) / 30
     let faces: u64 = if many < (if mine > 0 { 1 } else { 2 }) { 0 } else { std.num.min(owners, many.to_u64()) }
     room -= if faces == 0 { 0 } else { 8 + mine + 30 * faces.to_i64() }
     let (left, n): (i64, u64) = (room - own - 36, 0)
-    if room >= every { n = all.len() } else { for i in 0..all.len() { if !all[i].on { left -= widths[i]; if left < 0 { break } }; n += 1 } }
+    if room >= every + arrow { n = all.len() } else { for i in 0..all.len() { if !all[i].on { left -= widths[i]; if left < 0 { break } }; n += 1 } }
     Room { lists: n, owners: faces, has_words, has_filter, has_field }
 }
 
@@ -131,7 +131,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         if across && v.me.member is .Some(me) && !people.any({ one => one.id == me }) { let _ = try people.insert(0, web.Link { id: me }) }
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !people.is_empty() && v.me.member == .Some(people[0].id))
         let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && s.count <= MOST && as_calendar(at, tab, .Some(k.clone())).is_none()
-        let room = room_of(v, wide - (if enlists { 36 } else { 0 }), !at.open.is_empty(), all[..nearest].to_vec(), std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, true)
+        let room = room_of(v, wide - (if enlists { 36 } else { 0 }), !at.open.is_empty(), all[..nearest].to_vec(), std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, true, nearest < all.len())
         room.lists = std.num.min(room.lists, nearest)
         let next: str = ""
         for i in 0..all.len() { if i >= room.lists && !all[i].on && next.is_empty() { next = all[i].key.clone() } }
