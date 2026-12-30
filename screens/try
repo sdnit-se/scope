@@ -4,9 +4,30 @@ stores=$(./try stores); mkdir -p "$stores"; export BLOOD_JOBS=${BLOOD_JOBS:-4} B
 part() { local store=$stores/screens-$1; shift; exec 9> "$store.lock"; flock 9; local began=$SECONDS bad=0; BLOOD_DB=$store timeout 300 "$@" || bad=$?; echo "($((SECONDS - began)) s)"; return $bad; }
 fell() { awk '/ \(depth /{name=$0; on=0} /^  fail /{print "- " name; on=3} on-- > 0 {print substr($0, 1, 500)} /rejected/ && !said[$0]++ {print substr($0, 1, 300)}' "$1"; tail -n 2 "$1"; }
 if [[ ${1:-} = */* ]]; then one=screens/$1; shift; (part "$(cut -d/ -f2 <<< "$one")" blood test "$one" "$@"); exit; fi
-said=$(mktemp -d); trap 'rm -r "$said"' EXIT; [ $# != 0 ] || set -- web page part
-(part lint blood check screens/web screens --all-errors) &> "$said/check" & check=$!
-tests=(); if [ "$1" != check ]; then for one; do (part "${one%%_*}" blood test "screens/$one") &> "$said/$one" & tests+=($!); done; fi
+said=$(mktemp -d); trap 'rm -r "$said"' EXIT
+targets=() names=()
+if [ $# = 0 ] || [ "$1" = check ]; then
+  checked=(screens/web screens)
+  [ $# != 0 ] || set -- web page part
+else
+  checked=()
+fi
+for one; do
+  case $one in
+    check) continue ;;
+    web|page|part) target=screens/$one ;;
+    *) target=screens/page/$one ;;
+  esac
+  if [[ ! $one =~ ^[a-z_]+$ || ! -d $target ]]; then echo "No such area: $one" >&2; exit 1; fi
+  targets+=("$target"); names+=("$one")
+done
+if [ ${#checked[@]} = 0 ]; then checked=("${targets[@]}"); fi
+(part "check-${names[0]:-all}" blood check "${checked[@]}" --all-errors) &> "$said/check" & check=$!
+tests=()
+for i in "${!targets[@]}"; do
+  one=${names[i]}
+  (part "$one" blood test "${targets[i]}") &> "$said/$one" & tests+=($!)
+done
 wait $check || { cat "$said/check"; [ ${#tests[@]} = 0 ] || kill "${tests[@]}" 2> /dev/null; exit 1; }
 bad=0; for one in "${tests[@]}"; do wait "$one" || bad=1; done
 for one in "$said"/*; do echo "== ${one##*/}"; fell "$one"; done
