@@ -72,7 +72,7 @@ try {
   })
   mkdirSync('.look', { recursive: true })
   writeFileSync(prefix + '.json', JSON.stringify(charts))
-  await Bun.$`SCOPE_BAR_TRIAL=${prefix} screens/try page/bar_lists_tests.blood`
+  await Bun.$`SCOPE_BAR_TRIAL=${prefix} screens/try page/list/bar_lists_tests.blood`
   const lines = readFileSync(prefix + '.txt', 'utf8').trim().split('\n')
   if (lines.length !== charts.reduce((n, c) => n + c.groups.groups.length, 0)) throw Error('A bar has no address')
   const finds = lines.map(line => {

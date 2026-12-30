@@ -1,0 +1,298 @@
+namespace letters
+
+fn lists_trial(address: str, view: str = "null", follows: str = "", waits: bool = false, brand: str = "{}") -> web.Trial {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let list = std.text.join([
+        sample.field("name", "Name", "text"),
+        sample.field("description", "Description", "text"),
+        sample.field("view", "Follows a view of people", "link", ",\"links\":\"view\""),
+    ], ",")
+    let kinds =
+        "[${std.text.join(["{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[$list]}", "{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"draft\",\"words\":\"Mails\",\"label\":\"name\",$may,\"fields\":[]}", "{\"name\":\"brand\",\"words\":\"Brand\",\"label\":\"id\",$may,\"fields\":[]}", "{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]}"], ",")}]"
+    let people =
+        "{\"name\":\"Customers\",\"people\":[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\",\"email\":\"nora@stenvik.example\"},{\"id\":\"${sample.B}\",\"name\":\"Olle Myr\",\"newsletter\":\"no_consent\"},{\"newsletter\":\"closed\",\"business\":\"closed\"}],\"rests\":[\"listed\"]}"
+    let site = sample.a_site([
+        web.page<Lists, ListsAt, ListsSaid>("lists"),
+        web.page<Mailings, MailingsAt, MailingsSaid>("mailings"),
+        web.page<list.Any, list.ListAt, list.ListSaid>("*"),
+    ])
+    let lists =
+        "[{\"id\":\"${sample.K}\",\"name\":\"Customers\",\"description\":\"All of them\",\"view\":$view,\"people\":{\"count\":3,\"first\":[]},\"changed_at\":\"2026-12-20T09:00:00Z\"}]"
+    web.trial(
+        site, address,
+        [
+            ("brand", "[{\"id\":\"${sample.K}\",\"kit\":$brand}]"),
+            ("list", lists),
+            ("listed", "[{\"id\":\"${sample.C}\",\"person\":{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"}}]"),
+            ("view", "[{\"id\":\"${sample.C}\",\"name\":\"Umeå\",\"owner\":null}]"),
+            ("person", "[{\"id\":\"${sample.B}\",\"name\":\"Olle Myr\"}]"),
+        ],
+        kinds: kinds,
+        says: [("audience", people), ("list.follows", "{\"lists\":[$follows],\"rests\":[\"list\"]}")],
+        waits: waits,
+    )
+}
+
+test "a list says who is on it, how many are reached and why the others are not, and lets a hand add and take off" {
+    let p = lists_trial("/lists/${sample.K}")
+    assert sample.in_order(p, [
+        "Mailings", "Lists 1", "Customers", "3", "Picked by hand", "Newsletter", "1", "2", "Business", "2", "1", "Nora Nykund", "Olle Myr",
+        "Somebody closed to you", "Closed to you",
+    ])
+        && !p.shows("No consent to newsletters")
+    let all = lists_trial("/lists")
+    assert sample.in_order(all, ["Changed", "Customers", "3", "20 Dec"])
+    assert !all.shows("People from")
+    let viewed = lists_trial("/lists", "{\"id\":\"${sample.C}\",\"name\":\"Umeå\"}")
+    assert sample.in_order(viewed, ["People from", "Changed", "Customers", "Umeå", "20 Dec"])
+    assert !p.shows("Remove Olle Myr")
+    p.press("Remove Nora Nykund")
+    assert p.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"${sample.C}\"") && one.contains("\"trash\":true") })
+    p.types("Search the list", "olle")
+    assert p.shows("Olle Myr") && !p.shows("Nora Nykund")
+    p.press("Add somebody")
+    p.settles()
+    p.press("Olle Myr")
+    assert p.sent.any({ one => one.contains("\"do\":\"list.add\"") && one.contains("\"list\":\"${sample.K}\"") && one.contains(sample.B) })
+}
+
+test "a list takes its people from a view, and is not taken for one that is picked by hand when that view is closed" {
+    let p = lists_trial("/lists/${sample.K}")
+    p.press("Picked by hand")
+    p.press("Umeå")
+    assert p.sent.any({ one => one.contains("\"set\":{\"view\":\"${sample.C}\"},\"from\":{\"view\":null}") })
+    let follows = lists_trial("/lists/${sample.K}", "{\"id\":\"${sample.C}\",\"name\":\"Umeå\"}")
+    assert follows.shows("From Umeå") && !follows.shows("Remove Nora Nykund") && !follows.shows("Add somebody")
+    let closed = lists_trial("/lists/${sample.K}", "null", "\"${sample.K}\"")
+    assert closed.shows("A view closed to you")
+        && !closed.shows("Remove Nora Nykund")
+        && !closed.shows("Add somebody")
+        && !closed.shows("Picked by hand 3")
+    closed.press("A view closed to you")
+    closed.press("Picked by hand")
+    assert closed.sent.any({ one => one.contains("\"set\":{\"view\":null},\"from\":{\"view\":null}") })
+    let copies = lists_trial("/lists/${sample.K}", "null", "\"${sample.K}\"")
+    copies.press("More")
+    assert !copies.shows("Make a copy")
+    let other = lists_trial("/lists/${sample.K}", "null", "\"${sample.K}\"")
+    other.press("A view closed to you")
+    other.press("Umeå")
+    assert other.sent.any({ one => one.contains("\"set\":{\"view\":\"${sample.C}\"},\"from\":{\"view\":null}") })
+}
+
+test "a copy has the same people in one call, and one can write to a list with one press" {
+    let p = lists_trial("/lists/${sample.K}")
+    p.press("More")
+    p.press("Make a copy")
+    assert p.sent.any(
+        { one =>
+            one.contains("\"name\":\"Copy of Customers\"")
+                && one.contains("\"do\":\"list.add\"")
+                && one.contains("\"from\":\"${sample.K}\"")
+        },
+    )
+    let writes = lists_trial("/lists/${sample.K}")
+    writes.press("Write to them")
+    assert writes.address().starts_with("/mailings/")
+        && writes.sent.any({ one => one.contains("\"kind\":\"draft\"") && one.contains("\"list\":\"${sample.K}\"") })
+    assert !writes.sent.any({ one => one.contains("\"lang\"") })
+    let english = lists_trial("/lists/${sample.K}", "null", "", false, "{\"lang\":\"en\"}")
+    english.press("Write to them")
+    assert english.sent.any({ one => one.contains("\"kind\":\"draft\"") && one.contains("\"lang\":\"en\"") })
+}
+
+test "everybody that a list of people shows is put on a mailing list, and nobody that it does not show" {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}]"
+    let site = sample.a_site([
+        web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+        web.page<list.Any, list.ListAt, list.ListSaid>("*"),
+    ])
+    let p = web.trial(
+        site, "/people",
+        [
+            (
+                "person",
+                "[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"},{\"id\":\"${sample.B}\",\"name\":\"Olle Myr\"},{\"id\":\"${sample.C}\",\"name\":\"Nora Ek\"}]",
+            ),
+            ("list", "[{\"id\":\"${sample.K}\",\"name\":\"Breakfast\"}]"),
+        ],
+        kinds: kinds,
+        says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}")],
+    )
+    p.types("Search", "nora")
+    p.press("Add all 2 to a mailing list")
+    p.settles()
+    p.press("Breakfast")
+    let sent = sent_with(p, "list.add")
+    assert sent.len() == 1
+        && sent[0].contains("\"list\":\"${sample.K}\"")
+        && sent[0].contains(sample.A)
+        && sent[0].contains(sample.C)
+        && !sent[0].contains(sample.B)
+}
+
+test "those who are picked are put on a new list where one is picked, in one call" {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]}]"
+    let site = sample.a_site([
+        web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+        web.page<list.Any, list.ListAt, list.ListSaid>("*"),
+    ])
+    let p = web.trial(
+        site, "/people",
+        [("person", "[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"},{\"id\":\"${sample.B}\",\"name\":\"Olle Myr\"}]")],
+        kinds: kinds,
+        says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")],
+    )
+    p.press("Add all 2 to a mailing list")
+    p.types("Add all 2 to a mailing list", "Breakfast")
+    p.settles()
+    p.press("New: Breakfast")
+    let sent = sent_with(p, "list.add")
+    assert sent.len() == 1
+        && sent[0].contains("\"kind\":\"list\"")
+        && sent[0].contains("\"name\":\"Breakfast\"")
+        && sent[0].contains(sample.A)
+        && sent[0].contains(sample.B)
+}
+
+test "whoever has kept no list of people yet is told so where one would be picked, and led there" {
+    let p = lists_trial("/lists/${sample.K}")
+    p.press("Picked by hand")
+    assert p.shows("Umeå") && p.shows("Create another view")
+    let none = lists_trial("/lists/${sample.K}")
+    none.becomes("view", "[]")
+    none.settles()
+    none.press("Picked by hand")
+    assert none.shows("Create a view")
+    none.press("Create a view")
+    assert none.address() == "/people" && none.shows("Search or filter, and then press Save list.")
+}
+
+test "nobody is offered to put more people on a mailing list than a mailing can go to" {
+    let may = "\"may\":[\"see\",\"make\",\"change\",\"trash\"]"
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")},${sample.field("title", "Title", "text")},${sample.field("since", "Since", "date")}]},{\"name\":\"list\",\"words\":\"Mailing lists\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]},{\"name\":\"listed\",\"words\":\"On a list\",\"label\":\"id\",$may,\"fields\":[]},{\"name\":\"view\",\"words\":\"Views\",\"single\":\"View\",\"label\":\"name\",$may,\"fields\":[${sample.field("name", "Name", "text")}]}]"
+    let site = sample.a_site([
+        web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+        web.page<list.Any, list.ListAt, list.ListSaid>("*"),
+    ])
+    for (count, offers) in [(2_000u64, true), (2_001, false)] {
+        let p = web.trial(
+            site.clone(), "/people",
+            [
+                ("person", "[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\",\"title\":\"Driver\"}]"),
+                ("list", "[{\"id\":\"${sample.K}\",\"name\":\"Breakfast\"}]"),
+            ],
+            kinds: kinds.clone(),
+            says: [("total", "{\"groups\":[{\"count\":$count}],\"rests\":[]}")],
+        )
+        assert p.shows("Nora Nykund") && p.has_attr("aria-label", "Add all 1 to a mailing list") == offers
+    }
+    for (address, offers) in [("/people?view=all", true), ("/people?view=all&by=since&looks=calendar", false)] {
+        let p = web.trial(
+            site.clone(), address,
+            [
+                (
+                    "person",
+                    "[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\",\"since\":\"2026-12-20\"},{\"id\":\"${sample.B}\",\"name\":\"Olle Myr\",\"since\":\"2025-02-03\"}]",
+                ),
+                ("list", "[]"),
+            ],
+            kinds: kinds.clone(),
+            says: [("total", "{\"groups\":[{\"count\":2}],\"rests\":[]}")],
+        )
+        assert p.shows("Nora Nykund") && p.shows("Olle Myr") == offers && p.has_attr("aria-label", "Add all 2 to a mailing list") == offers
+    }
+}
+
+test "each reason is said that somebody is left out for, and one is taken off a list with too many as well" {
+    let p = lists_trial("/lists/${sample.K}")
+    p.answers.insert(
+        "audience",
+        "{\"name\":\"Customers\",\"people\":[{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\",\"business\":\"private\"},{\"id\":\"${sample.B}\",\"name\":\"Olle Myr\",\"newsletter\":\"blocked\",\"business\":\"blocked\"}],\"rests\":[\"listed\"]}",
+    )
+    p.becomes("listed", "[{\"id\":\"${sample.C}\",\"person\":{\"id\":\"${sample.A}\",\"name\":\"Nora Nykund\"}}]")
+    assert sample.in_order(p, ["Newsletter", "1", "1", "Business", "0", "2", "Nora Nykund", "Olle Myr", "Stopped by a colleague"])
+        && !p.shows("Private address")
+    let full = lists_trial("/lists/${sample.K}", "null", "", true)
+    full.closed.push("audience")
+    full.settles()
+    assert full.shows("It is gone, or closed to you.") && !full.shows("Business")
+    full.press("Remove Nora Nykund")
+    assert full.sent.any({ one => one.contains("\"kind\":\"listed\",\"id\":\"${sample.C}\"") && one.contains("\"trash\":true") })
+    for (view, follows) in [("null", "\"${sample.K}\""), ("{\"id\":\"${sample.C}\",\"name\":\"Umeå\"}", "\"${sample.K}\"")] {
+        let by_view = lists_trial("/lists/${sample.K}", view, follows, true)
+        by_view.closed.push("audience")
+        by_view.settles()
+        assert by_view.shows("It is gone, or closed to you.") && !by_view.shows("Nora Nykund")
+    }
+}
+
+fn not_stopped(id: str) -> str { "{\"id\":\"$id\",\"name\":\"North\",\"blocked_at\":null}" }
+test "mailings are stopped to those who are picked, people and companies alike, and one press takes it back" {
+    for (kind, address, said) in [
+        ("person", "/people?view=all", "2 people get no more mailings."),
+        ("company", "/company?view=all", "2 companies get no more mailings."),
+    ] {
+        let kinds =
+            "[{\"name\":\"$kind\",\"words\":\"All\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\",\"trash\"],\"fields\":[${sample.field("name", "Name", "text")},${sample.field("blocked_at", "Mailings blocked", "time")},${sample.field("blocked_why", "Reason", "text")},${sample.field("address", "What the address has said", "link", ",\"links\":\"address\"")}]}]"
+        let site = sample.a_site([
+            web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+            web.page<list.Any, list.ListAt, list.ListSaid>("*"),
+        ])
+        let p = web.trial(
+            site, address,
+            [
+                (
+                    "$kind",
+                    "[{\"id\":\"${sample.A}\",\"name\":\"North\",\"blocked_at\":null},{\"id\":\"${sample.B}\",\"name\":\"South\",\"blocked_at\":null},{\"id\":\"${sample.C}\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\",\"blocked_why\":\"Never again\"}]",
+                ),
+            ],
+            kinds: kinds,
+            says: [("total", "{\"groups\":[{\"count\":3}],\"rests\":[]}"), ("company.beneath", "{\"count\":3,\"rests\":[\"company\"]}")],
+        )
+        p.hits("Mod+a")
+        p.press("Stop mailings")
+        p.settles()
+        if kind == "company" {
+            assert p.shows("Stop mailings to 2 companies and 3 below them?")
+            p.types("Reason", "Asked by")
+            p.shuts()
+            p.press("Stop mailings")
+            assert p.holds("Reason") == "Asked by" && p.shows("Begin again")
+            p.types("Reason", "Asked by phone")
+            p.refuses("A colleague was first.")
+            sample.press_last(mut p, "Stop mailings")
+            p.becomes(
+                kind,
+                "[${not_stopped(sample.A).replace("\"blocked_at\":null", "\"blocked_at\":\"2026-12-27T09:00:00Z\"")},${not_stopped(sample.B)},${not_stopped(sample.C)}]",
+            )
+            p.press("Stop mailings")
+            assert p.shows("Stop mailings to 2 companies") && p.holds("Reason") == "Asked by phone" && p.shows("A colleague was first.")
+            p.becomes(kind, "[${not_stopped(sample.B)},${not_stopped(sample.A)}]")
+            assert p.shows("2 picked") && p.holds("Reason") == "Asked by phone"
+            sample.press_last(mut p, "Stop mailings")
+        } else {
+            p.types("Stop mailings", "Asked by phone")
+            p.becomes(kind, "[${not_stopped(sample.B)},${not_stopped(sample.A)}]")
+            assert p.shows("2 picked") && p.holds("Stop mailings") == "Asked by phone"
+            p.press("Save")
+        }
+        let sent = p.last()
+        p.settles()
+        assert p.shows(said) && p.shows("Undo")
+        assert sent.contains("\"kind\":\"$kind\",\"id\":\"${sample.A}\"")
+            && sent.contains(sample.B)
+            && sent.contains("\"blocked_at\":\"2026-12-27T")
+            && sent.contains("Asked by phone")
+        assert !sent.contains(sample.C) && sent.contains("\"from\":{\"blocked_at\":null}")
+        assert !p.shows("What the address has said")
+        p.becomes(kind, "[{\"id\":\"${sample.C}\",\"name\":\"West\",\"blocked_at\":\"2026-11-02T09:00:00Z\"}]")
+        p.hits("Mod+a")
+        assert p.shows("1 picked") && !p.shows("Stop mailings")
+    }
+}

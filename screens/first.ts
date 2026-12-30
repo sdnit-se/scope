@@ -47,7 +47,7 @@ for (const name of ['signs.svg', 'more.svg']) {
   await Bun.write(`dist/${name}`, part)
 }
 const buttons = new Set(["All", "More", "Today", "People", "Companies", "Tasks", "Notes", "Files", "Shared mail", "Settings", "Save", "Cancel", "Search"])
-for (const dir of ['page', 'part']) for (const name of readdirSync(dir)) {
+for (const dir of ['page', 'part']) for (const name of readdirSync(dir, { recursive: true, encoding: 'utf8' })) {
   if (!name.endsWith('.blood') || name.endsWith('_tests.blood')) continue
   const lines = await Bun.file(`${dir}/${name}`).text()
   for (const match of lines.matchAll(/(?:button\(\s*mut v,\s+|(?:Tab|Item) \{\s+words: )t"([^"$\\\n]{1,60})"/g)) buttons.add(match[1]!)

@@ -38,7 +38,7 @@ ALLOWED = {
     ("stand/package.blood", 'name: "tls.io"'): "the stand uses nonblocking TLS streams",
     ("stand/", "std.crypto"): "the pretended world is a program of its own, which checks what Scope signs by other means than Scope's",
     ("screens/web/trial.blood", "std.crypto.sha256"): "it stands in for crypto.subtle in a trial, and no program that people get has the file",
-    ("screens/page/picked.blood", "std.crypto.siphash13"): "it names the place on the page where something half written belongs, with a key that all can read",
+    ("screens/page/list/picked.blood", "std.crypto.siphash13"): "it names the place on the page where something half written belongs, with a key that all can read",
     ("server/activity/activity.blood", "std.crypto.sha1"): "the id of a link, a UUID of version 5, has to be the one that older databases have, and is no secret",
     ("server/mail/read.blood", "std.crypto.sha256"): "the id of a mail that came without one, all of which its writer chose",
     ("server/base/call.blood", "mark"): "it says whether a call is the same as before to whoever made that one, and has no key",

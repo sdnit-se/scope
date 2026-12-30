@@ -2,7 +2,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 screens/make list
-git diff --exit-code -- screens/page/every.blood || { echo "There is another part than those in screens/page/every.blood. screens/make list writes it." >&2; exit 1; }
+git diff --exit-code -- screens/page/parts/every.blood || { echo "There is another part than those in screens/page/parts/every.blood. screens/make list writes it." >&2; exit 1; }
 trap 'kill $(jobs -p) 2>/dev/null || true' EXIT
 ./try screens & tests=$!
 screens/make quick & build=$!

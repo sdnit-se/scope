@@ -1,0 +1,97 @@
+namespace figures
+
+fn list_settings(mut v: web.View, key: str, draft: web.Own<Option<shared.OtherBlock>>, b: shared.OtherBlock) -> bool {
+    let tests: Vec<scope.Where> = [scope.Where { field: .Some("owner"), empty: .Some(true) }]
+    if (try scope.Id.parse(b.view)).ok() is .Some(id) { tests.push(web.is("id", id)) }
+    let find = scope.Find {
+        kind: "view",
+        fields: .Some(["name", "kind", "owner"]),
+        fits: .Some(scope.Where { any: .Some(tests) }),
+        order: .Some(["name"]),
+        limit: .Some(2000),
+    }
+    let age = web.Age {}
+    let views = match v.refresh<scope.Find, shared.Available>("find", find, mut age) {
+        .Waits => { part.waits(mut v); return false }, .Sorry(why) => { part.sorry(mut v, why); return false }, .Here(it) => it.clone(),
+    }
+    let items: Vec<part.Item> = []
+    let label = t"Choose a view."
+    for one in views.rows {
+        let .Some(k) = v.kind(one.kind) else { continue }
+        let name = web.or_empty(one.name)
+        let words = v.tongue.word(k.words)
+        let text = if one.owner.is_some() { t"$name · $words · Only me" } else { t"$name · $words" }
+        let on = b.view == "${one.id}"
+        if on { label = text.clone() }
+        items.push(part.Item { words: text, on, marks: .One, act: draft.set(.Some(shared.OtherBlock { view: "${one.id}", ..b.clone() })) })
+    }
+    if items.is_empty() { part.empty(mut v, t"No shared views") } else { choose(mut v, key, label, items) }
+    let n = std.num.parse_u64(b.limit) ?? 0
+    part.field(
+        mut v, t"Rows at most", b.limit,
+        draft.set(.Some(shared.OtherBlock { limit: web.TYPED, ..b.clone() })),
+        says: .Some(t"1–200 rows"),
+        wrong: n == 0 || n > 200,
+    )
+    items.any({ item => item.on })
+}
+
+const BLOCK_TEXT: web.Look = web.look("block-text", [
+    .Wide(.Whole), .Pad(.S4, .S4), .Round(.Corner), .Edge(.All, .EdgeSeen), .Back(.Near), .Focus([.Ring(.ActInk)]),
+])
+
+fn other_form(mut v: web.View, page: str, original: shared.Piece, close: web.Act, picked: Option<web.Own<str>> = .None) {
+    let key = "block $page ${original.id} ${original.text("type")}"
+    let draft = v.kept<Option<shared.OtherBlock>>(key, .None)
+    let b = draft.now.clone() ?? original.other()
+    let moved = !original.id.is_empty() && b.saw != std.json.encode(original.whole)
+    let cancel = draft.set(.None).and(close.clone())
+    let save = web.sends_along(draft, .None, web.say(FiguresSaid.Block { id: original.id.clone(), settings: b.clone() })).and(close.clone())
+    if picked is .Some(choice) {
+        cancel = cancel.and(choice.set("chart"))
+        save = web.sends_along(choice, "chart", save)
+    }
+    v.el("div", FORM, [.Key(key.clone()), .Keys("Escape", cancel.clone())]) { v =>
+        let missing = b.missing()
+        part.field(
+            mut v, t"Block title", b.title,
+            draft.set(.Some(shared.OtherBlock { title: web.TYPED, ..b.clone() })),
+            first: true,
+            says: if b.what == "text" { .Some(t"Optional") } else { .None },
+        )
+        if b.what == "table" && !list_settings(mut v, key, draft, b) && missing.is_none() { missing = .Some(t"Choose an available view.") }
+        if b.what == "web" {
+            part.field(mut v, t"HTTPS address", b.address, draft.set(.Some(shared.OtherBlock { address: web.TYPED, ..b.clone() })))
+        }
+        if b.what == "text" {
+            if !shared.is_plain(original) {
+                missing = .Some(t"This text has formatting that cannot be edited here.")
+                part.block_text(mut v, original.value("body"))
+            } else {
+                v.leaf("textarea", BLOCK_TEXT, [
+                    .Label(t"Text"), .Hint(t"Text"), .Attr("rows", "5"), .Value(b.body.clone()),
+                    .Type(draft.set(.Some(shared.OtherBlock { body: web.TYPED, ..b.clone() }))),
+                ])
+                if !b.body.is_empty() { part.block_text(mut v, shared.as_value(b.body)) }
+            }
+        }
+        part.sorry(mut v, draft.sorry)
+        if moved {
+            v.el("p", part.STRONG, [.Role("alert")]) { v => v.say(t"The saved block changed while you were editing.") }
+            v.text(original.title)
+            if b.what == "text" { part.block_text(mut v, original.value("body")) }
+            if b.what == "web" { v.text(original.text("address")) }
+            if b.what == "table" {
+                part.block_list(
+                    mut v, original.id, original.title, original.text("view"),
+                    std.num.parse_u64(original.value("limit").encode()) ?? 10,
+                )
+            }
+        }
+        if missing is .Some(why) { v.says("span", part.QUIET, why) }
+        part.buttons(mut v) { v =>
+            part.button(mut v, if moved { t"Write mine" } else { t"Save" }, save, kind: .Main, off: missing.is_some())
+            part.button(mut v, if moved { t"Keep theirs" } else { t"Cancel" }, cancel)
+        }
+    }
+}

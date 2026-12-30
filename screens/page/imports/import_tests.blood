@@ -1,0 +1,890 @@
+namespace imports
+
+fn dropped_sheet(text: str) -> web.Trial {
+    let p = list.a_list("/deal")
+    p.drops_files(r#"[{"key":"file-1","name":"sales.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, text)
+    p
+}
+
+fn refused_file(numbers: str) -> str needs { std.test.Asserts } {
+    let p = dropped_sheet("Name,Amount,Phone,Code,Price,Note\r\n\"foo;=1+2;bar\",-12.50,+46701234567,-0007,\"-4,25\",-1+2")
+    p.press("Import 1 deal")
+    p.loses()
+    p.press("Stop")
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"$numbers\"}" })
+    p.press("Download unsaved rows")
+    p.downloaded
+}
+
+test "refused rows mark phones so spreadsheet edits keep the plus and leave negative amounts numeric" {
+    assert refused_file("comma_dot").contains(",\"foo;=1+2;bar\",-12.50,› +46701234567,› -0007,\"› -4,25\",› -1+2")
+}
+
+test "a Danish phone from a refused row keeps its country code in Sweden" {
+    let phone = unsaved_cell("+4520123456")
+    assert phone == "› +4520123456" && unsaved_cell("+12.5") == "› +12.5"
+    let sheet = scope.preview.text_sheet("rows.csv", std.bytes.of_str("Row number,Phone\r\n2,$phone")) ?? scope.preview.Sheet { name: "" }
+    assert sheet.rows.len() == 2 && scope.phone_number(sheet.rows[1].at(1), "SE") == .Some("+4520123456")
+}
+
+test "a refused row uses the same separator as the list" {
+    let file = refused_file("dot_comma")
+    assert file.starts_with("\u{feff}Row number;Reason;Name;Amount;Phone;Code;Price;Note")
+    assert file.contains("\r\n2;") && file.contains(";\"foo;=1+2;bar\";-12.50;› +46701234567;› -0007;\"› -4,25\";› -1+2")
+    assert scope.preview.text_sheet("refused.csv", std.bytes.of_str(file)) is .Some(s)
+        && s.rows[1].at(2) == "foo;=1+2;bar"
+        && s.rows[1].at(7) == "-1+2"
+}
+
+test "only negative numbers mapped to a number or an amount stay numeric in refused rows" {
+    let k = scope.Kind { name: "deal", label: "name", words: "Deals", may: ["make"], fields: [
+        scope.Field.plain("name", "Name", .Text), scope.Field.plain("code", "Code", .Text),
+        scope.Field.plain("rate", "Rate", .Number), scope.Field.plain("price", "Price", .Money),
+    ] }
+    let s = Import { kind: "deal", saving: Saving { whole: "stopped" }, plan: [Planned { row: 1, why: "Stopped" }],
+        goes: ["name", "code", "", "rate", "price.amount", "price.currency"],
+        sheets: [scope.preview.Sheet { name: "sales", rows: [
+            scope.preview.SheetRow { nr: 1, cells: ["Name", "Code", "Other", "Rate", "Sum", "Currency"] },
+            scope.preview.SheetRow { nr: 2, cells: ["-0007", "+00123", "-0008", "-42", "-4,25", "-77"] },
+        ] }],
+    }
+    let d = web.Data { turn: 1, kinds: [k] }
+    s.accept("deal", .Unsaved { decimal_comma: true }, mut d)
+    assert d.now_here.local_files[0] is .Download { body, .. }
+        && body.ends_with("\r\n2;Stopped;› -0007;› +00123;› -0008;-42;\"-4,25\";› -77")
+}
+
+test "template headings use the list separator for the language and number choice" {
+    let k = scope.Kind { name: "person", label: "name", words: "People", may: ["make"], fields: [
+        scope.Field.plain("id", "Id", .Id), scope.Field.plain("name", "Name", .Text), scope.Field.plain("note", "foo;=1+2;bar", .Text),
+    ] }
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    let kinds: Vec<scope.Kind> = [k]
+    let p = web.trial(site, "/import/person", [], kinds: std.json.encode(kinds), begins: web.Begins { language: .Swedish })
+    p.press("Download template")
+    assert p.downloaded.contains("Name;\"foo;=1+2;bar\"")
+    p.happens(web.Happened { what: "kept", key: "likes", text: "{\"numbers\":\"comma_dot\"}" })
+    p.press("Download template")
+    assert p.downloaded.contains("Name,\"foo;=1+2;bar\"")
+}
+
+test "a dropped spreadsheet is a preview and an unanswered part is retried with the very same id" {
+    let p = dropped_sheet("Name,Sales stage,Amount,Closes\nKiruna,Meeting,125000,2027-01-08\nBoden,Won,4900,2027-02-13")
+    assert p.shows("Import 2 deals") && p.shows("Kiruna") && p.shows("Meeting")
+    assert !p.sent.any({ sent => sent.contains("Kiruna") })
+    p.press("Import 2 deals")
+    let first = p.last()
+    assert first.contains("\"through\":\"import\"")
+        && first.contains("\"part_of\":")
+        && first.contains("125000")
+        && first.contains("2027-01-08")
+    p.loses()
+    p.waits(400)
+    assert p.last() == first
+    p.settles()
+    assert p.shows("2 of 2 rows saved")
+    p.press("Undo import")
+    p.settles()
+    assert p.sent.any({ sent => sent.contains("\"do\":\"undo\"") }) && p.shows("Taken back")
+}
+
+test "stopping while the server is away does not mark uncertain rows as refused" {
+    let p = dropped_sheet("Name,Amount\nSund,1250\nÖn,1.235")
+    assert p.shows("Check this value.") && p.shows("Import 1 deal")
+    p.press("Import 1 deal")
+    p.loses()
+    p.press("Stop")
+    assert p.shows("The answer was lost.")
+        && p.shows("Download unsaved rows")
+        && SHEET_WRONG.css.contains("pre-wrap")
+        && !SHEET_WRONG.css.contains("nowrap")
+    p.waits(1_000)
+    assert !p.app.d.flights.any({ f => !f.part_of.is_empty() })
+}
+
+test "one refusal leaves the other row to go under a fresh id" {
+    let p = dropped_sheet("Name\nLund\nMalmö")
+    p.press("Import 2 deals")
+    p.says_no = "Must go alone."
+    p.settles()
+    assert p.shows("2 of 2 rows saved")
+    let writes = [one.clone() for one in p.sent if one.contains("\"through\":\"import\"")]
+    assert writes.len() == 3 && writes[0] != writes[1] && writes[1] != writes[2]
+}
+
+test "the rows needing attention stand first and stay put while a date is typed" {
+    let p = dropped_sheet("Name,Sales stage,Closes\nKiruna,Meeting,2027-01-08\nBoden,Unknown,2027-02-13\nSund,Meeting,February")
+    assert sample.in_order(p, ["To fix 2", "Boden", "Unknown", "Sund", "Enter a full date.", "New 1", "Kiruna"])
+    assert !p.shows("Leave out row 3") && !p.shows("Not saved")
+    p.press("Row 4, Closes")
+    p.types("Row 4, Closes", "8 January 2027")
+    assert p.shows("To fix 2")
+    p.leaves("Row 4, Closes", "8 January 2027")
+    assert sample.in_order(p, ["To fix 1", "Boden", "New 2", "Kiruna", "Sund"])
+    p.press("Unknown")
+    p.press("Won")
+    assert p.shows("Import 3 deals") && !p.shows("To fix")
+}
+
+test "one choice can fix every occurrence in its column" {
+    let p = dropped_sheet("Name,Sales stage\nKiruna,Contract sent\nBoden,Contract sent")
+    p.press("Contract sent")
+    p.press("Won for all 2 rows")
+    assert p.shows("Import 2 deals") && !p.shows("To fix")
+}
+
+test "the preview and the planned write survive a new version of the screens" {
+    let p = dropped_sheet("Name,Amount\nUmeå,3270")
+    assert p.app.address.contains("/import/deal")
+    p.falls()?
+    p.settles()
+    assert p.shows("Import 1 deal")
+    p.press("Import 1 deal")
+    assert p.sent.any({ sent => sent.contains("Umeå") && sent.contains("3270") && sent.contains("\"through\":\"import\"") })
+}
+
+test "a missing name stops a new company but leaves an existing name untouched" {
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    let fields: Vec<str> = [sample.field("id", "Id", "id"), sample.field("name", "Name", "text"), sample.field("city", "City", "text")]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let p = web.trial(site, "/import/company", [("company", sample.companies())], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
+    p.happens(
+        web.Happened { what: "read", text: "file-1", status: 200 },
+        "Id,Name,City,Quarter bonus\n${sample.A},,Lund,Stock A\n,Björksund Verkstad,Kiruna,Stock B\n,,Piteå,Stock C",
+    )
+    p.settles()
+    assert p.shows("Quarter bonus") && !p.shows("From ")
+    assert sample.in_order(p, ["To fix 1", "Fill in Name.", "Updated 1", "Lund", "New 1", "Björksund Verkstad"])
+    p.press("Import 2 companies")
+    let write = p.last()
+    assert !write.contains("\"name\":\"\"")
+    assert write.contains(sample.A)
+        && write.contains("Lund")
+        && write.contains("Kiruna")
+        && !write.contains("Piteå")
+        && !write.contains("Stock")
+}
+
+test "a spreadsheet opens from the list while staff settings keep their own controls" {
+    let list = list.a_list("/deal")
+    list.press("Display")
+    list.press("Import a spreadsheet")
+    assert list.app.address.contains("/import/deal")
+    let staff = settings.staff_at("/colleagues")
+    assert !staff.has_attr("aria-label", "Files")
+    staff.drops_files(r#"[{"key":"file-1","name":"sales.csv","size":100}]"#)
+    assert staff.app.address == "/colleagues"
+}
+
+test "picking the heading row uncovers the preview with a press or Enter" {
+    let plain = dropped_sheet("Name,Amount\nSund,1250\nÅs,9000")
+    assert !plain.shows("Headings: row") && plain.shows("Import 2 deals")
+    let p = dropped_sheet("Sales in March\nName,Amount\nSund,1250")
+    p.press("Headings: row 1")
+    assert p.shows("Row 2 · Name · Amount") && !p.shows("Row 3 · Sund · 1250")
+    p.keys("Headings: row 1", "Enter")
+    assert !p.shows("Row 2 · Name · Amount")
+    p.press("Headings: row 1")
+    p.press("Row 2 · Name · Amount")
+    assert !p.shows("Row 2 · Name · Amount") && p.shows("Headings: row 2") && p.shows("Import 1 deal")
+}
+
+fn two_batches() -> web.Trial needs { std.test.Asserts } {
+    let csv = "Name"
+    for i in 0..501 { csv.push("\nDeal $i") }
+    let p = dropped_sheet(csv)
+    p.press("Import 501 deals")
+    p.goes("/customers")
+    p
+}
+
+test "the import goes on under another page and the same sheet can be taken back on return" {
+    let p = two_batches()
+    assert p.shows("0 of 501 rows saved")
+    p.settles()
+    let writes = [one.clone() for one in p.sent if one.contains("\"through\":\"import\"")]
+    assert writes.len() == 2 && writes[1].contains("Deal 500")
+    assert p.shows("501 of 501 rows saved")
+    p.press("Show import")
+    assert p.shows("sales.csv") && p.shows("501 of 501 rows saved")
+    p.press("Undo import")
+    p.settles()
+    assert p.shows("0 of 501 rows saved") && p.shows("Taken back")
+    assert [s.clone() for s in p.sent if s.contains("\"do\":\"undo\"")].len() == 2
+    p.drops_files(r#"[{"key":"file-2","name":"next.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-2", status: 200 }, "Name\nÖrebro")
+    assert p.shows("Import 1 deal") && p.shows("next.csv")
+}
+
+fn back_at_import(p: web.Trial) -> web.Trial {
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    web.trial(site, "/import/deal", [], begins: web.Begins { kept: p.kept.clone() })
+}
+
+test "Stop keeps the final count once on return, without a warning on the way out" {
+    let p = two_batches()
+    p.goes("/import/deal")
+    p.press("Stop")
+    p.settles()
+    assert p.shows("500 of 501 rows saved") && p.shows("Download unsaved rows") && !p.warns
+    let next = back_at_import(p)
+    assert next.shows("Import stopped at 500 of 501 rows.") && next.app.d.kept("import").is_empty()
+    assert !next.sent.any({ sent => sent.contains("Deal 500") })
+    p.press("Undo import")
+    p.settles()
+    assert p.shows("Taken back") && !p.warns
+    assert !back_at_import(next).shows("Import stopped at") && !back_at_import(p).shows("Import stopped at")
+}
+
+test "the last confirmed count survives closing the tab and a running import survives a new version" {
+    let p = two_batches()
+    let call = [f.id.clone() for f in p.app.d.flights if !f.part_of.is_empty()][0].clone()
+    p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"id\":\"$call\",\"answers\":[{}],\"changes\":[]}")
+    assert p.shows("500 of 501 rows saved")
+    let next = back_at_import(p)
+    assert next.shows("An import broke off at 500 of 501 rows. Check the list before trying again.") && next.app.d.kept("import").is_empty()
+    assert !next.sent.any({ sent => sent.contains("Deal 500") })
+    p.falls()?
+    p.settles()
+    assert p.shows("501 of 501 rows saved")
+    p.falls()?
+    p.settles()
+    p.press("Show import")
+    assert p.shows("Undo import")
+}
+
+test "undo after importing a sheet never takes back the change before it" {
+    let p = dropped_sheet("Name\nBoden")
+    p.app.d.past.push(sample.A.clone())
+    p.press("Import 1 deal")
+    p.settles()
+    p.hits("Mod+z")
+    p.settles()
+    assert p.app.d.past.contains(sample.A) && !p.sent.any({ sent => sent.contains("\"do\":\"undo\"") })
+    assert p.shows("Take the import back on its page.")
+    p.press("Undo import")
+    p.settles()
+    assert p.app.d.latest() == .Some(sample.A.clone())
+}
+
+test "Name and Namn give a person a first and a last name and a blank name needs attention" {
+    let fields: Vec<str> = [
+        sample.field("given", "First name", "text"),
+        sample.field("family", "Last name", "text"),
+        sample.field("name", "Name", "text", ",\"sets\":false,\"formula\":\"name\",\"reads\":[\"given\",\"family\"]"),
+        sample.field("email", "E-mail", "email"),
+    ]
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    for word in ["Name", "Namn"] {
+        let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+        let p = web.trial(site, "/import/person", [], kinds: kinds.clone())
+        p.drops_files(r#"[{"key":"file-1","name":"people.csv","size":100}]"#)
+        p.happens(
+            web.Happened { what: "read", text: "file-1", status: 200 },
+            "$word,E-mail\nÅsa  de  la Cruz,a@example.test\n,b@example.test\nKim,c@example.test",
+        )
+        p.settles()
+        assert p.shows("Fill in Name.") && p.shows("Import 2 people")
+        assert p.shows("Åsa  de  la Cruz") && p.shows("Kim")
+        p.press("Import 2 people")
+        let write = p.last()
+        assert write.contains("\"given\":\"Åsa\"") && write.contains("\"family\":\"de la Cruz\"") && write.contains("\"given\":\"Kim\"")
+        assert !write.contains("b@example.test") && !write.contains("\"name\":")
+    }
+}
+
+test "a company in a sheet is found by its web address as stored" {
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    let fields: Vec<str> = [
+        sample.field("name", "Name", "text"),
+        sample.field("domain", "Domain", "web").replace("\"one\":false", "\"one\":true"),
+    ]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let p = web.trial(site, "/import/company", [
+        ("company", "[{\"id\":\"${sample.A}\",\"name\":\"Stenvik\",\"domain\":\"stenvik.se\"}]")
+    ], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
+    p.happens(
+        web.Happened { what: "read", text: "file-1", status: 200 },
+        "Name,Domain\nStenvik AB,https://www.Stenvik.se/contact\nAgain,www.stenvik.se",
+    )
+    p.settles()
+    assert p.shows("Updated 1") && p.shows("Duplicate row.")
+    p.press("Import 1 company")
+    let write = p.last()
+    assert write.contains(sample.A) && write.contains("\"domain\":\"stenvik.se\"") && !write.contains("\"make\":true")
+}
+
+test "forty tonnes in a sheet are not forty thousand" {
+    assert sheet_sum("40 t") is .None
+        && sheet_sum("40 t.") is .None
+        && sheet_sum("40 tkr") == .Some(("40000", "KR"))
+        && sheet_sum("kr. 500") == .Some(("500", "SEK"))
+}
+
+test "a currency beside one amount is mapped and a scale never becomes a currency" {
+    let p = dropped_sheet(
+        "Name;Amount;Valuta\nVästerås;150;EUR\nStockholm;850 tkr;SEK\nKarlstad;1,25 mkr;SEK\nÖrebro;500 EUR;SEK\nFalun;950 000:-;SEK",
+    )
+    assert p.shows("Import 4 deals") && p.shows("To fix 1")
+    p.press("Import 4 deals")
+    let write = p.last()
+    assert write.contains("\"currency\":\"EUR\"")
+        && write.contains("850000")
+        && write.contains("1250000")
+        && write.contains("950000")
+        && !write.contains("Örebro")
+    let q = dropped_sheet("Name,Amount,Code\nMora,10,USD")
+    q.press("Import 1 deal")
+    assert q.last().contains("\"currency\":\"USD\"")
+    let r = dropped_sheet("Name,Amount,Currency\nOslo,80 kr,NOK")
+    r.press("Import 1 deal")
+    assert r.last().contains("\"currency\":\"NOK\"")
+}
+
+test "a sheet needs a full year and accepts a day also where it expects a time" {
+    let p = dropped_sheet(
+        "Name;Closes;Starts\nBoden;20270131;31/1 2027\nÖn;2027-1-5;24.12.2026 kl 8.30\nNorr;2026-12-24 08:30:00;2026-12-24 08:30:00\nSöder;261224;25:00",
+    )
+    assert p.shows("Import 3 deals") && p.shows("To fix 1")
+    p.press("Import 3 deals")
+    let write = p.last()
+    assert write.contains("2027-01-31") && write.contains("2027-01-05") && write.contains("2026-12-24T08:30") && !write.contains("Söder")
+}
+
+test "a further address stays further unless another identifier also names the person" {
+    let fields: Vec<str> = [
+        sample.field("id", "Id", "id"), sample.field("name", "Name", "text"),
+        sample.field("email", "E-mail", "email").replace("\"one\":false", "\"one\":true"),
+        sample.field("more_emails", "More e-mail addresses", "emails"),
+    ]
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let people = "[{\"id\":\"${sample.A}\",\"name\":\"Kim\",\"email\":\"first@example.test\",\"more_emails\":[\"further@example.test\"]}]"
+    for id in ["", sample.A] {
+        let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+        let p = web.trial(site, "/import/person", [("person", people.clone())], kinds: kinds.clone())
+        p.drops_files(r#"[{"key":"file-1","name":"people.csv","size":100}]"#)
+        p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Id,Name,E-post\n$id,Kim Ek,further@example.test")
+        p.settles()
+        p.press("Import 1 person")
+        let write = p.last()
+        assert write.contains(sample.A) && write.contains("Kim Ek") && (write.contains("further@example.test") == !id.is_empty())
+    }
+}
+
+test "one currency beside two amounts never silently turns euros into kronor" {
+    let fields: Vec<str> = [
+        sample.field("name", "Name", "text"),
+        sample.field("cost", "Cost", "money"),
+        sample.field("price", "Price", "money"),
+    ]
+    let kinds =
+        "[{\"name\":\"deal\",\"words\":\"Deals\",\"single\":\"Deal\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    let p = web.trial(site, "/import/deal", [], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"prices.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Name,Cost,Price,Currency\nLund,100,150,EUR")
+    assert p.shows("Choose a currency.") && !p.shows("Import 1 deal")
+}
+
+test "the corrected sheet survives opening a record and coming back before saving" {
+    let p = dropped_sheet("Name,Sales stage,Value\nKiruna,Unknown,2500\nBoden,Won,50")
+    p.press("Unknown")
+    p.press("Meeting")
+    p.press("Value")
+    p.press("Amount")
+    p.press("Row 2, Name")
+    p.types("Row 2, Name", "Sund")
+    p.leaves("Row 2, Name", "Sund")
+    p.press("Leave out row 3")
+    let to = p.app.address.clone()
+    p.goes("/deal/${sample.A}")
+    p.settles()
+    assert p.app.address != to
+    p.falls()?
+    assert p.warns
+    p.happens(web.Happened { what: "back", text: to })
+    p.settles()
+    assert p.shows("sales.csv") && p.shows("Import 1 deal") && p.shows("Left out 1") && !p.shows("To fix")
+    p.press("Import 1 deal")
+    let sent = p.last()
+    assert sent.contains("Sund") && sent.contains("meeting") && sent.contains("2500") && !sent.contains("Boden")
+    p.settles()
+    assert !p.warns
+}
+
+fn exported_people() -> web.Trial needs { std.test.Asserts } {
+    let places = ",\"choices\":[{\"is\":\"east\",\"words\":\"East\"},{\"is\":\"west\",\"words\":\"West\"}]"
+    let fields: Vec<str> = [
+        sample.field("id", "Id", "id"),
+        sample.field("name", "Name", "text", ",\"sets\":false,\"formula\":\"name\",\"reads\":[\"given\",\"family\"]"),
+        sample.field("given", "First name", "text"),
+        sample.field("family", "Last name", "text"),
+        sample.field("title", "Job title", "text"),
+        sample.field("budget", "Budget", "money"), sample.field("company", "Company", "link", ",\"links\":\"company\""),
+        sample.field("office", "Office", "choice", places),
+        sample.field("regions", "Regions", "choices", places),
+        sample.field("started", "Started", "date"),
+        sample.field("at", "At", "time"), sample.field("phone", "Phone", "phone"), sample.field("more", "More", "phones"),
+        sample.field("email", "E-mail", "email"), sample.field("others", "Others", "emails"), sample.field("domain", "Domain", "web"),
+        sample.field("agreed", "Agreed", "flag"), sample.field("rate", "Rate", "number"), sample.field("note", "Note", "prose"),
+        sample.field("about", "About", "any"), sample.field("related", "Related", "links", ",\"links\":\"company\",\"sets\":false"),
+        sample.field("private", "Private", "secret"), sample.field("details", "Details", "data"),
+    ]
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"single\":\"Person\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"company\",\"words\":\"Companies\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${sample.field("id", "Id", "id")}]}]"
+    let anna =
+        "{\"id\":\"${sample.A}\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"title\":\"Writer\",\"budget\":{\"amount\":-124.375,\"currency\":\"EUR\"},\"company\":{\"id\":\"${sample.C}\",\"name\":\"Alnö Bygg\"},\"office\":\"east\",\"regions\":[\"west\",\"east\"],\"started\":\"2025-03-26\",\"at\":\"2026-03-19T13:00:00Z\",\"phone\":\"+46701234567\",\"more\":[\"+46709876543\"],\"email\":\"a@example.test\",\"others\":[\"b@example.test\"],\"domain\":\"example.test\",\"agreed\":false,\"rate\":1.235,\"note\":\"=1, \\\"2\\\"\\n   a longer text  \\n\"}"
+    let berg =
+        "{\"id\":\"${sample.B}\",\"name\":\"Berg\",\"given\":null,\"family\":\"Berg\",\"title\":null,\"regions\":[],\"more\":[],\"others\":[]}"
+    let site = sample.a_site([
+        web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+        web.page<Import, shared.ImportAt, shared.ImportSaid>("import"),
+    ])
+    let p = web.trial(
+        site,
+        "/people?columns=name,title,budget,company,office,regions,started,at,phone,more,email,others,domain,agreed,rate,note,about,related,private,details",
+        [("person", "[$anna,$berg]"), ("company", sample.companies())],
+        kinds: kinds,
+    )
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.starts_with(
+        "\u{feff}Record Id,Name,Job title,Budget (Amount),Budget (Currency),Company (ID),Office,Regions,Started,At,Phone,More,E-mail,Others,Domain,Agreed,Rate,Note",
+    )
+    assert p.downloaded.contains("${sample.A},Anna Karin Berg")
+        && p.downloaded.contains("${sample.B},Berg")
+        && p.downloaded.contains("a longer text")
+    assert !p.downloaded.contains("Private")
+    p
+}
+
+fn take_people_back(mut p: web.Trial, file: str) {
+    p.drops_files(r#"[{"key":"return","name":"people.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "return", status: 200 }, file)
+    p.settles()
+}
+
+test "the list exported from People comes back with no change to any field, even empty ones" {
+    let p = exported_people()
+    let file = p.downloaded.clone()
+    take_people_back(mut p, file)
+    assert p.shows("Unchanged 2") && !p.shows("To fix") && !p.shows("Updated")
+    assert !p.sent.any({ sent => sent.contains("\"through\":\"import\"") })
+    p.press("Row 2, Job title")
+    p.types("Row 2, Job title", "Editor")
+    p.leaves("Row 2, Job title", "Editor")
+    p.settles()
+    assert p.shows("Unchanged 1") && p.shows("Import 1 person")
+    p.press("Import 1 person")
+    let sent = p.last()
+    assert sent.contains("\"set\":{\"title\":\"Editor\"}") && sent.contains(sample.A) && !sent.contains(sample.B)
+    p.settles()
+    assert p.shows("1 of 1 rows saved") && p.shows("Unchanged 1") && !p.shows("Download unsaved rows")
+}
+
+test "earlier and current headings find the same record, money and link" {
+    for titles in [
+        "Id,Name,Job title,Budget / Amount,Budget / Currency,Company Id",
+        "Record Id,Name,Job title,Budget (Amount),Budget (Currency),Company (ID)",
+    ] {
+        let p = exported_people()
+        take_people_back(mut p, "$titles\r\n${sample.A},Anna Karin Berg,Writer,-124.3750,EUR,${sample.C}\r\n${sample.B},Berg,,,,\r\n")
+        assert p.shows("Unchanged 2") && !p.shows("To fix") && !p.shows("Updated")
+    }
+}
+
+test "edited sums and links in both languages update the record identified by the file" {
+    for titles in [
+        "Id,Budget / Amount,Budget / Currency,Company Id",
+        "Id,Budget / Belopp,Budget / Valuta,Företag Id",
+        "Record Id,Budget (Amount),Budget (Currency),Company (ID)",
+        "Post-id,Budget (Belopp),Budget (Valuta),Företag (ID)",
+    ] {
+        let p = exported_people()
+        take_people_back(mut p, "$titles\r\n${sample.A},250,USD,${sample.B}\r\n")
+        p.press("Import 1 person")
+        let write = p.last()
+        assert write.contains("\"id\":\"${sample.A}\"") && write.contains("\"company\":\"${sample.B}\"")
+        assert write.contains("\"amount\":250") && write.contains("\"currency\":\"USD\"")
+    }
+}
+
+test "equal titles still identify a field on its own and in reverse order" {
+    let first = web.Pair { name: "office", value: "Town" }
+    let second = web.Pair { name: "home", value: "Town" }
+    let all: Vec<web.Pair> = [first.clone(), second.clone()]
+    assert list.unique_titles([second.clone()], all) == ["Town [home]"]
+    let names = list.unique_titles([second, first], all)
+    assert names == ["Town [home]", "Town [office]"]
+    let k = scope.Kind { name: "person", label: "office", words: "People", may: ["make"], fields: [
+        scope.Field.plain("office", "Town", .Text), scope.Field.plain("home", "Town", .Text),
+    ] }
+    let places = destinations(k, [], Map.new())
+    assert places[1].matches(shared.heading(names[0])) && !places[0].matches(shared.heading(names[0]))
+    assert places[0].matches(shared.heading(names[1])) && !places[1].matches(shared.heading(names[1]))
+}
+
+test "a changed full name keeps the given or family names still there" {
+    let p = exported_people()
+    take_people_back(mut p, "Id,Name\n${sample.A},Anna Karin Ek\n${sample.B},Una Maj Berg")
+    p.press("Import 2 people")
+    let sent = p.last()
+    assert sent.contains("\"set\":{\"family\":\"Ek\"}") && sent.contains("\"set\":{\"given\":\"Una Maj\"}")
+    assert p.sent.any(
+        { s =>
+            s.contains("\"fields\"")
+                && s.contains("\"given\"")
+                && s.contains("\"family\"")
+                && s.contains("\"name\"")
+                && s.contains("\"field\":\"id\"")
+        },
+    )
+}
+
+test "the end of a word is no match and explicit parts still take precedence" {
+    let p = exported_people()
+    take_people_back(mut p, "Id,Name,First name\n${sample.A},Anna Karin Holm,Anna\n${sample.B},Kim Forsberg,")
+    p.press("Import 2 people")
+    let sent = p.last()
+    assert sent.contains("\"given\":\"Anna\"") && sent.contains("\"family\":\"Holm\"")
+    assert sent.contains("\"given\":\"Kim\"") && sent.contains("\"family\":\"Forsberg\"")
+}
+
+test "no omitted name part, blank cell or empty collection clears a value on import" {
+    for name in ["Anna Karin", "Berg", ""] {
+        let p = exported_people()
+        take_people_back(
+            mut p,
+            "Id,Name,First name,Last name,Job title,Company Id,Regions,More,Others,Started,Agreed,Rate,Phone,Note\n${sample.A},$name,,,Editor,,[],[],[],,,,,",
+        )
+        p.press("Import 1 person")
+        let sent = p.last()
+        assert sent.contains("\"set\":{\"title\":\"Editor\"}")
+    }
+}
+
+test "a second import asks before giving up corrections to the first, even on a drop" {
+    let p = dropped_sheet("Name\nBoden")
+    p.press("Row 2, Name")
+    p.types("Row 2, Name", "Sund")
+    p.leaves("Row 2, Name", "Sund")
+    p.goes("/customers")
+    p.settles()
+    p.press("Display")
+    p.press("Import a spreadsheet")
+    assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
+    p.press("Keep preview")
+    p.settles()
+    assert p.shows("Sund") && p.shows("Import 1 deal")
+    p.goes("/customers")
+    p.settles()
+    p.drops_files(r#"[{"key":"file-2","name":"companies.csv","size":100}]"#)
+    assert p.warns && p.shows("sales.csv") && p.shows("Discard preview")
+    p.press("Discard preview")
+    p.happens(web.Happened { what: "read", text: "file-2", status: 200 }, "Name\nKiruna AB")
+    p.settles()
+    assert p.shows("Kiruna AB") && p.shows("Import 1 company") && !p.shows("Sund")
+}
+
+test "on return the import checks links again and protects the new values it has read" {
+    let p = exported_people()
+    take_people_back(mut p, "Id,Name,Company Id,Others\n${sample.A},Anna Karin Berg,${sample.K},new@example.test")
+    assert p.shows("No record matches.")
+    let to = p.app.address.clone()
+    p.goes("/people/${sample.A}")
+    p.settles()
+    p.becomes("company", "[{\"id\":\"${sample.K}\",\"name\":\"Kiruna\"}]")
+    p.becomes(
+        "person",
+        "[{\"id\":\"${sample.A}\",\"name\":\"Anna Karin Berg\",\"given\":\"Anna Karin\",\"family\":\"Berg\",\"others\":[\"via@example.test\"],\"company\":{\"id\":\"${sample.C}\",\"name\":\"Alnö Bygg\"}}]",
+    )
+    let before = p.sent.len()
+    p.happens(web.Happened { what: "back", text: to })
+    p.settles()
+    assert p.sent.len() > before && !p.shows("No record matches.") && p.shows("This row has changed.")
+    p.press("Import 1 person")
+    let sent = p.last()
+    assert sent.contains("\"others\":[\"via@example.test\",\"new@example.test\"]") && sent.contains("\"company\":\"${sample.K}\"")
+    assert sent.contains("\"from\":{") && sent.contains("\"company\":\"${sample.C}\"") && sent.contains("\"others\":[\"via@example.test\"]")
+}
+
+test "a sheet in Swedish is read by whoever has Scope in English, its headings and its choices" {
+    let fields: Vec<str> = [
+        sample.field("name", "Name", "text"),
+        sample.field("note", "Contact person", "text"),
+        sample.field(
+            "sort", "Type", "choices",
+            ",\"choices\":[{\"is\":\"c\",\"words\":\"Customer\"},{\"is\":\"p\",\"words\":\"Partner\"}]",
+        ),
+    ]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    let p = web.trial(site, "/import/company", [], kinds: kinds)
+    p.drops_files(r#"[{"key":"file-1","name":"companies.csv","size":100}]"#)
+    p.happens(web.Happened { what: "read", text: "file-1", status: 200 }, "Namn,Kontaktperson,Type\nHalden,Eva,Kund")
+    p.settles()
+    p.press("Import 1 company")
+    let write = p.last()
+    assert write.contains("\"note\":\"Eva\"") && write.contains("\"sort\":[\"c\"]")
+}
+
+test "the id of a link is found under its name in either language" {
+    let place = Destination { field: "contact", key: "contact.id", words: "Contact person Id", local: "Contact person Id" }
+    assert place.matches(shared.heading("Kontaktperson Id"))
+        && place.matches(shared.heading("Contact person Id"))
+        && !place.matches(shared.heading("Kontaktperson"))
+}
+
+test "an amount is found under the bare name of its field in either language, and its currency is not" {
+    let amount = Destination { field: "amount", key: "amount.amount", words: "Amount / Amount", local: "Belopp / Belopp" }
+    let english = Destination { local: "Amount / Amount", ..amount.clone() }
+    for one in [amount, english] { for name in ["Belopp", "Amount", "Belopp / Belopp"] { assert one.matches(shared.heading(name)) } }
+    assert !(Destination { field: "amount", key: "amount.currency", words: "Amount / Currency", local: "Belopp / Valuta" })
+        .matches(shared.heading("Belopp"))
+}
+
+test "how far an import had come is kept when somebody else has signed in meanwhile" {
+    let p = two_batches()
+    let call = [f.id.clone() for f in p.app.d.flights if !f.part_of.is_empty()][0].clone()
+    p.happens(web.Happened { what: "came", text: call.clone(), status: 200 }, "{\"id\":\"$call\",\"answers\":[{}],\"changes\":[]}")
+    assert p.shows("500 of 501 rows saved")
+    p.loses(401)
+    p.answers.insert("me", sample.SOMEBODY_ELSE.clone())
+    p.settles()
+    assert p.left == "anew"
+    let kept: Vec<str> = []
+    p.kept.for_each({ name, value => { if name.contains("import") { kept.push(value.clone()) } } })
+    assert kept.any({ one => one.contains("\"saved\":500") })
+}
+
+test "a shared Swedish title in an older export keeps the first field" {
+    let k = scope.Kind { name: "person", label: "name", words: "People", may: ["make"], fields: [
+        scope.Field.plain("id", "Id", .Id), scope.Field.plain("name", "Name", .Text),
+        scope.Field.plain("title", "Job title", .Text), scope.Field.plain("extra", "Titel", .Text),
+        scope.Field.plain("revenue", "Annual revenue", .Money), scope.Field.plain("other", "Årsomsättning", .Money),
+    ] }
+    let places = destinations(k, [], web.lines_of("Job title = Titel\nAnnual revenue = Årsomsättning\nAmount = Belopp\nCurrency = Valuta"))
+    let sheet = scope.preview.Sheet { name: "old", rows: [
+        scope.preview.SheetRow { nr: 1, cells: ["Id", "Namn", "Titel", "Årsomsättning / Belopp", "Årsomsättning / Valuta"] },
+        scope.preview.SheetRow { nr: 2, cells: [sample.A, "Bo", "Editor", "250", "SEK"] },
+    ] }
+    let s = Import { where_to: places, sheets: [sheet] }
+    s.match_columns(0)
+    assert s.goes == ["id", "name", "title", "revenue.amount", "revenue.currency"]
+}
+
+test "a visible title takes precedence over the key of a hidden field" {
+    let k = scope.Kind { name: "person", label: "name", words: "People", may: ["see", "change", "make"], fields: [
+        scope.Field.plain("id", "Id", .Id), scope.Field.plain("name", "Name", .Text),
+        scope.Field.plain("title", "Job title", .Text), scope.Field.plain("custom", "Title", .Text),
+    ] }
+    let site = sample.a_site([
+        web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+        web.page<Import, shared.ImportAt, shared.ImportSaid>("import"),
+    ])
+    let rows = "[{\"id\":\"${sample.A}\",\"name\":\"Kim\",\"title\":\"Writer\",\"custom\":\"Ms\"}]"
+    let kinds: Vec<scope.Kind> = [k]
+    let p = web.trial(site, "/people?columns=name,custom", [("person", rows)], kinds: std.json.encode(kinds))
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded.starts_with("\u{feff}Record Id,Name,Title\r\n")
+    let file = p.downloaded.clone()
+    take_people_back(mut p, file)
+    assert p.shows("Unchanged 1") && !p.shows("Updated")
+}
+
+test "the earlier headings of every importable field still find it in English and Swedish" {
+    provide { std.sys.Host } {
+        let bytes = std.sys.Fs.read("screens/hand/company.json")?
+        let shapes = std.json.Cursor.new(bytes).field("people")?.field("admin")?.field("kinds")?.decode<scope.Shapes>()?
+        let kinds = shapes.kinds
+        kinds.push(scope.Kind { name: "sealed", words: "Confidential notes", label: "made_at", may: ["see", "make"], fields: [
+            scope.Field.plain("id", "Id", .Id), scope.Field.plain("about", "Application or person", .Any),
+            scope.Field.plain("text", "Text", .Secret), scope.Field.plain("written", "First written", .Time),
+        ] })
+        let layout = std.sys.Fs.read_text("server/layout.sql")?
+        let missing: Vec<str> = []
+        for line in layout.lines() {
+            if line.starts_with("CREATE TABLE \"") && line.ends_with("_all\" (") {
+                let name = line.split("\"")[1].strip_suffix("_all")?
+                if !kinds.any({ k => k.name == name }) { missing.push(name) }
+            }
+        }
+        let english: Map<str, str> = Map.new()
+        for other in [english, sample.swedish()?] {
+            for k in kinds {
+                let s = Import { where_to: destinations(k, kinds, other) }
+                for f in k.fields {
+                    let full = f.name == k.label && f.reads is .Some(parts) && parts.contains("given") && parts.contains("family")
+                    if f.name != "id" && (!f.sets && !full || f.common || f.holds is .Secret | .Data | .Any | .Links) { continue }
+                    let label = other.lookup(f.words) ?? f.words.clone()
+                    let titles: Vec<(str, str)> = match f.holds {
+                        .Id => [("Id", "id")],
+                        .Link => [("$label Id", "${f.name}.id")],
+                        .Money => [
+                            (label.clone(), "${f.name}.amount"), ("$label / Amount", "${f.name}.amount"),
+                            ("$label / Belopp", "${f.name}.amount"), ("$label / Currency", "${f.name}.currency"),
+                            ("$label / Valuta", "${f.name}.currency"),
+                        ],
+                        _ => [(label.clone(), f.name.clone())],
+                    }
+                    for (title, key) in titles {
+                        s.sheets = [scope.preview.Sheet {
+                            name: k.name.clone(),
+                            rows: [scope.preview.SheetRow { nr: 1, cells: [title.clone()] }],
+                        }]
+                        s.match_columns(0)
+                        if s.goes != [key.clone()] { missing.push("${k.name}.$key ($title)") }
+                    }
+                }
+            }
+        }
+        assert std.text.join(missing, ", ") == ""
+    }
+}
+
+test "changing the account owner in a customer export or an older Owner Id column updates the same link" {
+    let fields: Vec<str> = [
+        sample.field("id", "Id", "id"), sample.field("name", "Name", "text"),
+        sample.field("owner", "Account owner", "link", ",\"links\":\"member\""),
+    ]
+    let kinds =
+        "[{\"name\":\"company\",\"words\":\"Companies\",\"single\":\"Company\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]},{\"name\":\"member\",\"words\":\"Colleagues\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${sample.field("id", "Id", "id")},${sample.field("name", "Name", "text")}]}]"
+    let members = "[{\"id\":\"${sample.A}\",\"name\":\"Kim Lind\"},{\"id\":\"${sample.B}\",\"name\":\"Bo Ek\"}]"
+    let rows = "[${sample.company(sample.C, "Alnö Bygg", "Sundsvall", "2026-11-02T09:00:00Z")}]"
+    for format in ["current", "Swedish", "older"] {
+        let site = sample.a_site([
+            web.page<list.Customers, list.ListAt, list.ListSaid>("customers"),
+            web.page<Import, shared.ImportAt, shared.ImportSaid>("import"),
+        ])
+        let begins = if format == "Swedish" {
+            web.Begins { language: .Swedish, words: "Account owner = Kundansvarig\nOwner = Ansvarig" }
+        } else {
+            web.Begins {}
+        }
+        let p = web.trial(
+            site,
+            "/customers?view=all&columns=name,owner",
+            [("company", rows.clone()), ("member", members.clone())],
+            kinds: kinds.clone(), begins: begins,
+        )
+        let file = "Id,Name,Owner Id\r\n${sample.C},Alnö Bygg,${sample.A}\r\n"
+        if format != "older" {
+            p.press("Display")
+            p.press("Export list as CSV")
+            file = p.downloaded.clone()
+            let title = if format == "Swedish" { "Kundansvarig (ID)" } else { "Account owner (ID)" }
+            std.test.assert_msg(
+                file.starts_with("\u{feff}Record Id,Name,$title\r\n") || file.starts_with("\u{feff}Record Id;Name;$title\r\n"),
+                file,
+            )
+        }
+        p.drops_files(r#"[{"key":"return","name":"customers.csv","size":100}]"#)
+        p.happens(web.Happened { what: "read", text: "return", status: 200 }, file.replace(sample.A, sample.B))
+        p.settles()
+        p.press("Import 1 company")
+        let sent = p.last()
+        assert sent.contains("\"id\":\"${sample.C}\"")
+            && sent.contains("\"set\":{\"owner\":\"${sample.B}\"}")
+            && sent.contains("\"from\":{\"owner\":\"${sample.A}\"}")
+    }
+}
+
+fn candidate_field() -> str {
+    sample.field(
+        "candidate", "Candidate status", "choice",
+        ",\"choices\":[{\"is\":\"hot_lead\",\"words\":\"Hot lead\"},{\"is\":\"not_ready\",\"words\":\"Not ready\"}]",
+    )
+}
+
+test "Status in a contact list is left out even when its values are candidate choices" {
+    let site = sample.a_site([web.page<Import, shared.ImportAt, shared.ImportSaid>("import")])
+    let kinds =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${sample.field("name", "Name", "text")},${candidate_field()}]}]"
+    let p = web.trial(site, "/import/person", [], kinds: kinds)
+    take_people_back(mut p, "Name,Status\r\nKim,Customer\r\nBo,Hot lead\r\nÅsa,Not ready")
+    assert p.shows("Import 3 people") && !p.shows("To fix")
+    p.press("Import 3 people")
+    let sent = p.last()
+    assert sent.contains("Kim") && sent.contains("Bo") && sent.contains("Åsa")
+    assert !sent.contains("\"candidate\"") && !sent.contains("hot_lead") && !sent.contains("not_ready")
+}
+
+test "the talent pool exports Candidate status even though its column says Status" {
+    let site = sample.a_site([web.page<recruitment.Recruitment, list.ListAt, list.ListSaid>("application")])
+    let fields: Vec<str> = [
+        sample.field("name", "Name", "text"), candidate_field(),
+        sample.field("pool", "Talent pool", "text"),
+        sample.field("pool_until", "Talent pool consent expires", "date"),
+    ]
+    let kinds =
+        "[{\"name\":\"application\",\"words\":\"Applications\",\"label\":\"name\",\"may\":[\"see\"],\"fields\":[${sample.field("name", "Name", "text")}]},{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"make\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let rows = "[{\"id\":\"${sample.A}\",\"name\":\"Kim\",\"pool\":\"in\",\"candidate\":\"hot_lead\"}]"
+    let p = web.trial(site, "/application?view=pool&columns=name,candidate", [("person", rows)], kinds: kinds)
+    p.press("Display")
+    p.press("Export list as CSV")
+    assert p.downloaded == "\u{feff}Record Id,Name,Candidate status\r\n${sample.A},Kim,hot_lead\r\n"
+}
+
+test "the key in brackets is exact even when field names differ only by punctuation" {
+    let k = scope.Kind { name: "person", label: "hometown", words: "People", may: ["make"], fields: [
+        scope.Field.plain("hometown", "Town", .Text), scope.Field.plain("home_town", "Town", .Text),
+        scope.Field.plain("other", "Town [home_town]", .Text),
+    ] }
+    let s = Import { where_to: destinations(k, [], Map.new()), sheets: [scope.preview.Sheet { name: "People", rows: [
+        scope.preview.SheetRow { nr: 1, cells: ["Ort [home_town]", "Town [hometown]", "Town [home_town] [other]"] },
+    ] }] }
+    s.match_columns(0)
+    assert s.goes == ["home_town", "hometown", "other"]
+    assert [p.local.clone() for p in s.where_to] == ["Town [hometown]", "Town [home_town]", "Town [home_town] [other]"]
+}
+
+test "any selection and order of fields with unusual or equal labels comes back unchanged" (seed: u64, mut t: std.Tape) {
+    let words = [
+        "Town", "Town", "Town [home_town]", "Town (ID)", "Town Id", "Record Id", "()", "A,B", "=1", "Job title", "Title",
+        "A;B",
+        "home_town", "hometown", "Åre", " [title]", "—", "",
+    ]
+    let keys: Vec<str> = ["home_town", "hometown", "town", "town_id", "townid", "title", "custom", "unusual"]
+    let k = scope.Kind { name: "person", label: "name", words: "People", may: ["see", "make", "change"], fields: [
+        scope.Field.plain("id", "Id", .Id), scope.Field.plain("name", "Name", .Text),
+    ] }
+    let row = "{\"id\":\"${sample.A}\",\"name\":\"Kim\""
+    for key in keys {
+        k.fields.push(scope.Field.plain(key, words[t.pick(words.len())], .Text))
+        row.push(",\"$key\":\"$key\"")
+    }
+    row.push("}")
+    let selected: Vec<str> = ["name"]
+    let count = 1 + t.pick(keys.len())
+    for _ in 0..count { let i = t.pick(keys.len()); selected.push(keys.swap_remove(i)?) }
+    let site = sample.a_site([
+        web.page<list.Any, list.ListAt, list.ListSaid>("people"),
+        web.page<Import, shared.ImportAt, shared.ImportSaid>("import"),
+    ])
+    let kinds: Vec<scope.Kind> = [k.clone()]
+    let p = web.trial(site, "/people?columns=${std.text.join(selected, ",")}", [("person", "[$row]")], kinds: std.json.encode(kinds))
+    p.press("Display")
+    p.press("Export list as CSV")
+    let file = p.downloaded.clone()
+    let sheet = scope.preview.text_sheet("people.csv", std.bytes.of_str(file)) ?? scope.preview.Sheet { name: "" }
+    let s = Import { where_to: destinations(k, kinds, Map.new()), sheets: [sheet] }
+    s.match_columns(0)
+    let expected: Vec<str> = ["id"]
+    expected.append_move(selected)
+    std.test.assert_msg(s.goes == expected, "$seed $file ${std.json.encode(s.goes)}")
+    for i in 0..expected.len() {
+        let title = s.sheets[0].rows[0].at(i)
+        assert s.where_to.any({ place => place.key == expected[i] && place.local == title })
+    }
+    take_people_back(mut p, file)
+    assert p.shows("Unchanged 1") && !p.shows("Updated")
+}

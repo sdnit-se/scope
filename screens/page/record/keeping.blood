@@ -1,0 +1,88 @@
+namespace record
+
+@derive(std.Json, web.Row)
+pub struct Held { pub id: scope.Id, pub why: Option<str>, pub made_by: Option<web.Link>, pub made_at: Option<str> }
+
+const HOLD: web.Look = web.look("hold", [.Row(.S4), .Keep, .Back(.Point), .Round(.Corner), .Pad(.S4, .S4), .Wrap])
+fn is_over(r: web.Record) -> bool {
+    !(r.field("keeping") is "null" | "\"open\"") && (r.field("keeping") != "\"held\"" || r.field("stage") is "\"hired\"" | "\"lost\"")
+}
+fn put_on_hold(mut v: web.View, s: Open) {
+    if s.holds.len() == 0 && v.kind("hold") is .Some(holds) && holds.may.contains("make") {
+        part.actions(mut v, "hold", [part.Item {
+            words: t"Put on hold",
+            act: web.nothing(),
+            sign: .Lock,
+            body: .Value {
+                field: scope.Field { needed: true, ..scope.Field.plain("why", "Why", .Text) },
+                now: "null",
+                writes: one(.Hold { why: web.TYPED }),
+            },
+        }], true)
+    }
+}
+fn held(mut v: web.View, s: Open, r: web.Record) {
+    if s.holds.len() > 0 {
+        held_by(mut v, s)
+    } else if r.field("keeping") == "\"held\"" {
+        if part.field_of(v, "application", "keeping") is .Some(f) {
+            v.el("div", HOLD, [.Key("held")]) { v =>
+                part.sign(mut v, .Lock)
+                part.shows(mut v, f, r.field("keeping"))
+            }
+        }
+    }
+}
+
+fn held_by(mut v: web.View, s: Open) {
+    for i in 0..s.holds.len() {
+        let it = s.holds.row(i).to_owned()
+        v.el("div", HOLD, [.Key("${it.id}")]) { v =>
+            part.sign(mut v, .Lock)
+            v.el("div", part.PANE, []) { v =>
+                v.texts("span", part.STRONG, web.or_empty(it.why))
+                v.el("span", part.QUIET_LINES, []) { v =>
+                    let who = web.name_of(it.made_by)
+                    if web.moment(web.or_empty(it.made_at)) is .Some(when) { v.say(t"Held by $who since $when") }
+                }
+            }
+            if v.kind("hold") is .Some(holds) && holds.may.contains("trash") { part.button(mut v, t"Release", one(.LetGo { hold: it.id })) }
+        }
+    }
+}
+
+fn erases(mut v: web.View, what: str, sure: web.Words, act: web.Act) {
+    v.el("div", part.AROUND, [.Key("erases $what")]) { v =>
+        let open = v.open == what
+        part.button(mut v, t"Erase", if open { web.shuts() } else { web.opens(what) }, sign: .Trash, wrong: true, opens: .Some(open))
+        if open { part.popup(mut v, t"Erase", "dialog", web.shuts()) { v => part.sure(mut v, sure, t"Cancel", t"Erase for good", act) } }
+    }
+}
+
+fn confidential(mut v: web.View, s: Open, about: str, k: scope.Kind, note: Unsealed) {
+    let .Some(all) = s.sealed.now else { return }
+    if all.notes.is_empty() && k.name != "application" { return }
+    v.el("section", SECTION, [.Key("sealed"), .Is("over"), .Label(t"Confidential notes")]) { v =>
+        v.el("div", SECTION_TOP, []) { v =>
+            part.sign(mut v, .Lock)
+            v.says("h2", web.PLAIN, t"Confidential notes")
+        }
+        let over = s.whole.at(about) is .Some(r) && r.field("keeping") == "\"over\""
+        if !over { writes_sealed(mut v, s, about, note) }
+        for one in all.notes {
+            v.el("article", HOLD, [.Key("${one.id}")]) { v =>
+                v.el("div", part.PANE, []) { v =>
+                    v.el("span", part.QUIET_LINES, []) { v =>
+                        let who = web.or_empty(one.by)
+                        if web.moment(if one.written is .Some(it) { it } else { one.made_at }) is .Some(when) { v.say(t"$who, $when") }
+                    }
+                    let read = part.read_text("", prose.Kept { body: one.text.clone() }, true)
+                    if !read.title.is_empty() { v.texts("p", part.PROSE, read.title) }
+                    part.written_text(mut v, read.lines)
+                }
+                erases(mut v, "erase ${one.id}", t"Erase this note for good?", says_here(.EraseNote { note: one.id }))
+            }
+        }
+    }
+}
+fn says_here(said: OpenSaid) -> web.Act { one(said) }

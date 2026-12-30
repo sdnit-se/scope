@@ -1,0 +1,589 @@
+namespace sample
+
+@derive(std.Json)
+struct ThingAt { kind: str = "", open: str = "" }
+@derive(std.Json)
+struct Thing { all: web.Asked<web.Record> = web.Asked.none() }
+impl web.Page<ThingAt, str> for Thing {
+    fn asks(mut s: Self, at: ThingAt, mut d: web.Data) { d.find(mut s.all, scope.Find { kind: at.kind.clone(), fields: .Some(["all"]) }) }
+    fn on(mut _s: Self, mut _at: ThingAt, _what: str, mut _d: web.Data) {}
+    fn view(s: Self, at: ThingAt, mut v: web.View) {
+        let fields: Vec<scope.Field> = if v.kind(at.kind) is .Some(k) { k.fields.clone() } else { [] }
+        for i in 0..s.all.len() {
+            for f in fields {
+                v.el("div", web.PLAIN, [.Key("${s.all.key(i)} ${f.name}")]) { v => part.value(mut v, at.kind, f, s.all.row(i)) }
+            }
+        }
+        v.el("div", web.PLAIN, [.Role("status")]) { v => part.notices(mut v, []) }
+    }
+}
+fn kinds() -> str {
+    let fields: Vec<str> = [
+        field("city", "City", "text"),
+        field("code", "Code", "text").replace("\"needed\":false", "\"needed\":true"),
+        field("sum", "Amount", "money"),
+        field("size", "Size", "number"),
+        field("chance", "Chance", "number", ",\"shown\":{\"as\":\"percent\"}"),
+        field("phone", "Phone", "phone"),
+        field("closes", "Closes", "date"),
+        field("starts", "Starts", "time"),
+        field(
+            "sort", "Sort", "choice",
+            ",\"choices\":[{\"is\":\"a\",\"words\":\"Consulting\"},{\"is\":\"b\",\"words\":\"Hiring\"},{\"is\":\"c\",\"words\":\"Old\",\"retired\":true}]",
+        ),
+        field(
+            "likes", "Interests", "choices",
+            ",\"choices\":[{\"is\":\"net\",\"words\":\"Networks\"},{\"is\":\"it\",\"words\":\"Support\"}]",
+        ),
+        field("mails", "Emails", "emails"),
+        field("agreed", "Agreed", "flag"),
+        field("owner", "Owner", "link", ",\"links\":\"member\""),
+        field("firm", "Company", "link", ",\"links\":\"company\""),
+        field("word", "Password", "secret"),
+        field("full", "Address", "text", ",\"sets\":false,\"reads\":[\"city\",\"code\"]"),
+        field("made_at", "Made", "time", ",\"sets\":false").replace("\"common\":false", "\"common\":true"),
+    ]
+    "[{\"name\":\"thing\",\"words\":\"Things\",\"label\":\"city\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+}
+fn thing(more: str = "") -> str {
+    let raw =
+        "[{\"id\":\"$K\",\"city\":\"Umeå\",\"code\":\"X1\",\"sum\":{\"amount\":12500.5,\"currency\":\"SEK\"},\"size\":1250,\"chance\":0.35,\"phone\":\"+46701234567\",\"closes\":\"2027-01-08\",\"starts\":\"2027-01-08T13:30:00.000000Z\",\"sort\":\"a\",\"likes\":[\"net\"],\"mails\":[\"a@example.test\",\"b@example.test\"],\"agreed\":false,\"owner\":{\"id\":\"$A\",\"name\":\"Kim Lind\"},\"firm\":null,\"word\":true,\"full\":\"X1 Umeå\",\"made_at\":\"2026-12-27T08:00:00.000000Z\"}]"
+    if more.is_empty() { raw } else { let two = more.split("|"); raw.replace(two[0], two[1]) }
+}
+fn things(kept: Map<str, str> = Map.new()) -> web.Trial {
+    let site = a_site([web.page<Thing, ThingAt, str>("*")])
+    web.trial(
+        site, "/thing",
+        [
+            ("thing", thing()),
+            (
+                "member",
+                "[{\"id\":\"$A\",\"name\":\"Kim Lind\"},{\"id\":\"$B\",\"name\":\"Åsa Ek\"},{\"id\":\"$ME\",\"name\":\"Sara Berg\"}]",
+            ),
+            ("company", "[{\"id\":\"$C\",\"name\":\"Stenvik Energi\"}]"),
+        ],
+        kinds: kinds(),
+        begins: web.Begins { kept: kept.clone() },
+    )
+}
+fn shuts(mut p: web.Trial) {
+    if p.app.v.deeds.find_index({ one => one.on == .Shut }) is .Some(popup) {
+        p.happens(web.Happened { what: "shut", node: p.app.drawn.nodes[p.app.v.deeds[popup].node].dom })
+    }
+}
+fn wrote(mut p: web.Trial) -> str {
+    p.settles()
+    let out: str = ""
+    for one in p.sent { if one.contains("\"do\":\"change\"") || one.contains("\"do\":\"undo\"") { out = one.clone() } }
+    out
+}
+
+test "every sort of field is shown as people write it, in both languages" {
+    let (p, said) = (things(), "")
+    for one in [
+        "Umeå",
+        "12,501\u{a0}kr",
+        "1,250", "35%", "070-123 45 67", "Fri 8 Jan", "Consulting", "Networks", "a@example.test, b@example.test", "Kim Lind", "Filled in",
+    ] {
+        assert "$one ${p.shows(one)}" == "$one true"
+    }
+    let exact = false
+    for i in 0..p.app.drawn.nodes.len() { if p.app.drawn.attr(i.to_u32(), "title") == .Some("12,500.5\u{a0}kr") { exact = true } }
+    assert exact
+    assert part.said(
+        web.Tongue { language: .Swedish },
+        scope.Field.plain("sum", "Amount", .Money),
+        "{\"amount\":-1234567.25,\"currency\":\"EUR\"}",
+    ) == "-1\u{a0}234\u{a0}567,25\u{a0}EUR"
+}
+
+test "what was typed and not saved is there when the page is loaded anew, with a way back, and a secret is not" {
+    let p = things()
+    p.press("Amount: 12,501\u{a0}kr")
+    p.types("Amount", "about ten thousand")
+    let q = things(p.kept)
+    q.press("Amount: 12,501\u{a0}kr")
+    assert q.holds("Amount") == "about ten thousand" && q.shows("Begin again") && q.shows("Now it says 12,500.5\u{a0}kr")
+    q.leaves_("Amount", "about ten thousand")
+    let sent = q.sent.len()
+    q.press("Amount: 12,501\u{a0}kr")
+    q.press("Begin again")
+    assert q.sent.len() == sent && !q.kept.values().any({ one => one.contains("thousand") })
+    let r = things(q.kept)
+    r.press("Amount: 12,501\u{a0}kr")
+    assert r.holds("Amount").ends_with(" kr") && !r.shows("Begin again")
+    r.types("Amount", "40 EUR")
+    r.keys("Amount", "Enter")
+    let _ = wrote(mut r)
+    assert !r.kept.values().any({ one => one.contains("40") })
+    r.press("Password: Filled in")
+    r.types("Password", "a secret of theirs")
+    assert !r.kept.values().any({ one => one.contains("secret of") })
+}
+
+test "a list of addresses that was half written is not put over a colleague's by looking at it" {
+    let p = things()
+    p.press("Emails: a@example.test, b@example.test")
+    p.types("Emails", "a@example.test\nc@exam")
+    let q = things(p.kept)
+    q.becomes("thing", thing("\"b@example.test\"]|\"b@example.test\",\"new@example.test\"]"))
+    q.settles()
+    q.press("Emails: a@example.test, b@example.test, new@example.test")
+    assert q.holds("Emails") == "a@example.test\nc@exam" && q.shows("Now it says a@example.test, b@example.test, new@example.test")
+    shuts(mut q)
+    assert wrote(mut q).is_empty()
+    q.press("Emails: a@example.test, b@example.test, new@example.test")
+    q.press("Save")
+    assert wrote(mut q).contains("\"mails\":[\"a@example.test\",\"c@exam\"]")
+}
+
+test "a text is changed where it stands: Enter and leaving save it, and Escape lets it be" {
+    let (p, said) = (things(), "")
+    p.press("City: Umeå")
+    assert p.holds("City") == "Umeå"
+    p.types("City", "Luleå")
+    p.keys("City", "Escape")
+    assert p.sent.len() == 1 && p.shows("Umeå") && !p.shows("Luleå")
+    p.press("City: Umeå")
+    assert p.holds("City") == "Umeå"
+    p.types("City", "Luleå ")
+    p.keys("City", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"city\":\"Luleå\"},\"from\":{\"city\":\"Umeå\"}") && p.has("value $K city")
+    p.settles()
+    assert p.shows("City is saved.")
+    p.press("Undo")
+    said = wrote(mut p)
+    assert said.contains("\"do\":\"undo\"")
+    p.press("Code: X1")
+    p.leaves_("Code", "X2")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"code\":\"X2\"}")
+    let sent = p.sent.len()
+    p.settles()
+    p.press("Size: 1,250")
+    p.leaves_("Size", "")
+    assert p.sent.len() == sent
+}
+
+test "a letter begins to write, one key empties and another copies" {
+    let (p, said) = (things(), "")
+    p.keys("City: Umeå", "Letter", "S")
+    assert p.holds("City") == "S"
+    p.keys("City", "Escape")
+    p.keys("City: Umeå", "Mod+c")
+    assert p.copied == "Umeå"
+    p.keys("Closes: Fri 8 Jan", "Delete")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"closes\":null}") && p.has("value $K closes")
+    p.press("Code: X1")
+    p.types("Code", " ")
+    p.keys("Code", "Enter")
+    assert p.shows("This cannot be empty.")
+}
+
+test "numbers and sums are taken as people write them, and what is none stands there with why" {
+    let (p, said) = (things(), "")
+    p.press("Amount: 12,501\u{a0}kr")
+    p.types("Amount", "40 EUR")
+    p.keys("Amount", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"sum\":{\"amount\":40,\"currency\":\"EUR\"}}") && p.shows("40\u{a0}EUR")
+    p.press("Amount: 40\u{a0}EUR")
+    p.types("Amount", "1,25 mkr")
+    p.keys("Amount", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"sum\":{\"amount\":1250000,\"currency\":\"SEK\"}}")
+    p.press("Size: 1,250")
+    p.types("Size", "many")
+    let sent = p.sent.len()
+    p.leaves_("Size", "many")
+    assert p.sent.len() == sent && p.shows("many")
+    p.press("Size: many")
+    assert p.holds("Size") == "many" && p.shows("Enter a number")
+    p.types("Size", "1 300,5")
+    p.keys("Size", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"size\":1300.5}")
+}
+
+test "what the server refuses is not lost, and is written again or let be" {
+    let (p, said) = (things(), "")
+    p.press("Phone: 070-123 45 67")
+    p.types("Phone", "12")
+    p.refuses("12 is not a phone number.")
+    p.keys("Phone", "Enter")
+    p.settles()
+    p.press("Phone: 12")
+    assert p.holds("Phone") == "12" && p.shows("12 is not a phone number.")
+    let sent = p.sent.len()
+    p.leaves_("Phone", "")
+    assert p.sent.len() == sent && p.shows("12")
+    p.press("Phone: 12")
+    p.keys("Phone", "Escape")
+    assert p.shows("070-123 45 67")
+}
+
+test "nobody writes over what a colleague has written meanwhile without having seen it" {
+    let (p, said) = (things(), "")
+    p.press("City: Umeå")
+    p.types("City", "Luleå")
+    p.becomes("thing", thing("Umeå\",\"code|Piteå\",\"code"))
+    assert p.holds("City") == "Luleå" && p.shows("Changed by somebody else: Piteå")
+    p.press("Keep theirs")
+    assert p.shows("Piteå") && !p.shows("Luleå")
+    p.press("City: Piteå")
+    p.types("City", "Boden")
+    p.becomes("thing", thing("Umeå\",\"code|Kalix\",\"code"))
+    p.refuses("Somebody has changed City since you opened it.", "moved")
+    p.leaves_("City", "Boden")
+    said = wrote(mut p)
+    assert said.contains("\"from\":{\"city\":\"Piteå\"}")
+    p.settles()
+    p.press("City: Boden")
+    assert p.holds("City") == "Boden" && p.shows("Changed by somebody else: Kalix")
+    p.press("Write mine")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"city\":\"Boden\"},\"from\":{\"city\":\"Kalix\"}")
+}
+
+test "a pick that is refused says why, and is written again or let be" {
+    let (p, said) = (things(), "")
+    p.press("Owner: Kim Lind")
+    p.settles()
+    p.refuses("Somebody has changed Owner since you opened it.", "moved")
+    p.press("Åsa Ek")
+    p.becomes("thing", thing("\"$A\",\"name\":\"Kim Lind\"|\"$ME\",\"name\":\"Sara Berg\""))
+    p.press("Owner: Åsa Ek")
+    assert p.shows("Somebody has changed Owner since you opened it.") && p.shows("Now it says Sara Berg")
+    p.press("Write Åsa Ek")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"owner\":\"$B\"},\"from\":{\"owner\":\"$ME\"}")
+    p.press("Company")
+    p.settles()
+    p.refuses("Scope cannot be reached. Try again.")
+    p.press("Stenvik Energi")
+    p.settles()
+    p.press("Company: Stenvik Energi")
+    p.press("Discard mine")
+    assert !p.shows("Company: ") && !p.shows("Stenvik Energi") && p.has("value $K firm")
+}
+
+test "what a record is called is not emptied, and who may only look is told so" {
+    let (p, said) = (things(), "")
+    p.press("City: Umeå")
+    p.types("City", "  ")
+    p.keys("City", "Enter")
+    assert p.shows("This cannot be empty.")
+    p.leaves_("City", "")
+    assert p.sent.len() == 1
+    let site = a_site([web.page<Thing, ThingAt, str>("*")])
+    let looks = web.trial(site, "/thing", [("thing", thing())], kinds: kinds().replace("\"see\",\"change\"", "\"see\""))
+    looks.press("City: Umeå")
+    assert looks.shows("You can’t change this.") && looks.sent.len() == 1
+    said = wrote(mut p)
+    assert said.is_empty()
+}
+
+test "one of some, and some of many, are picked" {
+    let (p, said) = (things(), "")
+    p.press("Sort: Consulting")
+    assert p.shows("Hiring") && !p.shows("Old")
+    p.press("Hiring")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"sort\":\"b\"},\"from\":{\"sort\":\"a\"}") && !p.shows("Consulting")
+    p.press("Sort: Hiring")
+    p.press("None")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"sort\":null}")
+    p.press("Interests: Networks")
+    p.press("Support")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"likes\":[\"net\",\"it\"]}") && p.shows("Networks, Support")
+    p.press("Networks")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"likes\":[\"it\"]},\"from\":{\"likes\":[\"net\",\"it\"]}")
+}
+
+test "a link is found by its name, and colleagues are all there with oneself first" {
+    let (p, said) = (things(), "")
+    p.press("Owner: Kim Lind")
+    p.settles()
+    assert in_order(p, ["Sara Berg", "Kim Lind", "Åsa Ek", "Nobody"])
+        && p.sent.any({ one => one.contains("\"field\":\"left_at\",\"empty\":true") })
+    p.types("Owner", "ås")
+    p.keys("Owner", "Enter")
+    assert p.shows("Åsa Ek")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"owner\":\"$B\"},\"from\":{\"owner\":\"$A\"}")
+    p.keys("Company", "Letter", "s")
+    p.settles()
+    assert p.sent.any({ one => one.contains("\"where\":{\"words\":\"s\"}") })
+    p.press("Stenvik Energi")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"firm\":\"$C\"},\"from\":{\"firm\":null}")
+}
+
+test "an empty day is most likely one to come, but for the few that can only have been" {
+    let p = things()
+    p.becomes("thing", thing("\"starts\":\"2027-01-08T13:30:00.000000Z\"|\"starts\":null"))
+    p.press("Starts")
+    assert p.shows("Tomorrow") && p.shows("Next Monday") && !p.shows("Yesterday")
+}
+
+test "a block on mailings is lifted only with a fresh reason, by the calendar or the keyboard" {
+    let site = a_site([web.page<Thing, ThingAt, str>("*")])
+    let fields: Vec<str> = [field("blocked_at", "Mailings blocked", "time"), field("blocked_why", "Reason", "text")]
+    let given =
+        "[{\"name\":\"person\",\"words\":\"People\",\"label\":\"name\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let before = "2027-01-08T13:30:00.000000Z"
+    let row = "[{\"id\":\"$K\",\"blocked_at\":\"$before\",\"blocked_why\":\"Away\"}]"
+    let name = "Mailings blocked: Fri 8 Jan"
+    for kind in ["person", "company"] {
+        let p = web.trial(
+            site.clone(), "/$kind",
+            [(kind.clone(), row.replace(std.json.encode(before), "null"))],
+            kinds: given.replace("person", kind),
+        )
+        p.press("Mailings blocked")
+        assert p.shows("Yesterday") && p.shows("Today") && !p.shows("Tomorrow") && !p.shows("Next Monday")
+    }
+    let why = "Reason"
+    for (kind, key) in [("person", "No date"), ("person", "Delete"), ("person", "Backspace"), ("company", "No date")] {
+        let p = web.trial(site.clone(), "/$kind", [(kind.clone(), row.clone())], kinds: given.replace("person", kind))
+        if key == "No date" {
+            p.press(name)
+            assert p.shows("No date") && p.has_attr("aria-disabled", "true") && wrote(mut p).is_empty()
+            p.press("No date")
+        } else { p.keys(name, key) }
+        assert p.holds(why) == ""
+        p.types(why, "   ")
+        p.hits_in(why, "Enter")
+        assert wrote(mut p).is_empty()
+        p.types(why, "She asked today")
+        p.press("Save")
+        let sent = wrote(mut p)
+        assert sent.contains("\"kind\":\"$kind\",\"id\":\"$K\"")
+        assert sent.contains("\"set\":{\"blocked_at\":null,\"blocked_why\":\"She asked today\"}")
+        assert sent.contains("\"from\":{\"blocked_at\":\"$before\"}")
+    }
+    let leave = web.trial(site, "/person", [("person", row)], kinds: given)
+    leave.keys(name, "Delete")
+    shuts(mut leave)
+    assert wrote(mut leave).is_empty() && leave.shows("Fri 8 Jan") && leave.shows("Away")
+}
+
+test "when clearing a day is refused the saved day stays in sight" {
+    let p = things()
+    p.press("Starts: Fri 8 Jan")
+    p.refuses("The day has to stay.")
+    p.press("No date")
+    p.settles()
+    assert p.shows("The day has to stay.") && p.shows("Fri 8 Jan")
+    p.press("Starts: Fri 8 Jan")
+    assert p.shows("Remove it") && p.shows("Discard mine")
+    p.press("Discard mine")
+    assert p.shows("Fri 8 Jan")
+}
+
+fn activity_list(query: str) -> web.Trial {
+    let sort = field(
+        "sort", "Activity type", "choice",
+        ",\"choices\":[{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"note\",\"words\":\"Note\"}]",
+    )
+    let fields: Vec<str> = [field("title", "Title", "text"), sort, field("origin", "HubSpot ID", "text")]
+    let kinds =
+        "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[${std.text.join(fields, ",")}]}]"
+    let rows =
+        "[{\"id\":\"$A\",\"title\":\"Taken over\",\"sort\":\"call\",\"origin\":\"365\"},{\"id\":\"$B\",\"title\":\"Ours\",\"sort\":\"call\",\"origin\":null},{\"id\":\"$C\",\"title\":\"Unclassified\",\"sort\":null,\"origin\":null}]"
+    web.trial(all_lists(), "/note?view=all&$query", [("note", rows)], kinds: kinds)
+}
+
+test "a number fetched only for deciding whether the type can be cleared is not searched" {
+    let hidden = activity_list("columns=title,sort&words=365")
+    assert !hidden.shows("Taken over") && hidden.shows("Nothing here fits.")
+    let title = activity_list("columns=title,sort&words=Taken")
+    if !title.shows("Taken over") { std.test.fail_msg(title.reads()) }
+    let shown = activity_list("columns=title,sort,origin&words=365")
+    if !shown.shows("Taken over") { std.test.fail_msg(shown.reads()) }
+    shown.goes("/note?view=all&columns=title,sort&words=365")
+    shown.settles()
+    assert !shown.shows("Taken over")
+}
+
+test "an imported call cannot lose its type from a board or among picked cards" {
+    let query = "looks=board&by=sort"
+    let p = activity_list(query)
+    p.happens(list.put_in(p, "Taken over", "null"))
+    assert p.shows("An imported activity needs a type.") && wrote(mut p).is_empty()
+    p.happens(web.Happened { what: "menu", node: p.node_of("group", "Notes"), text: A })
+    p.press("Move to Alt ← →")
+    for i in 0..p.app.drawn.nodes.len() {
+        if p.app.drawn.attr(i.to_u32(), "role") == .Some("option") { assert p.called(i.to_u32()) != "None" }
+    }
+    list.picks_there(mut p, "Note")
+    assert wrote(mut p).contains("\"sort\":\"note\"")
+    let both = activity_list(query)
+    for id in [A, B] { both.happens(web.Happened { what: "pick", node: both.node_of("group", "Notes"), text: id.clone() }) }
+    both.happens(list.put_in(both, "Ours", "null"))
+    assert both.shows("An imported activity needs a type.") && wrote(mut both).is_empty()
+    let local = activity_list(query)
+    local.happens(list.put_in(local, "Ours", "null"))
+    assert wrote(mut local).contains("\"sort\":null")
+}
+
+test "only a local activity can have its type cleared" {
+    let sort = field(
+        "sort", "Activity type", "choice",
+        ",\"choices\":[{\"is\":\"call\",\"words\":\"Call\"},{\"is\":\"note\",\"words\":\"Note\"}]",
+    )
+    let given =
+        "[{\"name\":\"note\",\"words\":\"Notes\",\"label\":\"title\",\"may\":[\"see\",\"change\"],\"fields\":[${field("title", "Title", "text")},$sort,${field("origin", "HubSpot ID", "text")}]}]"
+    let row = "[{\"id\":\"$K\",\"title\":\"Our plans\",\"sort\":\"call\",\"origin\":\"123\"}]"
+    let site = a_site([web.page<Thing, ThingAt, str>("*")])
+    let imported = web.trial(site.clone(), "/note", [("note", row.clone())], kinds: given.clone())
+    imported.keys("Activity type: Call", "Delete")
+    assert imported.shows("An imported activity needs a type.") && wrote(mut imported).is_empty()
+    imported.press("Activity type: Call")
+    assert !imported.shows("None")
+    imported.press("Note")
+    assert wrote(mut imported).contains("\"set\":{\"sort\":\"note\"}")
+    let local = web.trial(site, "/note", [("note", row.replace("\"123\"", "null"))], kinds: given.clone())
+    local.press("Activity type: Call")
+    local.press("None")
+    assert wrote(mut local).contains("\"set\":{\"sort\":null}")
+    let list = opens_for(given, "note?view=all&columns=sort")
+    assert list.sent.any({ one => one.contains("\"kind\":\"note\"") && one.contains("\"sort\"") && one.contains("\"origin\"") })
+}
+
+test "a day is typed or pressed, and a time goes with its day" {
+    let (p, said) = (things(), "")
+    p.press("Closes: Fri 8 Jan")
+    p.types("A day, such as fri 8 or +2w", "+2w")
+    p.keys("A day, such as fri 8 or +2w", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"closes\":\"2027-01-10\"}")
+    p.press("Closes: Sun 10 Jan")
+    p.press("No date")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"closes\":null}")
+    p.press("Starts: Fri 8 Jan")
+    assert p.holds("Time, such as 14.30") == "14:30"
+    p.press("Sat 9 Jan")
+    p.types("Time, such as 14.30", "8")
+    p.press("Save")
+    assert p.shows("Sat 9 Jan")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"starts\":\"2027-01-09T08:00\"}")
+    let typed = things()
+    typed.press("Starts: Fri 8 Jan")
+    typed.types("A day, such as fri 8 or +2w", "15 jan")
+    typed.press("Save")
+    said = wrote(mut typed)
+    assert said.contains("\"set\":{\"starts\":\"2027-01-15T14:30\"}")
+    let pressed = things()
+    pressed.press("Starts: Fri 8 Jan")
+    pressed.types("A day, such as fri 8 or +2w", "15 jan")
+    pressed.press("Tomorrow")
+    pressed.press("Save")
+    said = wrote(mut pressed)
+    assert said.contains("\"set\":{\"starts\":\"2026-12-28T14:30\"}")
+    let looks = things()
+    looks.press("Starts: Fri 8 Jan")
+    looks.types("A day, such as fri 8 or +2w", "15 jan")
+    looks.press("Month after")
+    looks.press("Save")
+    said = wrote(mut looks)
+    assert said.contains("\"set\":{\"starts\":\"2027-01-15T14:30\"}")
+    for more in ["", "Month after", "8"] {
+        let slips = things()
+        slips.press("Starts: Fri 8 Jan")
+        slips.types("A day, such as fri 8 or +2w", "15 jan")
+        if more == "8" {
+            slips.types("Time, such as 14.30", more)
+        } else if !more.is_empty() {
+            slips.press(more)
+            assert slips.shows("February 2027")
+        }
+        shuts(mut slips)
+        assert wrote(mut slips).is_empty() && slips.shows("Fri 8 Jan")
+    }
+    for (text, day) in [("on Tuesday", "2026-12-29"), ("den 8", "2027-01-08")] {
+        let as_said = things()
+        as_said.press("Starts: Fri 8 Jan")
+        as_said.types("A day, such as fri 8 or +2w", text)
+        as_said.types("Time, such as 14.30", "9")
+        as_said.press("Save")
+        said = wrote(mut as_said)
+        assert said.contains("\"starts\":\"${day}T09:00\"")
+    }
+    let taken = things()
+    taken.press("Starts: Fri 8 Jan")
+    taken.types("A day, such as fri 8 or +2w", "15 mar")
+    taken.keys("A day, such as fri 8 or +2w", "Enter")
+    assert taken.shows("March 2027") && taken.has_attr("aria-selected", "true")
+    shuts(mut taken)
+    said = wrote(mut taken)
+    assert said.contains("\"set\":{\"starts\":\"2027-03-15T14:30\"}")
+}
+
+test "several addresses stand on lines, a switch turns, and a secret is only written" {
+    let (p, said) = (things(), "")
+    p.press("Emails: a@example.test, b@example.test")
+    assert p.holds("Emails") == "a@example.test\nb@example.test"
+    p.types("Emails", "b@example.test, c@example.test")
+    p.press("Save")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"mails\":[\"b@example.test\",\"c@example.test\"]}")
+    p.press("Agreed: No")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"agreed\":true},\"from\":{\"agreed\":false}")
+    p.press("Password: Filled in")
+    assert p.holds("Password") == ""
+    p.types("Password", "a word")
+    p.keys("Password", "Enter")
+    said = wrote(mut p)
+    assert said.contains("\"set\":{\"word\":\"a word\"}")
+        && !said.contains("\"from\"")
+        && p.shows("Filled in")
+        && !p.reads().contains("a word")
+}
+
+test "what somebody may not write says why" {
+    let (p, said) = (things(), "")
+    let sent = p.sent.len()
+    p.press("Address: X1 Umeå")
+    assert p.shows("Worked out from City, Code.")
+    p.keys("Made: 09:00", "Letter", "x")
+    assert p.shows("Filled in by Scope.") && p.sent.len() == sent
+}
+
+test "a percentage is written as one and kept as the share that it is" {
+    let p = things()
+    p.press("Chance: 35%")
+    assert p.holds("Chance") == "35"
+    p.types("Chance", "12,5 %")
+    p.keys("Chance", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"chance\":0.125},\"from\":{\"chance\":0.35}") && p.shows("12.5%")
+    p.press("Chance: 12.5%")
+    p.types("Chance", "7")
+    p.keys("Chance", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"chance\":0.07}") && p.shows("7%")
+    p.press("Chance: 7%")
+    p.types("Chance", "12.345")
+    p.keys("Chance", "Enter")
+    assert wrote(mut p).contains("\"set\":{\"chance\":0.12345}")
+    p.becomes("thing", thing("\"chance\":0.35|\"chance\":10"))
+    p.press("Chance: 1,000%")
+    assert p.holds("Chance") == "1000"
+}
+
+fn as_shown_by(holds: scope.Holds, shown: str) -> scope.Field {
+    scope.Field { shown: (try std.json.decode<std.json.Value>(shown)).ok(), ..scope.Field.plain("x", "X", holds) }
+}
+test "a number has the decimals that its field asks for, and a sum its öre when it does" {
+    let by = web.Tongue {}
+    assert part.said(by, as_shown_by(.Number, "{\"decimals\":2}"), "1250.5") == "1,250.50"
+        && part.said(by, as_shown_by(.Number, "{\"decimals\":0}"), "-2.6") == "-3"
+        && part.said(by, as_shown_by(.Number, "null"), "0.125") == "0.125"
+    assert part.said(by, as_shown_by(.Number, "{\"as\":\"percent\",\"decimals\":1}"), "0.07") == "7.0%"
+}
