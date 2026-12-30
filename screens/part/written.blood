@@ -95,6 +95,7 @@ fn last_word(text: str) -> str {
     while at > 0 && !(text.byte(at - 1) is ' ' | '\n' | '\t') { at -= 1 }
     text[at..].clone()
 }
+fn is_marked(word: str) -> bool { ["[", "]", "(", ")", "*", "_", "`", "~", "<", ">", "\\", "@", "://"].any({ one => word.contains(one) }) }
 fn is_picture(inner: str) -> bool {
     let low = inner.lower()
     low.starts_with("cid:") || low.starts_with("image:") || !low.contains(" ") && [".png", ".jpg", ".jpeg", ".gif"].any({ ends => low.ends_with(ends) })
@@ -113,16 +114,18 @@ fn addresses_once(body: str) -> str {
             if opens == '[' && is_picture(inner) && !rest[end + 1..].starts_with("(") { at += end + 1; continue }
             if opens == '<' && (mail || web_) && !inner.contains(" ") && !inner.contains("\n") {
                 at += end + 1
+                if out.ends_with("](") { out.push(rest[..end + 1]); continue }
                 let to = inner.replace("(", "%28").replace(")", "%29")
                 let before = out.trim_end().clone()
                 let same = last_word(before)
                 if bare_address(same) == bare_address(inner) {
                     let after = if out.ends_with("\n") { "\n" } else { "" }
-                    out = "${before[..before.len() - same.len()]}${same.replace("\\", "")}$after"
+                    let shown = same.replace("\\", "")
+                    out = "${before[..before.len() - same.len()]}${if web_ && !is_marked(shown) { "[$shown]($to)" } else { shown }}$after"
                     continue
                 }
                 let word = last_word(out)
-                if word.is_empty() || ["[", "]", "(", ")", "*", "_", "`", "~", "<", ">", "\\", "@", "://"].any({ one => word.contains(one) }) {
+                if word.is_empty() || is_marked(word) {
                     if !word.is_empty() { out.push(" ") }
                     let shown = bare_address(inner)
                     if web_ { shown = shown.split("/")[0].split("?")[0].clone() }
