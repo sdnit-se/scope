@@ -347,6 +347,7 @@ fn tracks(short: bool, columns: Vec<Column>, scale: u64) -> Vec<web.Track> {
     out
 }
 fn wide(columns: Vec<Column>) -> u64 { columns.fold(12u64, { sum, one => sum + one.px + 20 }) }
+fn heading_px(one: Column, tongue: web.Tongue) -> u64 { (((letters_wide(tongue.says(one.words), true) + 12) * tongue.likes.scale() + 99) / 100).to_u64() }
 fn laid(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64, tongue: web.Tongue) -> Vec<Column> {
     let scale = tongue.likes.scale()
     let shown = arranged(columns, own, scale)
@@ -355,8 +356,8 @@ fn laid(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64
         if !beside { one.signs = 0 }
         if own.wide.lookup(one.key).is_some() { continue }
         if one.grows && beside { one.px = std.num.min(one.px, 76) }
-        let heading = (((letters_wide(tongue.says(one.words), true) + 12) * scale + 99) / 100).to_u64()
-        one.px = std.num.max(one.px, if one.key == by || one.sorts { heading + 24 } else { heading })
+        let heading = heading_px(one, tongue)
+        one.px = std.num.max(one.px, if one.key == by { heading + 24 } else { heading })
         if one.sentence {
             let twenty = (SENTENCE * scale / 100).to_u64()
             one.fair = if one.needs == 0 { twenty } else { std.num.min(one.fair, twenty) }
@@ -371,9 +372,17 @@ fn laid(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64
     }
     let chosen = if beside { within(shown, across, by) } else { shown }
     if !chosen.any({ one => one.grows }) { for one in mut chosen { if one.leads && own.wide.lookup(one.key).is_none() { one.grows = true } } }
-    let out = evened(chosen, across)
+    let out = with_signs(evened(chosen, across), across, tongue)
     if !out.any({ one => one.signs > 0 && one.px < one.needs }) { return out }
     evened([if one.signs > 0 { Column { px: one.signs, needs: one.signs, fair: one.signs, widest: one.signs, by_sign: true, ..one.clone() } } else { one.clone() } for one in chosen], across)
+}
+fn with_signs(columns: Vec<Column>, across: i64, tongue: web.Tongue) -> Vec<Column> {
+    let lacks = [if one.sorts && one.signs == 0 { std.num.max(0i64, heading_px(one, tongue).to_i64() + 24 - one.px.to_i64()) } else { 0 } for one in columns]
+    let takes = std.num.max(0i64, lacks.fold(0i64, { sum, n => sum + n }) - (across - wide(columns).to_i64()))
+    if takes > 0 && !columns.any({ one => one.leads && one.px.to_i64() - takes >= one.needs.to_i64() && one.needs > 0 }) { return columns.clone() }
+    let out = columns.clone()
+    for i in 0..out.len() { out[i].px += lacks[i].to_u64(); if out[i].leads { out[i].px -= takes.to_u64() } }
+    out
 }
 pub fn by_signs(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64, tongue: web.Tongue) -> Vec<str> { [one.key.clone() for one in laid(columns, own, sort, beside, across, tongue) if one.by_sign] }
 pub fn away(columns: Vec<Column>, own: Columns, sort: str, beside: bool, across: i64, tongue: web.Tongue) -> Vec<str> {

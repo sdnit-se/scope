@@ -5,6 +5,7 @@ const BAR_RULES: web.Look = web.look("bar-rules", [.Row(.S3), .Shrink, .Slides])
 const BAR_FACES: u64 = 4
 const BROAD: i64 = 560
 const TIGHT: i64 = 440
+const TIGHT_OWN: i64 = 280
 
 struct Saves { other: bool, moved: bool, may: bool, order: Vec<str>, kept: Vec<str>, own: web.Own<part.Columns> }
 
@@ -22,11 +23,11 @@ fn bar_saves(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab:
 fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, columns: Vec<part.Column>, away: Vec<str>, mine: part.Tab, press: web.Act) {
     let saves = bar_saves(mut v, s, at, lay, k, tab)
     let across = part.list_wide(mut v, !at.open.is_empty()) - (if lay.own { part.places_wide(v) } else { 0 })
-    let (broad, tight) = (across >= BROAD, v.narrow || across < TIGHT)
+    let (broad, tight) = (across >= BROAD, v.narrow || across < (if lay.own { TIGHT_OWN } else { TIGHT }))
     let words = web.say(ListSaid.Filter { words: web.TYPED })
     v.texts("h1", part.ONLY_SAID, v.tongue.word(k.words))
     v.el("header", part.TOP, [.List("views")]) { v =>
-        lists_shown(mut v, s, at, lay, k, tab, mine, saves)
+        lists_shown(mut v, s, at, lay, k, tab, mine, saves, tight)
         v.leaf("div", part.GAP, [])
         if !tight { finds(mut v, at.words, words) }
         if lay.also is .Some(one) { part.actions(mut v, "also", [one.clone()], true) }
@@ -48,13 +49,13 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             part.actions(mut v, "keep", [kept_anew(tab, saves.order)], !broad, false, true)
         }
         sort_shown(mut v, s, at, lay, k, tab, columns)
-        display_shown(mut v, s, at, lay, k, tab, away, saves)
+        display_shown(mut v, s, at, lay, k, tab, away, saves, press)
         v.sheet = false
     }
     if tight { tests_shown(mut v, s, at, tab, k, lay, if mine.on && v.me.member is .Some(me) { ["me", "$me"] } else { [] }, true) }
 }
 
-fn lists_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, mine: part.Tab, saves: Saves) {
+fn lists_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, mine: part.Tab, saves: Saves, tight: bool) {
     let across = !mine.to.is_empty()
     let all: Vec<part.Tab> = []
     for one in s.tabs(lay) {
@@ -74,7 +75,7 @@ fn lists_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, ta
     }
     let many = if k.words.is_empty() { part.many_before(lay.kind) } else { k.words.clone() }
     if all.len() == 1 && all[0].words.key == "All" && !many.is_empty() { all[0].words = web.Words { key: many } }
-    if v.narrow && lay.elsewhere.is_none() && has_owners(v, lay, k) { all = with_mine(v, s, at, lay, tab, mine, all) }
+    if tight && lay.elsewhere.is_none() && has_owners(v, lay, k) { all = with_mine(v, s, at, lay, tab, mine, all) }
     if !at.trashed.is_empty() { all.push(part.Tab { words: tab.words.clone(), to: lay.to(at), on: true, count: .Some(s.order.len()) }) }
     let next: str = ""
     for one in all { if one.aside && next.is_empty() { next = one.key.clone() } }
@@ -180,7 +181,7 @@ fn sort_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab
     part.menu_named(mut v, "sort", t"Sort by", said, if v.open == "sort" { sorts_offered(from, lay, tab, k, columns) } else { [] }, if by.starts_with("-") { .Falls } else { .Rises })
 }
 
-fn display_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, away: Vec<str>, saves: Saves) {
+fn display_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, away: Vec<str>, saves: Saves, press: web.Act) {
     let open = v.open == "display"
     let shapes = looks_offered(at, tab, lay, k)
     let columns = part.Item { words: t"Columns", act: web.nothing(), sign: .Columns, body: .Lines, lines: if open || part.is_open(v, "list", t"Columns") { columns_offered(at, lay, tab, k, s.columns_shown(at, tab, lay, k), away) } else { [] } }
@@ -188,6 +189,7 @@ fn display_shown(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, 
     let files = files_offered(mut v, s, at, lay, k, tab)
     if v.narrow {
         let all: Vec<part.Item> = [part.Item { marks: .One, ..one.clone() } for one in shapes]
+        if lay.elsewhere.is_some() && has_owners(v, lay, k) { all.push(part.Item { words: t"Mine", act: press.clone(), sign: .People, marks: .Any, on: is_mine(v, at, tab), apart: !shapes.is_empty() }) }
         all.append_move([part.Item { apart: !shapes.is_empty(), ..columns }, groups])
         for i in 0..files.len() { all.push(part.Item { apart: i == 0, ..files[i].clone() }) }
         if saves.other {
