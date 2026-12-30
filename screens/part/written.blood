@@ -84,8 +84,64 @@ fn tidy(runs: Vec<prose.Run>) -> Vec<prose.Run> {
     }
     out
 }
-pub fn read_letter(title: str, k: prose.Kept, whole: bool = false) -> Text {
+fn bare_address(text: str) -> str {
+    let said = text.replace("\\", "").lower()
+    for begins in ["mailto:", "https://", "http://", "www."] { if said.starts_with(begins) { said = said[begins.len()..].clone() } }
+    while said.ends_with("/") || said.ends_with(".") || said.ends_with(",") || said.ends_with(":") { said = said[..said.len() - 1].clone() }
+    said
+}
+fn last_word(text: str) -> str {
+    let at = text.len()
+    while at > 0 && !(text.byte(at - 1) is ' ' | '\n' | '\t') { at -= 1 }
+    text[at..].clone()
+}
+fn is_picture(inner: str) -> bool {
+    let low = inner.lower()
+    low.starts_with("cid:") || low.starts_with("image:") || !low.contains(" ") && [".png", ".jpg", ".jpeg", ".gif"].any({ ends => low.ends_with(ends) })
+}
+/// Mail programs write a link as its words with the address after them in angle brackets, and a picture as a sign or a name in brackets.
+fn addresses_once(body: str) -> str {
+    if !["<mailto:", "<http", "[cid:", "[image", "\u{fffc}"].any({ one => body.contains(one) }) { return body.clone() }
+    let (out, at): (str, u64) = ("", 0)
+    while at < body.len() {
+        let rest: view str = body[at..]
+        let from: u64 = if rest.starts_with("\\") { 1 } else { 0 }
+        let opens = if at + from < body.len() { body.byte(at + from) } else { 0 }
+        if opens is '<' | '[' && (try rest.find(if opens == '<' { ">" } else { "]" })).ok() is .Some(end) && end > from {
+            let inner = rest[from + 1..end].clone().replace("\\", "")
+            let (mail, web_) = (inner.starts_with("mailto:"), inner.starts_with("https://") || inner.starts_with("http://"))
+            if opens == '[' && is_picture(inner) && !rest[end + 1..].starts_with("(") { at += end + 1; continue }
+            if opens == '<' && (mail || web_) && !inner.contains(" ") && !inner.contains("\n") {
+                at += end + 1
+                let to = inner.replace("(", "%28").replace(")", "%29")
+                let before = out.trim_end().clone()
+                let same = last_word(before)
+                if bare_address(same) == bare_address(inner) {
+                    let after = if out.ends_with("\n") { "\n" } else { "" }
+                    out = "${before[..before.len() - same.len()]}${same.replace("\\", "")}$after"
+                    continue
+                }
+                let word = last_word(out)
+                if word.is_empty() || ["[", "]", "(", ")", "*", "_", "`", "~", "<", ">", "\\", "@", "://"].any({ one => word.contains(one) }) {
+                    if !word.is_empty() { out.push(" ") }
+                    let shown = bare_address(inner)
+                    if web_ { shown = shown.split("/")[0].split("?")[0].clone() }
+                    out.push(if mail { shown } else { "[$shown]($to)" })
+                } else { out = "${out[..out.len() - word.len()]}[$word]($to)" }
+                continue
+            }
+        }
+        let size = std.text.decode_char(body, at).len
+        if !rest.starts_with("\u{fffc}") { out.push(body[at..at + size]) }
+        at += size
+    }
+    out
+}
+pub fn read_letter(title: str, all: prose.Kept, whole: bool = false) -> Text {
+    let some = if whole { all.body.len() } else { all.body.floor_char_boundary(std.num.min(all.body.len(), 8_000)) }
+    let k = prose.Kept { body: if all.blocks.is_empty() { addresses_once(all.body[..some].clone()) } else { all.body.clone() }, blocks: all.blocks.clone() }
     let t = read_text(title, k, whole)
+    if all.blocks.is_empty() && some < all.body.len() { t.is_cut = true }
     let short = if t.title.ends_with("…") { t.title[..t.title.len() - 3].clone() } else { "" }
     let (lines, rows, last): (Vec<prose.Line>, u64, str) = (t.lines.clone(), 0, "")
     let (from, to, goes_on): (str, str, bool) = ("", "", false)
