@@ -221,15 +221,16 @@ fn hidden_are(mut d: web.Data, me: scope.Id, more: Option<str>, back: str) {
 const SIDE_PAGES: web.Look = web.look("side-pages", [.Stack(.S1), .Keep, .Unfolded([.Stack(.None)])])
 const SIDE_IN: web.Look = web.look("side-in", [.Grow, .Stack(.None), .Scrolls, .FadesBelow, .Beyond(.S3), .Pad(.S1, .S3), .PadSide(.Bottom, .S6)])
 const SIDE_HEAD: web.Look = web.look("side-head", [.Row(.S2), .Holds, .Keep, .High(.Button), .PadSide(.Left, .S4), .Ink(.Faint), .Type(.Small), .Weight(.Firm), .Apart(.Top, .S4)])
+const SIDE_FOLDS: web.Look = web.look("side-folds", [.Row(.S1), .Hand, .Catch, .NoMarking, .Hover([.Ink(.Ink)])])
 const SIDE_ZONE: web.Look = web.look("side-zone", [.Stack(.None), .Keep, .LowAtLeast(.Dot)])
 const SIDE_ROW: web.Look = web.look("side-row", [.Row(.None), .Holds])
 const SIDE_ONE: web.Look = web.look("side-one", [
-    .Grow, .Row(.S4), .High(.Field), .Pad(.None, .S4), .Round(.Full), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
+    .Grow, .Row(.S4), .High(.Button), .Pad(.None, .S4), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Hand, .NoMarking, .OneLine, .Hover([.Back(.Press), .Ink(.Ink)]), .Pressed([.Back(.Press)]),
     .Is("alone", [.Keep]),
     .Is("here", [.Back(.Chosen), .Ink(.Ink), .Weight(.Strong), .Hover([.Back(.Chosen), .Ink(.Ink)])]), .Is("chosen", [.Back(.Chosen), .Ink(.Ink), .Weight(.Strong), .Hover([.Back(.Chosen)])]), .Is("in", [.PadSide(.Left, .S6)]), .Touch([.High(.Catch)]),
 ])
 const SIDE_DOTS: web.Look = web.look("side-dots", [.Over(.Right), .Row(.None), .PadSide(.Right, .S1), .Is("near", [.WhenNear])])
-const TILE: web.Look = web.look("tile", [.Row(.None), .Centered, .Square(.Who), .Round(.Corner), .Back(.Sheet), .Edge(.All, .Edge), .Ink(.Soft), .Type(.Tiny), .Weight(.Strong)])
+const TILE: web.Look = web.look("tile", [.Row(.None), .Centered, .Square(.SignPlace), .Is("alone", [.Square(.Who), .Round(.Corner), .Back(.Chosen), .Type(.Tiny), .Weight(.Strong)])])
 const RAIL_LINE: web.Look = web.look("rail-line", [.Keep, .Edge(.Top, .Edge), .Apart(.All, .S4), .Apart(.Top, .S3), .Apart(.Bottom, .S3)])
 const RAIL_ONE: web.Look = web.look("rail-one", [
     .Stack(.S1), .Across(.Middle), .Keep, .Pad(.S2, .S1), .Round(.Corner), .Ink(.Soft), .Weight(.Firm), .Type(.Small), .Centered, .NoMarking, .Hand, .Hover([.Back(.Press), .Ink(.Ink)]), .Is("here", [.Back(.Chosen), .Ink(.Ink), .Weight(.Strong), .Hover([.Back(.Chosen), .Ink(.Ink)])]),
@@ -239,9 +240,9 @@ const PHONE_IN: web.Look = web.look("phone-in", [.Stack(.S2), .Pad(.S2, .S3), .P
 
 fn tile(mut v: web.View, one: Leading, alone: bool = false) {
     let kind = web.or_empty(one.face.kind)
-    if kind is "company" | "person" | "member" { face(mut v, kind, one.face) } else { v.el("span", TILE, [.Aria("hidden", "true")]) { v => if alone { v.text(letters(one.name).upper()) } else { sign(mut v, one.sign, same: true) } } }
+    if kind is "company" | "person" | "member" { face(mut v, kind, one.face, .None, false, !alone) } else { v.el("span", TILE, [.Aria("hidden", "true"), .IsIf("alone", alone)]) { v => if alone { v.text(letters(one.name).upper()) } else { sign(mut v, one.sign, same: true) } } }
 }
-fn side_lists(mut v: web.View, s: Side, address: str, here: str, shuts: web.Act) {
+fn side_lists(mut v: web.View, s: Side, here: str, shuts: web.Act) {
     let does = v.kind("entry") is .Some(k) && k.may.contains("do")
     v.el("div", web.PLAIN, [.List("kept")]) { v =>
         if s.things.any({ one => one.own }) || s.folders.any({ f => f.own }) {
@@ -251,19 +252,18 @@ fn side_lists(mut v: web.View, s: Side, address: str, here: str, shuts: web.Act)
         if s.things.any({ one => !one.own }) || does && s.folders.any({ f => !f.own }) || !s.hidden.is_empty() {
             let items: Vec<Item> = if does { [new_folder(true)] } else { [] }
             if !s.hidden.is_empty() { items.push(Item { words: t"Show all", act: keeps(.ShowShared), sign: .List }) }
-            side_head(mut v, "all", t"For everybody", items)
-            side_part(mut v, s, false, does, here, shuts)
+            let shut = v.kept("shared", true)
+            side_head(mut v, "all", t"For everybody", items, .Some(shut.clone()))
+            if !shut.now { side_part(mut v, s, false, does, here, shuts) }
         }
     }
-    let recent = recent_ones(mut v, s, address)
-    if recent.is_empty() { return }
-    side_head(mut v, "recent", t"Recent", [])
-    v.el("div", SIDE_ZONE, []) { v => for one in recent { v.el("div", SIDE_ROW, [.Key("recent ${one.id}")]) { v => v.el("a", SIDE_ONE, [.To(one.to.clone()), .Press(shuts.clone().and(web.go(one.to)))]) { v => { tile(mut v, one); named(mut v, one.name) } } } } }
 }
 fn new_folder(everybody: bool) -> Item { Item { words: t"New folder", act: web.nothing(), sign: .New, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: "null", writes: keeps(.Folder { name: web.TYPED, everybody }) } } }
-fn side_head(mut v: web.View, what: str, words: web.Words, items: Vec<Item>) {
+fn side_head(mut v: web.View, what: str, words: web.Words, items: Vec<Item>, folds: Option<web.Own<bool>> = .None) {
     v.el("div", SIDE_HEAD, [.Key("head $what")]) { v =>
-        v.says("h2", web.PLAIN, words)
+        if folds is .Some(shut) {
+            v.el("h2", web.PLAIN, []) { v => v.el("button", SIDE_FOLDS, [.Attr("type", "button"), .Aria("expanded", "${!shut.now}"), .Press(shut.set(!shut.now))]) { v => { v.say(words); sign(mut v, if shut.now { .Right } else { .Down }, same: true) } } }
+        } else { v.says("h2", web.PLAIN, words) }
         if items.is_empty() { return }
         v.el("div", SIDE_DOTS, [.IsIf("near", !v.touch), .IsIf("open", v.open.starts_with("side $what"))]) { v => { let said = v.tongue.says(words); menu(mut v, "side $what", t"More for $said", items) } }
     }
@@ -277,9 +277,9 @@ fn side_part(mut v: web.View, s: Side, own: bool, does: bool, here: str, shuts: 
         let shut = v.kept("folder ${f.key}", false)
         v.el("div", SIDE_ZONE, [.Key("in ${f.key}"), if may { web.zone("kept", f.key) } else { .None }]) { v =>
             v.el("div", SIDE_ROW, []) { v =>
-                v.el("button", SIDE_ONE, [.Attr("type", "button"), .Aria("expanded", "${!shut.now}"), .Press(shut.set(!shut.now)), .Menu(web.opens("kept ${f.key}"))]) { v => { v.el("span", LEVEL, []) { v => sign(mut v, if shut.now { .Right } else { .Down }) }; named(mut v, f.name) } }
+                v.el("button", SIDE_ONE, [.Attr("type", "button"), .Aria("expanded", "${!shut.now}"), .Press(shut.set(!shut.now)), .Menu(web.opens("kept ${f.key}"))]) { v => { v.el("span", TILE, []) { v => sign(mut v, if shut.now { .Right } else { .Down }) }; named(mut v, f.name) } }
                 let items: Vec<Item> = []
-                if may { items.push(Item { words: t"Rename", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(f.name), writes: keeps(.Call { id: f.key.clone(), name: web.TYPED }) } }) }
+                if may { items.push(Item { words: t"Rename", act: web.nothing(), sign: .Edit, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(f.name), writes: keeps(.Call { id: f.key.clone(), name: web.TYPED }) } }) }
                 if !own { items.push(Item { words: t"Hide for me", act: keeps(.HideShared { id: f.key.clone() }), sign: .Unseen }) }
                 if may { items.push(Item { words: t"Remove the folder", act: keeps(.Away { id: f.key.clone() }), sign: .Trash, bad: true, apart: true }) }
                 side_dots(mut v, f.key, f.name, items)
@@ -312,22 +312,12 @@ fn side_one(mut v: web.View, one: Leading, here: str, shuts: web.Act, may: bool,
 }
 fn Leading.items(one: Leading, may: bool, does: bool) -> Vec<Item> {
     let items: Vec<Item> = []
-    if may { items.push(Item { words: t"Rename", act: web.nothing(), sign: .Note, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(one.name), writes: keeps(.Call { id: one.id.clone(), name: web.TYPED }) } }) }
+    if may { items.push(Item { words: t"Rename", act: web.nothing(), sign: .Edit, body: .Value { field: scope.Field { needed: true, ..scope.Field.plain("name", "Name", .Text) }, now: std.json.encode(one.name), writes: keeps(.Call { id: one.id.clone(), name: web.TYPED }) } }) }
     if one.own && does { items.push(Item { words: t"Add for everybody", act: keeps(.Everybody { id: one.id.clone() }), sign: .People }) }
     if !one.own { items.push(Item { words: t"Hide for me", act: keeps(.HideShared { id: one.id.clone() }), sign: .Unseen }) }
     if may { items.push(Item { words: if one.own { t"Remove from the menu" } else { t"Remove for everybody" }, act: keeps(.Away { id: one.id.clone() }), sign: if one.own { .Close } else { .Trash }, bad: !one.own, apart: true }) }
     items
 }
-fn recent_ones(mut v: web.View, s: Side, address: str) -> Vec<Leading> {
-    let out: Vec<Leading> = []
-    for one in lately_known(mut v) {
-        let id = "${one.id}"
-        if out.len() == 5 || one.name.is_empty() || address.split("?")[0].contains(id) || s.things.any({ it => it.own && it.face.id == one.id }) { continue }
-        out.push(Leading { id, name: one.name.clone(), to: beside_of(one.kind, "${one.id}"), face: web.Link { id: one.id, name: .Some(one.name.clone()), kind: .Some(one.kind.clone()) }, sign: sign_in(v, one.kind), folder: "", own: false })
-    }
-    out
-}
-
 fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(str, web.Words, Sign)>, all: Vec<(str, web.Words, Sign)>, places: Vec<str>, arranging: bool, arranges: web.Act, done: web.Act) {
     let own = s.in_folder(MINE)
     let left = v.high.to_i64() - 24 - 54 - 48 * (shown.len().to_i64() + 3) - 14
@@ -348,7 +338,7 @@ fn on_the_rail(mut v: web.View, s: Side, address: str, here: str, shown: Vec<(st
     v.el("div", SIDE_ROW_ALL, [.Key("side all")]) { v =>
         v.el("button", PLACE, [.Attr("type", "button"), .Attr("data-step", "All"), .Aria("expanded", "${open.now || arranging}"), .Aria("haspopup", "dialog"), .Label(t"All"), .Attr("title", v.tongue.says(t"All")), .Press(open.set(!open.now))]) { v => { sign(mut v, .More, place: true); v.says("span", PLACE_NAME, t"All") } }
         if open.now || arranging { v.el("div", SIDE_PANEL, [.Popup(open.set(false).and(done.clone())), .Attr("data-beside", ""), .Role("dialog"), .Label(t"Menu")]) { v =>
-            if arranging { in_order_all(mut v, shown, all, places, done) } else { report_problem(mut v, open.set(false)); side_lists(mut v, s, address, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
+            if arranging { in_order_all(mut v, shown, all, places, done) } else { report_problem(mut v, open.set(false)); side_lists(mut v, s, here, open.set(false)); to_arrange(mut v, open.set(true).and(arranges.clone())) }
         } }
     }
 }
@@ -383,7 +373,7 @@ fn behind_more(mut v: web.View, a: web.Around, shown: Vec<(str, web.Words, Sign)
             place(mut v, a, "settings", t"Settings", .Settings, [.Press(shuts.clone().and(web.go("/settings")))])
         }
         report_problem(mut v, shuts)
-        side_lists(mut v, s, a.address, here, shuts)
+        side_lists(mut v, s, here, shuts)
         to_arrange(mut v, arranges)
     } }
 }

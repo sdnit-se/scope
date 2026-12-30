@@ -445,9 +445,10 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, 
         }
         items.push(part.Item { words: t"All", act: web.go(web.to("today", all)), marks: .One, on: at.only.is_empty(), apart: true })
         for kind in ["task", "thread", "reply", "submission", "contact", "deal", "application", "click", "connection", "job", "wrong"] {
-            if at.only != kind && !box.items.any({ i => i.kind == kind }) { continue }
+            let many = box.items.fold(0u64, { n, i => if i.kind == kind && fits_today(i, TodayAt { only: "", ..at.clone() }) { n + 1 } else { n } })
+            if at.only != kind && many == 0 { continue }
             let (words, sign) = part.today_kind(kind)
-            items.push(part.Item { words, sign, act: web.go(web.to("today", TodayAt { only: kind.clone(), ..all.clone() })), marks: .One, on: at.only == kind })
+            items.push(part.Item { words, sign, more: "$many", act: web.go(web.to("today", TodayAt { only: kind.clone(), ..all.clone() })), marks: .One, on: at.only == kind })
         }
     }
     if v.kind("submission").is_some() {
@@ -463,28 +464,7 @@ fn filters(mut v: web.View, at: TodayAt, box: scope.inbox.Contents, count: u64, 
         part.menu(mut v, "categories", t"Filter", items, .Filter)
     }
     if v.narrow { finds(mut v, at.words, web.say(TodaySaid.Filter(web.TYPED)), true, t"Search the list") }
-    if at.tray.is_empty() && at.pile.is_empty() { kinds_there(mut v, at, box) }
 }
-const KINDS_THERE: web.Look = web.look("today-kinds", [.Keep, .Pad(.None, .Line)])
-fn kinds_there(mut v: web.View, at: TodayAt, box: scope.inbox.Contents) {
-    let kinds: Vec<(str, u64)> = []
-    for i in box.items {
-        if !fits_today(i, TodayAt { only: "", ..at.clone() }) { continue }
-        if kinds.find_index({ one => one.0 == i.kind }) is .Some(n) { kinds[n].1 += 1 } else { kinds.push((i.kind.clone(), 1)) }
-    }
-    if !at.only.is_empty() && !kinds.any({ one => one.0 == at.only }) { kinds.push((at.only.clone(), 0)) }
-    if kinds.len() < 2 && at.only.is_empty() { return }
-    kinds.sort_by { a, b => b.1.cmp(a.1) }
-    v.el("div", KINDS_THERE, []) { v => v.el("div", LABELS_ACROSS, [.Role("group"), .Label(t"Filter")]) { v => for one in kinds {
-        let on = at.only == one.0
-        v.el("button", LABEL_PICK, [.Attr("type", "button"), .Key(one.0.clone()), .IsIf("on", on), .Aria("pressed", "$on"), .Press(web.go(web.to("today", TodayAt { only: if on { "" } else { one.0.clone() }, ..at.closed() })))]) { v =>
-            part.hue_dot(mut v, part.kind_hue(one.0))
-            v.says("span", web.PLAIN, part.today_kind(one.0).0)
-            v.texts("span", LABEL_COUNT, "${one.1}")
-        }
-    } } }
-}
-
 fn narrowed(mut v: web.View, at: TodayAt) {
     let all = TodayAt { only: "", ..at.closed() }
     let team = team_tray(at)
@@ -492,7 +472,7 @@ fn narrowed(mut v: web.View, at: TodayAt) {
         let name = if at.tray == "dismissed" { t"Dismissed" } else { t"Later" }
         part.bar(mut v) { v => part.button(mut v, name, web.go(if team { "/today?tray=team" } else { "/today" }), sign: .Close) }
     }
-    if !at.only.is_empty() && !at.tray.is_empty() { part.bar(mut v) { v => part.button(mut v, part.today_kind(at.only).0, web.go(web.to("today", all)), sign: .Close) } }
+    if !at.only.is_empty() { part.bar(mut v) { v => part.button(mut v, part.today_kind(at.only).0, web.go(web.to("today", all)), sign: .Close) } }
 }
 
 fn contact_choices(mut v: web.View, i: scope.inbox.Item) {

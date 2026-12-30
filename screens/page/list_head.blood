@@ -29,7 +29,7 @@ fn room_of(v: web.View, wide: i64, is_beside: bool, all: Vec<part.Tab>, own_list
 }
 
 fn looks_of(at: ListAt, tab: Tab, k: scope.Kind) -> Vec<(str, web.Words, part.Sign)> {
-    let out: Vec<(str, web.Words, part.Sign)> = [("list", t"List", .Words)]
+    let out: Vec<(str, web.Words, part.Sign)> = [("list", t"List", .List)]
     if lanes_by(at, tab, k).is_some() { out.push(("board", t"Board", .Board)) }
     if days_by(at, tab, k).is_some() { out.push(("calendar", t"Calendar", .Date)) }
     out
@@ -57,7 +57,7 @@ fn looks_offered(at: ListAt, tab: Tab, lay: Lay, k: scope.Kind) -> Vec<part.Item
     if looks.is_empty() { return shapes }
     let table = if tab.looks.is_empty() || tab.looks == "table" { "" } else { "table" }
     let now = its_shape(at, tab, k).0
-    let _ = try looks.insert(0, ("table", t"Table", part.Sign.List))
+    let _ = try looks.insert(0, ("table", t"Table", part.Sign.Table))
     for (name, words, look) in looks {
         let on = now == name
         let to = if on || name == "table" { table.clone() } else { name.clone() }
@@ -94,7 +94,7 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
             } else {
                 ListAt { kind: at.kind.clone(), view: one.key.clone(), open: if one.kind == tab.kind { at.open.clone() } else { "" }, looks: if lay.tabs.any({ own => own.key == one.key }) { at.looks.clone() } else { "" } }
             }
-            all.push(part.Tab { words: one.words.clone(), to: lay.to(to), on, count: if on { s.many(lay) } else { one.count }, counts: on, key: if one.saved { one.key.clone() } else { "" } })
+            all.push(part.Tab { words: one.words.clone(), to: lay.to(to), on, count: if on { s.many(lay) } else { one.count }, counts: on, key: if one.saved { one.key.clone() } else { "" }, aside: one.saved && !on && lay.tabs.len() > 1 && !s.is_own(one.key) })
         }
         let many = if k.words.is_empty() { part.many_before(lay.kind) } else { k.words.clone() }
         if all.len() == 1 && all[0].words.key == "All" && !many.is_empty() { all[0].words = web.Words { key: many } }
@@ -123,11 +123,16 @@ fn top(mut v: web.View, s: List, at: ListAt, lay: Lay, k: scope.Kind, tab: Tab, 
         let saves = other && s.saved_one(tab.key) is .Some(one) && may_change(v.kind("view"), one)
         for i in 0..all.len() { if all[i].on && tab.saved { all[i].items = s.its_items(mut v, at, lay, tab, other, moved, order, kept, own.set(part.Columns { order: [], ..own.now.clone() })); all[i].foot = s.last_said(tab) } }
         let keeps: i64 = if v.narrow || !other { 0 } else if saves { 36 + 24 + 8 * v.tongue.says(t"Save").len().to_i64() } else { 36 }
+        let aside = [one.clone() for one in all if one.aside]
+        all.retain({ one => !one.aside })
+        let nearest = all.len()
+        all.append_move(aside)
         let people = s.owners.clone()
         if across && v.me.member is .Some(me) && !people.any({ one => one.id == me }) { let _ = try people.insert(0, web.Link { id: me }) }
         let (by_owner, has_mine) = (tests_in(at, tab).any({ one => is_on(one, "owner") }), !people.is_empty() && v.me.member == .Some(people[0].id))
         let enlists = lay.kind == "person" && !lay.own && at.trashed.is_empty() && !v.narrow && s.order.len() > 0 && k.may.contains("change") && v.kind("listed").is_some() && s.count <= MOST && as_calendar(at, tab, .Some(k.clone())).is_none()
-        let room = room_of(v, wide - (if enlists { 36 } else { 0 }), !at.open.is_empty(), all, std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, true)
+        let room = room_of(v, wide - (if enlists { 36 } else { 0 }), !at.open.is_empty(), all[..nearest].to_vec(), std.num.max(1, lay.tabs.len()), if makes is .Some(it) { v.tongue.says(it.words).len() } else if awaited is .Some(words) { v.tongue.says(words).len() } else { 0 }, keeps, if v.narrow || people.len() < 2 && !by_owner && !across { 0 } else { people.len() }, if has_mine { 8 + 8 * v.tongue.says(t"Mine").len().to_i64() } else { 0 }, true)
+        room.lists = std.num.min(room.lists, nearest)
         let next: str = ""
         for i in 0..all.len() { if i >= room.lists && !all[i].on && next.is_empty() { next = all[i].key.clone() } }
         for i in 0..all.len() {
