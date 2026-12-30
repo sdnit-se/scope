@@ -40,6 +40,24 @@ test "a typed mail address stays bare while editing and is a link for the reader
     assert after.body == "kim@kund.se" && prose.read(after).lines[0].runs == linked[0].runs
 }
 
+test "an address that a mail program wrote twice stands once, a word that led somewhere leads there, and a picture that is not there leaves nothing" {
+    for (body, shown) in [
+        ("kim@kund.se<mailto:kim@kund.se>", "kim@kund.se!"),
+        ("Kim Lind, kim\\@kund.se \\<mailto:kim@kund.se\\> 070", "Kim Lind, |kim@kund.se!| 070"),
+        ("www.kund.se\\<https://www.kund.se/\\>", "www.kund.se!"),
+        ("https://kund.se/a<https://kund.se/a>.", "https://kund.se/a!|."),
+        ("Boka tid<https://kund.se/tid?a=(1)>", "Boka |tid!"),
+        ("[cid:image001.png@01DA]<https://www.kund.se/om>", "kund.se!"),
+        ("Hej\u{fffc} Kim [image001.png]", "Hej Kim"),
+        ("Se [image.png](https://kund.se/b)", "Se |image.png!"),
+        ("<mailto:kim@kund.se>", "kim@kund.se!"),
+        ("a < b och c > d", "a < b och c > d"),
+    ] {
+        let runs = read_letter("", prose.Kept { body: body.clone() }).lines[0].runs
+        std.test.assert_eq_str(body, std.text.join(["${r.text}${if r.is("link") { "!" } else { "" }}" for r in runs], "|"), shown)
+    }
+}
+
 test "two edits of a logged mail leave the head for the reader of letters" {
     let head = "**From:** Kim Lind (kim\\@kund.se)\\\n**To:** Sara Ek (sara\\@kund.se)\\\n**Cc:** Bo Alm\\\n**Sent:** Monday\\\n**Attachments (not stored):** offer.pdf\\\n**Logged from:** Gmail (sara\\@kund.se)"
     let saved = prose.Kept { body: "$head\n\n---\n\nHej Sara" }
