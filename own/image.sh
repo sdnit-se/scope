@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-name=scope-tried-$$ work=$(mktemp -d); jar=$work/jar word=$(openssl rand -hex 32) port=$((20000 + RANDOM % 9000)); at=http://localhost:$port
+name=scope-tried-$$ work=$(mktemp -d); jar=$work/jar word=$(head -c 32 /dev/urandom | base64) port=$((20000 + RANDOM % 9000)); at=http://localhost:$port
 trap 'docker rm -f $name >/dev/null 2>&1; docker volume rm $name >/dev/null 2>&1; docker rmi $name >/dev/null 2>&1; rm -rf "$work"' EXIT
 docker build "$@" -q -f own/Dockerfile --build-arg SCOPE_REVISION=tried -t $name . >/dev/null
 starts() {

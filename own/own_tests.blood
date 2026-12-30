@@ -63,8 +63,8 @@ priv fn came(who: str, until: str, given: str) -> u16
 { comes_in("who=$who&until=$until&proof=$given").status }
 
 test "a link lets somebody in with its whole proof, for that person, until that moment, and in no other way" {
-    provide { std.sys.Host, std.Log.Null, sqlite.Kept, scope.Libcrypto } {
-        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, scope.Crypto.OpenSsl, Settings.Here([("SCOPE_SECRET", "a word for trials that is long enough")]) } {
+    provide { std.sys.Host, std.Log.Null, sqlite.Kept, NativeCrypto } {
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, Settings.Here([("SCOPE_SECRET", "a word for trials that is long enough")]) } {
             let (soon, past) = ("${now() + 60_000}", "${now() - 1}")
             let good = proof("kim@example.test", soon) ?? ""
             assert came("kim@example.test", soon, good) == 303
@@ -76,9 +76,9 @@ test "a link lets somebody in with its whole proof, for that person, until that 
 }
 
 test "without a word of its own a server makes no link and lets nobody in by one" {
-    provide { std.sys.Host, std.Log.Null, sqlite.Kept, scope.Libcrypto } {
+    provide { std.sys.Host, std.Log.Null, sqlite.Kept, NativeCrypto } {
         for word in ["", "a word that is too short"] {
-            provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, scope.Crypto.OpenSsl, Settings.Here([("SCOPE_SECRET", word.clone())]) } {
+            provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, Settings.Here([("SCOPE_SECRET", word.clone())]) } {
                 let soon = "${now() + 60_000}"
                 let theirs = std.enc.hex_str(host.Crypto.hmac(.Sha256, word, "scope: in kim@example.test $soon "))
                 assert came("kim@example.test", soon, theirs) == 403 && came("kim@example.test", soon, "") == 403
@@ -121,14 +121,14 @@ test "alone, an address leads to the screens here, once, and a file leads nowher
 }
 
 test "a browser gets what the program says, a page where nobody stands, and a window hears what is told" {
-    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, sqlite.Kept, scope.Libcrypto, http.SseHub.None } {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, sqlite.Kept, NativeCrypto, http.SseHub.None } {
         let front = std.r#test.TempDir.with_prefix("own")?
         defer std.r#test.TempDir.close_quiet(move front)
         std.sys.write_text("${front.path()}/index.html", "<p>the page</p>")?
         std.sys.Fs.make_dir_all("${front.path()}/assets")?
         std.sys.write_text("${front.path()}/assets/a.js", "a()")?
         let set: Vec<(str, str)> = [("SCOPE_FILES", "${front.path()}/files")]
-        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, Settings.Here(set), scope.Crypto.OpenSsl } {
+        provide { Windows.Open, sqlite.Database.File("", ""), Turn.One, Later.Kept, Program.Trial, Settings.Here(set) } {
             provide { Pours.FromFolder, Lines, Hands(front.path()) } {
                 let workers = http.WorkerPool.new(hands())?
                 defer workers.release()
@@ -184,7 +184,7 @@ test "a browser gets what the program says, a page where nobody stands, and a wi
 
 test "a stranger's question to what only the machine itself reaches has surely not left" {
     let none: Vec<(str, str)> = []
-    provide { std.sys.Host, std.Log.Null, Ssl, Settings.Here(none), http.DnsLookup, Web.Direct } {
+    provide { std.sys.Host, std.Log.Null, NativeTls, Settings.Here(none), http.DnsLookup, Web.Direct } {
         let asked = try host.Web.ask(host.Request { method: "POST", url: "https://10.0.0.1/", head: [], body: [], seconds: 2, stranger: true })
         assert asked is .Err(.Before)
     }
@@ -272,6 +272,40 @@ test "an ordinary call uses the database while the file reader is outside" {
                 defer reader.join_ok()
                 ReadingTrial.started()
                 assert got_at("/ordinary") == "ordinary"
+            }
+        }
+    }
+}
+
+test "HTTPS needs a trusted issuer, the right name and a certificate still in date" {
+    provide { std.sys.Host, std.tasks.PoolTasks, std.Log.Null, NativeTls, http.DnsLookup } {
+        let dir = std.r#test.TempDir.with_prefix("certificates")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let command = std.sys.command("bash")
+        command.args = [if std.sys.Fs.exists("stand/certificates.sh")? { "stand/certificates.sh" } else { "../stand/certificates.sh" }, dir.path().clone()]
+        let made = std.sys.Process.run_status(command)?
+        std.test.assert_msg(made.status is .Code(0), made.stderr)
+        for (name, trust, accepted) in [("valid", "root", true), ("wrong", "root", false), ("expired", "root", false), ("self", "root", false), ("valid", "", false)] {
+            let world = stand.World.new(stand.Setup {}, 0)?
+            let doors = stand.opened_doors(std.sys.Ipv4Addr.LOCALHOST, stand.Ports {}, dir.join(name)?)?
+            defer doors.close()
+            let url = "https://localhost:${doors.ports.https}/a.example.com/"
+            let roots = if trust.is_empty() { "" } else { dir.join(trust)? }
+            let over = std.sync.Atomic.new(false)
+            provide { Settings.Here([("SSL_CERT_FILE", roots)]), Web.Direct } {
+                scope {
+                    let client = fork {
+                        let result = try host.Web.ask(host.Request { method: "GET", url: url.clone(), head: [], body: [], seconds: 5 })
+                        over.store(true, .Release)
+                        result
+                    }
+                    let served = try world.serves(doors, { => over.load(.Acquire) })
+                    let result = client.join_ok()
+                    served?
+                    if accepted { assert result is .Ok(response) && response.status == 502 }
+                    else { assert result is .Err(.Before) }
+                    assert world.heard.len() == if accepted { 1 } else { 0 }
+                }
             }
         }
     }

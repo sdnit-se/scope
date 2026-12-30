@@ -1,14 +1,15 @@
 namespace stand
 
-priv fn against(script: str, tells: str = "") -> str needs { std.sys.Host, Tls, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, Wrong } {
+priv fn against(script: str, tells: str = "") -> str needs { std.sys.Host, tls.Tls, std.tasks.Tasks, std.test.Asserts } fails { std.sys.IoError, std.Malformed, std.json.Bad, Wrong } {
     let dir = std.r#test.TempDir.with_prefix("stand")?
     defer std.r#test.TempDir.close_quiet(move dir)
     let cert = dir.join("cert.pem")?
-    let made = shell("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=localhost -addext subjectAltName=DNS:localhost -out $cert -keyout $cert.key", dir.path())?
+    let made = shell("openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 2 -subj /CN=localhost -addext basicConstraints=critical,CA:FALSE -addext subjectAltName=DNS:localhost -out $cert -keyout $cert.key", dir.path())?
     std.test.assert_msg(made.status is .Code(0), made.stderr)
     let w = example()?
     w.amazon.queue = []
     let doors = opened_doors(std.sys.Ipv4Addr.LOCALHOST, Ports {}, cert)?
+    defer doors.close()
     let p = doors.ports
     w.setup.resend.tells = if tells.is_empty() { "http://localhost:${p.http}/scope.example.test/hook" } else { tells.clone() }
     let head = "HTTP=http://localhost:${p.http} HTTPS=https://localhost:${p.https} SMTP=smtp://localhost:${p.smtp} SMTPS=smtps://localhost:${p.smtps} CONTROL=http://localhost:${p.control}; ask() { curl -sS --cacert $cert -m 20 \"$$@\"; }"
@@ -137,6 +138,6 @@ test "nobody but this machine can tell the stand what to do, wherever its other 
         let doors = opened_doors(apart, Ports { https: 9, smtps: 9 }, "")?
         assert doors.ports.https == 0 && doors.ports.smtps == 0
         assert reaches(apart, doors.ports.http) && !reaches(apart, doors.ports.control) && reaches(std.sys.Ipv4Addr.LOCALHOST, doors.ports.control)
-        for one in doors.all { std.sys.Net.close_quiet(std.os.from_raw(one.fd)) }
+        doors.close()
     }
 }
