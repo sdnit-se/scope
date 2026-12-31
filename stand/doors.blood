@@ -10,7 +10,7 @@ pub fn opened_doors(
     at: std.sys.Ipv4Addr,
     ports: Ports,
     cert: str,
-) -> Doors needs { std.sys.Net, std.sys.Fs, tls.Tls } fails { Wrong, std.sys.IoError } {
+) -> Doors needs { std.sys.Net, std.sys.Fs, tls.Tls, std.os.Libc } fails { Wrong, std.sys.IoError } {
     let ctx: Option<tls.Server> = if cert.is_empty() { .None } else { .Some(seal_with(cert)?) }
     let d = Doors { ports: if ctx.is_none() { Ports { https: 0, smtps: 0, ..ports } } else { ports }, all: [], ctx }
     errdefer d.close()
@@ -24,7 +24,7 @@ pub fn opened_doors(
     d
 }
 
-pub fn Doors.close(move d: Doors) needs { std.sys.Net, tls.Tls } {
+pub fn Doors.close(move d: Doors) needs { std.sys.Net, tls.Tls, std.os.Libc } {
     let Doors { all, ctx, .. } = move d
     for one in all { std.sys.Net.close_quiet(std.os.from_raw(one.fd)) }
     if move ctx is .Some(server) { tls.Tls.close_server(move server) }
@@ -91,6 +91,7 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs {
     std.sys.Poll,
     std.sys.Clock,
     std.sys.Process,
+    std.os.Libc,
 } fails { std.sys.IoError } {
     std.sys.Process.ignore_sigpipe()
     let poller = std.sys.Poll.open()?
@@ -158,7 +159,7 @@ pub fn World.serves(mut w: World, d: Doors, stops: () -> bool) needs {
     }
 }
 
-priv fn hang_up_all(move conns: Vec<Conn>) needs { tls.Tls, std.sys.Net } {
+priv fn hang_up_all(move conns: Vec<Conn>) needs { tls.Tls, std.sys.Net, std.os.Libc } {
     for c in move conns { Conn.hangs_up(move c) }
 }
 
@@ -171,13 +172,13 @@ priv fn pause(conns: Vec<Conn>, now: i64) -> u64 {
     ms.to_u64() * 1_000_000
 }
 
-priv fn Conn.hangs_up(move c: Conn) needs { tls.Tls, std.sys.Net } {
+priv fn Conn.hangs_up(move c: Conn) needs { tls.Tls, std.sys.Net, std.os.Libc } {
     let Conn { fd, line, then, .. } = move c
     if line.is_none() && fd >= 0 { std.sys.Net.close_quiet(std.os.from_raw(fd)) }
     hang_up(move line, !(then is .Vanish))
 }
 
-pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: Option<tls.Server>, now: i64) -> bool needs { tls.Tls, std.sys.Net } {
+pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: Option<tls.Server>, now: i64) -> bool needs { tls.Tls, std.sys.Net, std.os.Libc } {
     if c.line is .Some(.Waiting { .. }) && !c.shakes() { return false }
     if c.line is .Some(.Waiting { .. }) { return true }
     let before = c.rx.len()
@@ -223,7 +224,7 @@ pub fn Conn.goes_on(mut c: Conn, mut w: World, ctx: Option<tls.Server>, now: i64
     !c.left && c.rx.len() <= LARGEST_INPUT
 }
 
-pub fn Conn.reads(mut c: Conn) needs { tls.Tls, std.sys.Net } {
+pub fn Conn.reads(mut c: Conn) needs { tls.Tls, std.sys.Net, std.os.Libc } {
     while !c.left && c.rx.len() <= LARGEST_INPUT {
         match c.transfers(false) {
             .Moved { .. } => (),
@@ -233,7 +234,7 @@ pub fn Conn.reads(mut c: Conn) needs { tls.Tls, std.sys.Net } {
     }
 }
 
-pub fn Conn.writes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net } {
+pub fn Conn.writes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net, std.os.Libc } {
     if c.line.is_none() { c.wants_out = false }
     while c.sent < c.tx.len() {
         match c.transfers(true) {

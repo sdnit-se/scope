@@ -9,7 +9,7 @@ priv fn seal_with(cert: str) -> tls.Server needs { std.sys.Fs, tls.Tls } fails {
     }
 }
 
-priv fn hang_up(move line: Option<tls.io.Drive>, clean: bool) needs { tls.Tls, std.sys.Net } {
+priv fn hang_up(move line: Option<tls.io.Drive>, clean: bool) needs { tls.Tls, std.sys.Net, std.os.Libc } {
     if move line is .Some(state) {
         match move state {
             .Waiting { hs } => hs.close(),
@@ -18,7 +18,7 @@ priv fn hang_up(move line: Option<tls.io.Drive>, clean: bool) needs { tls.Tls, s
     }
 }
 
-priv fn keep_line(mut c: Conn, move state: tls.io.Drive) needs { tls.Tls, std.sys.Net } {
+priv fn keep_line(mut c: Conn, move state: tls.io.Drive) needs { tls.Tls, std.sys.Net, std.os.Libc } {
     hang_up(std.mem.replace(mut c.line, .Some(state)), false)
     c.wants_out = match c.line {
         .Some(.Waiting { hs }) => hs.wants_write(),
@@ -27,7 +27,7 @@ priv fn keep_line(mut c: Conn, move state: tls.io.Drive) needs { tls.Tls, std.sy
     }
 }
 
-pub fn Conn.seals(mut c: Conn, ctx: Option<tls.Server>) -> bool needs { tls.Tls, std.sys.Net } {
+pub fn Conn.seals(mut c: Conn, ctx: Option<tls.Server>) -> bool needs { tls.Tls, std.sys.Net, std.os.Libc } {
     let .Some(server) = ctx else { return false }
     let seed: [u8; 32] = [0; 32]
     let opened = try tls.io.Handshake.server_manual(server, std.os.from_raw(c.fd), seed)
@@ -38,7 +38,7 @@ pub fn Conn.seals(mut c: Conn, ctx: Option<tls.Server>) -> bool needs { tls.Tls,
     true
 }
 
-pub fn Conn.shakes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net } {
+pub fn Conn.shakes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net, std.os.Libc } {
     if move c.line.take() is .Some(state) {
         match move state {
             .Waiting { hs } => {
@@ -54,7 +54,7 @@ pub fn Conn.shakes(mut c: Conn) -> bool needs { tls.Tls, std.sys.Net } {
     true
 }
 
-pub fn Conn.transfers(mut c: Conn, write: bool) -> tls.io.Flow needs { tls.Tls, std.sys.Net } {
+pub fn Conn.transfers(mut c: Conn, write: bool) -> tls.io.Flow needs { tls.Tls, std.sys.Net, std.os.Libc } {
     if move c.line.take() is .Some(state) {
         match move state {
             .Open { stream } => {
