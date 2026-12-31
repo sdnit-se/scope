@@ -1,16 +1,15 @@
 #!/usr/bin/env bun
 import { Database } from "bun:sqlite"
 import { createHash, createHmac } from "node:crypto"
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { createServer } from "node:net"
-import { at_hands, past_the_door } from "./stand/day/scope.ts"
 
 const root = import.meta.dir, cut = process.argv.indexOf("--"), command = cut < 0 ? [] : process.argv.slice(cut + 1)
-const [what = "nobody", ...hows] = process.argv.slice(2, cut < 0 ? undefined : cut), [anew, object] = ["anew", "object"].map((one) => hows.includes(one))
-if (!["nobody", "company"].includes(what) || hows.length !== [anew, object].filter(Boolean).length) { console.error("It is: ./start [nobody | company] [anew] [object] [-- COMMAND]"); process.exit(1) }
+const [what = "nobody", ...hows] = process.argv.slice(2, cut < 0 ? undefined : cut), anew = hows[0] === "anew"
+if (!["nobody", "company"].includes(what) || hows.length !== Number(anew)) { console.error("It is: ./start [nobody | company] [anew] [-- COMMAND]"); process.exit(1) }
 const trial = process.env.SCREENS_TRIAL === "1"
 if (trial) { mkdirSync(`${root}/.blood`, { recursive: true }); delete process.env.COMPANY }
-const place = trial ? mkdtempSync(`${root}/.blood/play-`) : `${root}/.blood/start`, at = `${place}/${what}${object ? "-object" : ""}`, clock = `${place}/clock`, database = `${at}/scope.sqlite`
+const place = trial ? mkdtempSync(`${root}/.blood/play-`) : `${root}/.blood/start`, at = `${place}/${what}`, clock = `${place}/clock`, database = `${at}/scope.sqlite`
 if (trial) process.on("exit", () => rmSync(place, { recursive: true, force: true }))
 mkdirSync(at, { recursive: true })
 if (!existsSync(clock)) writeFileSync(clock, "0")
@@ -33,7 +32,7 @@ const asked = async ({ server, owner }: Up, body: string) => {
 const does = async (up: Up): Promise<number> => {
   const [first, ...rest] = command
   if (first === "ask") { console.log(await asked(up, rest[0])); return 0 }
-  if (first === "sql") { for (const row of object ? (await past_the_door<object>(up.server, rest[0])).map(Object.values) : new Database(database, { readonly: true }).query(rest[0]).values()) console.log(row.join("\t")); return 0 }
+  if (first === "sql") { for (const row of new Database(database, { readonly: true }).query(rest[0]).values()) console.log(row.join("\t")); return 0 }
   if (first === "at") {
     writeFileSync(clock, `${Number(await said(["date", "-d", rest[0], "+%s"], { env: { TZ: "Europe/Stockholm" } })) - Math.floor(Date.now() / 1000)}`)
     await fetch(up.env.AGAIN!, { method: "POST" })
@@ -58,19 +57,7 @@ for (let told = false, since = Date.now(); !mine(); await wait(200)) {
 }
 
 const program = async (name: string, file: string) => { await said(["./try", "program", name, file]); return sha256(readFileSync(file)) }
-const module = async () => {
-  const file = `${place}/scope.wasm`, note = `${file}.of`, files = (await said(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.blood", ":!*_tests.blood", "sqlite", "cloud", "package.lock"])).split("\0").filter((one) => one && existsSync(`${root}/${one}`))
-  const of = sha256([await said(["blood", "--version"]), ...files.map((one) => `${one} ${sha256(readFileSync(`${root}/${one}`))}`)].join("\n"))
-  if (existsSync(note) && readFileSync(note, "utf8") === of) return of
-  rmSync(note, { force: true })
-  const [wanted, there] = [`${root}/cloud/package-lock.json`, `${root}/cloud/node_modules/.package-lock.json`]
-  if (!existsSync(there) || statSync(there).mtimeMs < statSync(wanted).mtimeMs) await said(["npm", "install", "--silent", "--no-audit", "--no-fund", "--prefix", "cloud"])
-  await said(["./try", "blood", "build", "cloud/scope", "--emit", "cdylib", "--target", "wasm32-unknown-unknown", "--dev", "-o", file], { env: { BLOOD_WASM_LD: `${root}/cloud/wasm-ld` } })
-  await said(["node", "cloud/ready.mjs", file])
-  writeFileSync(note, of)
-  return of
-}
-const built = () => (object ? module() : program("own", `${place}/scope`))
+const built = () => program("own", `${place}/scope`)
 
 if (anew || !existsSync(`${at}/made`)) for (const one of readdirSync(at)) if (!one.startsWith("lock")) rmSync(`${at}/${one}`, { recursive: true, force: true })
 rmSync(`${at}/up`, { force: true })
@@ -99,11 +86,11 @@ const env: Record<string, string> = {
   ...(existsSync(next) && { SCOPE_NEXT: `${root}/screens/dist` }),
   ...moved, SCOPE_DATABASE: database, SCOPE_SECRET: "a word that keeps nothing secret here", SCOPE_ADDRESS: home, SCOPE_LISTEN: `127.0.0.1:${port}`, SCOPE_OUTSIDE: doors.http, SCOPE_FRONT: process.env.FRONT ?? "",
 }
-const scope = (...words: string[]) => (object ? at_hands(server, env.SCOPE_SECRET, words) : said([`${place}/scope`, ...words], { env }))
+const scope = (...words: string[]) => said([`${place}/scope`, ...words], { env })
 let serving: Bun.Subprocess
 const serve = async () => {
-  serving = Bun.spawn(object ? [process.execPath, `${root}/stand/same/object-runs.ts`, `${place}/scope.wasm`, `${at}/kept`, `${port}`, doors.http, home] : [`${place}/scope`, "serve"], { env: { ...process.env, ...env }, stdout: "ignore", stderr: Bun.file(`${at}/log`) }); running.add(serving)
-  while (!(await fetch(`${server}/${object ? "version" : "readyz"}`).catch(() => undefined))?.ok) {
+  serving = Bun.spawn([`${place}/scope`, "serve"], { env: { ...process.env, ...env }, stdout: "ignore", stderr: Bun.file(`${at}/log`) }); running.add(serving)
+  while (!(await fetch(`${server}/readyz`).catch(() => undefined))?.ok) {
     if (serving.exitCode !== null) throw new Error(`The server ended as soon as it had begun:\n${readFileSync(`${at}/log`, "utf8").slice(-3000)}\nWhat was kept may be from a program that nobody has released: ./start ${what} anew`)
     await wait(20)
   }
@@ -114,8 +101,7 @@ if (!begun && process.env.COMPANY) {
   if (existsSync(`${process.env.COMPANY}-files`)) cpSync(`${process.env.COMPANY}-files`, `${database}-files`, { recursive: true })
 }
 await serve()
-if (object) await fetch(`${server}/.well-known/oauth-protected-resource`)
-const { LD_PRELOAD, SCOPE_DATABASE, ...told } = env, up: Up = { server, owner: await scope("key", "look", "owner"), env: { ...told, ...(!object && { SCOPE_DATABASE, SCOPE: `${place}/scope` }), SCOPE_SERVER: server, MOVER: LD_PRELOAD, SCREENS: home, CONTROL: doors.control, OUTSIDE: outside } }
+const { LD_PRELOAD, ...told } = env, up: Up = { server, owner: await scope("key", "look", "owner"), env: { ...told, SCOPE: `${place}/scope`, SCOPE_SERVER: server, MOVER: LD_PRELOAD, SCREENS: home, CONTROL: doors.control, OUTSIDE: outside } }
 if (existsSync(`${process.env.HOME}/work/browsers`)) up.env.PLAYWRIGHT_BROWSERS_PATH = process.env.PLAYWRIGHT_BROWSERS_PATH ?? `${process.env.HOME}/work/browsers`
 const act = async (name: string, input: object) => JSON.parse(await asked(up, JSON.stringify({ steps: [{ do: name, with: input }] }))).answers[0]
 
@@ -160,7 +146,6 @@ if (!begun) {
   if (!(await act("find", { kind: "mailbox", fields: ["name"], limit: 1 })).rows.length) await act("change", { changes: [{ kind: "mailbox", id: "5c0be000-0000-4000-8000-000000000002", make: true, set: { name: "Info", address: "info@scope.example.test", forwards_to: "scope-0123456789abcdefghijklmnop@in.example.test" } }] })
   for (const { email } of await colleagues()) {
     const named = `UPDATE OR IGNORE pass_all SET hash = '${sha256(`start-${email.split("@")[0].toLowerCase()}`)}' WHERE hash = '${sha256(await scope("in", email))}'`
-    if (object) { await past_the_door(server, named); continue }
     const file = new Database(database)
     file.run("PRAGMA busy_timeout = 5000"); file.run(named); file.close()
   }

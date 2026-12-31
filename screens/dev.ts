@@ -68,6 +68,7 @@ if (play) {
   if (process.argv[2] === '--keys') await import('./measure.ts')
   else if (process.argv[2] === '--heads') await import('./heads.ts')
   else if (process.argv[2] === '--kept') { process.argv.splice(2, 1); await import('./kept.ts') }
+  else if (process.argv[2] === '--writing') { process.argv.splice(2, 1); await import('./writing.ts') }
   else if (process.argv[2] === '--wraps') { await import('./winter.ts'); await import('./wraps.ts') }
   else await import('./play.ts')
 }
