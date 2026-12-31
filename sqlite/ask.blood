@@ -1,9 +1,6 @@
 namespace sqlite
 
 priv const ROWS_READ: i32 = 1025
-priv const ROWS_WRITTEN: i32 = 1026
-priv const FULLSCAN_STEP: i32 = 1
-priv const AUTOINDEX: i32 = 3
 priv const PREPARE_PERSISTENT: u32 = 1
 priv const ROW: i32 = 100
 priv const DONE: i32 = 101
@@ -141,9 +138,7 @@ priv fn ask(mut c: Connection, text: str, values: [sql.Val], whole: bool) -> Ans
         let _ = Kept.reset(stmt)
         let _ = Kept.clear(stmt)
         if bound {
-            let read = Kept.status(stmt, ROWS_READ, 1)
-            c.read += read.to_i64()
-            if c.bill is .Some(bill) { billed(mut c, bill, i, text, read, rows) }
+            c.read += Kept.status(stmt, ROWS_READ, 1).to_i64()
         }
     }
     bind(c.db, stmt, values)?
@@ -176,39 +171,4 @@ priv fn ask(mut c: Connection, text: str, values: [sql.Val], whole: bool) -> Ans
     if invalid { fail host.Refused { why: .Wrong, said: "The database sent text that is not UTF-8." } }
     if length > 0x7fffffff { fail host.Refused.of("The answer is too large: SQLITE_TOOBIG") }
     answer
-}
-
-priv fn read_whole(db: Handle, policy: u64, text: str) -> str needs { Kept } {
-    let _ = access(policy, .Own)
-    defer { let _ = access(policy) }
-    let (raw, used): (u64, u64) = (0, 0)
-    if Kept.prepare(db, "EXPLAIN QUERY PLAN $text", 0, mut raw, mut used) != 0 || raw == 0 { return "" }
-    let stmt = Statement { raw }
-    defer { let _ = Kept.finalize(stmt) }
-    let out = ""
-    while Kept.step(stmt) == ROW {
-        let data = Kept.text(stmt, 3)
-        let plan = std.text.from_utf8_lossy(copied_bytes(data, Kept.length(stmt, 3).to_u64()))
-        if plan.contains("TEMP B-TREE") { out.push(" +sorts") }
-        if plan.contains("VIRTUAL TABLE") || plan.contains("CONSTANT ROW") { continue }
-        let start: u64 = if plan.starts_with("SCAN ") { 5 } else if plan.contains("AUTOMATIC") { 7 } else { continue }
-        if plan.byte(start) == '(' { continue }
-        let end = plan.find_from(" ", start) ?? plan.len()
-        out.push(" ")
-        out.push(plan[start..end])
-    }
-    out
-}
-
-priv fn billed(mut c: Connection, bill: Bill, i: u64, text: str, read: i32, rows: u64) needs { Kept } {
-    let entries = c.ready.values_view_mut()
-    let stmt = entries[i].stmt
-    let written = Kept.status(stmt, ROWS_WRITTEN, 1)
-    let steps = Kept.status(stmt, FULLSCAN_STEP, 1) + Kept.status(stmt, AUTOINDEX, 1)
-    if entries[i].whole.is_none() { entries[i].whole = .Some(read_whole(c.db, c.policy, text)) }
-    if entries[i].whole is .Some(plan) {
-        let line = "$read\t$written\t$rows\t$steps\t$plan\t$text".replace("\n", " ")
-        line.push("\n")
-        let _ = Kept.write(line, 1, line.len(), bill)
-    }
 }

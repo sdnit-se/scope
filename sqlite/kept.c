@@ -1,17 +1,5 @@
-#define SQLITE_ENABLE_FTS5
-#define SQLITE_ENABLE_MATH_FUNCTIONS
-#define SQLITE_ENABLE_RTREE
-#define SQLITE_ENABLE_NORMALIZE
-#define SQLITE_ENABLE_UPDATE_DELETE_LIMIT
-#define SQLITE_DEFAULT_FOREIGN_KEYS 1
-#define SQLITE_PRINTF_PRECISION_LIMIT 100000
-#define SQLITE_MAX_ALLOCATION_SIZE 16777216
-#define SQLITE_OMIT_SHARED_CACHE
-#define SQLITE_OMIT_LOAD_EXTENSION
-#define SQLITE_OMIT_DEPRECATED
-#define SQLITE_THREADSAFE 2
-#define SQLITE_API __attribute__((visibility("hidden")))
-#include "sqlite3.c"
+#include <sqlite3.h>
+#include <stddef.h>
 #include "policy.h"
 
 #define COUNT(a) (sizeof(a) / sizeof(a[0]))
@@ -42,11 +30,4 @@ int kept_prepare(sqlite3 *db, const char *text, size_t n, unsigned flags, sqlite
   int rc = sqlite3_prepare_v3(db, text, (int)n, flags, stmt, &rest);
   *used = rest ? rest - text : n;
   return rc;
-}
-
-FILE *kept_bill(void) {
-  const char *path = getenv("SCOPE_BILL");
-  FILE *bill = path && *path ? fopen(path, "a") : NULL;
-  if (bill) setvbuf(bill, NULL, _IONBF, 0);
-  return bill;
 }
