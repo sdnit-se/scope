@@ -1540,7 +1540,7 @@ const saved = async () => {
     await touch('touchStart', from!.x + 20, from!.y + 12); await page.waitForTimeout(420); for (let i = 1; i <= 6; i++) await touch('touchMove', from!.x + 20 + (to!.x + 8 - from!.x - 20) * (i / 6), from!.y + 12); await touch('touchEnd')
     await page.waitForFunction(() => document.querySelector('nav[aria-label=Lists] [data-rides]')!.textContent!.startsWith('First')).catch(() => undefined)
     is(`a finger puts one before another (${await names()})`, (await names()) === 'First,Second')
-    await page.getByRole('button', { name: 'Title', exact: true }).tap(); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.getByText('Saved.').last().waitFor(); await page.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'detached' })
+    await page.waitForTimeout(60); await page.getByRole('button', { name: 'Title', exact: true }).tap(); await page.getByRole('button', { name: 'Save', exact: true }).tap(); await page.getByText('Saved.').last().waitFor(); await page.getByRole('button', { name: 'Save', exact: true }).waitFor({ state: 'detached' })
     is('what is changed in it is saved where it stands', !page.url().includes('sort='))
     await lists.getByRole('button').tap(); await page.getByRole('menuitem', { name: 'Move to trash' }).waitFor(); await reads(page, 'a saved list and what can be done with it')
     is('a recruiter is not asked who sees it, since theirs are theirs', !(await page.getByText('Everybody sees it').count()) && !!(await page.getByText(/^Changed by /).count()))

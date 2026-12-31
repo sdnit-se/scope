@@ -39,7 +39,8 @@ const held = (page: Page) => page.evaluate(() => {
 })
 const reads = async (page: Page, what: string, wants: string[]) => { await page.waitForTimeout(40); is(what, await now(page), wants); is(`${what}, in Blood`, await held(page), wants) }
 const stands_now = async (page: Page, what: string, wants: string[]) => { await page.waitForTimeout(40); is(what, await now(page), wants) }
-const tells = async (what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`) } }
+const tells = async (what: string, does: () => Promise<unknown>) => { try { await does() } catch (e) { bad.push(`${what}: ${(e as Error).message.split('\n').slice(0, 3).join(' ')}`, ...await Promise.all(browser.contexts().flatMap((one) => one.pages()).map(stood))) } }
+const stood = async (page: Page) => `  ${page.url()} ${(await page.locator('aside').first().innerText({ timeout: 1_000 }).catch(() => 'has nothing open')).replace(/\s*\n\s*/g, ' | ').slice(0, 400)}`
 const empties = async (page: Page) => { await text(page).click(); await page.keyboard.press('ControlOrMeta+a'); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace') }
 
 const plain = async () => {
