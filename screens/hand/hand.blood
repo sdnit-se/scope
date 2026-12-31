@@ -452,7 +452,10 @@ fn World.holds_word(w: World, all: str, word: str) -> bool {
 }
 fn World.is_seen(w: World, word: str) -> bool {
     for i in 0..w.app.drawn.nodes.len() {
-        if w.attr(i.to_u32(), "value").contains(word) || w.app.drawn.nodes[i].text.contains(word) { return true }
+        let one = i.to_u32()
+        if w.attr(one, "value").contains(word) || w.attr(one, "letters").contains(word) || w.app.drawn.nodes[i].text.contains(word) {
+            return true
+        }
     }
     false
 }
@@ -468,7 +471,21 @@ fn World.whose(w: World, field: u32) -> str {
 }
 fn record_in(address: str) -> str { for one in address.split("?")[0].split("/") { if one.len() == 36 { return one.clone() } }; "" }
 fn head(one: str) -> str { one.split(": ")[0].clone() }
+fn World.stands_well(mut w: World, s: Step) {
+    let count = w.app.drawn.nodes.len()
+    for i in 0..count {
+        let at = i.to_u32()
+        let marked = w.attr(at, "marked").split(" ")
+        if marked.len() < 4 { continue }
+        let lines = [w.attr(k.to_u32(), "data-line") for k in i..count if w.has(k.to_u32(), "data-line") && w.is_in(k.to_u32(), at)]
+        if !lines.contains(marked[0]) || !lines.contains(marked[2]) {
+            let there = "${std.text.join(marked, " ")} of ${std.text.join(lines, " ")}"
+            w.says("the caret stands in a line that is not drawn after ${s.what} ${s.name}${s.key}: $there")
+        }
+    }
+}
 fn World.looks(mut w: World, s: Step) {
+    w.stands_well(s)
     let ids: Map<u64, u64> = Map.new()
     for i in 0..w.app.drawn.nodes.len() {
         let n = w.app.drawn.nodes[i]

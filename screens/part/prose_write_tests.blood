@@ -742,3 +742,33 @@ test "a longer link and a deeper indent stay in a saved note and the line can st
     let opened = read(kept(w.lines, old)).lines
     assert steps_in(opened[0]) == 7 && opened[0].runs == [Run { text: "Read this", marks: [link_to(to)] }]
 }
+
+fn sees_its_caret(w: Writing) -> bool {
+    [w.marked.from, w.marked.to].all({ p => w.at(p.line) is .Some(i) && w.folded_at(i).is_none() })
+}
+test "the caret never stands in a section that is closed, whatever closes it or moves the caret" {
+    let w = text("name|")
+    w.does(.Turn("toggle"))
+    w.types("\nin it")
+    let (id, title) = (w.lines[0].within[0].id, w.lines[0].id)
+    assert w.marked.to.line == w.lines[1].id && sees_its_caret(w)
+    w.does(.Fold(id))
+    assert !w.open.contains(id) && w.marked == Marked { from: Place { line: title, at: 4 }, to: Place { line: title, at: 4 } }
+    let saved = writing(w.lines)
+    assert saved.open.is_empty() && saved.marked.to == Place { line: saved.lines[0].id, at: 4 }
+
+    let undone = w.clone()
+    undone.does(.Undo)
+    assert sees_its_caret(undone)
+    undone.does(.Redo)
+    assert undone.open.contains(id) && undone.marked.to.line == w.lines[1].id && sees_its_caret(undone)
+
+    let taken = undone.clone()
+    taken.open = []
+    taken.takes(w.lines)
+    assert taken.open.contains(id) && sees_its_caret(taken)
+
+    let stale = w.clone()
+    stale.does(.Marks("99 0 99 0"))
+    assert stale.marked == w.marked
+}
