@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite"
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import { Log, LogLevel, Miniflare, Response } from "miniflare"
 
 type How = { port?: number; keeps?: string; secrets?: Record<string, string>; pages?: (request: { url: string }) => Response; says?: (line: string) => void }
@@ -16,12 +16,6 @@ export const started = async (at: string, { port = 0, keeps, secrets = {}, pages
     workers: [{ config: { ...config, env, assets: { ...config.assets, directory: `${one}/assets`, hasUserWorker: true }, manifest: { mainModule: manifest.mainModule, modules } }, dev: { stripCfConnectingIp: false } }],
   } as ConstructorParameters<typeof Miniflare>[0])
   return { address: (await it.ready).origin, ends: () => it.dispose() }
-}
-
-export const given_from = (folder: string) => ({ url }: { url: string }) => {
-  const { pathname } = new URL(url), file = `${folder}${pathname === "/" ? "/index.html" : pathname}`
-  if (/\.\.|%/.test(pathname) || !existsSync(file) || !statSync(file).isFile()) return new Response("", { status: 404 })
-  return new Response(readFileSync(file), { headers: { "content-type": Bun.file(file).type, "cache-control": pathname.startsWith("/assets/") ? "public, max-age=31536000, immutable" : "no-cache" } })
 }
 
 export const database_with = (table: string, kept: string) => {
