@@ -72,6 +72,7 @@ pub fn writing(lines: Vec<Line>) -> Writing {
     let last = w.lines.len() - 1
     let end = Place { line: w.lines[last].id, at: size(w.lines[last].runs) }
     w.marked = Marked { from: end, to: end }
+    w.comes_out()
     w
 }
 fn Writing.fresh(mut w: Writing) -> u64 {
@@ -128,6 +129,7 @@ fn marks_at(runs: Vec<Run>, at: u64) -> Vec<str> {
 priv fn Writing.marks_as(mut w: Writing, places: str) {
     let n = [std.num.parse_u64(one) ?? 0 for one in places.split(" ")]
     if n.len() != 4 { return }
+    if w.at(n[0]).is_none() || w.at(n[2]).is_none() { return }
     let now = Marked { from: Place { line: n[0], at: n[1] }, to: Place { line: n[2], at: n[3] } }
     if now != w.marked { w.marked = now; w.pen = .None; w.writes = false }
 }
@@ -200,11 +202,16 @@ fn Writing.is_done(mut w: Writing, what: Did) {
         .Undo => { w.goes_back(); return },
         .Redo => { w.goes_on(); return },
         .Marks(at) => { w.marks_as(at); return },
-        .Fold(part) => { if w.open.contains(part) { w.open.retain({ one => one != part }) } else { w.open.push(part) }; return },
+        .Fold(part) => {
+            if w.open.contains(part) { w.open.retain({ one => one != part }) } else { w.open.push(part) }
+            w.comes_out()
+            return
+        },
         .Before | .After => {
             let (i, _, _, _) = w.span()
             let to = if what is .Before { if i > 0 { i - 1 } else { return } } else if i + 1 < w.lines.len() { i + 1 } else { return }
             w.stands(to, if what is .Before { size(w.lines[to].runs) } else { 0 })
+            w.comes_out()
             return
         },
         _ => (),
@@ -377,6 +384,7 @@ fn Writing.goes_back(mut w: Writing) {
     let .Some(step) = (try w.done.pop()).ok() else { return }
     w.puts(step.at, step.now.len(), step.was)
     w.marked = step.before
+    w.opens_up()
     w.pen = .None
     w.edits += 1
     w.undone.push(step)
@@ -385,6 +393,7 @@ fn Writing.goes_on(mut w: Writing) {
     let .Some(step) = (try w.undone.pop()).ok() else { return }
     w.puts(step.at, step.was.len(), step.now)
     w.marked = step.after
+    w.opens_up()
     w.edits += 1
     w.done.push(step)
 }
@@ -1479,11 +1488,31 @@ fn marked_with(marks: Vec<str>, name: str, mark: str, on: bool) -> Vec<str> {
 
 fn Writing.mends(mut w: Writing) {
     w.mends_lines()
-    let (i, _, _, _) = w.span()
-    for d in 0..w.lines[i].within.len() {
-        let a = w.lines[i].within[d].clone()
-        if a.is == "toggle" && !(d + 1 == w.lines[i].within.len() && w.is_first(i, d)) && !w.open.contains(a.id) { w.open.push(a.id) }
+    w.opens_up()
+}
+fn Writing.opens_up(mut w: Writing) {
+    let (a, _, b, _) = w.span()
+    for i in [a, b] {
+        while w.folded_at(i) is .Some(it) { w.open.push(it.0) }
     }
+    w.comes_out()
+}
+fn Writing.comes_out(mut w: Writing) { w.marked = Marked { from: w.drawn_at(w.marked.from), to: w.drawn_at(w.marked.to) } }
+fn Writing.drawn_at(w: Writing, p: Place) -> Place {
+    let (i, at) = w.known(p)
+    while w.folded_at(i) is .Some(it) { i = it.1; at = size(w.lines[i].runs) }
+    Place { line: w.lines[i].id, at }
+}
+fn Writing.folded_at(w: Writing, i: u64) -> Option<(u64, u64)> {
+    for d in 0..w.lines[i].within.len() {
+        let id = w.lines[i].within[d].id
+        if w.lines[i].within[d].is != "toggle" || w.open.contains(id) { continue }
+        let from = i
+        while from > 0 && stands_in(w.lines[from - 1], id) { from -= 1 }
+        let title = block_end(w.lines, from, d + 1)
+        if i >= title { return .Some((id, title - 1)) }
+    }
+    .None
 }
 fn Writing.mends_lines(mut w: Writing) {
     if w.lines.is_empty() { let id = w.fresh(); w.lines.push(Line { id }); w.stands(0, 0) }
@@ -1550,7 +1579,7 @@ pub fn Writing.meets(mut w: Writing, now: str) -> Option<str> {
     }
     if w.seal == seal_of(now) { return .None }
     let there = writing(drafted(now))
-    if there.at(w.marked.to.line).is_some() { there.marked = w.marked }
+    if there.at(w.marked.from.line).is_some() && there.at(w.marked.to.line).is_some() { there.marked = w.marked; there.opens_up() }
     there.seal = seal_of(now)
     w = there
     .Some(now.clone())
