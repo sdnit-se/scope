@@ -210,7 +210,7 @@ priv shareable service Windows {
     fn look();
 }
 
-pub layer Windows.Open: Windows needs { std.sys.Net } {
+pub layer Windows.Open: Windows needs { std.sys.Net, std.os.Libc } {
     let all: std.sync.Mutex<Vec<(i32, str)>> = std.sync.Mutex.new([])
     let firsts: std.sync.Mutex<Vec<(u64, str, str)>> = std.sync.Mutex.new([])
 
@@ -234,21 +234,21 @@ pub layer Windows.Open: Windows needs { std.sys.Net } {
     fn look() { let frame = a_word(""); all.with({ mut lines => lines.retain({ line => still_there(line.0, frame) }) }) }
 }
 
-priv fn hears_it(window: (i32, str), what: str) -> bool needs { std.sys.Net } {
+priv fn hears_it(window: (i32, str), what: str) -> bool needs { std.sys.Net, std.os.Libc } {
     let heard = host.heard_by(window.1, what)
     heard.is_empty() || sent(window.0, a_word(heard))
 }
 
 priv fn a_word(text: str) -> std.bytes.Bytes { http.ws_encode_frame(true, 1, text, .None) }
 
-priv fn sent(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+priv fn sent(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net, std.os.Libc } {
     let fd = std.os.from_raw(line)
     let went = (try std.sys.Net.send_from(fd, frame, 0)) is .Ok(n) && n == frame.len()
     if went { let _ = std.os.into_raw(move fd) } else { std.sys.Net.close_quiet(move fd) }
     went
 }
 
-priv fn still_there(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net } {
+priv fn still_there(line: i32, frame: std.bytes.Bytes) -> bool needs { std.sys.Net, std.os.Libc } {
     let (fd, got) = (std.os.from_raw(line), std.bytes.Bytes.new())
     let here = match try std.sys.Net.recv_upto(fd, mut got, 4_096) {
         .Ok(n) => n > 0 && got.view_of()[0] & 15 != 8,
