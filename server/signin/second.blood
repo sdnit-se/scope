@@ -152,8 +152,18 @@ priv fn on_the_way(visit: scope.Visit) -> Option<(Given, Way, scope.Id)>
     if way_is_open(way)? { .Some((given, way, member)) } else { .None }
 }
 
+priv fn came_in_lately() -> bool needs { scope.Records } fails { scope.Refusal } {
+    let by = scope.Records.by()
+    by.in_person() && !scope.known<scope.One>(sql"""
+        SELECT p.id FROM pass p JOIN record r ON r.id = p.id JOIN act a ON a.id = r.made
+        WHERE lower(p.hash) = ${by.pass} AND a.at > ${scope.moment_after(scope.moment(), "-${scope.ON_THE_WAY_MINUTES} minutes")}
+        """)?.is_empty()
+}
+
 priv fn second_given(visit: scope.Visit) -> scope.Page needs { scope.Records, scope.Vault } fails { scope.Refusal } {
-    let .Some((given, way, member)) = on_the_way(visit)? else { return no(scope.Refusal.new(.SignedOut, LOST)) }
+    let .Some((given, way, member)) = on_the_way(visit)? else {
+        return if came_in_lately()? { scope.Page.json(200, Entered { back: "/" }) } else { no(scope.Refusal.new(.SignedOut, LOST)) }
+    }
     if way.step != "second" { return no(scope.Refusal.new(.SignedOut, LOST)) }
     scope.Records.acting("signed-in")?
     let .Some(phone) = phone_of(member)? else { return no(scope.Refusal.new(.SignedOut, LOST)) }
