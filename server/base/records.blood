@@ -467,16 +467,6 @@ priv fn drawn_id() -> Id needs { Vault } {
     Id.parse("${hex[..8]}-${hex[8..12]}-4${hex[13..16]}-8${hex[17..20]}-${hex[20..32]}") ?? Id { uuid: std.Uuid.nil() }
 }
 
-priv fn kind_of(by: Actor, id: Id) -> Kind needs { Db } fails { Refusal } {
-    let kind = shape(by, Db.ask(sql"SELECT kind FROM record WHERE uid = ${"$id"}")?) catch {
-        _ => fail Refusal.new(.Unknown, "That record is gone, or closed to you."),
-    }
-    if Db.ask(sql"SELECT 1 FROM ${kind.rows()} WHERE t.id = $id AND ${kind.guard()}")?.is_empty() {
-        fail Refusal.new(.Unknown, "That record is gone, or closed to you.")
-    }
-    kind
-}
-
 pub fn only_ones_own(kind: str, owner: str, lines: Vec<Done>, sentence: str) needs { Records } fails { Refusal } {
     if Records.may(kind) { return }
     let (all, given) = ([one.record for one in lines], [one.record for one in lines if !one.is_new() && one.touched(owner)])
