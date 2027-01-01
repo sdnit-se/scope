@@ -1,0 +1,55 @@
+namespace lookout
+
+pub struct Unwell { pub why: str }
+
+pub struct Place {
+    pub address: str,
+    pub bucket: str = "",
+    pub folder: str = "",
+    pub zone: str = "eu-north-1",
+    pub who: s3.sigv4.Credentials,
+}
+
+const NIGHT: i64 = 26 * 3_600
+
+pub fn watched(it: Place) needs { http.Client, crypto.Crypto, std.sys.Clock } fails { Unwell } {
+    for n in 1..=3 {
+        if (try answers(it.address)) is .Err(e) { if n == 3 { fail e } } else { break }
+        std.sys.Clock.sleep(std.time.seconds(10))
+    }
+    if !it.bucket.is_empty() { has_a_copy(it)? }
+}
+
+fn answers(address: str) needs { http.Client } fails { Unwell } {
+    let got = http.Client.get("$address/readyz", http.RequestOptions { timeout: .Some(SOON) }) catch {
+        e => fail Unwell { why: "$address does not answer: ${e.describe()}" },
+    }
+    let said = got.text() catch { e => fail Unwell { why: "$address answers in no text: ${e.describe()}" } }
+    if got.status != 200 || said.trim() != "ready" { fail Unwell { why: "$address answers with ${got.status}, and not that it is ready" } }
+}
+
+const SOON: http.ClientTimeout = http.ClientTimeout { connect_ms: 8_000, headers_ms: 15_000, total_ms: 20_000, idle_ms: 0 }
+
+fn has_a_copy(it: Place) needs { http.Client, crypto.Crypto, std.sys.Clock } fails { Unwell } {
+    let now = std.sys.Clock.wall()
+    let since = std.time.format_civil(std.time.utc(std.time.Timestamp { ns: now.ns - NIGHT * 1_000_000_000 }), "%Y-%m-%dT%H-%M-%S")
+    let (host, place) = ("${it.bucket}.s3.${it.zone}.amazonaws.com", "${it.folder}db/")
+    let query: Vec<(str, str)> = [("list-type", "2"), ("prefix", place.clone()), ("start-after", "$place$since")]
+    let signed = s3.sigv4.sign(it.who, s3.sigv4.Scope { region_name: it.zone.clone() }, s3.sigv4.SignInput {
+        method: "GET", path: "/", query: query.clone(), headers: [("host", host.clone())], payload: .Unsigned, timestamp: now,
+    }) catch { e => fail Unwell { why: "the question about the copies cannot be signed: ${e.message}" } }
+    let head: Vec<(str, str)> = [
+        ("authorization", signed.authorization.clone()), ("x-amz-date", signed.amz_date.clone()),
+        ("x-amz-content-sha256", signed.content_sha256.clone()),
+    ]
+    if signed.security_token is .Some(token) { head.push(("x-amz-security-token", token.expose().to_owned())) }
+    let asked = std.text.join(["${one.0}=${in_address(one.1)}" for one in query], "&")
+    let got = http.Client.get("https://$host/?$asked", http.RequestOptions { headers: head, timeout: .Some(SOON) }) catch {
+        e => fail Unwell { why: "the copies cannot be listed: ${e.describe()}" },
+    }
+    if got.status != 200 { fail Unwell { why: "the copies cannot be listed: ${got.status}" } }
+    let text = got.text() catch { e => fail Unwell { why: "the list of the copies is no text: ${e.describe()}" } }
+    if !text.contains("/whole</Key>") { fail Unwell { why: "no whole copy has come since $since" } }
+}
+
+fn in_address(text: str) -> str { let out = ""; std.enc.push_percent(mut out, text, .Component); out }
