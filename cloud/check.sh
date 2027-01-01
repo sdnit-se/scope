@@ -32,4 +32,5 @@ bun cloud/prove/screens.ts
 bun cloud/prove/hands.ts
 mkdir -p .look
 if [[ ${PROVED:-} == true ]]; then held | cmp - .look/proved; else held > .look/proved; fi
-python3 scripts/size.py
+./try program rules .look/rules
+.look/rules size

@@ -1,0 +1,103 @@
+namespace rules
+
+priv const RELEASE: Vec<(str, u64)> = [
+    ("customers.first.br", 7), ("0.host.js.br", 12), ("0.screens.wasm.br", 100), ("0.signs.svg.br", 6),
+    ("0.sv.txt.br", 18), ("0.scope.woff2", 30), ("0.letter.wasm.br", 42), ("0.latin.woff2", 22), ("0.more.svg.br", 7),
+]
+
+test "only the files on the first visit count, once each" {
+    assert count(RELEASE)? == Sizes { page: 173, program: 100 }
+    let files = RELEASE
+    files.push(("1.screens.wasm.br", 90))
+    assert (try count(files)) is .Err(e) && e.why.contains("screens.wasm")
+    assert (try count(RELEASE.slice(1, RELEASE.len()))) is .Err(e) && e.why.contains("customers.first")
+}
+
+priv layer Releases.Example(kind: str, archive: Vec<u8>): Releases needs { std.sys.Clock } {
+    fn api(path: str) -> Vec<u8> fails { std.sys.IoError, NotFound, Refusal } {
+        if path == "workflows/scope-ci.yaml/runs?event=merge_group&head_sha=base" {
+            if kind == "missing" { return b"{\"workflow_runs\":[]}" }
+            let status = if kind == "screens" { "in_progress" } else { "completed" }
+            let runs = "{\"head_sha\":\"other\"},{\"id\":2,\"head_sha\":\"base\",\"status\":\"$status\"}"
+            return std.bytes.of_str("{\"workflow_runs\":[$runs]}")
+        }
+        if path == "runs/2/artifacts" {
+            if std.sys.Clock.now() == 0 && kind == "screens" { return b"{\"artifacts\":[]}" }
+            return std.bytes.of_str("{\"artifacts\":[{\"name\":\"$kind\",\"id\":3,\"expired\":false}]}")
+        }
+        if path == "artifacts/3/zip" { return archive.clone() }
+        fail Refusal { why: path.clone() }
+    }
+}
+
+test "a queue entry can finish before its base" {
+    let archive = zip.Archive.new()
+    archive.put("now.bytes", "173 100\n", .Deflated)?
+    provide { Releases.Example("screens", archive.to_bytes()), std.sys.Clock.Test } {
+        assert previous("base")? == Sizes { page: 173, program: 100 }
+        assert std.sys.Clock.Test.reading() == 10_000_000_000
+    }
+}
+
+test "a release from before the separate count" {
+    let archive = zip.Archive.new()
+    for (name, n) in RELEASE { archive.put("cloud/build/next/$name", "x".repeat(n), .Stored)? }
+    archive.put("cloud/build/other/first.host.js.br", "x", .Stored)?
+    provide { Releases.Example("build", archive.to_bytes()), std.sys.Clock.Test } {
+        assert previous("base")? == Sizes { page: 173, program: 100 }
+    }
+}
+
+test "a stale cache cannot explain away growth" {
+    provide { Releases.Example("missing", []), std.sys.Clock.Test, std.sys.Env.Test, std.sys.MemFs,
+        std.sys.Process.Test, std.sys.Stdio.Capture }
+    {
+        std.sys.Env.Test.set("FIRST_KEY", "screens-first-old")
+        std.sys.Env.Test.set("AGAINST", "base")
+        std.sys.Fs.make_dir_all(".look")?
+        std.sys.write_text(BEFORE, "173 100\n")?
+        let why = try { size(true)?; "" } catch { Refusal { why } => why.clone(), _ => ? }
+        assert why.contains("No release count for base")
+    }
+}
+
+test "either cost requires a reason only above the limit" {
+    assert growth("base", LIMIT, -10).contains("First page +8000 bytes, program -10 bytes")
+    reason(LIMIT, -10, "", { => "" })?
+    assert growth("base", LIMIT + 1, 1).contains("program +1 bytes")
+    reason(LIMIT + 1, 1, "", { => "Extra text.\n\nScreens grow because the importer reads a new format." })?
+    for (page, program) in [(LIMIT + 1, 1i64), (-1, LIMIT + 1)] {
+        let why = try { reason(page, program, "", { => "Screens grow because  \nAnother paragraph." })?; "" }
+            catch { Refusal { why } => why.clone(), _ => ? }
+        assert why.contains("Screens grow because")
+    }
+}
+
+test "the queue measures screens and runs everything for changes to the rules" {
+    let only = plan("merge_group", ["screens/page.blood"], false)
+    assert only.contains(r#""screens": true, "measure": true"#) && !only.contains("server")
+    assert plan("merge_group", ["rules/main.blood"], false) == plan("push", [], false)
+    assert !plan("schedule", [], true).contains("closed")
+    assert plan("merge_group", ["stand/doors.blood"], false).contains(r#"{"part": "own"}"#)
+    assert plan("merge_group", ["lookout/main.blood"], false) == plan("merge_group", ["stand/certificates.sh"], false)
+}
+
+test "a long single string may stay, two strings may not" {
+    assert single(r#""${example("a")}""#)?
+    assert !single(r#""a", "b""#)?
+}
+
+test "a call needs leave, a permitted one may stay, unused leave goes" {
+    let files: Vec<Source> = [source("x.blood", "std.rand.seeded()\nstd.crypto.sha1(a)")?]
+    let errors = inspect(files, [("x.blood", "std.crypto.sha1"), ("y.blood", "tls.Tls")])?
+    assert errors.len() == 2
+    assert errors[0].starts_with("x.blood:1: std.rand.seeded:")
+    assert errors[1].ends_with("y.blood has no tls.Tls any more, so it needs no leave.")
+}
+
+test "helpers carry the comparison rule across namespaces" {
+    let first = source("a.blood", "namespace a\nfn mark() -> str { Vault.name(s) }")?
+    let second = source("b.blood", "namespace b\nfn key() -> str { a.mark() }\nfn same() -> bool {\n    let x = key()\n    x == y\n}")?
+    let errors = inspect([move first, move second], [])?
+    assert errors.len() == 1 && errors[0].starts_with("b.blood:5: x:")
+}

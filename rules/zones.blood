@@ -1,0 +1,201 @@
+namespace rules
+
+priv const DAY: i64 = 86_400
+priv const FIRST_YEAR: i32 = 1970
+
+priv fn changes(zone: time.TimeZone) -> Vec<(i64, i64)> fails { std.Malformed } {
+    let end = std.time.days_from_civil(std.time.parse_date("2061-01-01")?) * DAY
+    let (at, now) = (0i64, zone.offset_at(0).offset_secs)
+    let out: Vec<(i64, i64)> = [(0, now.to_i64())]
+    while at < end {
+        let then = std.num.min(at + 5 * DAY, end)
+        let next = zone.offset_at(then).offset_secs
+        if next != now {
+            let (low, high) = (at, then)
+            while high - low > 1 {
+                let middle = (low + high) / 2
+                if zone.offset_at(middle).offset_secs == now { low = middle } else { high = middle }
+            }
+            if high < end { out.push((high, zone.offset_at(high).offset_secs.to_i64())) }
+            now = next
+        }
+        at = then
+    }
+    out
+}
+
+priv fn ways(steps: Vec<(i64, i64)>) -> Map<(u64, i64, i64), Vec<(i32, u64)>> {
+    let all: Map<(u64, i64, i64), Vec<(i32, u64)>> = Map.new()
+    for i in 1..steps.len() {
+        let (at, ahead) = steps[i]
+        for back in [0i64, -1, 1] {
+            let day = at / DAY + back
+            let into = at - day * DAY
+            if back != 0 && day != (at + steps[i - 1].1).div_floor(DAY) && into != DAY { continue }
+            let date = std.time.civil_from_days(day)
+            let (month, n) = (date.month.to_u64(), date.day.to_u64())
+            for j in 0..=std.num.min(n, 7) {
+                let since = if j == 0 { n } else { std.num.max(7, n) - 7 + j }
+                let weekday = if j == 0 { 7u64 } else { ((day + 3) % 7).to_u64() }
+                let when = ((month - 1) * 31 + since - 1) * 8 + weekday
+                let step = (date.year - FIRST_YEAR, i)
+                let _ = all.update_or_insert((when, into, ahead), { => [step] },
+                    { mut years => if years[years.len() - 1].0 != step.0 { years.push(step) } })
+            }
+        }
+    }
+    all
+}
+
+priv fn lines(steps: Vec<(i64, i64)>) -> Vec<(i32, i32, u64, i64, i64)> {
+    let all = ways(steps)
+    let left = [i > 0 for i in 0..steps.len()]
+    let out: Vec<(i32, i32, u64, i64, i64)> = []
+    while left.contains(true) {
+        let best: (i32, u64, i32) = (0, 0, 0)
+        for i in 0..all.len() {
+            let (run, last) = (0i32, -1i32)
+            for (year, n) in all.values_view()[i] {
+                if !left[n] { continue }
+                run = if last + 1 == year { run + 1 } else { 1 }
+                last = year
+                if run > best.0 || run == best.0 && i == best.1 { best = (run, i, year) }
+            }
+        }
+        let (start, which, end) = (best.2 + 1 - best.0, best.1, best.2)
+        let (when, into, ahead) = all.keys_view()[which]
+        out.push((start, end, when, into, ahead))
+        for (year, n) in all.values_view()[which] { if year >= start && year <= end { left[n] = false } }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.cmp(b.3)).then(a.4.cmp(b.4)) }
+    out
+}
+
+priv fn digit(n: u64) -> str {
+    assert n < 92
+    std.text.from_scalar((n + 33 + (if n >= 1 { 1 } else { 0 }) + (if n >= 25 { 1 } else { 0 })).to_u32())
+}
+
+priv fn pack(mut text: str, mut places: Map<str, Vec<u64>>, cells: Vec<str>) {
+    let n: u64 = 0
+    while n < cells.len() {
+        let best = (0u64, 0u64)
+        for at in places.get(cells[n]) ?? [] {
+            let more: u64 = 0
+            while n + more < cells.len() && text[at + 6 * more..].starts_with(cells[n + more]) { more += 1 }
+            if more >= best.0 { best = (more, at) }
+        }
+        let (size, place) = best
+        if size > 1 {
+            text.push("~")
+            for base in [92u64 * 92 * 92, 92 * 92, 92, 1] { text.push(digit(place / base % 92)) }
+            text.push(digit(size))
+            n += size
+        } else {
+            let at = text.len()
+            let _ = places.update_or_insert(cells[n].clone(), { => [at] }, { mut v => v.push(at) })
+            text.push(cells[n])
+            n += 1
+        }
+    }
+    text.push("\n")
+}
+
+priv fn after_area(name: str) -> u64 { (name.find("/") ?? return 0) + 1 }
+
+@overflow(wrap)
+priv fn more(sum: u64, n: u64) -> u64 { sum * 1_099_511_628_211 + n }
+
+priv fn total(by_name: Map<str, u64>, steps: [Vec<(i64, i64)>]) -> (u64, u64) fails { NotFound } {
+    let (sum, count) = (0u64, 0u64)
+    for name in by_name.keys().sorted_by_key({ name => name.clone() }) {
+        for c in std.bytes.of_str(name) { sum = more(sum, c.to_u64()) }
+        let zone = steps[by_name.get(name)?]
+        count += zone.len() - 1
+        for (at, ahead) in zone {
+            if at > 0 { sum = more(sum, at.to_u64()) }
+            sum = more(sum, ahead.to_u64())
+        }
+    }
+    (count, sum)
+}
+
+priv fn distinct<T: std.Ord + std.Eq>(move items: Vec<T>) -> Vec<T> {
+    items.sort()
+    items.dedup()
+    items
+}
+
+priv fn number(n: i64) -> str {
+    if n.abs() < 1000 { return "$n" }
+    let text = "$n"
+    "${text[..text.len() - 3]}_${text[text.len() - 3..]}"
+}
+
+priv fn array(name: str, kind: str, items: Vec<str>) -> str {
+    let out = "\npriv const $name: [$kind; ${items.len()}] = [\n"
+    let line = ""
+    for i in 0..items.len() {
+        if line.is_empty() || kind == "i64" && i % 16 == 0 || line.len() + items[i].len() + 2 > 140 {
+            if !line.is_empty() { out.push("$line\n") }
+            line = "   "
+        }
+        line.push(" ${items[i]},")
+    }
+    "$out$line\n]\n"
+}
+
+priv fn zones() needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, time.TzError, std.Malformed, NotFound } {
+    let data = std.sys.Fs.read_text("/usr/share/zoneinfo/tzdata.zi")?
+    let names = [s.split_whitespace()[if s.starts_with("Z ") { 1 } else { 2 }].clone()
+        for s in data.lines() if s.starts_with("Z ") || s.starts_with("L ")]
+    names.sort()
+    let alike: Map<Vec<(i64, i64)>, Vec<str>> = Map.new()
+    let by_name: Map<str, u64> = Map.new()
+    for name in names {
+        let steps = changes(time.load_system(name)?)?
+        let i = alike.update_or_insert(move steps, { => [name.clone()] }, { mut v => v.push(name.clone()) })
+        by_name.insert(name.lower(), i)
+    }
+    let (count, sum) = total(by_name, alike.keys_view())?
+    let rows = [lines(steps) for steps in alike.keys_view()]
+    let areas = distinct([name[..after_area(name)].clone() for name in names])
+    let moments: Vec<i64> = []
+    let ahead = [steps[0].1 for steps in alike.keys_view()]
+    for row in rows {
+        moments.append_move([line.3 for line in row])
+        ahead.append_move([line.4 for line in row])
+    }
+    let (times, offsets) = (distinct(move moments), distinct(move ahead))
+    assert times.len() < 92 && offsets.len() < 92 && areas.len() <= 26
+    let places: Map<str, Vec<u64>> = Map.new()
+    let text = "\n"
+    for i in 0..rows.len() {
+        for name in alike.values_view()[i] {
+            let start = after_area(name)
+            text.push_scalar(65 + areas.index_of(name[..start])?.to_u32())
+            text.push("${name[start..].lower()};")
+        }
+        text.push("=${digit(offsets.index_of(alike.keys_view()[i][0].1)?)}")
+        let cells: Vec<str> = []
+        for (first, last, when, into, offset) in rows[i] {
+            let years = "${digit(first.to_u64())}${digit(last.to_u64())}"
+            let clock = "${digit(times.index_of(into)?)}${digit(offsets.index_of(offset)?)}"
+            cells.push("$years${digit(when / 92)}${digit(when % 92)}$clock")
+        }
+        pack(mut text, mut places, cells)
+    }
+    let labels = [std.text.fmt_quoted("${std.text.from_scalar(65 + i.to_u32())}${areas[i].lower()}") for i in 0..areas.len()]
+    let out = "namespace scope\n\npriv const ZONES: str = r\"$text\"\n"
+    out.push(array("AREAS", "str", labels))
+    out.push(array("TIMES", "i64", [number(n) for n in times]))
+    out.push(array("AHEAD", "i64", [number(n) for n in offsets]))
+    std.sys.write_text("server/base/zones.blood", out)?
+    let facts = "tzdata ${data.split_whitespace()[2]}: ${names.len()} names, ${alike.len()} zones that differ"
+    std.sys.Stdio.write_out("$facts, $count changes, ${text.len()} bytes, sum $sum\n")?
+    let path = "server/base/zone_tests.blood"
+    if !std.sys.Fs.exists(path)? { return }
+    let (tests, mark) = (std.sys.Fs.read_text(path)?, "zones_come_to() == (")
+    let at = tests.find(mark)? + mark.len()
+    std.sys.write_text(path, "${tests[..at]}${names.len()}, $count, $sum${tests[tests.find_from(")", at)?..]}")?
+}

@@ -1,0 +1,397 @@
+namespace rules
+
+priv struct Refusal { why: str }
+
+priv fn output(program: str, move args: Vec<str>) -> Vec<u8> needs { std.sys.Process } fails { std.sys.IoError, Refusal } {
+    let cmd = std.sys.Command { args: move args, ..std.sys.command(program) }
+    let got = std.sys.run_bytes(cmd, std.u64.MAX)?
+    if !(got.status is .Code(0)) || got.truncated { fail Refusal { why: got.stderr.to_str() ?? "$program failed" } }
+    got.stdout
+}
+
+priv fn plan(event: str, paths: Vec<str>, refresh: bool) -> str {
+    let queue = event == "merge_group"
+    let parts: Vec<str> = []
+    for path in paths {
+        let server = path.starts_with("server/")
+        if path.ends_with("/package.blood") { parts.push("all") }
+        else if path is "screens/hand/company.json" | "screens/part/note_lines.json" | "server/designer/room.json"
+            || server && path.ends_with("/rights.txt") { parts.append_move(["screens", "server"]) }
+        else if path.starts_with("screens/") { parts.push("screens") }
+        else if path.starts_with("server/client/") && !path.ends_with(".blood") { parts.push("own") }
+        else if path == "stand/certificates.sh" || path.starts_with("lookout/") { parts.push("own") }
+        else if (path.strip_prefix("stand/") ?? "") is "doors.blood" | "tls.blood" { parts.append_move(["server", "own"]) }
+        else if server && path.ends_with("_tests.blood") || path.starts_with("stand/")
+            || path is "server/layout.sql" | "server/kleer/nights.json" { parts.push("server") }
+        else { parts.push("all") }
+    }
+    let all = !queue || paths.is_empty() || parts.contains("all")
+    let (server, own) = (all || parts.contains("server"), all || parts.contains("own"))
+    let cloud = r#"{"part": "cloud", "keeps": true"#
+    if !all && paths.all({ path => path.starts_with("screens/") }) { cloud.push(r#", "screens": true"#) }
+    if queue && paths.any({ path => path.starts_with("screens/") }) { cloud.push(r#", "measure": true"#) }
+    let jobs: Vec<str> = ["$cloud}"]
+    if server { jobs.push(r#"{"part": "server", "of": "others", "keeps": true}"#) }
+    if all || parts.contains("screens") { jobs.push("{\"part\": \"screens\", \"own\": $own, \"keeps\": true}") }
+    else if own { jobs.push(r#"{"part": "own"}"#) }
+    if server && !(event == "schedule" && refresh) { jobs.push(r#"{"part": "server", "of": "closed"}"#) }
+    "{\"include\": [${std.text.join(jobs, ", ")}]}\n"
+}
+
+priv fn matches(re: regex.PcreMatcher, text: str) -> Vec<regex.Span> {
+    let (out, at): (Vec<regex.Span>, u64) = ([], 0)
+    while re.find_at(text, at) is .Some(one) {
+        out.push(one)
+        at = one.hi
+    }
+    out
+}
+
+priv fn single(line: str) -> bool fails { regex.Refused } {
+    if regex.compile_pcre(r"^\s*(?:return )?\x00+\)?,?$")?.is_match(line) { return true }
+    let text = group(regex.compile_pcre(r#"^\s*(?:return )?\w*"(.*)",?$"#)?, line) ?? return false
+    let stack: Vec<str> = ["\""]
+    for one in matches(regex.compile_pcre(r#"\\.|\$\$|\$\{|["{}]"#)?, text) {
+        let token = text[one.lo..one.hi]
+        let top = stack[stack.len() - 1]
+        if token == top {
+            stack.truncate(stack.len() - 1)
+            if stack.is_empty() { return false }
+        } else if token == "\"" { stack.push("\"") }
+        else if token == r"${" || token == "{" && top == "}" { stack.push("}") }
+    }
+    stack.len() == 1
+}
+
+priv fn long_lines(blocks: regex.PcreMatcher, path: str, text: str, mut errors: Vec<str>) fails { regex.Refused } {
+    if !text.lines().any({ line => line.len() > 140 }) { return }
+    let (masked, at): (str, u64) = ("", 0)
+    for block in matches(blocks, text) {
+        masked.push(text[at..block.lo])
+        for c in text[block.lo..block.hi].chars() { masked.push(if c == '\n' { "\n" } else { "\0" }) }
+        at = block.hi
+    }
+    masked.push(text[at..])
+    let lines = masked.lines()
+    for i in 0..lines.len() {
+        let n = lines[i].char_count()
+        if n > 140 && !single(lines[i])? { errors.push("$path:${i + 1}: $n characters (limit 140)") }
+    }
+}
+
+priv fn checks() needs { std.sys.Process, std.sys.Env, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, regex.Refused, NotFound, Refusal }
+{
+    let blocks = regex.compile_pcre(r##"(?s)"""\n.*?"""|(?<![\w"\\])r(#*)".*?"\1"##)?
+    let errors: Vec<str> = []
+    for path in output("git", ["ls-files", "-z", "*.blood"])?.to_str()?.split("\0") {
+        if !path.is_empty() { long_lines(blocks, path, std.sys.Fs.read_text(path)?, mut errors)? }
+    }
+    if !errors.is_empty() { fail Refusal { why: std.text.join(errors, "\n") } }
+    let (event, base) = (std.os.env("GITHUB_EVENT_NAME")?, std.os.env("BASE") ?? "")
+    let paths = if event == "merge_group" && !base.is_empty() {
+        let diff = output("git", ["diff", "--name-only", "--no-renames", "-z", base.clone(), "HEAD", "--"])?
+        diff.to_str()?.split("\0").filter { p => !p.is_empty() }
+    } else { [] }
+    std.sys.Stdio.write_out(plan(event, paths, std.sys.Env.var("REFRESH") == .Some("true")))?
+}
+
+priv const SAME: str = "compare it with scope.Vault.same, which tells nobody how much of it was right"
+priv const MAKES: str = r"\b(?:Vault\.(?:sign|hmac|name|hash)|host\.Crypto\.(?:hmac|digest))(?=\()"
+priv const BLOOD: Vec<(str, str)> = [
+    (r#"\bstd\.crypto\b(?:\.\w+)*|(?<![\w."])crypto\.\w+(?:\.\w+)*|\bstd\.hash\b(?!\.fnv1a)(?:\.\w+)*"#,
+        "it is not audited: take host.Crypto or scope.Vault"),
+    (r"\bstd\.rand\b(?:\.\w+)*", "it can be foretold: take std.sys.Random or scope.Vault.random"),
+    (r#"\bhttp\.tls\b(?:\.\w+)*|\bhttp\.(?:Client\.(?:Live|Reactor)|ClientFetch)\b|(?<![\w."])tls\.\w+(?:\.\w+)*"#,
+        "it is not audited: take host.Web"),
+    (r#"\bname: "(?:tls|tls\.io|jwt|quic|grpc|secp256k1|bls|kzg|merkle)""#, "this package is not audited"),
+]
+priv const PACKAGES: Vec<(str, str)> = [
+    (r#""(?:crypto-js|js-sha\d*|js-md5|blueimp-md5|md5|sjcl|node-forge|tweetnacl|elliptic|jsrsasign|bcryptjs|hash\.js)"\s*:"#,
+        "node:crypto and ${"crypto.subtle"} are there already"),
+]
+
+priv struct Source { path: str, space: str, lines: Vec<str>, functions: Vec<(u64, u64)> = [], helpers: Vec<(str, str)> = [] }
+
+priv fn group(re: regex.PcreMatcher, text: str) -> Option<str> {
+    let all = re.captures_at(text, 0) ?? return .None
+    let one = all[1] ?? return .None
+    .Some(text[one.lo..one.hi].clone())
+}
+
+priv fn source(path: str, text: str) -> Source fails { regex.Refused } {
+    let space = group(regex.compile_pcre(r"(?m)^namespace (\S+)")?, text) ?? ""
+    let file = Source { path: path.clone(), space: move space, lines: text.split("\n") }
+    if !path.ends_with(".blood") { return file }
+    let header = regex.compile_pcre(r"^(?:pub |priv )?fn (?:\w+\.)?(\w+)(?:<[^>]*>)?\(")?
+    let gives = regex.compile_pcre(r"\)\s*->\s*(?:view )?(?:str|Vec<u8>|\(str)")?
+    let end = regex.compile_pcre(r"^(?:\}\s*$|\{.*\}$)")?
+    for i in 0..file.lines.len() {
+        let line = file.lines[i]
+        if !line.contains("fn ") { continue }
+        let .Some(name) = group(header, line) else { continue }
+        let last = i
+        let single = line.trim_end().ends_with("}")
+        while !single && last + 1 < file.lines.len() && !end.is_match(file.lines[last]) { last += 1 }
+        file.functions.push((i, last))
+        let body = std.text.join(file.lines.slice(i, last + 1), "\n").splitn("{", 2)
+        if gives.is_match(body[0]) { file.helpers.push((name.clone(), body[body.len() - 1].clone())) }
+    }
+    file
+}
+
+priv fn makes(space: str, known: std.Set<(str, str)>) -> str {
+    let out = MAKES
+    for (at, name) in known.items_view() {
+        if at == space { out.push("|(?<![\\w.])$name(?=\\()") }
+        if !at.is_empty() { out.push("|\\b${at.replace(".", "\\.")}\\.$name(?=\\()") }
+    }
+    out
+}
+
+priv fn helpers(files: Vec<Source>) -> std.Set<(str, str)> fails { regex.Refused } {
+    let known: std.Set<(str, str)> = std.Set.new()
+    loop {
+        let before = known.len()
+        for file in files {
+            if file.path.starts_with("stand/") || file.helpers.is_empty() { continue }
+            let given = regex.compile_pcre(makes(file.space, known))?
+            for (name, body) in file.helpers {
+                if given.is_match(body) { let _ = known.insert((file.space.clone(), name.clone())) }
+            }
+        }
+        if known.len() == before { return known }
+    }
+}
+
+priv fn side(text: str, left: bool) -> str {
+    let deep: i64 = 0
+    for i in 0..text.len() {
+        let n = if left { text.len() - 1 - i } else { i }
+        let c = text.byte(n)
+        if c is '(' | '[' { deep += if left { -1 } else { 1 } }
+        if c is ')' | ']' { deep += if left { 1 } else { -1 } }
+        let next = if i + 1 == text.len() { 0u8 } else if left { text.byte(n - 1) } else { text.byte(n + 1) }
+        let ends = c is ',' | '{' | '}' || c == next && c is '&' | '|' || c == '=' && next == '>' || c == '>' && next == '='
+        if deep < 0 || deep == 0 && ends { return if left { text[n + 1..].clone() } else { text[..n].clone() } }
+    }
+    text.clone()
+}
+
+priv struct Audit { allowed: Vec<(str, str)>, needed: std.Set<(str, str)> = std.Set.new(), errors: Vec<str> = [] }
+
+priv fn found(mut audit: Audit, path: str, n: u64, what: str, instead: str) {
+    for (place, name) in audit.allowed {
+        if (path == place || place.ends_with("/") && path.starts_with(place)) && (what == name || what.starts_with("$name.")) {
+            let _ = audit.needed.insert((place.clone(), name.clone()))
+            return
+        }
+    }
+    audit.errors.push("$path:${n + 1}: $what: $instead. rules/allowed says what may stay.")
+}
+
+priv fn compared(mut audit: Audit, file: Source, known: std.Set<(str, str)>) fails { regex.Refused } {
+    let calls = makes(file.space, known)
+    let field = regex.compile_pcre("\\b\\w+(?=: (?:[\\w.]+\\()*(?:$calls))")?
+    let text = std.text.join(file.lines, "\n")
+    let fields = std.text.join(["|\\.${text[s.lo..s.hi]}\\b(?!\\()" for s in matches(field, text)], "")
+    let binding = regex.compile_pcre(r"^\s*let (\w+)(?::[^=]*)? = ")?
+    let equal = regex.compile_pcre(r"[!=]=")?
+    let given = regex.compile_pcre(calls)?
+    for (first, last) in file.functions {
+        let names = ""
+        for n in first..=last {
+            let line = file.lines[n]
+            if line.trim_start_view().starts_with("//") { continue }
+            if line.contains("let ") && !line.contains("Vault.same(") && group(binding, line) is .Some(name)
+                && given.is_match(line.splitn(" = ", 2)[1]) {
+                names.push("|(?<![\\w.])$name(?![\\w.(:])")
+            }
+            if !line.contains("==") && !line.contains("!=") { continue }
+            for one in matches(equal, line) {
+                for part in [side(line[..one.lo].clone(), true), side(line[one.hi..].clone(), false)] {
+                    if part.contains("Vault.same(") { continue }
+                    let what = if names.is_empty() && fields.is_empty() { given.find(part) }
+                        else { regex.compile_pcre("$calls$names$fields")?.find(part) }
+                    if what is .Some(hit) { found(mut audit, file.path, n, part[hit.lo..hit.hi], SAME) }
+                }
+            }
+        }
+    }
+}
+
+priv fn inspect(files: Vec<Source>, move allowed: Vec<(str, str)>) -> Vec<str> fails { regex.Refused } {
+    let audit = Audit { allowed: move allowed }
+    let known = helpers(files)?
+    let blood = [(regex.compile_pcre(p)?, why.clone()) for (p, why) in BLOOD]
+    let packages = [(regex.compile_pcre(p)?, why.clone()) for (p, why) in PACKAGES]
+    for file in files {
+        let code = file.path.ends_with(".blood")
+        let patterns = if code { blood.view_of() } else { packages.view_of() }
+        for n in 0..file.lines.len() {
+            let line = file.lines[n]
+            if code && (line.trim_start_view().starts_with("//") || !line.contains(".") && !line.contains("name:")) { continue }
+            for (re, why) in patterns {
+                for one in matches(re, line) { found(mut audit, file.path, n, line[one.lo..one.hi], why) }
+            }
+        }
+        if !file.functions.is_empty() { compared(mut audit, file, known)? }
+    }
+    for (path, what) in audit.allowed {
+        if !audit.needed.contains((path.clone(), what.clone())) {
+            audit.errors.push("rules/allowed: $path has no $what any more, so it needs no leave.")
+        }
+    }
+    audit.errors
+}
+
+priv fn audited() -> u8 needs { std.sys.Process, std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, regex.Refused, Refusal }
+{
+    let paths = output("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.blood", "*package.json"])?.to_str()?
+    let files = [source(p, std.sys.Fs.read_text(p)?)? for p in paths.split("\0") if !p.is_empty() && !p.ends_with("_tests.blood")]
+    let table = std.sys.Fs.read_text("rules/allowed")?.lines()
+    let entries = [line.split("\t") for line in table if !line.starts_with(" ")]
+    let errors = inspect(files, [(row[0].clone(), row[1].clone()) for row in entries])?
+    for line in errors { std.sys.Stdio.write_out("$line\n")? }
+    if errors.is_empty() { 0 } else { 1 }
+}
+
+priv const FIRST: Vec<str> = ["customers.first.br", "*.host.js.br", "*.screens.wasm.br", "*.signs.svg.br", "*.sv.txt.br", "*.scope.woff2"]
+priv const NOW: str = ".look/now.bytes"
+priv const BEFORE: str = ".look/first.bytes"
+priv const LIMIT: i64 = 8_000
+
+@derive(Copy, Eq)
+priv struct Sizes { page: i64, program: i64 }
+
+priv fn count(files: Vec<(str, u64)>) -> Sizes fails { Refusal } {
+    let now = Sizes { page: 0, program: 0 }
+    for pattern in FIRST {
+        let sizes = [size for (name, size) in files if name == pattern || pattern.starts_with("*") && name.ends_with(pattern[1..])]
+        if sizes.len() != 1 { fail Refusal { why: "Expected one $pattern in the release, found ${sizes.len()}" } }
+        now.page += sizes[0].to_i64()
+        if pattern == "*.screens.wasm.br" { now.program = sizes[0].to_i64() }
+    }
+    now
+}
+
+priv fn read(text: str) -> Sizes fails { Refusal } {
+    let values = [std.num.parse_i64(n) ?? 0 for n in text.split_whitespace()]
+    if values.len() != 2 || values[1] <= 0 || values[1] >= values[0] { fail Refusal { why: "Invalid screen sizes" } }
+    Sizes { page: values[0], program: values[1] }
+}
+
+priv service Releases { fn api(path: str) -> Vec<u8> fails { std.sys.IoError, NotFound, Refusal }; }
+
+priv layer Releases.GitHub: Releases needs { std.sys.Process, std.sys.Env } {
+    fn api(path: str) -> Vec<u8> fails { std.sys.IoError, NotFound, Refusal } {
+        output("gh", ["api", "repos/${std.os.env("GITHUB_REPOSITORY")?}/actions/$path"])?
+    }
+}
+
+priv fn previous(base: str) -> Sizes needs { Releases, std.sys.Clock }
+    fails { std.sys.IoError, std.json.Bad, zip.Error, Refusal, NotFound, std.Malformed }
+{
+    let data = Releases.api("workflows/scope-ci.yaml/runs?event=merge_group&head_sha=$base")?
+    let runs = std.json.Cursor.new(data).field("workflow_runs")?
+    while runs.next_elem()? is .Some(run) {
+        if run.field("head_sha")?.as_str()? != base { continue }
+        let (id, timer) = (run.field("id")?.as_u64()?, std.time.Timer.start())
+        loop {
+            let reply = Releases.api("runs/$id/artifacts")?
+            let files = std.json.Cursor.new(reply).field("artifacts")?
+            let by_name: Map<str, u64> = Map.new()
+            while files.next_elem()? is .Some(file) {
+                if !file.field("expired")?.as_bool()? { by_name.insert(file.field("name")?.as_str()?, file.field("id")?.as_u64()?) }
+            }
+            if by_name.contains("screens") || by_name.contains("build") {
+                let key = by_name.get("screens") ?? by_name.get("build")?
+                let archive = zip.Archive.from_bytes(Releases.api("artifacts/$key/zip")?)?
+                if by_name.contains("screens") { return read(archive.bytes("now.bytes", zip.Options {})?.to_str()?)? }
+                return count([(std.path.file_name(f.path) ?? "", f.uncompressed_size)
+                    for f in archive.entries() if f.path.starts_with("cloud/build/next/")])?
+            }
+            if run.field("status")?.as_str()? == "completed" || timer.elapsed_ms() >= 300_000 { break }
+            std.time.sleep(std.time.seconds(10))
+        }
+        break
+    }
+    fail Refusal { why: "::error::No release count for $base. Retry after the preceding release finishes." }
+}
+
+priv fn signed(n: i64) -> str { if n >= 0 { "+$n" } else { "$n" } }
+priv fn kb(n: i64) -> str { std.text.fmt_f64_fixed_ties_even(n.to_f64() / 1000.0, 1) }
+
+priv fn cost(name: str, base: str, size: i64, was: i64) -> str {
+    if was == 0 { return "$name  $size bytes. No earlier count." }
+    let change = size - was
+    let amount = if change >= 0 { "+${kb(change)}" } else { kb(change) }
+    "$name compared with main $base  $amount KB (${signed(change)} bytes), now ${kb(size)} KB ($size bytes)"
+}
+
+priv fn growth(base: str, page: i64, program: i64) -> str {
+    let short = base[..std.num.min(base.len(), 8)]
+    "First page ${signed(page)} bytes, program ${signed(program)} bytes against $short."
+}
+
+priv fn reason(page: i64, program: i64, message: str, body: () -> str from {} fails E) fails { regex.Refused, Refusal, E } {
+    if page <= LIMIT && program <= LIMIT { return }
+    if regex.compile_pcre(r"(?m)^Screens grow because[ \t]+\w")?.is_match(body()?) { return }
+    let why = "::error::$message Above $LIMIT bytes, explain why in the pull request body "
+    fail Refusal { why: "${why}on a line starting with ‘Screens grow because ’ and queue it again." }
+}
+
+priv fn report(base: str, before: Sizes, now: Sizes, queue: bool) needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, Refusal, NotFound, regex.Refused }
+{
+    let (first, second) = (cost("First page", base, now.page, before.page), cost("The program", base, now.program, before.program))
+    std.sys.Stdio.write_out("$first\n$second\n")?
+    if !queue { return }
+    let file = std.sys.Fs.open(std.os.env("GITHUB_STEP_SUMMARY")?, .Append)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.write_all(file, "### Packed screens\n\n$first\n\n$second\n")?
+    let (page, program) = (now.page - before.page, now.program - before.program)
+    let message = growth(base, page, program)
+    std.sys.Stdio.write_out("::notice title=Packed screens::$message\n")?
+    reason(page, program, message, { => output("git", ["log", "-1", "--format=%b"])?.to_str()? })?
+}
+
+priv fn size(queue: bool) needs { Releases, std.sys.Fs, std.sys.Env, std.sys.Clock, std.sys.Process, std.sys.Stdio }
+    fails { std.sys.IoError, std.Malformed, std.json.Bad, zip.Error, regex.Refused, NotFound, Refusal }
+{
+    let first = std.os.env("FIRST_KEY") ?? ""
+    let key = first.strip_prefix("screens-first-") ?? first.clone()
+    if queue {
+        let base = std.os.env("AGAINST")?
+        let before = if key == base && std.sys.Fs.exists(BEFORE)? { read(std.sys.Fs.read_text(BEFORE)?)? } else { previous(base)? }
+        return report(base, before, read(std.sys.Fs.read_text(NOW)?)?, true)?
+    }
+    let files = [(f.name.clone(), std.sys.Fs.stat("cloud/build/next/${f.name}")?) for f in std.sys.Fs.list("cloud/build/next")?]
+    let now = count([(name.clone(), stat.len) for (name, stat) in files if stat.kind is .File])?
+    std.sys.write_text(NOW, "${now.page} ${now.program}\n")?
+    if std.sys.Env.var("GITHUB_EVENT_NAME") == .Some("merge_group") {
+        std.sys.Stdio.write_out("Packed release, first page ${now.page} bytes, program ${now.program} bytes\n")?
+    } else {
+        let before = if std.sys.Fs.exists(BEFORE)? { read(std.sys.Fs.read_text(BEFORE)?)? } else { Sizes { page: 0, program: 0 } }
+        report(key, before, now, false)?
+    }
+}
+
+pub fn main() -> u8
+    fails { std.sys.IoError, std.Malformed, regex.Refused, zip.Error, std.json.Bad, time.TzError, NotFound }
+{
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        try {
+            match args.get(0) ?? "" {
+                "checks" => checks()?,
+                "zones" if args.len() == 1 => zones()?,
+                "size" => provide { Releases.GitHub } { size(args.contains("--queue"))? },
+                "audited" if args.len() == 1 => return audited()?,
+                _ => fail Refusal { why: "usage: rules checks | audited | size [--queue] | zones" },
+            }
+            0
+        } catch { Refusal { why } => { std.sys.Stdio.eprintln(why); 1 }, _ => ? }
+    }
+}
