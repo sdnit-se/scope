@@ -265,3 +265,46 @@ test "without a word to seal them with no copy is made, and none is opened" {
         }
     }
 }
+
+layer Web.Breaks(times: i64): host.Web needs { host.Database } {
+    fn ask(request: host.Request) -> host.Response fails { host.Lost } {
+        let names = std.text.join([one.0.clone() for one in request.head], " ")
+        let _ = said("INSERT INTO asked (line) VALUES (?)", [sql.text("${request.method} ${request.url} $names".trim())]) ?? ""
+        let tries = said("SELECT count(*) || '' FROM asked WHERE line LIKE 'POST %'", []) ?? "0"
+        if request.method == "POST" && (std.num.parse_i64(tries) ?? 0) <= times { fail .Unsure }
+        host.Response { status: 200, head: [], body: [] }
+    }
+    fn rest(_milliseconds: u64) {}
+}
+
+test "a copy is put back a second time when the first breaks off, in an empty object, and no third" {
+    for (times, says, asks) in [(0i64, "ok", 2u64), (1, "ok", 5), (2, "no: POST", 5)] {
+        provide { Trying } {
+            provide { sqlite.Database.File("", "") } {
+                let _ = said("CREATE TABLE asked (line TEXT)", [])?
+                provide { Web.Breaks(times), Crypto.Untouched, Settings.OneWord(""), std.Log.Null, std.sys.Random.Fixed } {
+                    let got = outside(Round { what: .Trial, copy: "2027-01-01T09-16-24" }, [])
+                    assert std.text.from_utf8_lossy(got.body).starts_with(says)
+                }
+                let lines = said("SELECT group_concat(substr(line, 1, 4), ' ' ORDER BY rowid) FROM asked", [])?.split(" ")
+                assert lines.len() == asks && lines[asks - 1] == "DELE"
+            }
+        }
+    }
+}
+
+test "what goes abroad says what it comes to, since a bucket that is locked takes nothing else" {
+    provide { Trying } {
+        provide { sqlite.Database.File("", "") } {
+            let _ = said("CREATE TABLE asked (line TEXT)", [])?
+            provide { Web.Breaks(0), Crypto.Untouched } {
+                let key = amazon.Key { id: "A", secret: "B", stamp: "20270101T000000Z" }
+                let it = Abroad { bucket: "https://one.s3.eu-north-1.amazonaws.com", folder: "crm/", zone: "eu-north-1", key }
+                let _ = asked_there(it, "PUT", "crm/db/x/whole", [])?
+                let _ = asked_there(it, "GET", "?list-type=2", [])?
+            }
+            let lines = said("SELECT group_concat(line, '|' ORDER BY rowid) FROM asked", [])?.split("|")
+            assert lines[0].contains("x-amz-checksum-sha256") && lines[0].contains("authorization") && !lines[1].contains("checksum")
+        }
+    }
+}
