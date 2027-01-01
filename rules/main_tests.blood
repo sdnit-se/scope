@@ -14,7 +14,7 @@ test "only the files on the first visit count, once each" {
 }
 
 priv layer Releases.Example(kind: str, archive: Vec<u8>): Releases needs { std.sys.Clock } {
-    fn api(path: str) -> Vec<u8> fails { std.sys.IoError, Refusal } {
+    fn api(path: str) -> Vec<u8> fails { std.sys.IoError, NotFound, Refusal } {
         if path == "workflows/scope-ci.yaml/runs?event=merge_group&head_sha=base" {
             if kind == "missing" { return b"{\"workflow_runs\":[]}" }
             let status = if kind == "screens" { "in_progress" } else { "completed" }
@@ -89,18 +89,15 @@ test "a long single string may stay, two strings may not" {
 
 test "a call needs leave, a permitted one may stay, unused leave goes" {
     let files: Vec<Source> = [source("x.blood", "std.rand.seeded()\nstd.crypto.sha1(a)")?]
-    let audit = Audit { allowed: [("x.blood", "std.crypto.sha1"), ("y.blood", "tls.Tls")] }
-    inspect(mut audit, files, helpers(files)?)?
-    assert audit.errors.len() == 2
-    assert audit.errors[0].starts_with("x.blood:1: std.rand.seeded:")
-    assert audit.errors[1].ends_with("y.blood has no tls.Tls any more, so it needs no leave.")
+    let errors = inspect(files, [("x.blood", "std.crypto.sha1"), ("y.blood", "tls.Tls")])?
+    assert errors.len() == 2
+    assert errors[0].starts_with("x.blood:1: std.rand.seeded:")
+    assert errors[1].ends_with("y.blood has no tls.Tls any more, so it needs no leave.")
 }
 
 test "helpers carry the comparison rule across namespaces" {
     let first = source("a.blood", "namespace a\nfn mark() -> str { Vault.name(s) }")?
     let second = source("b.blood", "namespace b\nfn key() -> str { a.mark() }\nfn same() -> bool {\n    let x = key()\n    x == y\n}")?
-    let files: Vec<Source> = [move first, move second]
-    let audit = Audit { allowed: [] }
-    inspect(mut audit, files, helpers(files)?)?
-    assert audit.errors.len() == 1 && audit.errors[0].starts_with("b.blood:5: x:")
+    let errors = inspect([move first, move second], [])?
+    assert errors.len() == 1 && errors[0].starts_with("b.blood:5: x:")
 }
