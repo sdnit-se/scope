@@ -55,56 +55,20 @@ priv fn attributes(page: str, mut at: u64) -> Vec<(str, str)> {
             let quote: u8 = if at < page.len() { page.byte(at) } else { ' ' }
             if quote == '"' || quote == '\'' {
                 let end = page.find_from(if quote == '"' { "\"" } else { "'" }, at + 1) ?? page.len()
-                value = plainly(page[at + 1..end].clone())
+                value = unturned(html.decode_entities_in(page[at + 1..end].clone(), .Attribute))
                 at = std.num.min(end + 1, page.len())
             } else {
                 let start = at
                 while at < page.len() && page.byte(at) > ' ' && page.byte(at) != '>' { at += 1 }
-                value = plainly(page[start..at].clone())
+                value = unturned(html.decode_entities_in(page[start..at].clone(), .Attribute))
             }
         }
         out.push((name, value))
     }
 }
 
-priv const SIGNS: [(str, u32); 34] = [
-    ("amp", 38), ("lt", 60), ("gt", 62), ("quot", 34), ("apos", 39), ("nbsp", 160), ("aring", 229), ("auml", 228),
-    ("ouml", 246), ("Aring", 197), ("Auml", 196), ("Ouml", 214), ("eacute", 233), ("egrave", 232), ("uuml", 252),
-    ("oslash", 248), ("aelig", 230), ("copy", 169), ("reg", 174), ("trade", 8482), ("hellip", 8230), ("ndash", 8211),
-    ("mdash", 8212), ("lsquo", 8216), ("rsquo", 8217), ("ldquo", 8220), ("rdquo", 8221), ("laquo", 171), ("raquo", 187),
-    ("bull", 8226), ("middot", 183), ("euro", 8364), ("zwnj", 8204), ("shy", 173),
-]
-
-pub fn plainly(text: str) -> str {
-    if !text.contains("&") { return text.clone() }
-    let out = ""
-    let at: u64 = 0
-    while at < text.len() {
-        let start = text.find_from("&", at) ?? text.len()
-        out.push(text[at..start])
-        if start == text.len() { return out }
-        let end = start + 1
-        while end < text.len() && end < start + 10 && text.byte(end) != ';' { end += 1 }
-        let ends = end < text.len() && text.byte(end) == ';'
-        let sign: Option<u32> = if ends { sign_of(text[start + 1..end]) } else { .None }
-        if sign is .Some(c) { out.push(std.text.from_scalar(c)); at = end + 1 } else { out.push("&"); at = start + 1 }
-    }
-    out
-}
-
-priv fn sign_of(name: str) -> Option<u32> {
-    let number: Option<u64> = if name.starts_with("#x") || name.starts_with("#X") {
-        let n: u64 = 0
-        for c in std.bytes.of_str(name[2..]) { n = n * 16 + std.enc.hex_nibble(c)?.to_u64() }
-        .Some(n)
-    } else if name.starts_with("#") { try std.num.parse_u64(name[1..]) } else {
-        for (known, sign) in SIGNS { if known == name { return .Some(sign) } }
-        .None
-    }
-    let n = number?
-    let none = n < 32 && n != 9 && n != 10 || n > 1_114_111 || n >= 55_296 && n <= 57_343
-    if none || n == 0x202d || n == 0x202e { .None } else { .Some(n.to_u32()) }
-}
+pub fn plainly(text: str) -> str { unturned(html.decode_entities(text)) }
+priv fn unturned(text: str) -> str { text.replace("\u{202d}", "").replace("\u{202e}", "") }
 
 pub fn said_on(page: str) -> str {
     let out = ""
@@ -171,11 +135,6 @@ priv fn value_of(has: Vec<(str, str)>, name: str) -> str {
     ""
 }
 
-pub fn escaped(text: str) -> str {
-    let safe = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
-    safe.replace("\"", "&quot;").replace("'", "&#39;")
-}
-
 priv const KEPT: Vec<str> = [
     "a", "b", "br", "div", "em", "font", "hr", "i", "img", "li", "ol", "p", "small", "span", "strong", "sub", "sup",
     "table", "tbody", "td", "th", "thead", "tr", "u", "ul",
@@ -197,14 +156,14 @@ pub fn cleaned(page: str, pictures: Vec<(str, str)> = []) -> str {
     let dropped: Vec<str> = []
     for bit in bits_of(page) {
         match bit {
-            .Words(text) => if dropped.is_empty() { out.push(escaped(text)) },
+            .Words(text) => if dropped.is_empty() { out.push(html.escape_text(text)) },
             .Opens { tag, has } => {
                 if DROPPED.contains(tag) { dropped.push(tag.clone()); continue }
                 if !dropped.is_empty() || !KEPT.contains(tag) { continue }
                 out.push("<$tag")
                 for (name, value) in has {
                     let good = allowed_in(tag, name, value.trim(), pictures) ?? continue
-                    out.push(" $name=\"${escaped(good)}\"")
+                    out.push(" $name=\"${html.escape_text(good)}\"")
                 }
                 out.push(">")
                 if !(tag is "br" | "hr" | "img") { open.push(tag.clone()) }
