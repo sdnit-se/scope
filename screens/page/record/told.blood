@@ -15,7 +15,7 @@ fn part_of(e: scope.activity.Entry, record: str) -> str {
 struct ToldLine {
     earlier: Vec<(Note, str, Option<scope.activity.Entry>)> = [],
     at: str, part: str, entry: Option<scope.activity.Entry> = .None, note: Option<Note> = .None,
-    fact: Option<web.Words> = .None, sign: part.Sign = .None, whom: Option<web.Link> = .None,
+    fact: Option<web.Words> = .None, sign: part.Sign = .None, whom: Option<web.Link> = .None, again: bool = false,
 }
 fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
     let out: Vec<ToldLine> = []
@@ -47,7 +47,8 @@ fn lines_told(s: Open, record: str) -> Vec<ToldLine> {
             .None
         }
         let at = if its is .Some(n) && n.at is .Some(own) { own.clone() } else { e.at.clone() }
-        out.push(ToldLine { at, part: if lies { "changes" } else { part_of(e, record) }, note: its, entry: .Some(e.clone()) })
+        let again = its is .Some(_) && out.any({ line => line.note is .Some(n) && n.id == e.id })
+        out.push(ToldLine { at, part: if lies { "changes" } else { part_of(e, record) }, note: its, entry: .Some(e.clone()), again })
     }
     facts_told(s, mut out)
     out.sort_by { a, b => b.at.cmp(a.at) }
@@ -300,8 +301,11 @@ fn told(mut v: web.View, s: Open, w: Way, k: scope.Kind, line: ToldLine, unanswe
                     sign: if open.now { .Up } else { .Down },
                 )
                 if open.now {
+                    let had: Vec<scope.Id> = []
                     for (older, when, entry) in line.earlier {
-                        let _ = note(mut v, s, w, ToldLine { at: when.clone(), part: "mail", entry: entry.clone() }, older, false)
+                        let again = had.any({ one => one == older.id })
+                        had.push(older.id)
+                        let _ = note(mut v, s, w, ToldLine { at: when.clone(), part: "mail", entry: entry.clone(), again }, older, false)
                     }
                 }
             }
@@ -398,7 +402,7 @@ fn note(mut v: web.View, s: Open, w: Way, line: ToldLine, n: Note, unanswered: b
     v.el("article", TOLD, [
         .Name("note ${n.id}"),
         .Attr("tabindex", "-1"),
-        .Key(if line.entry is .Some(_) { key_of_told(line) } else { "${n.id} new" }),
+        .Key(if line.again { key_of_told(line) } else { "note ${n.id}" }),
     ]) { v =>
         let (own, led) = (v.own("open", open_first), s.led_to == .Some(n.id))
         let open = web.Own { now: own.now || led, slot: own.slot }
