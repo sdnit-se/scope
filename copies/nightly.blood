@@ -311,7 +311,9 @@ priv fn keys(place: str) -> Vec<str> needs { host.Web } fails { host.Refused } {
     [one.key.clone() for one in all]
 }
 
-priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.Crypto, host.Settings, std.sys.Clock, std.sys.Random } {
+priv fn outside(round: Round, more: [u8]) -> host.Answer
+    needs { host.Web, host.Crypto, host.Settings, std.sys.Clock, std.sys.Random, std.Log }
+{
     let done: Result<Vec<u8>, host.Refused> = try {
         match round.what {
             .Page => {
@@ -346,16 +348,24 @@ priv fn outside(round: Round, more: [u8]) -> host.Answer needs { host.Web, host.
             },
             .Trial => {
                 let place = "object://put-back-${round.copy.lower()}/"
-                let words: Vec<str> = ["put-back", round.copy.clone()]
-                let went = try asks("POST", place, [], std.bytes.of_str(std.json.encode(words)))
-                let _ = asks("DELETE", place, [], [])?
-                let _ = went?
+                if (try put_back_at(place, round.copy)) is .Err(e) {
+                    std.Log.warn("a copy is put back once more", [.Str("copy", round.copy), .Str("why", e.said)])
+                    let _ = asks("DELETE", place, [], [])?
+                    put_back_at(place, round.copy)?
+                }
                 std.bytes.of_str("ok")
             },
             .Fetch => asks("GET", "r2://COPIES/${name_of(round.copy, round.n)}", [], [])?.body,
         }
     }
     host.Answer { body: match move done { .Ok(bytes) => bytes, .Err(e) => std.bytes.of_str("no: ${e.said}") } }
+}
+
+priv fn put_back_at(place: str, copy: str) needs { host.Web } fails { host.Refused } {
+    let words: Vec<str> = ["put-back", copy.clone()]
+    let went = try asks("POST", place, [], std.bytes.of_str(std.json.encode(words)))
+    let _ = asks("DELETE", place, [], [])?
+    let _ = went?
 }
 
 priv fn read_through(round: Round) needs { host.Web, host.Crypto, host.Settings } fails { host.Refused } {
