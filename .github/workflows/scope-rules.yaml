@@ -33,14 +33,35 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: blood
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sum=$(scripts/blood "$RUNNER_TEMP/blood")
+          echo "sum=$sum" >> "$GITHUB_OUTPUT"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+      - id: packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: ~/.cache/blood/v1/pkgs
+          key: rules-${{ hashFiles('package.lock') }}
+      - if: steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cache/scope-stores
+            ~/.cache/scope-built
+            ~/.cache/scope-try
+            ~/.cache/blood
+          key: cloud-${{ steps.blood.outputs.sum }}-rules
+          restore-keys: cloud-${{ steps.blood.outputs.sum }}-
+      - run: blood build --dev rules.main -o "$RUNNER_TEMP/rules"
       - id: plan
         env:
           BASE: ${{ github.event.merge_group.base_sha }}
           REFRESH: ${{ inputs.refresh || false }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          python3 -B -m doctest scripts/checks.py scripts/audited.py
-          python3 -B -m unittest scripts.test_size
           if [[ $GITHUB_EVENT_NAME == schedule && $REFRESH == true ]]; then
             runs="repos/$GITHUB_REPOSITORY/actions"
             last=$(gh api "$runs/caches?key=screens-first-&ref=refs/heads/main&sort=created_at&direction=desc&per_page=1" --jq '.actions_caches[0] | select(. != null) | [.key,.created_at] | @tsv')
@@ -62,7 +83,7 @@ jobs:
               exit 0
             fi
           fi
-          checks=$(python3 scripts/checks.py)
+          checks=$("$RUNNER_TEMP/rules" checks)
           echo "checks=$checks" >> "$GITHUB_OUTPUT"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
@@ -70,4 +91,5 @@ jobs:
           install_args: bun
       - run: mise run secrets:check "$SINCE"
       - name: Check where Scope uses cryptography and TLS
-        run: python3 -B scripts/audited.py
+        run: '"$RUNNER_TEMP/rules" audited'
+      - run: blood test rules

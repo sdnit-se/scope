@@ -1,0 +1,237 @@
+namespace rules
+
+priv const DAY: i64 = 86_400
+priv const FIRST_YEAR: i32 = 1970
+priv const LAST_YEAR: i32 = 2060
+
+priv fn january(year: i32) -> i64 {
+    std.time.days_from_civil(std.time.Date { year, month: std.time.Month(1), day: std.time.Day(1) }) * DAY
+}
+
+priv fn changes(zone: time.TimeZone, year: i32) -> Vec<(i64, i64)> {
+    let (at, end) = (january(year), january(LAST_YEAR + 1))
+    let now = zone.offset_at(at).offset_secs
+    let out: Vec<(i64, i64)> = [(at, now.to_i64())]
+    while at < end {
+        let then = std.num.min(at + 5 * DAY, end)
+        let next = zone.offset_at(then).offset_secs
+        if next != now {
+            let (low, high) = (at, then)
+            while high - low > 1 {
+                let middle = (low + high) / 2
+                if zone.offset_at(middle).offset_secs == now { low = middle } else { high = middle }
+            }
+            if high < end { out.push((high, zone.offset_at(high).offset_secs.to_i64())) }
+            now = next
+        }
+        at = then
+    }
+    out
+}
+
+priv struct Way {
+    when: u64, into: i64, ahead: i64
+    years: Vec<(i32, u64)> = []
+}
+
+priv fn ways(steps: Vec<(i64, i64)>) -> Vec<Way> {
+    let all: Map<(u64, i64, i64), Way> = Map.new()
+    for i in 1..steps.len() {
+        let (at, ahead) = steps[i]
+        for back in [0i64, -1, 1] {
+            let day = at / DAY + back
+            let into = at - day * DAY
+            if back != 0 && day != (at + steps[i - 1].1).div_floor(DAY) && into != DAY { continue }
+            let date = std.time.civil_from_days(day)
+            let (month, n) = (date.month.to_u64(), date.day.to_u64())
+            for j in 0..=std.num.min(n, 7) {
+                let since = if j == 0 { n } else { std.num.max(7, n) - 7 + j }
+                let weekday = if j == 0 { 7u64 } else { ((day + 3) % 7).to_u64() }
+                let when = ((month - 1) * 31 + since - 1) * 8 + weekday
+                let _ = all.update_or_insert((when, into, ahead),
+                    { => Way { when, into, ahead, years: [(date.year, i)] } },
+                    { mut way => if way.years[way.years.len() - 1].0 != date.year { way.years.push((date.year, i)) } })
+            }
+        }
+    }
+    all.values()
+}
+
+priv fn lines(steps: Vec<(i64, i64)>) -> Vec<(i32, i32, u64, i64, i64)> {
+    let all = ways(steps)
+    let left = Vec.filled(steps.len(), true)
+    let count = steps.len() - 1
+    let out: Vec<(i32, i32, u64, i64, i64)> = []
+    while count > 0 {
+        let (best, which, start): (u64, u64, i32) = (0, 0, 0)
+        for i in 0..all.len() {
+            let (run, last): (u64, i32) = (0, 0)
+            for (year, n) in all[i].years {
+                if !left[n] { continue }
+                run = if last + 1 == year { run + 1 } else { 1 }
+                last = year
+                if run > best || run == best && which == i {
+                    best = run; which = i; start = year + 1 - run.to_i32()
+                }
+            }
+        }
+        let way = all[which]
+        let end = start + best.to_i32() - 1
+        out.push((start, end, way.when, way.into, way.ahead))
+        for (year, n) in way.years { if year >= start && year <= end { left[n] = false; count -= 1 } }
+    }
+    out.sort_by { a, b => a.0.cmp(b.0).then(a.1.cmp(b.1)).then(a.2.cmp(b.2)).then(a.3.cmp(b.3)).then(a.4.cmp(b.4)) }
+    out
+}
+
+priv fn digit(n: u64) -> str {
+    assert n < 92
+    std.text.from_scalar((n + 33 + (if n >= 1 { 1 } else { 0 }) + (if n >= 25 { 1 } else { 0 })).to_u32())
+}
+
+priv fn pack(mut text: str, mut places: Map<str, Vec<u64>>, cells: Vec<str>) {
+    let n: u64 = 0
+    while n < cells.len() {
+        let (size, place): (u64, u64) = (0, 0)
+        if places.get_view(cells[n]) is .Some(previous) {
+            for at in previous {
+                let more: u64 = 0
+                while n + more < cells.len() && at + 6 * (more + 1) <= text.len()
+                    && text[at + 6 * more..at + 6 * (more + 1)] == cells[n + more] { more += 1 }
+                if more >= size { size = more; place = at }
+            }
+        }
+        if size > 1 {
+            text.push("~")
+            for base in [92u64 * 92 * 92, 92 * 92, 92, 1] { text.push(digit(place / base % 92)) }
+            text.push(digit(size))
+            n += size
+        } else {
+            let at = text.len()
+            let _ = places.update_or_insert(cells[n].clone(), { => [at] }, { mut v => v.push(at) })
+            text.push(cells[n])
+            n += 1
+        }
+    }
+    text.push("\n")
+}
+
+priv struct Table { text: str, areas: Vec<str>, times: Vec<i64>, offsets: Vec<i64>, zones: u64, steps: u64, sum: u64 }
+
+priv fn after_area(name: str) -> u64 { (name.find("/") ?? return 0) + 1 }
+
+priv fn total(by_name: Map<str, u64>, steps_by_zone: [Vec<(i64, i64)>]) -> (u64, u64) fails { NotFound } {
+    let (sum, count): (u64, u64) = (0, 0)
+    let sorted = by_name.keys()
+    sorted.sort()
+    for name in sorted {
+        for c in std.bytes.of_str(name) { sum = sum.wrapping_mul(1_099_511_628_211).wrapping_add(c.to_u64()) }
+        let steps = steps_by_zone[by_name.get(name)?]
+        count += steps.len() - 1
+        for i in 0..steps.len() {
+            if i > 0 { sum = sum.wrapping_mul(1_099_511_628_211).wrapping_add(steps[i].0.to_u64()) }
+            sum = sum.wrapping_mul(1_099_511_628_211).wrapping_add(steps[i].1.to_u64())
+        }
+    }
+    (count, sum)
+}
+
+priv fn table(names: Vec<str>, year: i32) -> Table needs { std.sys.Fs } fails { time.TzError, std.sys.IoError, NotFound } {
+    let alike: Map<Vec<(i64, i64)>, Vec<str>> = Map.new()
+    let areas: std.Set<str> = std.Set.new()
+    let by_name: Map<str, u64> = Map.new()
+    for name in names {
+        let steps = changes(time.load_system(name)?, year)
+        let i = alike.update_or_insert(move steps, { => [name.clone()] }, { mut v => v.push(name.clone()) })
+        by_name.insert(name.lower(), i)
+        let _ = areas.insert(name[..after_area(name)].clone())
+    }
+    let (count, sum) = total(by_name, alike.keys_view())?
+    let rows = [lines(steps) for steps in alike.keys_view()]
+    let (times, offsets): (std.Set<i64>, std.Set<i64>) = (std.Set.new(), std.Set.new())
+    for steps in alike.keys_view() { let _ = offsets.insert(steps[0].1) }
+    for row in rows {
+        for (_, _, _, into, ahead) in row { let _ = times.insert(into); let _ = offsets.insert(ahead) }
+    }
+    let result = Table {
+        text: "\n", areas: areas.items(), times: times.items(), offsets: offsets.items(), zones: alike.len(), steps: count, sum,
+    }
+    result.areas.sort()
+    result.times.sort()
+    result.offsets.sort()
+    assert result.times.len() < 92 && result.offsets.len() < 92 && result.areas.len() <= 26
+    let places: Map<str, Vec<u64>> = Map.new()
+    for i in 0..rows.len() {
+        for name in alike.values_view()[i] {
+            let start = after_area(name)
+            result.text.push_scalar(65 + result.areas.index_of(name[..start])?.to_u32())
+            result.text.push("${name[start..].lower()};")
+        }
+        result.text.push("=${digit(result.offsets.index_of(alike.keys_view()[i][0].1)?)}")
+        let cells: Vec<str> = []
+        for (first, last, when, into, ahead) in rows[i] {
+            let years = "${digit((first - FIRST_YEAR).to_u64())}${digit((last - FIRST_YEAR).to_u64())}"
+            let clock = "${digit(result.times.index_of(into)?)}${digit(result.offsets.index_of(ahead)?)}"
+            cells.push("$years${digit(when / 92)}${digit(when % 92)}$clock")
+        }
+        pack(mut result.text, mut places, cells)
+    }
+    result
+}
+
+priv fn number(n: i64) -> str {
+    let text = "$n"
+    if n.abs() < 1000 { return text }
+    let at = text.len() - 3
+    "${text[..at]}_${text[at..]}"
+}
+
+priv fn array(name: str, kind: str, items: Vec<str>) -> str {
+    let out = "\npriv const $name: [$kind; ${items.len()}] = [\n"
+    let line = ""
+    for i in 0..items.len() {
+        if line.is_empty() || kind == "i64" && i % 16 == 0 || line.len() + items[i].len() + 2 > 140 {
+            if !line.is_empty() { out.push("$line\n") }
+            line = "   "
+        }
+        line.push(" ${items[i]},")
+    }
+    "$out$line\n]\n"
+}
+
+priv fn zones(sizes: bool) needs { std.sys.Fs, std.sys.Stdio }
+    fails { std.sys.IoError, time.TzError, std.Malformed, NotFound }
+{
+    let data = std.sys.Fs.read_text("/usr/share/zoneinfo/tzdata.zi")?
+    let names: Vec<str> = []
+    for line in data.lines() {
+        if line.starts_with("Z ") { names.push(line.split_whitespace()[1].clone()) }
+        if line.starts_with("L ") { names.push(line.split_whitespace()[2].clone()) }
+    }
+    names.sort()
+    if sizes {
+        for year in [1970i32, 1980, 1990, 2000, 2010, 2020] {
+            let one = table(names, year)?
+            std.sys.Stdio.write_out("$year ${one.text.len()} bytes ${one.zones} zones that differ\n")?
+        }
+        return
+    }
+    let one = table(names, FIRST_YEAR)?
+    let areas = ["\"${std.text.from_scalar(65 + i.to_u32())}${one.areas[i].lower()}\"" for i in 0..one.areas.len()]
+    let out = "namespace scope\n\npriv const ZONES: str = r\"${one.text}\"\n"
+    out.push(array("AREAS", "str", areas))
+    out.push(array("TIMES", "i64", [number(n) for n in one.times]))
+    out.push(array("AHEAD", "i64", [number(n) for n in one.offsets]))
+    std.sys.write_text("server/base/zones.blood", out)?
+    let version = data.split_whitespace()[2]
+    let facts = "tzdata $version: ${names.len()} names, ${one.zones} zones that differ, ${one.steps} changes"
+    std.sys.Stdio.write_out("$facts, ${one.text.len()} bytes, sum ${one.sum}\n")?
+    let path = "server/base/zone_tests.blood"
+    if std.sys.Fs.exists(path)? {
+        let tests = std.sys.Fs.read_text(path)?
+        let mark = "zones_come_to() == ("
+        let at = tests.find(mark)? + mark.len()
+        let end = tests.find_from(")", at)?
+        std.sys.write_text(path, "${tests[..at]}${names.len()}, ${one.steps}, ${one.sum}${tests[end..]}")?
+    }
+}
