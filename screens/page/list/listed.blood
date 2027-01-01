@@ -26,6 +26,11 @@ fn import_to(lay: Lay, at: ListAt) -> web.Act {
     web.go(web.to("import", shared.ImportAt { open: lay.kind.clone(), back: lay.to(at) }))
 }
 
+fn List.adds_rule(mut s: List, mut rules: Rules, index: Option<u64>, field: str) -> u64 {
+    let id = if index is .Some(one) && !s.chips.contains(one) { one } else { s.next_chip }
+    if id >= s.next_chip { s.next_chip = id + 1 }
+    rules.adds(mut s.chips, id, field, s.parted)
+}
 pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d: web.Data) {
     s.opens_up(mut at, mut lay)
     match what {
@@ -34,8 +39,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
             let tab = s.tab(at, lay)
             let (rules, given) = (rules_in(at, tab), std.json.encode(value))
             let f = part.path_in(d.kinds, lay.kind, field)
-            let which = if index is .Some(id) { s.chips.find_index({ chip => chip == id }) } else { rules.alone(field) }
-            if which is .Some(i) && (i >= rules.tests.len() || !editable_on(rules.tests[i], field)) { return }
+            let which = if index is .Some(id) { rules.meant(s.chips, id, field) } else { rules.alone(field) }
             let nobody = given == "null" && f is .Some(it) && it.holds is .Link
             if !nobody && given is "null" | "[]" | "\"\"" {
                 if which is .Some(i) && (how == "from" && rules.tests[i].to.is_some() || how == "to" && rules.tests[i].from.is_some()) {
@@ -52,9 +56,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
                 return
             }
             let moment = f is .Some(it) && it.holds is .Time
-            let id = index ?? s.next_chip
-            let i = which ?? rules.adds(mut s.chips, id, field, s.parted)
-            if id >= s.next_chip { s.next_chip = id + 1 }
+            let i = which ?? s.adds_rule(mut rules, index, field)
             if nobody { rules.tests[i] = scope.Where { field: .Some(field.clone()), empty: .Some(true) } } else {
                 let was: scope.Where = if how is "from" | "to" {
                     date_filter(rules.tests[i], web.Tongue { now: d.now, ahead: d.ahead }.today()) ?? rules.tests[i].clone()
@@ -111,8 +113,7 @@ pub fn List.on(mut s: List, mut at: ListAt, move lay: Lay, what: ListSaid, mut d
                 from: .Some(.Str { value: from.clone() }),
                 before: .Some(.Str { value: before.clone() }),
             })
-            let i = s.chips.find_index({ chip => chip == index }) ?? rules.adds(mut s.chips, index, field, s.parted)
-            if index >= s.next_chip { s.next_chip = index + 1 }
+            let i = rules.meant(s.chips, index, field) ?? s.adds_rule(mut rules, .Some(index), field)
             rules.tests[i] = one
             asks_by(mut at, tab, rules.all())
         },

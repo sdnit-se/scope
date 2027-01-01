@@ -436,6 +436,33 @@ test "a filter that is emptied is none" {
     assert p.address() == "/deal?view=all"
 }
 
+test "a filter that is being written stays its own when one goes back to a list with others" {
+    let mine = "/customers?view=all&only=%5B%7B%22field%22%3A%22owner%22%2C%22is%22%3A%22me%22%7D%5D"
+    let p = a_list("/customers")
+    p.press("Filter")
+    p.press("Name")
+    goes_on_to(mut p, mine)
+    assert p.holds("Name") == ""
+    p.types("Name", "stenvik")
+    p.keys("Name", "Enter")
+    p.settles()
+    assert p.shows("Name: stenvik") && p.address().contains("owner") && p.address().contains("stenvik")
+    p.goes("/customers")
+    p.press("Filter")
+    p.press("Last in touch")
+    goes_on_to(mut p, mine)
+    p.press("This year")
+    assert p.address().contains("owner") && p.shows("Last in touch: This year")
+    let deals = a_list("/deal?view=all")
+    deals.press("Filter")
+    deals.press("Sales stage")
+    goes_on_to(mut deals, "/deal?view=all&only=%5B%7B%22field%22%3A%22name%22%2C%22has%22%3A%22net%22%7D%5D")
+    deals.press("Meeting")
+    assert deals.shows("Sales stage: Meeting") && deals.shows("Name: net")
+    deals.press("Meeting")
+    assert !deals.shows("Sales stage: Meeting") && deals.shows("Name: net")
+}
+
 test "a moment is asked for until the end of a day" {
     let p = a_list("/customers?view=all")
     p.press("Filter")
