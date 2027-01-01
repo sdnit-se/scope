@@ -1,0 +1,52 @@
+namespace lookout
+
+const WAITS: http.ClientTimeout = http.ClientTimeout { connect_ms: 5_000, headers_ms: 0, total_ms: 0, idle_ms: 0 }
+
+fn setting(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+fn place() -> Place needs { std.sys.Env } {
+    let token = setting("AWS_SESSION_TOKEN")
+    Place {
+        address: setting("ADDRESS"),
+        bucket: setting("BUCKET"),
+        folder: setting("FOLDER"),
+        zone: setting("AWS_REGION"),
+        who: s3.sigv4.Credentials {
+            access_key_id: setting("AWS_ACCESS_KEY_ID"),
+            secret_access_key: std.Redacted.new(setting("AWS_SECRET_ACCESS_KEY")),
+            session_token: if token.is_empty() { .None } else { .Some(std.Redacted.new(token)) },
+        },
+    }
+}
+
+@derive(std.Json)
+struct Fell { @std.Json(rename: "errorType") sort: str, @std.Json(rename: "errorMessage") why: str }
+
+fn each_time(next: str) needs { http.Client, crypto.Crypto, std.sys.Clock, std.sys.Env } fails { http.ClientError } {
+    loop {
+        let call = http.Client.get("$next/next", http.RequestOptions { timeout: .Some(WAITS) })?
+        let id = call.header("lambda-runtime-aws-request-id") ?? ""
+        let (to, says) = match try watched(place()) {
+            .Ok(_) => ("response", "\"well\""),
+            .Err(e) => ("error", std.json.encode(Fell { sort: "Unwell", why: e.why.clone() })),
+        }
+        let _ = http.Client.post("$next/$id/$to", .Bytes(std.bytes.of_str(says)))?
+    }
+}
+
+pub fn main() -> u8 {
+    let near = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+    provide {
+        std.sys.Host, crypto.awslc.Sys, crypto.awslc.Live, tls.awslc.Sys, tls.awslc.Live, http.DnsLookup,
+        http.ClientFetch(near),
+    } {
+        let from = setting("AWS_LAMBDA_RUNTIME_API")
+        let why = if from.is_empty() {
+            match try watched(place()) { .Ok(_) => return 0, .Err(e) => e.why.clone() }
+        } else {
+            match try each_time("http://$from/2018-06-01/runtime/invocation") { .Ok(_) => "", .Err(e) => e.describe() }
+        }
+        std.sys.Stdio.eprintln(why)
+        1
+    }
+}

@@ -1,0 +1,54 @@
+namespace lookout
+
+bundle Trying = { std.sys.Clock.Test, crypto.Unaudited }
+
+fn trial_place(bucket: str) -> Place {
+    Place {
+        address: "https://scope.test", bucket: bucket.clone(), folder: "crm/",
+        who: s3.sigv4.Credentials { access_key_id: "A", secret_access_key: std.Redacted.new("B") },
+    }
+}
+fn told(status: u16, door: str, copies: str) -> str needs { std.sys.Clock, crypto.Crypto } {
+    let config = http.ClientStubConfig.empty()
+        .with_route(http.StubRoute.text(.Get, .Exact { path: "/readyz" }, status, door))
+        .with_route(http.StubRoute.text(.Get, .Exact { path: "/" }, 200, copies))
+    provide { http.Client.Stub(config) } {
+        match try watched(trial_place(if copies.is_empty() { "" } else { "copies" })) { .Ok(_) => "well", .Err(e) => e.why.clone() }
+    }
+}
+
+test "it is well when Scope is ready and a whole copy has come" {
+    provide { Trying } {
+        assert told(200, "ready\n", "<Contents><Key>crm/db/2027-01-01T02-06-00/whole</Key></Contents>") == "well"
+        assert told(200, "ready", "") == "well"
+    }
+}
+
+test "it says what is wrong" {
+    provide { Trying } {
+        for (status, door) in [(503u16, "ready"), (200, "<html>"), (200, "")] {
+            assert told(status, door, "").starts_with("https://scope.test answers with $status")
+        }
+        for copies in ["<ListBucketResult></ListBucketResult>", "<Contents><Key>crm/db/2027-01-01T02-06-00/00001</Key></Contents>"] {
+            assert told(200, "ready", copies).starts_with("no whole copy has come since")
+        }
+    }
+}
+
+test "a long list is read to its end" {
+    provide { Trying } {
+        let first = "/?list-type=2&prefix=crm%2Fdb%2F&start-after=crm%2Fdb%2F1969-12-30T22-00-00"
+        for (last, says) in [("<Key>crm/db/2027-01-01T02-06-00/whole</Key>", "well"), ("", "no whole copy")] {
+            let config = http.ClientStubConfig.empty()
+                .with_route(http.StubRoute.text(.Get, .Exact { path: "/readyz" }, 200, "ready"))
+                .with_route(http.StubRoute.text(
+                    .Get, .Target { target: first.clone() }, 200, "<NextContinuationToken>a/b=</NextContinuationToken>",
+                ))
+                .with_route(http.StubRoute.text(.Get, .Target { target: "$first&continuation-token=a%2Fb%3D" }, 200, last))
+            provide { http.Client.Stub(config) } {
+                let said = match try watched(trial_place("copies")) { .Ok(_) => "well", .Err(e) => e.why.clone() }
+                assert said.starts_with(says)
+            }
+        }
+    }
+}
