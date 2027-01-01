@@ -33,8 +33,21 @@ const SOON: http.ClientTimeout = http.ClientTimeout { connect_ms: 8_000, headers
 fn has_a_copy(it: Place) needs { http.Client, crypto.Crypto, std.sys.Clock } fails { Unwell } {
     let now = std.sys.Clock.wall()
     let since = std.time.format_civil(std.time.utc(std.time.Timestamp { ns: now.ns - NIGHT * 1_000_000_000 }), "%Y-%m-%dT%H-%M-%S")
+    let from = ""
+    loop {
+        let text = listed(it, now, since, from)?
+        if text.contains("/whole</Key>") { return }
+        let more = text.split("<NextContinuationToken>")
+        if more.len() < 2 { break }
+        from = more[1].split("</")[0].clone()
+    }
+    fail Unwell { why: "no whole copy has come since $since" }
+}
+
+fn listed(it: Place, now: std.time.Timestamp, since: str, from: str) -> str needs { http.Client, crypto.Crypto } fails { Unwell } {
     let (host, place) = ("${it.bucket}.s3.${it.zone}.amazonaws.com", "${it.folder}db/")
     let query: Vec<(str, str)> = [("list-type", "2"), ("prefix", place.clone()), ("start-after", "$place$since")]
+    if !from.is_empty() { query.push(("continuation-token", from.clone())) }
     let signed = s3.sigv4.sign(it.who, s3.sigv4.Scope { region_name: it.zone.clone() }, s3.sigv4.SignInput {
         method: "GET", path: "/", query: query.clone(), headers: [("host", host.clone())], payload: .Unsigned, timestamp: now,
     }) catch { e => fail Unwell { why: "the question about the copies cannot be signed: ${e.message}" } }
@@ -48,8 +61,7 @@ fn has_a_copy(it: Place) needs { http.Client, crypto.Crypto, std.sys.Clock } fai
         e => fail Unwell { why: "the copies cannot be listed: ${e.describe()}" },
     }
     if got.status != 200 { fail Unwell { why: "the copies cannot be listed: ${got.status}" } }
-    let text = got.text() catch { e => fail Unwell { why: "the list of the copies is no text: ${e.describe()}" } }
-    if !text.contains("/whole</Key>") { fail Unwell { why: "no whole copy has come since $since" } }
+    got.text() catch { e => fail Unwell { why: "the list of the copies is no text: ${e.describe()}" } }
 }
 
 fn in_address(text: str) -> str { let out = ""; std.enc.push_percent(mut out, text, .Component); out }

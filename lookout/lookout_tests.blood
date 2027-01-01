@@ -34,3 +34,21 @@ test "it says what is wrong" {
         }
     }
 }
+
+test "a long list is read to its end" {
+    provide { Trying } {
+        let first = "/?list-type=2&prefix=crm%2Fdb%2F&start-after=crm%2Fdb%2F1969-12-30T22-00-00"
+        for (last, says) in [("<Key>crm/db/2027-01-01T02-06-00/whole</Key>", "well"), ("", "no whole copy")] {
+            let config = http.ClientStubConfig.empty()
+                .with_route(http.StubRoute.text(.Get, .Exact { path: "/readyz" }, 200, "ready"))
+                .with_route(http.StubRoute.text(
+                    .Get, .Target { target: first.clone() }, 200, "<NextContinuationToken>a/b=</NextContinuationToken>",
+                ))
+                .with_route(http.StubRoute.text(.Get, .Target { target: "$first&continuation-token=a%2Fb%3D" }, 200, last))
+            provide { http.Client.Stub(config) } {
+                let said = match try watched(trial_place("copies")) { .Ok(_) => "well", .Err(e) => e.why.clone() }
+                assert said.starts_with(says)
+            }
+        }
+    }
+}
